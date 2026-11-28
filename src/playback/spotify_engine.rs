@@ -7,7 +7,7 @@
 //! options_changed, auth_state, error), and accepts commands of the form
 //! `{"command": "...", ...}` through [`Engine::send`].
 
-use super::webplayer::{Mode, WebPlayer, WebStatus};
+use super::webplayer::{Mode, Resume, WebPlayer, WebStatus};
 use super::widevine;
 use crate::core::config::{self, Settings};
 use anyhow::{Result, anyhow, bail};
@@ -146,6 +146,16 @@ struct Inner {
     web: Option<WebPlayer>,
     /// Last time the web player was playing (idle shutdown).
     web_last_active: Option<Instant>,
+    /// Where playback was when the idle web player was stopped: play
+    /// starts a new one there (see [`Engine::spawn_idle_reaper`]).
+    web_resume: Option<Resume>,
+    /// The web player running now was started ahead of play (see
+    /// [`Engine::prewarm`]) and nothing has played since.
+    web_prewarmed: bool,
+    /// One a pre-warm wasn't used, the next waits until then.
+    prewarm_quiet_until: Option<Instant>,
+    /// A pre-warm is starting the web player.
+    warming: bool,
     /// Liquify's sign-in (the component in sign-in mode), while it runs.
     signin: Option<WebPlayer>,
     /// The last start librespot was asked for ("play" with a song, or
@@ -182,6 +192,11 @@ impl UnavailableStreak {
 /// accounts in 2025–26, for good ("audio key error 0 1"); accounts that
 /// still get them keep librespot.
 const LIBRESPOT_RETRY_SECS: u64 = 30 * 24 * 3600;
+
+/// After a pre-warm that nothing played, how long the next one waits (see
+/// [`Engine::prewarm`]): someone using Liquify for other things doesn't
+/// keep Spotify's player running.
+const PREWARM_QUIET: Duration = Duration::from_secs(15 * 60);
 
 /// Songs to ask one decryption key for, as playback would (the first one
 /// Spotify has a file of).
@@ -342,6 +357,7 @@ impl Engine {
             let mut i = self.inner.lock();
             if i.status.backend == "webplayer" && v["status"] == "playing" {
                 i.web_last_active = Some(Instant::now());
+                i.web_prewarmed = false;
             }
         }
         (self.listener)(EngineEvent::Json(v));
@@ -352,7 +368,10 @@ impl Engine {
         (self.listener)(EngineEvent::Status(st));
     }
 
-    /// Free plan: close Spotify's web player after `minutes` without playback.
+    /// Close Spotify's web player after `minutes` without playback: its
+    /// ~400-600 MB go back to the system while nothing plays. Where it was
+    /// is kept: play starts a new player that plays on from there (the
+    /// same song, at the same place), so the song shown stays playable.
     pub fn spawn_idle_reaper(&self, minutes: impl Fn() -> u32 + Send + 'static) {
         let me = self.clone();
         tokio::spawn(async move {
@@ -370,8 +389,21 @@ impl Engine {
                         && i.web_last_active.is_none_or(|t| t.elapsed() >= Duration::from_secs(m as u64 * 60))
                 };
                 if idle {
-                    log::info!("closing the idle Spotify web player after {m} min");
+                    let (resume, unused) = {
+                        let i = me.inner.lock();
+                        // A player started ahead of play and never played: the
+                        // song to resume is still the one from before it.
+                        let r = if i.web_prewarmed { i.web_resume.clone() } else { None };
+                        (r.or_else(|| i.web.as_ref().and_then(|w| w.resume_point())), i.web_prewarmed)
+                    };
+                    log::info!("closing the idle Spotify web player after {m} min{}", if resume.is_some() { " (play resumes where it was)" } else { "" });
                     me.stop_webplayer();
+                    let mut i = me.inner.lock();
+                    i.web_resume = resume;
+                    i.web_prewarmed = false;
+                    if unused {
+                        i.prewarm_quiet_until = Some(Instant::now() + PREWARM_QUIET);
+                    }
                 }
             }
         });
@@ -409,6 +441,7 @@ impl Engine {
             config::data_dir().join("webplayer"),
             config::cache_dir().join("webplayer"),
             Mode::SignIn { url: url.to_string(), show, hidden: silent },
+            false,
             false,
             None,
             100,
@@ -582,11 +615,20 @@ impl Engine {
                 config::cache_dir().join("webplayer"),
                 Mode::Headless,
                 st.block_ads,
+                // An account without ads: the hidden page needs no pictures.
+                st.last_tier == "premium",
                 st.effects.enabled.then(|| super::effects::SINK.to_string()),
                 volume,
                 Arc::new(move |v| {
                     if v["type"] == "show_liquify" {
                         (me.listener)(EngineEvent::ShowLiquify);
+                    } else if v["type"] == "primed" {
+                        // Spotify restored another song (played elsewhere
+                        // since): what it shows now is what play plays.
+                        if v["same"] == false {
+                            log::info!("Spotify's player came back on another song; play continues that one");
+                            me.inner.lock().web_resume = None;
+                        }
                     } else {
                         if v["type"] == "playback_state" {
                             me.inner.lock().state.status = match v["status"].as_str() {
@@ -649,6 +691,74 @@ impl Engine {
         let rx = web.search(q)?;
         self.inner.lock().web_last_active = Some(Instant::now());
         Ok(rx)
+    }
+
+    /// Play goes on from where Spotify's player was when it was stopped
+    /// for being idle: started again first (seconds), unless a pre-warm
+    /// already did.
+    pub fn resume_wakes(&self) -> bool {
+        let i = self.inner.lock();
+        i.status.backend == "webplayer" && i.web_resume.is_some()
+    }
+
+    /// Spotify plays through its web player and that isn't running: the
+    /// next start boots it first (seconds).
+    pub fn web_cold(&self) -> bool {
+        let i = self.inner.lock();
+        i.status.backend == "webplayer" && !i.web.as_ref().is_some_and(|w| w.status().running)
+    }
+
+    /// Someone is at Liquify (its window got the focus or the pointer)
+    /// while Spotify's player isn't running: it starts in the background,
+    /// so the first song doesn't wait for it. Measured live: a cold first
+    /// play took ~11 s, ~7.6 s of it Spotify's page booting and restoring
+    /// its session; on a running player a song starts in ~3.5 s. With a
+    /// song to play on (stopped for being idle), that song is also made
+    /// ready, and play then starts at once (~0.6 s). (Readying the restored
+    /// song doesn't speed up another one: 4.8 s against 3.5 s, measured.)
+    /// Unused, it stops again after the idle time like any other, and the
+    /// next pre-warm waits [`PREWARM_QUIET`].
+    pub async fn prewarm(&self) {
+        let resume = {
+            let mut i = self.inner.lock();
+            let asleep = i.status.backend == "webplayer" && !i.web.as_ref().is_some_and(|w| w.status().running);
+            let quiet = i.prewarm_quiet_until.is_some_and(|t| Instant::now() < t);
+            if !asleep || quiet || i.warming || i.signin.is_some() || i.status.web.logged_in == Some(false) {
+                return;
+            }
+            i.warming = true;
+            i.web_resume.clone()
+        };
+        let started = async {
+            if widevine::installed().is_none() || !web_profile_has_session() {
+                return Ok(None);
+            }
+            log::info!("starting Spotify's web player ahead of play (someone is at Liquify{})", if resume.is_some() { "; readying the song to play on" } else { "" });
+            self.use_webplayer().await?;
+            anyhow::Ok(self.inner.lock().web.clone())
+        }
+        .await;
+        let web = {
+            let mut i = self.inner.lock();
+            i.warming = false;
+            match started {
+                // (Still the same song to play on: nothing else started meanwhile.)
+                Ok(Some(web)) => {
+                    i.web_prewarmed = true;
+                    resume.filter(|r| i.web_resume.as_ref() == Some(r)).map(|r| (web, r))
+                }
+                Ok(None) => None,
+                Err(e) => {
+                    log::debug!("pre-warm: {e:#}");
+                    None
+                }
+            }
+        };
+        if let Some((web, resume)) = web
+            && let Err(e) = tokio::task::spawn_blocking(move || web.prime(&resume)).await.map_err(anyhow::Error::from).and_then(|r| r)
+        {
+            log::debug!("pre-warm: {e:#}");
+        }
     }
 
     /// The Free route (Spotify's web player) is the one selected.
@@ -940,6 +1050,45 @@ impl Engine {
         };
         if is_web {
             let ahead = name == "prefetch";
+            // The player was stopped while idle (and may have been started
+            // again ahead of play): play goes on from where it was, and a
+            // seek meanwhile moves that place. A new start replaces it.
+            let wake = {
+                let mut i = self.inner.lock();
+                match name {
+                    "seek" if i.web_resume.is_some() => {
+                        if let Some(r) = i.web_resume.as_mut() {
+                            r.seek(cmd["position_ms"].as_u64().unwrap_or(0));
+                        }
+                        if web.is_none() {
+                            return Ok(());
+                        }
+                        None
+                    }
+                    "play" if cmd["uri"].is_null() => i.web_resume.take(),
+                    "play" | "load" => {
+                        i.web_resume = None;
+                        None
+                    }
+                    _ => None,
+                }
+            };
+            if let Some(r) = wake {
+                let web = match web {
+                    Some(w) => w,
+                    None => {
+                        log::info!("starting Spotify's web player again to play on from {:.0} s", r.pos);
+                        if let Err(e) = self.use_webplayer().await {
+                            self.inner.lock().web_resume = Some(r);
+                            return Err(e);
+                        }
+                        self.inner.lock().web.clone().ok_or_else(|| anyhow!("The Spotify web player didn't start"))?
+                    }
+                };
+                let res = tokio::task::spawn_blocking(move || web.resume(&r)).await?;
+                self.inner.lock().web_last_active = Some(Instant::now());
+                return res;
+            }
             let web = match web {
                 Some(w) => w,
                 // A list being looked at: the web player starts now, with it
@@ -1074,7 +1223,12 @@ impl Engine {
         if let Some(web) = self.inner.lock().web.take() {
             web.stop();
         }
-        self.inner.lock().status.backend = "none".into();
+        {
+            let mut i = self.inner.lock();
+            i.web_resume = None;
+            i.web_prewarmed = false;
+            i.status.backend = "none".into();
+        }
         self.stop_librespot();
     }
 

@@ -333,6 +333,16 @@ component Sidebar inherits Rectangle {
                     color: #0b0c12;
                     font-weight: 800;
                     font-size: 14px;
+                    opacity: State.logged-in && State.has-user-avatar ? 0 : 1;
+                }
+                // The account's profile picture, over the disc.
+                if State.logged-in && State.has-user-avatar: Artwork {
+                    width: parent.width;
+                    height: parent.height;
+                    round: true;
+                    shimmer: false;
+                    source: State.user-avatar;
+                    has-image: true;
                 }
             }
             VerticalLayout {

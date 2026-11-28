@@ -89,9 +89,17 @@ for (let k = 0; k < 10; k++) {
   };
   grid.appendChild(wrap);
 }
+// Spotify's session restore, as the live page does it a moment after loading:
+// the last song comes back paused (the test sets restoreTest, then reloads).
+if (sessionStorage.getItem("restoreTest")) {
+  sessionStorage.removeItem("restoreTest");
+  setTimeout(() => { note("restored"); track = 5; title = "Restored Song"; meta(); a.currentTime = 0; a.pause(); }, 1500);
+}
 const pos = () => navigator.mediaSession.setPositionState({duration: secs, position: a.currentTime, playbackRate: 1});
 const ms = navigator.mediaSession;
-ms.setActionHandler("play", () => { if (window.adMissed) { window.adMissed("ad-kick"); return; } if (!stuck) a.play(); });
+// playDelay: a play that Spotify carries out late (a song it is still loading).
+window.playDelay = 0;
+ms.setActionHandler("play", () => { if (window.adMissed) { window.adMissed("ad-kick"); return; } if (stuck) return; if (playDelay) setTimeout(() => a.play(), playDelay); else a.play(); });
 ms.setActionHandler("pause", () => a.pause());
 ms.setActionHandler("nexttrack", () => { track++; title = "Bridge Test " + track; meta(); a.currentTime = 0; pos(); });
 ms.setActionHandler("previoustrack", () => { track = Math.max(1, track-1); title = "Bridge Test " + track; meta(); a.currentTime = 0; pos(); });

@@ -100,6 +100,9 @@ export global State {
         : login-stage == "opening" ? "Opening Spotify…"
         : "Signing in…";
     in property <string> user-name;
+    // The account's profile picture, next to its name (sidebar, Settings).
+    in property <image> user-avatar;
+    in property <bool> has-user-avatar;
     in property <string> plan;              // "Premium" | "Free" | ""
     in property <bool> free-plan;
     in property <string> engine-state;      // short human status

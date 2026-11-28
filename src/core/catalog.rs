@@ -17,6 +17,8 @@ pub struct Me {
     pub id: String,
     pub name: String,
     pub product: String,
+    /// The account's profile picture (none when it has no picture).
+    pub avatar: model::Art,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -46,6 +48,7 @@ pub async fn me(sp: &Spotify) -> Result<Me> {
         id: v["id"].as_str().unwrap_or("").into(),
         name: v["display_name"].as_str().or(v["id"].as_str()).unwrap_or("").into(),
         product: v["product"].as_str().unwrap_or("").into(),
+        avatar: model::pick_image(&v["images"], 64),
     })
 }
 

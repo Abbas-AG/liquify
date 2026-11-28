@@ -588,6 +588,9 @@ component SettingRow inherits Rectangle {
     in property <string> title;
     in property <string> detail;
     in property <bool> last;
+    // A round picture before the text (the account's profile picture).
+    in property <image> picture;
+    in property <bool> has-picture;
     height: max(60px, lay.preferred-height);
     lay := HorizontalLayout {
         padding-left: 18px;
@@ -595,6 +598,10 @@ component SettingRow inherits Rectangle {
         padding-top: 11px;
         padding-bottom: 11px;
         spacing: 16px;
+        if root.has-picture: VerticalLayout {
+            alignment: center;
+            Artwork { width: 40px; height: 40px; round: true; shimmer: false; source: root.picture; has-image: true; }
+        }
         VerticalLayout {
             alignment: center;
             spacing: 2px;
@@ -845,6 +852,8 @@ export component SettingsPage inherits Rectangle {
                 Group {
                     SettingRow {
                         title: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in") : "Not signed in";
+                        picture: State.user-avatar;
+                        has-picture: State.logged-in && State.has-user-avatar;
                         detail: State.logged-in
                             ? (State.plan != "" ? "Spotify " + State.plan + " · " + State.engine-state : State.engine-state)
                             : "One sign-in with your normal Spotify account, on Spotify's page in your browser. No developer account or setup.";
@@ -872,7 +881,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     if State.free-plan: SettingRow {
                         title: "Stop Spotify's player when idle";
-                        detail: "Frees its memory after this long without playback (0 = never).";
+                        detail: "Gives its memory (about 500 MB) back after this long without playback. Play then picks up where you were in a few seconds (0 = never).";
                         last: true;
                         Stepper { value: State.s-idle-minutes; step: 5; min: 0; max: 120; unit: "min"; set(v) => { State.set-number("idle", v); } }
                     }

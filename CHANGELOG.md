@@ -2,6 +2,19 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## 6.0.1 — Light when idle, quick to start
+
+- **Your Spotify profile picture** next to your name, in the sidebar and in Settings → Account.
+- **The first song starts sooner**: Spotify's player starts as soon as you're at Liquify (window in front, or the pointer over it), instead of when you press play. Measured live: ~11 s for a first song before, ~3.5 s with the player already up (the rest is Spotify loading the song).
+- **A loading spinner** on the play button and on the song's row while a song is on its way.
+
+- **Spotify's player gives its memory back when nothing plays.** After 5 minutes without playback (Settings → Spotify, *Stop Spotify's player when idle*) it stops, and its ~400–600 MB go back to the system. Press play and it picks up the same song where you left it; a seek in the meantime is kept too. When you come back to Liquify (its window gets the focus or the pointer), it gets ready in the background, so play starts at once; from a media key alone it takes ~10 s. (Before, play after that stop could do nothing or start another song.)
+- **Spotify's player is lighter while it runs**: no graphics driver or GPU work in it (painted in software, nothing is on screen), one paint thread, and for Premium accounts no pictures in its hidden page (Liquify draws its own artwork).
+- **No second "Chromium" player** in your desktop's media controls next to Liquify's own.
+- Covers kept in memory are capped by size, and let go when the window goes to the tray.
+- **The first Spotify song after the player starts is the one you picked**: a start right as Spotify's player came up could be undone by its session restore, which then played your previous song instead. It now waits for that restore.
+- **Pause sticks while a song is still loading**: Spotify could carry out the play a few seconds later anyway. Pause also shows at once.
+
 ## 6.0 — Liquify
 
 - **Riffle is now Liquify**, with a new icon. Updating moves your settings, library, Spotify sign-in and caches over by itself; the Arch package `liquify` replaces `riffle`.

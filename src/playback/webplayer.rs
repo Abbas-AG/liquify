@@ -80,7 +80,7 @@ pub fn player_binary() -> Option<PathBuf> {
 
 /// Chromium switches for the web-player process. Besides Widevine, they cap
 /// Chromium to a single renderer process and trim background features
-/// that only cost memory for a single-site music player.
+/// that only cost memory for a single-site music player nobody sees.
 pub fn chromium_flags(widevine: Option<&std::path::Path>) -> String {
     let extra = std::env::var("LIQUIFY_WEB_EXTRA_FLAGS").unwrap_or_default();
     [
@@ -88,11 +88,19 @@ pub fn chromium_flags(widevine: Option<&std::path::Path>) -> String {
         "--autoplay-policy=no-user-gesture-required".into(),
         "--renderer-process-limit=1".into(),
         "--process-per-site".into(),
+        // Nothing of it is ever on a screen and Spotify's player draws
+        // nothing that needs a GPU: without one, Chromium doesn't load the
+        // graphics driver (NVIDIA's: ~13 MB measured) or start its GPU
+        // work, and paints the hidden page in software, on one thread.
+        "--disable-gpu".into(),
+        "--num-raster-threads=1".into(),
         // IntensiveWakeUpThrottling: a page hidden for 5 min that has been
         // silent for 30 s (a muted ad) runs its timers only once a minute,
         // so the bridge could notice an ad's end, and unmute the next song,
-        // up to a minute late.
-        "--disable-features=BackForwardCache,MediaRouter,DialMediaRouteProvider,OptimizationHints,Translate,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,IntensiveWakeUpThrottling".into(),
+        // up to a minute late. HardwareMediaKeyHandling: Chromium's own
+        // media keys and MPRIS player ("chromium.instance<pid>"), a second
+        // copy of Liquify's in the desktop's media controls.
+        "--disable-features=BackForwardCache,MediaRouter,DialMediaRouteProvider,OptimizationHints,Translate,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,IntensiveWakeUpThrottling,HardwareMediaKeyHandling".into(),
         // A hidden page's timers otherwise wake once a second: Spotify's
         // player takes a dozen timer steps to start a song, so a start
         // that went on after the page was hidden again took ~9 s instead
@@ -234,6 +242,31 @@ pub fn state_to_playback(st: &Value, volume: u8, uri: &str) -> Value {
     })
 }
 
+/// Where playback was when Liquify stopped an idle player: the song (by
+/// title, as the page names it) and position, and how to start it again in
+/// its list: the page, row and track ID (and its relinked IDs) of the
+/// list Liquify started, with Liquify's copy of that list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resume {
+    pub title: String,
+    /// Seconds into the song.
+    pub pos: f64,
+    pub path: Option<String>,
+    pub index: Option<u64>,
+    pub uri: Option<String>,
+    pub linked: Vec<String>,
+    context: Vec<(String, String)>,
+    relinked: std::collections::HashMap<String, String>,
+    ctx_pos: usize,
+}
+
+impl Resume {
+    /// A seek while the player is stopped: playing on starts there.
+    pub fn seek(&mut self, ms: u64) {
+        self.pos = ms as f64 / 1000.0;
+    }
+}
+
 struct Inner {
     child: Child,
     stdin: ChildStdin,
@@ -255,6 +288,9 @@ struct Inner {
     /// Relinked version's ID → the list's own ID for it.
     relinked: std::collections::HashMap<String, String>,
     ctx_pos: usize,
+    /// The last start sent to the page (`open` with play): the list a
+    /// resume starts the song in when Spotify restored another one.
+    last_start: Option<Value>,
     /// Searches waiting for the page's answers, by id.
     searches: std::collections::HashMap<i64, tokio::sync::mpsc::UnboundedSender<Value>>,
     next_search: i64,
@@ -312,10 +348,11 @@ pub struct WebPlayer {
 impl WebPlayer {
     /// Start the component (see [`Mode`]). `widevine`: the CDM (playback
     /// needs it, sign-in doesn't). `adblock`: the listener's ad blocker
-    /// setting. `sink`: the PipeWire output to play to (the effects chain
+    /// setting. `no_images`: the page loads no pictures (an account without
+    /// ads). `sink`: the PipeWire output to play to (the effects chain
     /// while effects are on).
     #[allow(clippy::too_many_arguments)]
-    pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, sink: Option<String>, volume: u8, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
+    pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, no_images: bool, sink: Option<String>, volume: u8, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
         let headless = mode == Mode::Headless;
         let bin = player_binary().ok_or_else(|| anyhow!("Liquify's web-player component (liquify-player) is missing; reinstall Liquify"))?;
         std::fs::create_dir_all(&data)?;
@@ -332,6 +369,7 @@ impl WebPlayer {
             .env_remove("LIQUIFY_WEB_SIGNIN_SHOW")
             .env_remove("LIQUIFY_WEB_SIGNIN_HIDDEN")
             .env("LIQUIFY_ADBLOCK", if adblock { "1" } else { "0" })
+            .env("LIQUIFY_WEB_NO_IMAGES", if no_images { "1" } else { "0" })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -341,7 +379,11 @@ impl WebPlayer {
         };
         match &mode {
             Mode::Headless => {
-                cmd.env("QT_QPA_PLATFORM", "offscreen");
+                // No window anywhere: Qt's offscreen platform, without the
+                // OpenGL it would set up through the X server (that loaded
+                // the whole graphics driver: ~22 MB, measured with NVIDIA's).
+                // The page is painted in software either way.
+                cmd.env("QT_QPA_PLATFORM", "offscreen").env("QT_QPA_OFFSCREEN_NO_GLX", "1").env("QT_QUICK_BACKEND", "software");
             }
             Mode::SignIn { url, show, hidden } => {
                 cmd.env("LIQUIFY_WEB_SIGNIN_URL", url);
@@ -357,7 +399,7 @@ impl WebPlayer {
         let stdout = child.stdout.take().unwrap();
         let pid = child.id();
         let wp = Self {
-            inner: Arc::new(Mutex::new(Some(Inner { child, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, searches: Default::default(), next_search: 1 }))),
+            inner: Arc::new(Mutex::new(Some(Inner { child, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
             status: Arc::new(Mutex::new(WebStatus { running: true, headless, ..Default::default() })),
             emit: emit.clone(),
         };
@@ -442,6 +484,7 @@ impl WebPlayer {
                 self.status.lock().needs_login = true;
                 on_status(self.status());
             }
+            Some("primed") => emit(v.clone()),
             Some("started") => log::debug!("web player started {}{}", v["index"], if v["already"] == true { " (already playing)" } else { "" }),
             Some("search") => {
                 let id = v["id"].as_i64().unwrap_or(0);
@@ -500,15 +543,19 @@ impl WebPlayer {
         // A pause before the page has loaded: nothing plays yet, and the
         // start still waiting (if any) is cancelled rather than run later.
         if !i.page_ready && msg["cmd"] == "media" && msg["action"] == "pause" {
-            i.pending.retain(|m| !((m["cmd"] == "open" && m["play"] == true) || (m["cmd"] == "media" && m["action"] == "play")));
+            i.pending.retain(|m| !((m["cmd"] == "open" && m["play"] == true) || (m["cmd"] == "media" && m["action"] == "play") || m["cmd"] == "resume"));
             return Ok(());
         }
+        if (msg["cmd"] == "open" && msg["play"] == true) || (msg["cmd"] == "resume" && msg["prime"] != true) {
+            i.last_start = Some(msg.clone());
+        }
         // Page-script commands are queued until the web player's page has loaded.
-        if !i.page_ready && matches!(msg["cmd"].as_str(), Some("open") | Some("media") | Some("shuffle") | Some("repeat") | Some("search") | Some("adblock")) {
+        if !i.page_ready && matches!(msg["cmd"].as_str(), Some("open") | Some("media") | Some("shuffle") | Some("repeat") | Some("search") | Some("adblock") | Some("resume")) {
             i.pending.retain(|m| m["cmd"] != msg["cmd"]);
             i.pending.push(msg);
             return Ok(());
         }
+        log::debug!("web player ← {} {}", msg["cmd"], msg["action"]);
         writeln!(i.stdin, "{msg}").map_err(|_| anyhow!("The Spotify web player stopped"))?;
         Ok(())
     }
@@ -609,6 +656,51 @@ impl WebPlayer {
             "add_to_queue" | "clear_queue" => bail!("Adding to the queue isn't available with Spotify Free playback in Liquify yet."),
             other => bail!("unknown command: {other}"),
         }
+    }
+
+    /// Where playback is, to play on from there in a later player (see
+    /// [`Resume`]): None when nothing is loaded (or an ad is).
+    pub fn resume_point(&self) -> Option<Resume> {
+        let g = self.inner.lock();
+        let i = g.as_ref()?;
+        resume_from(&i.last_state, i.last_start.as_ref(), &i.context, i.ctx_pos, &i.relinked)
+    }
+
+    /// Play on from `r` (a player Liquify stopped while idle): the song
+    /// Spotify's page restores, sought to where it was, or that song
+    /// started in its list (bridge.js `resume`). Liquify's copy of the
+    /// list comes back too, to name the songs that follow.
+    pub fn resume(&self, r: &Resume) -> Result<()> {
+        self.resume_cmd(r, false)
+    }
+
+    /// Get `r`'s song ready without playing it (someone is at Liquify):
+    /// Spotify's page loads it, so play then starts at once. Answers with
+    /// a `primed` message (whether Spotify restored that song).
+    pub fn prime(&self, r: &Resume) -> Result<()> {
+        self.resume_cmd(r, true)
+    }
+
+    fn resume_cmd(&self, r: &Resume, prime: bool) -> Result<()> {
+        if self.status.lock().logged_in == Some(false) {
+            bail!("{SIGN_IN_AGAIN}");
+        }
+        if let Some(i) = self.inner.lock().as_mut() {
+            i.context = r.context.clone();
+            i.relinked = r.relinked.clone();
+            i.ctx_pos = r.ctx_pos;
+        }
+        let mut msg = json!({"cmd": "resume", "title": r.title, "pos": r.pos, "linked": r.linked, "prime": prime});
+        if let Some(p) = &r.path {
+            msg["path"] = json!(p);
+        }
+        if let Some(x) = r.index {
+            msg["index"] = json!(x);
+        }
+        if let Some(u) = &r.uri {
+            msg["uri"] = json!(u);
+        }
+        self.write(msg)
     }
 
     /// Search Spotify the way its own search page shows it. The receiver
@@ -773,6 +865,32 @@ pub fn resolve_track(context: &mut [(String, String)], pos: &mut usize, page_uri
     }
 }
 
+/// [`WebPlayer::resume_point`] from the page's last report (`st`), the last
+/// start sent to it, and Liquify's copy of the list it started.
+fn resume_from(st: &Value, last_start: Option<&Value>, context: &[(String, String)], ctx_pos: usize, relinked: &std::collections::HashMap<String, String>) -> Option<Resume> {
+    let title = st["meta"]["title"].as_str().filter(|t| !t.is_empty())?;
+    if st["ad"] == true {
+        return None;
+    }
+    let pos = st["pos"]["position"].as_f64().unwrap_or(0.0);
+    // The song's place in the list Liquify last started, while the song
+    // playing is one of that list's.
+    let in_list = context.get(ctx_pos).filter(|(_, t)| *t == normalize(title)).map(|(u, _)| u.clone());
+    let (path, index, uri) = match (last_start, in_list) {
+        (Some(s), Some(u)) if s["cmd"] == "open" && s["index"].is_u64() => (s["path"].as_str().map(str::to_string), Some(ctx_pos as u64), Some(u)),
+        // Resumed before and not moved on since: the same place.
+        (Some(s), _) if s["cmd"] == "resume" && s["title"].as_str().is_some_and(|t| normalize(t) == normalize(title)) => {
+            (s["path"].as_str().map(str::to_string), s["index"].as_u64(), s["uri"].as_str().map(str::to_string))
+        }
+        _ => {
+            let uri = st["track_uri"].as_str().filter(|u| u.starts_with("spotify:track:")).map(str::to_string);
+            (uri.as_deref().and_then(uri_to_path), None, uri)
+        }
+    };
+    let linked = uri.as_ref().map(|u| relinked.iter().filter(|(_, own)| *own == u).map(|(l, _)| l.clone()).take(8).collect()).unwrap_or_default();
+    Some(Resume { title: title.to_string(), pos, path, index, uri, linked, context: context.to_vec(), relinked: relinked.clone(), ctx_pos })
+}
+
 /// Liquify section → web player page.
 pub fn page_path(page: &str) -> Option<&'static str> {
     Some(match page {
@@ -829,6 +947,35 @@ mod tests {
         assert_eq!(uri_for_load(&json!({"context_uri": "spotify:album:A", "offset_uri": "spotify:track:T"})).as_deref(), Some("spotify:track:T"));
         assert_eq!(uri_for_load(&json!({"uris": ["a", "b"], "offset_index": 1})).as_deref(), Some("b"));
         assert_eq!(uri_for_load(&json!({"context_uri": "spotify:playlist:P"})).as_deref(), Some("spotify:playlist:P"));
+    }
+
+    #[test]
+    fn a_resume_point_names_the_song_its_list_row_and_where_it_was() {
+        let t = |n: &str| format!("spotify:track:{n:x<22}");
+        let ctx = vec![(t("A"), normalize("One")), (t("B"), normalize("Two")), (t("C"), normalize("Three"))];
+        let relinked: std::collections::HashMap<String, String> = [(t("L"), t("B"))].into_iter().collect();
+        let st = |title: &str, pos: f64| json!({"type": "state", "playback": "paused", "meta": {"title": title}, "pos": {"position": pos, "duration": 200.0}, "ad": false, "track_uri": null});
+        let open = json!({"cmd": "open", "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "play": true, "index": 0});
+        // Moved on to the second song of the list started at its first.
+        let r = resume_from(&st("Two", 83.5), Some(&open), &ctx, 1, &relinked).unwrap();
+        assert_eq!((r.title.as_str(), r.pos, r.path.as_deref(), r.index, r.uri.clone()), ("Two", 83.5, Some("/playlist/PPPPPPPPPPPPPPPPPPPPPP"), Some(1), Some(t("B"))));
+        assert_eq!(r.linked, vec![t("L")]);
+        // A song that isn't the list's (Spotify's autoplay after its end): no row.
+        let r = resume_from(&st("Elsewhere", 10.0), Some(&open), &ctx, 1, &relinked).unwrap();
+        assert_eq!((r.path, r.index, r.uri), (None, None, None));
+        // Resumed once and still on that song: the same place again.
+        let res = json!({"cmd": "resume", "title": "Two", "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "index": 1, "uri": t("B")});
+        let r = resume_from(&st("Two", 90.0), Some(&res), &[], 0, &Default::default()).unwrap();
+        assert_eq!((r.index, r.uri.clone(), r.pos), (Some(1), Some(t("B")), 90.0));
+        // Nothing loaded, or an ad: nothing to resume.
+        assert!(resume_from(&json!({"type": "state", "meta": null}), Some(&open), &ctx, 0, &relinked).is_none());
+        let mut ad = st("Brand X", 3.0);
+        ad["ad"] = json!(true);
+        assert!(resume_from(&ad, Some(&open), &ctx, 0, &relinked).is_none());
+        // A seek while stopped moves the place.
+        let mut r = resume_from(&st("One", 5.0), Some(&open), &ctx, 0, &relinked).unwrap();
+        r.seek(42_000);
+        assert_eq!(r.pos, 42.0);
     }
 
     #[test]

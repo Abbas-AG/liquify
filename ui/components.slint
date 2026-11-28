@@ -1,6 +1,6 @@
 import { State, Card, Row } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
-import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, Tap, GlassMath } from "glass.slint";
+import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, Tap, GlassMath, BusyRing } from "glass.slint";
 
 // A line of text that rolls to its new value when the song changes: the old
 // line slides out and the new one in, the way the song went (State.np-dir:
@@ -225,6 +225,8 @@ export component Artwork inherits Rectangle {
 // turning into each other.
 export component PlayButton inherits GlassButton {
     in property <bool> playing;
+    // A song on its way (Spotify's player starting it, or buffering): a
+    // turning ring of dots in place of the glyph.
     in property <bool> busy;
     in property <length> size: 52px;
     label: root.playing ? "Pause" : "Play";
@@ -246,7 +248,7 @@ export component PlayButton inherits GlassButton {
         x: (parent.width - self.width) / 2 - root.size * 0.012;
         y: (parent.height - self.height) / 2;
         colorize: Theme.on-accent;
-        opacity: root.playing ? 0 : 1;
+        opacity: root.playing || root.busy ? 0 : 1;
         transform-scale: root.playing ? 0.4 : 1.0;
         transform-rotation: root.playing ? 90deg : 0deg;
         animate opacity { duration: Motion.fade; }
@@ -259,11 +261,18 @@ export component PlayButton inherits GlassButton {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         colorize: Theme.on-accent;
-        opacity: root.playing ? 1 : 0;
+        opacity: root.playing && !root.busy ? 1 : 0;
         transform-scale: root.playing ? 1.0 : 0.4;
         transform-rotation: root.playing ? 0deg : -90deg;
         animate opacity { duration: Motion.fade; }
         animate transform-scale, transform-rotation { duration: Motion.release; easing: spring(0.3); }
+    }
+    if root.busy: BusyRing {
+        width: root.size * 0.5;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        ink: Theme.on-accent;
     }
     // buffering ring (animates only while buffering)
     if root.busy: Rectangle {
@@ -516,7 +525,15 @@ export component TrackRow inherits Rectangle {
                     width: 15px;
                     height: 15px;
                     tint: Theme.accent;
-                    opacity: !root.hot && root.data.active ? (State.np-playing ? 1 : 0.5) : 0;
+                    opacity: !root.hot && root.data.active && !State.np-buffering ? (State.np-playing ? 1 : 0.5) : 0;
+                }
+                // The row's song on its way (Spotify's player starting it).
+                if !root.hot && root.data.active && State.np-buffering: BusyRing {
+                    width: 15px;
+                    height: 15px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    ink: Theme.accent;
                 }
                 ToolbarButton {
                     label: "Play " + root.data.title;

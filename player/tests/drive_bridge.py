@@ -253,6 +253,61 @@ try:
     check("blocker off reported", any(e.get("type") == "adblock" and e.get("on") is False for e in events))
     seen = ev("(() => { const v = document.createElement('video'); v.preload = 'none'; v.src = 'https://adstudio-assets.scdn.co/mp3/' + '1'.repeat(40) + '.mp3'; return v.currentSrc + '|' + v.getAttribute('src'); })()")
     check("with the blocker off an ad's audio is left alone" + ("" if "blob:" not in (seen or "") else f" (saw {seen})"), "blob:" not in (seen or "") and "adstudio" in (seen or ""))
+    # Play after Liquify stopped the idle player: a new one resumes. Spotify
+    # restored the same song (paused elsewhere): sought to where Liquify was, played.
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("track = 9; title = 'Bridge Test 9'; meta(); a.currentTime = 4; a.pause(); pos(); 1"); pump(1)
+    n_started = count("started")
+    cmd({"cmd": "resume", "title": "Bridge Test 9", "pos": 21.5, "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "index": 7, "uri": "spotify:track:" + "T7".ljust(22, "x"), "linked": []}); pump(2.5)
+    seen = ((state.get("meta") or {}).get("title"), state.get("playback"), round(((state.get("pos") or {}).get("position") or 0)), count("started") - n_started)
+    check("resume: the restored song plays on from where it was" + ("" if seen[:2] == ("Bridge Test 9", "playing") and 21 <= seen[2] <= 25 and seen[3] == 1 else f" (saw {seen})"), seen[:2] == ("Bridge Test 9", "playing") and 21 <= seen[2] <= 25 and seen[3] == 1)
+    # Spotify restored another song: the one wanted starts in its list, then the seek.
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("track = 2; title = 'Bridge Test 2'; meta(); a.currentTime = 0; a.pause(); pos(); 1"); pump(1)
+    cmd({"cmd": "resume", "title": "Row 7", "pos": 15, "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "index": 7, "uri": "spotify:track:" + "T7".ljust(22, "x"), "linked": []}); pump(5)
+    seen = ((state.get("meta") or {}).get("title"), state.get("playback"), round(((state.get("pos") or {}).get("position") or 0)))
+    check("resume: another song restored, so the wanted one starts in its list and is sought" + ("" if seen[:2] == ("Row 7", "playing") and 15 <= seen[2] <= 20 else f" (saw {seen})"), seen[:2] == ("Row 7", "playing") and 15 <= seen[2] <= 20)
+    # Someone is at Liquify (pre-warm): the restored song is made ready (sought
+    # while paused), nothing plays; play then starts it at once.
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("track = 8; title = 'Bridge Test 8'; meta(); a.currentTime = 0; a.pause(); pos(); 1"); pump(1)
+    cmd({"cmd": "resume", "prime": True, "title": "Bridge Test 8", "pos": 17, "linked": []}); pump(2)
+    pr = [e for e in events if e.get("type") == "primed"]
+    # (The fixture's reported position runs on while paused: its audio is read instead.)
+    seen = (state.get("playback"), ev("a.paused"), round(ev("a.currentTime") or 0), pr[-1].get("same") if pr else None)
+    check("prime: the restored song is sought while paused, and doesn't play" + ("" if seen == ("paused", True, 17, True) else f" (saw {seen})"), seen == ("paused", True, 17, True))
+    cmd({"cmd": "resume", "title": "Bridge Test 8", "pos": 17, "linked": []}); pump(1)
+    seen = (state.get("playback"), round(((state.get("pos") or {}).get("position") or 0)))
+    check("prime then play: plays from there" + ("" if seen[0] == "playing" and 17 <= seen[1] <= 19 else f" (saw {seen})"), seen[0] == "playing" and 17 <= seen[1] <= 19)
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    n_pr = count("primed")
+    cmd({"cmd": "resume", "prime": True, "title": "Something Else", "pos": 40, "linked": []}); pump(6)
+    pr = [e for e in events if e.get("type") == "primed"]
+    seen = (state.get("playback"), ev("a.paused"), round(ev("a.currentTime") or 0), count("primed") - n_pr, pr[-1].get("same") if pr else None)
+    check("prime: another song restored is left alone and said" + ("" if seen[:2] == ("paused", True) and seen[2] < 30 and seen[2] != 40 and seen[3:] == (1, False) else f" (saw {seen})"), seen[:2] == ("paused", True) and seen[2] != 40 and seen[3:] == (1, False))
+    # A pause pressed while a resume waits for the player cancels it.
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("window.__holdPlay = R0 = window.__liquify.handlers.play; window.__liquify.handlers.play = null; 1")
+    cmd({"cmd": "resume", "title": "Row 7", "pos": 30, "linked": []}); pump(0.6)
+    cmd({"cmd": "media", "action": "pause"}); pump(0.3)
+    ev("window.__liquify.handlers.play = window.__holdPlay; 1"); pump(2)
+    check("resume: a pause meanwhile cancels it" + ("" if state.get("playback") == "paused" else f" (saw {state.get('playback')})"), state.get("playback") == "paused")
+    # A pause pressed while Spotify still carries out an earlier play: that late play is paused again.
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("playDelay = 2500; 1")
+    cmd({"cmd": "media", "action": "play"}); pump(0.8)
+    cmd({"cmd": "media", "action": "pause"}); pump(4.5)
+    ev("playDelay = 0; 1")
+    seen = (ev("a.paused"), state.get("playback"), count("late_play_paused"))
+    check("a pause isn't undone by a play Spotify carries out late" + ("" if seen[:2] == (True, "paused") and seen[2] >= 1 else f" (saw {seen})"), seen[:2] == (True, "paused") and seen[2] >= 1)
+    # A start sent right as the page loads waits for Spotify's session restore
+    # (live, a row pressed before it was undone by it and the old song played).
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("sessionStorage.setItem('restoreTest', '1'); setTimeout(() => location.reload(), 50); 1"); pump(0.8)
+    cmd({"cmd": "open", "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "play": True, "index": 3, "uri": "spotify:track:" + "T3".ljust(22, "x")}); pump(5)
+    seen = json.loads(log() or "[]")
+    order = [x.split("@")[0] for x in seen if x.startswith("restored") or x.startswith("row:3")]
+    check("a start right after loading waits for the session restore" + ("" if order[:2] == ["restored", "row:3"] and (state.get("meta") or {}).get("title") == "Row 3" else f" (saw {order} {(state.get('meta') or {}).get('title')})"), order[:2] == ["restored", "row:3"] and (state.get("meta") or {}).get("title") == "Row 3")
     errs = [e.get("message") for e in events if e.get("type") == "bridge_error"]
     check("no bridge errors" + ("" if not errs else f" ({errs})"), not errs)
     cmd({"cmd": "open", "path": "/../../etc/passwd", "play": True}); pump(1)

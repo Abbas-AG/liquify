@@ -140,13 +140,16 @@ struct Inner {
     web_list: Vec<Track>,
     /// The listener switched from Spotify to local music (see [`Superseded`]).
     superseded: Option<Superseded>,
-    /// A Spotify start shown before Spotify confirms it (title, when):
-    /// reports still about the previous song don't undo it meanwhile.
+    /// A Spotify start shown before Spotify confirms it (title, until
+    /// when): reports still about the previous song don't undo it meanwhile.
     pending_start: Option<(String, Instant)>,
 }
 
 /// How long the clicked song is shown on trust before Spotify must confirm it.
 const PENDING_START: std::time::Duration = std::time::Duration::from_secs(8);
+/// The same for play when Spotify's player first starts again (it was
+/// stopped while idle): its page boots before the song goes on.
+const PENDING_WAKE: std::time::Duration = std::time::Duration::from_secs(16);
 
 /// How long after a switch from Spotify to local music a Spotify start
 /// counts as the late start of the abandoned request. Spotify's web player
@@ -492,14 +495,14 @@ impl Player {
             // The clicked song is already shown: a report still about the
             // previous one (Spotify hasn't switched yet) is skipped.
             if kind == "playback_state"
-                && let Some((want, at)) = g.pending_start.as_ref()
+                && let Some((want, until)) = g.pending_start.as_ref()
             {
                 let title = v["item"]["decorations"]["identity"]["name"].as_str().unwrap_or("");
                 // The clicked song shown paused is still the state before
                 // the start when it was the song loaded (Spotify resumes it
                 // a few seconds later, seen live after a session restore).
                 let same = !title.is_empty() && normalize_title(title) == normalize_title(want);
-                if at.elapsed() > PENDING_START || v["ad"] == true || (same && v["status"] == "playing") {
+                if Instant::now() > *until || v["ad"] == true || (same && v["status"] == "playing") {
                     g.pending_start = None;
                 } else {
                     return;
@@ -695,7 +698,9 @@ impl Player {
             np.playing = true;
             np.buffering = true;
             np.ad = false;
-            g.pending_start = Some((t.title.clone(), Instant::now()));
+            // A player that boots first: Spotify's page needs seconds before it starts anything.
+            let wait = if self.engine.web_cold() { PENDING_WAKE } else { PENDING_START };
+            g.pending_start = Some((t.title.clone(), Instant::now() + wait));
         }
         self.publish();
         let mut cmd = match context_uri.filter(|c| !c.is_empty()) {
@@ -745,6 +750,20 @@ impl Player {
         match at {
             Some(i) => g.web_list.iter().skip(i + 1).take(n).cloned().collect(),
             None => vec![],
+        }
+    }
+
+    /// Someone is at Liquify (window focused, pointer over it): Spotify's
+    /// player starts ahead of the first song, and one stopped while idle
+    /// gets ready to play on (see [`Engine::prewarm`]). Not while local
+    /// music plays.
+    pub async fn prewarm(&self) {
+        let local_playing = {
+            let g = self.inner.lock();
+            g.np.source == Source::Local && g.np.playing
+        };
+        if !local_playing && self.engine.web_cold() {
+            self.engine.prewarm().await;
         }
     }
 
@@ -812,6 +831,20 @@ impl Player {
                 self.local.play();
                 Ok(())
             }
+            Source::Spotify if self.engine.resume_wakes() => {
+                // Spotify's player was stopped while idle: it starts again
+                // and plays on from there (a few seconds), shown as starting.
+                {
+                    let mut g = self.inner.lock();
+                    g.np.position_ms = g.np.position_now();
+                    g.np.position_at = Instant::now();
+                    g.np.playing = true;
+                    g.np.buffering = true;
+                    g.pending_start = Some((g.np.title.clone(), Instant::now() + PENDING_WAKE));
+                }
+                self.publish();
+                self.start_cmd(json!({"command": "play"})).await
+            }
             Source::Spotify => self.engine_cmd(json!({"command": "play"})).await,
             Source::None => Err(anyhow!("Pick something to play")),
         }
@@ -823,7 +856,24 @@ impl Player {
                 self.local.pause();
                 Ok(())
             }
-            Source::Spotify => self.engine_cmd(json!({"command": "pause"})).await,
+            Source::Spotify => {
+                // A start still being confirmed (or a player starting
+                // again) is shown paused at once: its reports would be
+                // skipped until it played.
+                let shown = {
+                    let mut g = self.inner.lock();
+                    let had = g.pending_start.take().is_some();
+                    if had {
+                        g.np.playing = false;
+                        g.np.buffering = false;
+                    }
+                    had
+                };
+                if shown {
+                    self.publish();
+                }
+                self.engine_cmd(json!({"command": "pause"})).await
+            }
             Source::None => Ok(()),
         }
     }

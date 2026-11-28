@@ -130,14 +130,50 @@ pub(crate) fn refresh_me(c: &mut Ctx) {
                 let s = ui.global::<State>();
                 s.set_user_name(ss(&me.name));
                 s.set_logged_in(true);
+                if me.avatar.is_none() {
+                    s.set_has_user_avatar(false);
+                }
                 if !me.product.is_empty() && s.get_plan().is_empty() {
                     s.set_plan(ss(super::plan_label(&me.product)));
                 }
             }
+            let avatar = me.avatar.clone();
+            let changed = c.me.as_ref().is_none_or(|m| m.avatar != avatar);
             c.me = Some(me);
+            if changed {
+                load_avatar(c, avatar);
+            }
         }
     });
     follow_plan(c);
+}
+
+/// The profile picture, at the size it's drawn largest (40 px in Settings;
+/// 32 px in the sidebar), from a Spotify rendition at least that large.
+fn load_avatar(c: &mut Ctx, art: Art) {
+    if art.is_none() {
+        return;
+    }
+    let Some(ui) = c.ui() else { return };
+    let size = super::px(&ui, 40.0);
+    let cache = c.svc.art.clone();
+    let a2 = art.for_px(size);
+    c.spawn(async move { cache.load(&a2, size).await }, move |c, r| {
+        // Still that account's picture (no sign-out or switch meanwhile).
+        if c.me.as_ref().is_none_or(|m| m.avatar != art) {
+            return;
+        }
+        match r {
+            Ok(p) => {
+                if let Some(ui) = c.ui() {
+                    let s = ui.global::<State>();
+                    s.set_user_avatar(super::to_image(&p));
+                    s.set_has_user_avatar(true);
+                }
+            }
+            Err(e) => log::debug!("profile picture: {e:#}"),
+        }
+    });
 }
 
 /// A plan that changed since Liquify last saw it (an upgrade to Premium, a

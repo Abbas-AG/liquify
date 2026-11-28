@@ -1,6 +1,6 @@
 [package]
 name = "liquify"
-version = "6.0.0"
+version = "6.0.1"
 edition = "2024"
 description = "Native Rust music player for Linux: Spotify (native browsing for all plans; Premium in-app via librespot; Free via Spotify's own player, built in and headless) and local files"
 license = "MIT"

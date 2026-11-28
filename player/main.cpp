@@ -387,6 +387,13 @@ int main(int argc, char **argv) {
       page->settings()->setAttribute(a, false);
   else   // Qt starts with plugins off (an empty navigator.plugins); Chrome lists its PDF viewer
     for (auto a : {QWebEngineSettings::PluginsEnabled, QWebEngineSettings::PdfViewerEnabled}) page->settings()->setAttribute(a, true);
+  // LIQUIFY_WEB_NO_IMAGES (a Premium account: no ads): the page loads no
+  // pictures at all. Liquify shows its own artwork, so cover art decoded
+  // in a page nobody sees is ~20-40 MB for nothing (measured on a list
+  // page). The bridge reads image addresses (src), which stay there. Free
+  // accounts keep them: an ad may count on its pictures loading.
+  if (!signinMode() && qEnvironmentVariable("LIQUIFY_WEB_NO_IMAGES") == "1")
+    page->settings()->setAttribute(QWebEngineSettings::AutoLoadImages, false);
   page->settings()->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, true);
   QObject::connect(page, &QWebEnginePage::fullScreenRequested, [](QWebEngineFullScreenRequest r) { r.accept(); });
   // Protected-media (Widevine) permission: Spotify needs it to play anything.
@@ -527,6 +534,31 @@ int main(int argc, char **argv) {
       page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5])")
                               .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(",")));
       if (c.value("show").toBool()) { win.show(); win.raise(); win.activateWindow(); emitLine({{"type", "window"}, {"visible", true}}); }
+    }
+    else if (cmd == "resume") {
+      // Liquify stopped this player while nothing played and started it
+      // again to play on: the song it shows, from where it was (bridge.js
+      // `resume`). Everything is checked here, and reaches the page as
+      // JSON (a JS literal), never as code.
+      static const QRegularExpression pathRe("^(/collection/tracks|/(track|album|playlist|artist|episode|show)/[A-Za-z0-9]{22})$");
+      static const QRegularExpression track("^spotify:track:[A-Za-z0-9]{22}$");
+      QJsonObject w;
+      w["title"] = c.value("title").toString().left(300);
+      w["pos"] = qBound(0.0, c.value("pos").toDouble(), 24 * 3600.0);
+      const QString path = c.value("path").toString();
+      if (pathRe.match(path).hasMatch()) w["path"] = path;
+      if (c.contains("index") && c.value("index").toInt(-1) >= 0) w["index"] = c.value("index").toInt();
+      if (track.match(c.value("uri").toString()).hasMatch()) w["uri"] = c.value("uri").toString();
+      QJsonArray linked;
+      for (const QJsonValue &l : c.value("linked").toArray())
+        if (track.match(l.toString()).hasMatch() && linked.size() < 8) linked.append(l);
+      w["linked"] = linked;
+      // `prime`: only get the song ready (someone is at Liquify; nothing
+      // was pressed): the page stays hidden.
+      const bool prime = c.value("prime").toBool();
+      if (!prime && g_setActive) g_setActive(true);
+      if (!prime && g_restTimer) g_restTimer->stop();
+      page->runJavaScript(QString("window.__liquify && window.__liquify.resume(%1, %2)").arg(QString::fromUtf8(QJsonDocument(w).toJson(QJsonDocument::Compact)), prime ? "true" : "false"));
     }
     else if (cmd == "eval" && qEnvironmentVariableIsSet("LIQUIFY_WEB_DEV")) {
       // Development only (never set by Liquify): inspect the page's DOM.

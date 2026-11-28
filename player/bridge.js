@@ -220,10 +220,13 @@
     if (action === "pause") {
       cancelPending();
       R.verify = null;   // a pause asked for is never undone
+      R.resuming = null; R.seekOnStart = null;   // nor a resume on its way
       R.userPaused = true;   // nor resumed by the ad blocker's recovery
+      R.pausedAt = Date.now();
       if (!R.handlers.pause) return true;
     }
-    if (action === "play" || action === "nexttrack" || action === "previoustrack") R.userPaused = false;
+    if (action === "play" || action === "nexttrack" || action === "previoustrack") { R.userPaused = false; R.pausedAt = 0; }
+    if (action === "nexttrack" || action === "previoustrack") R.seekOnStart = null;
     const h = R.handlers[action];
     if (!h) { send({ type: "error", message: `Spotify doesn't allow "${action}" right now.` }); return false; }
     try { h(Object.assign({ action }, extra || {})); return true; }
@@ -237,7 +240,12 @@
     // A page opened ahead of time (Liquify shows that list, so a click in
     // it starts at once) never replaces a start or a search under way.
     if (!play && ((R.pending && R.pending.play) || R.searching)) return;
-    if (play) R.userPaused = false;
+    if (play) {
+      R.userPaused = false;
+      R.pausedAt = 0;
+      R.resuming = null;
+      if (R.seekOnStart && R.seekOnStart.uri !== (uri || null)) R.seekOnStart = null;
+    }
     // What the page shows now, to tell the new page from the old one: the
     // router changes the address at once, the page a moment later.
     // `linked`: the IDs Spotify shows the song under where it's relinked
@@ -265,7 +273,7 @@
   // While music plays nothing needs to be on the (hidden) page: leave the
   // album/playlist view for a page without artwork or long lists, so
   // Chromium can release that memory. Playback is unaffected.
-  R.rest = () => { if (!R.pending && !R.searching) go("/preferences"); };
+  R.rest = () => { if (!R.pending && !R.searching && !R.resuming) go("/preferences"); };
 
   // While a start waits for its page or row, look every 60 ms rather than
   // at the next 500 ms report: the click lands as soon as the row exists,
@@ -363,6 +371,22 @@
     return true;
   };
 
+  // A page that has just loaded restores Spotify's last session (that song,
+  // where it was) a moment after its controls appear. A start pressed
+  // before that was undone by it (seen live: a row started 5.6 s after
+  // launch, the restore 2 s later put the previous song back and played
+  // that). So starts wait until the restored song is in (and 0.6 s more),
+  // or the controls have been up 4 s without one (nothing to restore).
+  let handlersAt = 0, restoredAt = 0, isSettled = false;
+  const settled = () => {
+    if (isSettled) return true;
+    if (R.handlers.play && !handlersAt) handlersAt = Date.now();
+    if (ms && ms.metadata && ms.metadata.title && !restoredAt) restoredAt = Date.now();
+    isSettled = (restoredAt && Date.now() - restoredAt > 600) || (handlersAt && Date.now() - handlersAt > 4000) || performance.now() > 20000;
+    return isSettled;
+  };
+  R.settled = settled;
+
   const tryPending = () => {
     let p = R.pending;
     if (!p) {
@@ -380,6 +404,7 @@
     if (location.pathname !== p.path) return;
     if (!p.play) { done(); return; }
     if (!pageFresh(p)) return;
+    if (!settled()) return;
     // What was loaded before the click (a click can change it at once).
     const before = now();
     if (p.index != null) {
@@ -448,6 +473,80 @@
       if (b && !/^pause/i.test(b.getAttribute("aria-label") || "")) b.click();
     }
     send({ type: "resumed" });
+  };
+
+  // ---------------------------------------------------------------- resume
+  // Liquify stops this player after a while without playback (its memory
+  // goes back to the system) and starts it again when play is pressed. `w`
+  // is the song Liquify shows: {title, pos (s), path, index, uri, linked}.
+  // Spotify's page restores its last session by itself a moment after it
+  // loads (that song, paused where it was): when it's the song, it is
+  // sought to where Liquify was and played with the player's own play
+  // handler; otherwise the song starts in its list as a click would, and
+  // is sought once it plays.
+  // `prime` (someone is at Liquify, nothing pressed yet): only get ready.
+  // The restored song is sought to where Liquify was while paused, which
+  // has Spotify load its audio, so play then starts at once (measured
+  // live: 0.3 s, against ~4 s for a song that wasn't loaded). Reports
+  // `primed` with whether Spotify restored that song.
+  R.resume = (w, prime) => {
+    if (!prime) R.userPaused = false;
+    R.resuming = w;
+    const t0 = Date.now();
+    let readyAt = 0;
+    const tick = setInterval(() => {
+      if (R.resuming !== w) { clearInterval(tick); return; }   // paused, or another start
+      const b = playButton();
+      const ready = !!(R.handlers.play && b && !b.disabled);
+      if (ready && !readyAt) readyAt = Date.now();
+      const title = ms && ms.metadata ? ms.metadata.title : null;
+      const same = !!title && norm(title) === norm(w.title);
+      // The player (up to 15 s), then the song it restores (up to 4 s more).
+      if (!ready && Date.now() - t0 < 15000) return;
+      if (ready && !same && !title && Date.now() - readyAt < 4000) return;
+      clearInterval(tick);
+      R.resuming = null;
+      if (prime) {
+        // (Always a seek, also to where it already is: that's what loads it.)
+        if (same) R.act("seekto", { seekTime: Math.max(0, w.pos || 0) });
+        send({ type: "primed", same: ready ? same : null, title: title || null });
+        return;
+      }
+      if (ready && (same || !w.path)) {
+        if (playback() === "playing") { send({ type: "started", resumed: true, already: true }); return; }
+        const p = position();
+        if (same && w.pos > 1 && (p == null || Math.abs(p - w.pos) > 2)) R.act("seekto", { seekTime: w.pos });
+        R.act("play");
+        send({ type: "started", resumed: true });
+        return;
+      }
+      if (!w.path) { send({ type: "error", message: "Spotify's player didn't come back in time. Try again." }); return; }
+      R.openAndPlay(w.path, true, Number.isInteger(w.index) ? w.index : null, w.uri || null, w.linked || []);
+      R.seekOnStart = w.pos > 3 ? { title: w.title, uri: w.uri || null, pos: w.pos, t: Date.now() } : null;
+    }, 100);
+  };
+  // A pause pressed while Spotify was still getting a song ready (its first
+  // play after loading takes seconds): the play it had been asked for
+  // arrived after it (seen live: paused at 3.4 s, playing at 7 s), so the
+  // song started anyway. Within 12 s of the pause, that play is paused
+  // again (a press of Spotify's own pause, at most once a second).
+  const latePlay = (pb) => {
+    if (pb !== "playing" || !R.userPaused || !R.pausedAt) return;
+    if (Date.now() - R.pausedAt > 12000) { R.pausedAt = 0; return; }
+    if (Date.now() - (R.latePausedAt || 0) < 1000 || !R.handlers.pause) return;
+    R.latePausedAt = Date.now();
+    try { R.handlers.pause({ action: "pause" }); } catch (e) {}
+    send({ type: "late_play_paused" });
+  };
+  // The song a resume started in its list: once it plays, on to where it was.
+  const seekOnStart = (pb) => {
+    const k = R.seekOnStart;
+    if (!k) return;
+    if (Date.now() - k.t > 30000) { R.seekOnStart = null; return; }
+    const t = ms && ms.metadata ? ms.metadata.title : null;
+    if (pb !== "playing" || !t || norm(t) !== norm(k.title)) return;
+    R.seekOnStart = null;
+    R.act("seekto", { seekTime: k.pos });
   };
 
   // ------------------------------------------------------- shuffle, repeat
@@ -879,6 +978,8 @@
       drm = document.body ? /protected content is not enabled|enable the Widevine/i.test(document.body.innerText.slice(0, 4000)) : false;
     } else if (pb === "playing") drm = false;
     checkStart(pb);
+    seekOnStart(pb);
+    latePlay(pb);
     const p = barPosition() || (R.pos ? { position: R.pos.position + (Date.now() - R.pos.at) / 1000, duration: R.pos.duration } : null);
     const state = {
       type: "state",

@@ -25,6 +25,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="6.0.1" date="2026-11-29">
+      <description><p>Your Spotify profile picture next to your name; the first song starts sooner, with a loading spinner while it's on its way. Spotify's player gives its memory back when nothing plays and picks up where you were when you press play; it is lighter while it runs (no graphics driver, no pictures for Premium); no second Chromium player in the desktop's media controls.</p></description>
+    </release>
     <release version="6.0.0" date="2026-11-28">
       <description><p>Riffle is now Liquify, with a new icon. Premium plays through Spotify's own player when Spotify won't give third-party players its keys; ads no longer stall; the volume and the player bar are right from the start; Save log for problem reports.</p></description>
     </release>

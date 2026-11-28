@@ -94,6 +94,15 @@ fn on_notice(c: &mut Ctx, n: Notice) {
                 "Not connected".into()
             };
             s.set_engine_state(ss(state));
+            // Liquify just started with its window in front, and Spotify
+            // plays through its web player: that starts now, ahead of the
+            // first song (see Engine::prewarm). Once per run: later ones
+            // follow the window's focus and pointer.
+            static STARTUP_WARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if free && !st.connecting && !st.web.running && ui.window().is_visible() && super::actions::window_focused(&ui) && !STARTUP_WARM.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                let player = c.svc.player.clone();
+                c.svc.rt.spawn(async move { player.prewarm().await });
+            }
             // Spotify signed its player out (its session ended): offer the
             // sign-in once.
             static PROMPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

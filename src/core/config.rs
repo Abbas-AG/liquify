@@ -58,8 +58,9 @@ pub struct Settings {
     pub notifications: bool,
     /// Translucent window with KDE (KWin) background blur. Applied at startup.
     pub window_blur: bool,
-    /// Free plan: close Spotify's web-player window after this many minutes
-    /// without playback (0 = never).
+    /// Stop Spotify's web player (its memory goes back to the system) after
+    /// this many minutes without playback; play then starts it again where
+    /// it was (0 = never).
     pub webplayer_idle_minutes: u32,
     /// Free plan: allow Spotify's own web player (a separate Chromium-based
     /// process) for Free playback. Off by default: Liquify then never starts a
@@ -113,7 +114,7 @@ impl Default for Settings {
             librespot_failed_at: 0,
             notifications: true,
             window_blur: false,
-            webplayer_idle_minutes: 10,
+            webplayer_idle_minutes: 5,
             free_web_player: false,
             pause_on_sleep: true,
             reduce_transparency: false,

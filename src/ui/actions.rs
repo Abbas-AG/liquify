@@ -518,7 +518,7 @@ pub(crate) fn wire(ui: &AppWindow) {
 
     ui.window().on_close_requested(|| {
         if config::load_settings().close_to_tray {
-            on(|c| c.schedule_trim());
+            on(|c| c.hidden_to_tray());
             slint::CloseRequestResponse::HideWindow
         } else {
             quit();
@@ -704,6 +704,7 @@ pub(crate) fn toggle_play(c: &mut Ctx) {
         return;
     }
     let want = !s.get_np_playing();
+    log::debug!("play/pause pressed: {}", if want { "play" } else { "pause" });
     c.intents.want_playing(want, Instant::now());
     s.set_np_playing(want);
     nowplaying::retick(c);
@@ -1453,6 +1454,8 @@ fn logout(c: &mut Ctx) {
         let s = ui.global::<State>();
         s.set_logged_in(false);
         s.set_user_name(ss(""));
+        s.set_has_user_avatar(false);
+        s.set_user_avatar(slint::Image::default());
         s.set_plan(ss(""));
         s.set_free_plan(false);
     }
@@ -1764,7 +1767,7 @@ pub(crate) fn show_hide(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     if ui.window().is_visible() && window_focused(&ui) {
         let _ = ui.hide();
-        c.schedule_trim();
+        c.hidden_to_tray();
     } else {
         raise(c);
     }

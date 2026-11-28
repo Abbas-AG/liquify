@@ -171,24 +171,44 @@ pub(crate) struct Ctx {
 
 /// Small UI-thread LRU of ready `slint::Image`s so the same cover shown in
 /// several places (card + now playing + queue) shares one GPU texture.
+/// Bounded by the pixels it keeps (each decoded cover stays in memory as
+/// long as it's here), and emptied when the window goes to the tray.
+#[derive(Default)]
 struct ImageCache {
     map: HashMap<(String, u32), slint::Image>,
     order: VecDeque<(String, u32)>,
+    bytes: usize,
 }
 
 impl ImageCache {
+    /// ~40 screenfuls of list covers, or 14 now-playing-size ones. (It was
+    /// 220 covers of any size: up to ~70 MB of pixels.)
+    const MAX_BYTES: usize = 18 << 20;
+    const MAX_ITEMS: usize = 220;
+
+    fn size_of(img: &slint::Image) -> usize {
+        let s = img.size();
+        s.width as usize * s.height as usize * 4
+    }
     fn get(&mut self, k: &(String, u32)) -> Option<slint::Image> {
         self.map.get(k).cloned()
     }
     fn put(&mut self, k: (String, u32), img: slint::Image) {
-        if self.map.insert(k.clone(), img).is_none() {
-            self.order.push_back(k);
+        self.bytes += Self::size_of(&img);
+        match self.map.insert(k.clone(), img) {
+            Some(old) => self.bytes -= Self::size_of(&old),
+            None => self.order.push_back(k),
         }
-        while self.order.len() > 220 {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
+        while self.order.len() > Self::MAX_ITEMS || (self.bytes > Self::MAX_BYTES && self.order.len() > 1) {
+            if let Some(old) = self.order.pop_front()
+                && let Some(img) = self.map.remove(&old)
+            {
+                self.bytes -= Self::size_of(&img);
             }
         }
+    }
+    fn clear(&mut self) {
+        *self = Self::default();
     }
 }
 
@@ -560,6 +580,14 @@ impl Ctx {
     /// (after startup, a page switch, closing to the tray): glibc keeps
     /// what a page's models and decoded artwork freed until then. One
     /// wake-up after the last call, on a blocking thread.
+    /// The window went to the tray: covers kept for pages not on screen
+    /// go (what the page shown holds stays), then the freed heap is handed
+    /// back to the OS.
+    pub fn hidden_to_tray(&mut self) {
+        self.images.clear();
+        self.schedule_trim();
+    }
+
     pub fn schedule_trim(&self) {
         thread_local! {
             static TRIM: slint::Timer = slint::Timer::default();
@@ -682,7 +710,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         nav_gen: 0,
         lists: HashMap::new(),
         art_inflight: HashSet::new(),
-        images: ImageCache { map: HashMap::new(), order: VecDeque::new() },
+        images: ImageCache::default(),
         me: None,
         detail: DetailCtx::default(),
         menu_target: None,
@@ -1012,8 +1040,20 @@ fn test_hooks(c: &mut Ctx) {
                             "recheck" => s.invoke_recheck_plan(),
                             "logout" => s.invoke_logout(),
                             "prev" => s.invoke_prev(),
+                            // The player bar's play/pause button.
+                            "toggle" => s.invoke_toggle_play(),
+                            // What the window's focus or pointer does (see install_input_hook).
+                            "prewarm" => {
+                                let player = c.svc.player.clone();
+                                c.svc.rt.spawn(async move { player.prewarm().await });
+                            }
                             "expand" => s.set_np_expanded(true),
                             "collapse" => s.set_np_expanded(false),
+                            // The loading state of a song on its way (spinners).
+                            "busy" => {
+                                s.set_np_active(true);
+                                s.set_np_buffering(true);
+                            }
                             "quit" => actions::quit(),
                             _ => {}
                         },
@@ -1095,6 +1135,21 @@ fn test_hooks(c: &mut Ctx) {
         slint::Timer::single_shot(std::time::Duration::from_millis(ms), || {
             let r = unsafe { libc::malloc_trim(0) };
             log::info!("test trim: {r}");
+        });
+    }
+    // LIQUIFY_TEST_AVATAR=<image file>: signed in as "Test Listener" with
+    // that profile picture (the sidebar chip and Settings → Account).
+    if let Some(path) = var("LIQUIFY_TEST_AVATAR") {
+        on(move |c| {
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            if let Ok(img) = slint::Image::load_from_path(std::path::Path::new(&path)) {
+                s.set_user_avatar(img);
+                s.set_has_user_avatar(true);
+            }
+            s.set_user_name(ss("Test Listener"));
+            s.set_plan(ss("Premium"));
+            s.set_logged_in(true);
         });
     }
     if let Some(path) = var("LIQUIFY_TEST_SNAPSHOT") {
@@ -1316,9 +1371,25 @@ fn install_input_hook(ui: &AppWindow) {
     let weak = ui.as_weak();
     let mut cursor = (f32::NAN, f32::NAN);
     let mut shown = (f32::NAN, f32::NAN);
+    // Someone is at Liquify: Spotify's player starts ahead of the first
+    // song, or one stopped while idle gets ready to play on (asked at most
+    // every 5 s; the player decides).
+    let mut asked: Option<std::time::Instant> = None;
+    let mut prewarm = move || {
+        if asked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
+            return;
+        }
+        asked = Some(std::time::Instant::now());
+        if let Some((rt, player)) = with(|c| (c.svc.rt.clone(), c.svc.player.clone())) {
+            rt.spawn(async move { player.prewarm().await });
+        }
+    };
     ui.window().on_winit_window_event(move |window, event| {
         let Some(ui) = weak.upgrade() else { return EventResult::Propagate };
         let s = ui.global::<State>();
+        if matches!(event, WindowEvent::Focused(true) | WindowEvent::CursorMoved { .. }) {
+            prewarm();
+        }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = window.scale_factor().max(0.1);
