@@ -201,8 +201,8 @@ fn inject_shadow_element_in_repeated_element(
     );
 }
 
-/// RIFFLE-PATCH: the bindings a backdrop pass takes from its rectangle: the
-/// blur, and the `glass-*` properties of Riffle's Liquid Glass material.
+/// LIQUIFY-PATCH: the bindings a backdrop pass takes from its rectangle: the
+/// blur, and the `glass-*` properties of Liquify's Liquid Glass material.
 struct BackdropBindings {
     blur: Option<BindingExpression>,
     glass: Vec<(&'static str, BindingExpression)>,

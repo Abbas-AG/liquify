@@ -2,7 +2,7 @@
 //!
 //! Login is Spotify's normal account page (OAuth 2.0 Authorization Code +
 //! PKCE) using the Spotify desktop client ID and the loopback redirect
-//! librespot uses, so no developer app is needed. Riffle shows that page in
+//! librespot uses, so no developer app is needed. Liquify shows that page in
 //! its Spotify component's sign-in window (playback/webplayer.rs), which
 //! signs the web player in at the same time; the browser is the fallback.
 //! One login yields a token for both playback (handed to librespot, which
@@ -288,7 +288,7 @@ async fn bind_redirect() -> Result<TcpListener> {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     Err(anyhow!(
-        "Riffle can't receive Spotify's sign-in: port {REDIRECT_PORT} is in use (another Spotify app may be signing in). Close it and try again. ({})",
+        "Liquify can't receive Spotify's sign-in: port {REDIRECT_PORT} is in use (another Spotify app may be signing in). Close it and try again. ({})",
         last.map(|e| e.to_string()).unwrap_or_default()
     ))
 }
@@ -326,9 +326,9 @@ pub fn parse_callback(request: &str) -> Option<Vec<(String, String)>> {
     Some(url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect())
 }
 
-const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Riffle</title>\
+const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Liquify</title>\
 <body style='font-family:sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:90vh'>\
-<div><h2>MSG</h2><p>You can close this tab and return to Riffle.</p></div>";
+<div><h2>MSG</h2><p>You can close this tab and return to Liquify.</p></div>";
 
 #[derive(Debug, Clone)]
 enum Fail {
@@ -342,9 +342,9 @@ enum Fail {
 impl Fail {
     fn message(&self) -> String {
         match self {
-            Fail::Offline(_) => "Can't reach Spotify. Check your internet connection — Riffle will keep trying.".into(),
+            Fail::Offline(_) => "Can't reach Spotify. Check your internet connection — Liquify will keep trying.".into(),
             Fail::Limited(d) => format!(
-                "Spotify is busy for every app that uses its desktop login. Riffle will load this automatically in {}.",
+                "Spotify is busy for every app that uses its desktop login. Liquify will load this automatically in {}.",
                 webcache::human_wait(*d)
             ),
             Fail::Other(m) => m.clone(),
@@ -355,8 +355,8 @@ impl Fail {
 impl Spotify {
     pub fn new() -> Self {
         let cache = WebCache::open(&config::cache_dir().join("webapi.sqlite3"));
-        let base = loopback_override("RIFFLE_SPOTIFY_API").unwrap_or_else(|| API_BASE.to_string());
-        let accounts = loopback_override("RIFFLE_SPOTIFY_ACCOUNTS");
+        let base = loopback_override("LIQUIFY_SPOTIFY_API").unwrap_or_else(|| API_BASE.to_string());
+        let accounts = loopback_override("LIQUIFY_SPOTIFY_ACCOUNTS");
         let token_url = accounts.as_ref().map(|a| format!("{a}/api/token")).unwrap_or_else(|| TOKEN_URL.to_string());
         let mut me = Self::with_all(cache, base, token_url, config::secrets_path());
         if let Some(inner) = Arc::get_mut(&mut me.0) {
@@ -381,7 +381,7 @@ impl Spotify {
             auth_url: parking_lot::Mutex::new(AUTH_URL.to_string()),
             secrets_file,
             http: reqwest::Client::builder()
-                .user_agent(concat!("Riffle/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION")))
                 .timeout(Duration::from_secs(20))
                 .pool_max_idle_per_host(2)
                 .build()
@@ -404,7 +404,7 @@ impl Spotify {
             native: tokio::sync::Mutex::new(None),
             native_failed: parking_lot::Mutex::new(None),
             // Tests talk to a mock Web API; the native session is opt-out there.
-            native_enabled: std::sync::atomic::AtomicBool::new(!cfg!(test) && std::env::var_os("RIFFLE_NO_NATIVE").is_none()),
+            native_enabled: std::sync::atomic::AtomicBool::new(!cfg!(test) && std::env::var_os("LIQUIFY_NO_NATIVE").is_none()),
             meta: Arc::new(Store::in_memory()),
             writes: Writes::new(Arc::new(Store::in_memory())),
             stats: Stats::default(),
@@ -907,7 +907,7 @@ impl Inner {
                 let (msg, result) = if let Some(err) = get("error") {
                     ("Login was cancelled or denied", Err(anyhow!("Spotify returned: {err}")))
                 } else if let Some(code) = get("code") {
-                    ("Signed in to Riffle", Ok(code))
+                    ("Signed in to Liquify", Ok(code))
                 } else {
                     ("Login failed", Err(anyhow!("no code in callback")))
                 };
@@ -978,7 +978,7 @@ impl Inner {
                 .await
                 .map_err(Self::friendly)?;
             if resp.status() == StatusCode::BAD_REQUEST {
-                // invalid_grant. If another Riffle process rotated the token
+                // invalid_grant. If another Liquify process rotated the token
                 // meanwhile, the file now holds a newer one: use that.
                 let now = config::load_secrets_at(&self.secrets_file).refresh_token;
                 if attempts == 0 && now.as_deref().is_some_and(|n| n != rt) {
@@ -988,7 +988,7 @@ impl Inner {
                 // The login ended (not the person logging out): cached
                 // playlists and the library stay; the UI signs in again.
                 self.expire().await;
-                bail!("Spotify ended Riffle's sign-in; signing in again");
+                bail!("Spotify ended Liquify's sign-in; signing in again");
             }
             return self.store_token_response(resp).await;
         }
@@ -1296,12 +1296,12 @@ mod tests {
     fn endpoint_overrides_are_loopback_only() {
         // SAFETY: test-local variable names, not read by other tests.
         unsafe {
-            std::env::set_var("RIFFLE_TEST_OVR_A", "http://127.0.0.1:9/v1/");
-            std::env::set_var("RIFFLE_TEST_OVR_B", "https://evil.example/v1");
+            std::env::set_var("LIQUIFY_TEST_OVR_A", "http://127.0.0.1:9/v1/");
+            std::env::set_var("LIQUIFY_TEST_OVR_B", "https://evil.example/v1");
         }
-        assert_eq!(loopback_override("RIFFLE_TEST_OVR_A").as_deref(), Some("http://127.0.0.1:9/v1"));
-        assert_eq!(loopback_override("RIFFLE_TEST_OVR_B"), None);
-        assert_eq!(loopback_override("RIFFLE_TEST_OVR_UNSET"), None);
+        assert_eq!(loopback_override("LIQUIFY_TEST_OVR_A").as_deref(), Some("http://127.0.0.1:9/v1"));
+        assert_eq!(loopback_override("LIQUIFY_TEST_OVR_B"), None);
+        assert_eq!(loopback_override("LIQUIFY_TEST_OVR_UNSET"), None);
     }
 
     #[test]
@@ -1353,7 +1353,7 @@ mod tests {
         let (tok, (stale, right)) = tokio::join!(s.finish_login(pending, std::future::pending()), browser);
         assert_eq!(tok.unwrap(), "at");
         assert!(stale.contains("earlier sign-in"), "{stale}");
-        assert!(right.contains("Signed in to Riffle"), "{right}");
+        assert!(right.contains("Signed in to Liquify"), "{right}");
         assert_eq!(config::load_secrets_at(&secrets).refresh_token.as_deref(), Some("rt"));
     }
 

@@ -219,7 +219,7 @@ impl Params {
                     PixelFormat::Gray8 => 2.0,
                     PixelFormat::Rgb8 => 0.0,
                 };
-                // RIFFLE-PATCH: an alpha mask reads the texel's alpha alone
+                // LIQUIFY-PATCH: an alpha mask reads the texel's alpha alone
                 // (a Gray8 image's one channel is its alpha already).
                 if *alpha_mask && params.tex_type != 2.0 {
                     params.tex_type = super::ALPHA_MASK_TEX_TYPE;

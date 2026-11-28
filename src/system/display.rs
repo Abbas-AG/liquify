@@ -1,4 +1,4 @@
-//! The display Riffle's window is on, as winit sees it: the output's current
+//! The display Liquify's window is on, as winit sees it: the output's current
 //! mode on Wayland, RandR on X11.
 //!
 //! Frame pacing doesn't depend on this. On Wayland, Slint draws the next frame

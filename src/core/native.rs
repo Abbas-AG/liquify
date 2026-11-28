@@ -2,7 +2,7 @@
 //!
 //! The public Web API rate-limits per client ID, and the desktop client ID
 //! that setup-free logins use is shared by every librespot-based app. That
-//! shared quota is what made Riffle show "Spotify is busy". This module reads
+//! shared quota is what made Liquify show "Spotify is busy". This module reads
 //! the same data the way Spotify's apps (and librespot) do: an access-point
 //! session plus spclient (metadata, playlists, collection, recently played),
 //! whose limits apply to the signed-in user instead of the shared quota.
@@ -562,7 +562,7 @@ impl Browse {
     async fn recent_likes(&self, limit: usize) -> Result<Value> {
         let col = self.collection().await?;
         let page: Vec<String> = col.tracks.iter().take(limit).cloned().collect();
-        Ok(json!({"items": self.tracks(&page).await?, "riffle_title": "Recently liked"}))
+        Ok(json!({"items": self.tracks(&page).await?, "liquify_title": "Recently liked"}))
     }
 
     /// Stand-in for "top artists": the artists that appear most in the
@@ -589,7 +589,7 @@ impl Browse {
             }
         }
         uris.truncate(limit);
-        Ok(json!({"items": self.artists(&uris).await?, "riffle_title": "Artists you like"}))
+        Ok(json!({"items": self.artists(&uris).await?, "liquify_title": "Artists you like"}))
     }
 
     // ------------------------------------------------------------ catalog
@@ -1077,7 +1077,7 @@ fn artist_json(a: &pb::Artist) -> Value {
     })
 }
 
-/// The two collection2 messages Riffle needs (not compiled into
+/// The two collection2 messages Liquify needs (not compiled into
 /// librespot-protocol), encoded by hand.
 mod proto {
     fn varint(out: &mut Vec<u8>, mut v: u64) {

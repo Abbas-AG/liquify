@@ -92,8 +92,8 @@ fn apply(c: &mut Ctx, st: NetState) {
         c.reload();
     }
     // Spotify ended the saved login: sign in again with the Spotify
-    // session saved in Riffle's Spotify component, without a window. Only
-    // if that needs the person does Riffle ask (a toast with Sign in).
+    // session saved in Liquify's Spotify component, without a window. Only
+    // if that needs the person does Liquify ask (a toast with Sign in).
     if st.signed_out && !prev.signed_out {
         log::info!("Spotify ended the saved login; signing in again with the saved session");
         if let Some(ui) = c.ui() {

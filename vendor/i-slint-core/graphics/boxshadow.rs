@@ -84,7 +84,7 @@ impl BoxShadowOptions {
         self.blur.get() / 2.
     }
 
-    /// RIFFLE-PATCH: the blurred drop shadow of a uniformly painted shape
+    /// LIQUIFY-PATCH: the blurred drop shadow of a uniformly painted shape
     /// changes only within its corners' reach of each end; between them every
     /// column (row) is the same. Shrinks such a shadow along each axis to
     /// that reach on both sides plus a few identical texels in the middle,
@@ -219,7 +219,7 @@ impl BoxShadowOptions {
     }
 }
 
-/// RIFFLE-PATCH: how a shadow texture `texture` texels long stands for one
+/// LIQUIFY-PATCH: how a shadow texture `texture` texels long stands for one
 /// `full` texels long (see [`BoxShadowOptions::reduce_for_nine_slice`]):
 /// `(source start, source end, destination start, destination end)` pieces;
 /// the middle texel column (row) is stretched over the difference.
@@ -244,7 +244,7 @@ pub fn drop_shadow_bounding_rect(
 }
 
 #[cfg(test)]
-mod riffle_nine_slice_tests {
+mod liquify_nine_slice_tests {
     use super::*;
     use crate::lengths::PhysicalBorderRadius;
 

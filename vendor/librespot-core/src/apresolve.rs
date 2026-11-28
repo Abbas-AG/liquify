@@ -128,9 +128,9 @@ impl ApResolver {
             self.apresolve().await;
         }
 
-        // RIFFLE-PATCH: RIFFLE_AP=host:port pins the access point (diagnostics).
+        // LIQUIFY-PATCH: LIQUIFY_AP=host:port pins the access point (diagnostics).
         if endpoint == "accesspoint"
-            && let Ok(v) = std::env::var("RIFFLE_AP")
+            && let Ok(v) = std::env::var("LIQUIFY_AP")
             && let Some((host, port)) = v.rsplit_once(':')
             && let Ok(port) = port.parse::<u16>()
         {

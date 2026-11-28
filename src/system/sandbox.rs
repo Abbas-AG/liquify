@@ -1,6 +1,6 @@
-//! Running inside a Flatpak. Its ID is the name the desktop knows Riffle by
+//! Running inside a Flatpak. Its ID is the name the desktop knows Liquify by
 //! (desktop file, icon, Wayland app ID, notifications, media controls), and
-//! the few desktop tools Riffle calls (PipeWire's, pactl) run on the host
+//! the few desktop tools Liquify calls (PipeWire's, pactl) run on the host
 //! when the runtime doesn't have them.
 
 use std::process::Command;
@@ -16,9 +16,9 @@ pub fn in_flatpak() -> bool {
     flatpak_id().is_some()
 }
 
-/// "riffle" (the package's desktop file and icon), or the Flatpak's ID.
+/// "liquify" (the package's desktop file and icon), or the Flatpak's ID.
 pub fn app_id() -> &'static str {
-    flatpak_id().unwrap_or("riffle")
+    flatpak_id().unwrap_or("liquify")
 }
 
 fn in_path(prog: &str) -> bool {
@@ -26,9 +26,9 @@ fn in_path(prog: &str) -> bool {
 }
 
 /// A desktop tool. Inside a Flatpak whose runtime lacks it, it runs on the
-/// host (`flatpak-spawn --host`), and ends when Riffle does (`--watch-bus`).
+/// host (`flatpak-spawn --host`), and ends when Liquify does (`--watch-bus`).
 /// Environment changes made on the returned command don't reach a host
-/// program (none of Riffle's callers need them there).
+/// program (none of Liquify's callers need them there).
 pub fn command(prog: &str) -> Command {
     if in_flatpak() && !in_path(prog) {
         let mut c = Command::new("flatpak-spawn");

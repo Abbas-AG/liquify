@@ -40,7 +40,7 @@ pub struct Services {
     pub library: Arc<Mutex<Library>>,
     pub art: Arc<ArtCache>,
     pub session_bus: Arc<tokio::sync::OnceCell<zbus::Connection>>,
-    pub tray: Arc<std::sync::OnceLock<ksni::Handle<crate::system::tray::RiffleTray>>>,
+    pub tray: Arc<std::sync::OnceLock<ksni::Handle<crate::system::tray::LiquifyTray>>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,7 +152,7 @@ pub(crate) struct Ctx {
     pub liked_cache: HashMap<String, bool>,
     /// A Play/Shuffle start under way: (list, "play"|"shuffle", when).
     pub starting: Option<(String, &'static str, std::time::Instant)>,
-    /// A newer Riffle found on GitHub.
+    /// A newer Liquify found on GitHub.
     pub update: Option<crate::system::update::Release>,
     /// Songs the user liked or unliked this session: a library check
     /// started before the click must not overwrite what they chose.
@@ -640,9 +640,9 @@ impl Ctx {
 }
 
 /// Toast action that opens Spotify's sign-in for Free playback.
-pub(crate) const SPOTIFY_SIGNIN: &str = "riffle:spotify-signin";
-/// Toast link: sign in Spotify's player (Free) in Riffle's sign-in window.
-pub(crate) const SPOTIFY_PLAYER_SIGNIN: &str = "riffle:spotify-player-signin";
+pub(crate) const SPOTIFY_SIGNIN: &str = "liquify:spotify-signin";
+/// Toast link: sign in Spotify's player (Free) in Liquify's sign-in window.
+pub(crate) const SPOTIFY_PLAYER_SIGNIN: &str = "liquify:spotify-player-signin";
 
 /// Gradient cover for "Liked Songs".
 fn liked_cover() -> slint::Image {
@@ -732,15 +732,15 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         c.navigate(Page::Home, false);
         pages::refresh_me(c);
         // Signed out by Spotify (not by the person: their sign-out clears
-        // the saved session), e.g. while Riffle was closed: sign in again
+        // the saved session), e.g. while Liquify was closed: sign in again
         // quietly. Never in tests, which run on their own profiles.
-        if !c.svc.spotify.has_refresh_token() && std::env::var_os("RIFFLE_TEST_NO_SIGNIN").is_none() {
+        if !c.svc.spotify.has_refresh_token() && std::env::var_os("LIQUIFY_TEST_NO_SIGNIN").is_none() {
             actions::sign_in(c, actions::SignInVia::Silent);
         }
         // Incremental: only files whose mtime changed are re-read.
         actions::rescan(c);
         // Testing: start on Search with a query (screenshots without typing).
-        if let Some(q) = std::env::var("RIFFLE_TEST_SEARCH").ok().filter(|q| !q.is_empty()) {
+        if let Some(q) = std::env::var("LIQUIFY_TEST_SEARCH").ok().filter(|q| !q.is_empty()) {
             if let Some(ui) = c.ui() {
                 ui.global::<State>().set_search_text(ss(&q));
             }
@@ -749,7 +749,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         test_hooks(c);
         // Testing: open a playlist and play one of its rows, exactly as a
         // click on that row does (`spotify:playlist:<id>#<row>`).
-        if let Some((uri, row)) = std::env::var("RIFFLE_TEST_PLAY").ok().and_then(|v| {
+        if let Some((uri, row)) = std::env::var("LIQUIFY_TEST_PLAY").ok().and_then(|v| {
             let (u, r) = v.split_once('#')?;
             Some((u.to_string(), r.parse::<usize>().ok()?))
         }) && let Some((_, id)) = crate::core::model::split_uri(&uri)
@@ -758,7 +758,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
             test_play_row("detail", row, 0);
         }
         // Testing: `local#<row>` plays a row of Local Music's song list.
-        if let Some(row) = std::env::var("RIFFLE_TEST_PLAY").ok().and_then(|v| v.strip_prefix("local#")?.parse::<usize>().ok()) {
+        if let Some(row) = std::env::var("LIQUIFY_TEST_PLAY").ok().and_then(|v| v.strip_prefix("local#")?.parse::<usize>().ok()) {
             if let Some(ui) = c.ui() {
                 ui.global::<State>().set_local_tab(ss("tracks"));
             }
@@ -767,7 +767,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         }
         // Testing: `local#<row>@<seconds>` switches to a local song later
         // (Spotify to local music, as a click on that row does).
-        if let Some((row, secs)) = std::env::var("RIFFLE_TEST_SWITCH").ok().and_then(|v| {
+        if let Some((row, secs)) = std::env::var("LIQUIFY_TEST_SWITCH").ok().and_then(|v| {
             let (r, s) = v.strip_prefix("local#")?.split_once('@')?;
             Some((r.parse::<usize>().ok()?, s.parse::<u64>().ok()?))
         }) {
@@ -782,7 +782,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
             });
         }
         // Testing: open the context menu of Local Music's song `<row>`.
-        if let Some(row) = std::env::var("RIFFLE_TEST_MENU").ok().and_then(|v| v.parse::<usize>().ok()) {
+        if let Some(row) = std::env::var("LIQUIFY_TEST_MENU").ok().and_then(|v| v.parse::<usize>().ok()) {
             slint::Timer::single_shot(std::time::Duration::from_millis(1800), move || {
                 on(move |c| {
                     if let Some(ui) = c.ui() {
@@ -799,15 +799,15 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
 }
 
 /// Screenshot and layout hooks for testing (no effect unless set):
-/// RIFFLE_TEST_PAGE=home|search|library|local|settings[:section],
-/// RIFFLE_TEST_EXPAND=1 (Now Playing), RIFFLE_TEST_PANEL=queue|lyrics,
-/// RIFFLE_TEST_SNAPSHOT=<png> after RIFFLE_TEST_SNAPSHOT_MS (default 3000),
-/// RIFFLE_TEST_QUIT=1 to quit after it. RIFFLE_TEST_APPEARANCE is read by
+/// LIQUIFY_TEST_PAGE=home|search|library|local|settings[:section],
+/// LIQUIFY_TEST_EXPAND=1 (Now Playing), LIQUIFY_TEST_PANEL=queue|lyrics,
+/// LIQUIFY_TEST_SNAPSHOT=<png> after LIQUIFY_TEST_SNAPSHOT_MS (default 3000),
+/// LIQUIFY_TEST_QUIT=1 to quit after it. LIQUIFY_TEST_APPEARANCE is read by
 /// apply_appearance.
 fn test_hooks(c: &mut Ctx) {
     crate::record::set_epoch();
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    if let Some((w, h)) = var("RIFFLE_TEST_SIZE").and_then(|v| {
+    if let Some((w, h)) = var("LIQUIFY_TEST_SIZE").and_then(|v| {
         let (w, h) = v.split_once('x')?;
         Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
     }) {
@@ -819,10 +819,10 @@ fn test_hooks(c: &mut Ctx) {
             })
         });
     }
-    // RIFFLE_TEST_RESIZE=<steps>[@<start ms>]: a live window resize, one new
+    // LIQUIFY_TEST_RESIZE=<steps>[@<start ms>]: a live window resize, one new
     // width every 8 ms (1500 → 900 → 1500 logical px), timed as one frame
-    // burst by RIFFLE_FRAME_STATS; quits after it with RIFFLE_TEST_QUIT.
-    if let Some((steps, at)) = var("RIFFLE_TEST_RESIZE").and_then(|v| {
+    // burst by LIQUIFY_FRAME_STATS; quits after it with LIQUIFY_TEST_QUIT.
+    if let Some((steps, at)) = var("LIQUIFY_TEST_RESIZE").and_then(|v| {
         let (s, a) = v.split_once('@').unwrap_or((v.as_str(), "2500"));
         Some((s.parse::<u32>().ok()?, a.parse::<u64>().ok()?))
     }) {
@@ -837,7 +837,7 @@ fn test_hooks(c: &mut Ctx) {
                     let Some(ui) = c.ui() else { return };
                     if i >= steps {
                         crate::RESIZING.store(false, std::sync::atomic::Ordering::Relaxed);
-                        if std::env::var_os("RIFFLE_TEST_QUIT").is_some() {
+                        if std::env::var_os("LIQUIFY_TEST_QUIT").is_some() {
                             slint::Timer::single_shot(std::time::Duration::from_millis(700), || {
                                 let _ = slint::quit_event_loop();
                             });
@@ -852,7 +852,7 @@ fn test_hooks(c: &mut Ctx) {
             std::mem::forget(timer);
         });
     }
-    if let Some(p) = var("RIFFLE_TEST_PAGE") {
+    if let Some(p) = var("LIQUIFY_TEST_PAGE") {
         let (page, section) = p.split_once(':').unwrap_or((p.as_str(), ""));
         if let Some(ui) = c.ui() {
             match page {
@@ -872,8 +872,8 @@ fn test_hooks(c: &mut Ctx) {
         };
         c.navigate(page, true);
     }
-    // RIFFLE_TEST_POINTER=<x>,<y>: where the glass's light comes from.
-    if let Some((x, y)) = var("RIFFLE_TEST_POINTER").and_then(|v| {
+    // LIQUIFY_TEST_POINTER=<x>,<y>: where the glass's light comes from.
+    if let Some((x, y)) = var("LIQUIFY_TEST_POINTER").and_then(|v| {
         let (x, y) = v.split_once(',')?;
         Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))
     }) && let Some(ui) = c.ui()
@@ -883,15 +883,15 @@ fn test_hooks(c: &mut Ctx) {
         s.set_pointer_x(x);
         s.set_pointer_y(y);
     }
-    // RIFFLE_TEST_OPEN=localalbum:<artist>/<album> opens a local album page.
-    if let Some(rest) = var("RIFFLE_TEST_OPEN").and_then(|v| v.strip_prefix("localalbum:").map(str::to_string))
+    // LIQUIFY_TEST_OPEN=localalbum:<artist>/<album> opens a local album page.
+    if let Some(rest) = var("LIQUIFY_TEST_OPEN").and_then(|v| v.strip_prefix("localalbum:").map(str::to_string))
         && let Some((artist, album)) = rest.split_once('/')
     {
         c.navigate(Page::LocalAlbum(format!("{artist}\u{1f}{album}")), true);
     }
-    // RIFFLE_TEST_DRAG=<x1>,<y1>,<x2>,<y2>@<ms>[,<shot.png>]: a pointer drag
+    // LIQUIFY_TEST_DRAG=<x1>,<y1>,<x2>,<y2>@<ms>[,<shot.png>]: a pointer drag
     // (press, 12 moves, release), optionally snapshotted before the release.
-    if let Some((coords, rest)) = var("RIFFLE_TEST_DRAG").and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.to_string()))) {
+    if let Some((coords, rest)) = var("LIQUIFY_TEST_DRAG").and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.to_string()))) {
         let c4: Vec<f32> = coords.split(',').filter_map(|x| x.parse().ok()).collect();
         let (ms, shot) = rest.split_once(',').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((rest.clone(), None));
         if c4.len() == 4
@@ -900,9 +900,9 @@ fn test_hooks(c: &mut Ctx) {
             slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || test_drag(0, c4.clone(), shot.clone()));
         }
     }
-    // RIFFLE_TEST_FX=off@<ms>,on@<ms>,reverb<n>@<ms>,bass<db>@<ms>: the Sound
+    // LIQUIFY_TEST_FX=off@<ms>,on@<ms>,reverb<n>@<ms>,bass<db>@<ms>: the Sound
     // settings' own handlers on a timeline.
-    if let Some(plan) = var("RIFFLE_TEST_FX") {
+    if let Some(plan) = var("LIQUIFY_TEST_FX") {
         for item in plan.split(',') {
             let Some((what, ms)) = item.split_once('@') else { continue };
             let Ok(ms) = ms.parse::<u64>() else { continue };
@@ -922,14 +922,14 @@ fn test_hooks(c: &mut Ctx) {
             });
         }
     }
-    // RIFFLE_TEST_UI=<step>@<ms>,…: the interface's own handlers on a
+    // LIQUIFY_TEST_UI=<step>@<ms>,…: the interface's own handlers on a
     // timeline, as clicks reach them. Steps: open:<playlist id>, play and
     // shuffleplay (the open list's Play / Shuffle buttons), card:<playlist
     // id> (a card's play button), shuffle and repeat (the player bar's
     // buttons), next, login and logout (the Sign in / Sign out buttons),
     // hover:<x>:<y> (the pointer moves there), page:<page>[:<tab>],
     // localalbum:<artist>/<album>, snap:<png> (a snapshot).
-    if let Some(plan) = var("RIFFLE_TEST_UI") {
+    if let Some(plan) = var("LIQUIFY_TEST_UI") {
         for item in plan.split(',') {
             let Some((what, ms)) = item.rsplit_once('@') else { continue };
             let Ok(ms) = ms.parse::<u64>() else { continue };
@@ -1022,9 +1022,9 @@ fn test_hooks(c: &mut Ctx) {
             });
         }
     }
-    // RIFFLE_TEST_PLAYAT=<list>#<row>@<ms>[,<row>@<ms>…]: play rows of a list
+    // LIQUIFY_TEST_PLAYAT=<list>#<row>@<ms>[,<row>@<ms>…]: play rows of a list
     // already on screen (a double-click on the row; no navigation).
-    if let Some((list, plan)) = var("RIFFLE_TEST_PLAYAT").and_then(|v| v.split_once('#').map(|(l, p)| (l.to_string(), p.to_string()))) {
+    if let Some((list, plan)) = var("LIQUIFY_TEST_PLAYAT").and_then(|v| v.split_once('#').map(|(l, p)| (l.to_string(), p.to_string()))) {
         let list: &'static str = Box::leak(list.into_boxed_str());
         for item in plan.split(',') {
             if let Some((row, ms)) = item.split_once('@')
@@ -1034,10 +1034,10 @@ fn test_hooks(c: &mut Ctx) {
             }
         }
     }
-    // RIFFLE_TEST_SCROLL=<delay ms>,<steps>,<interval ms>,<dy px>[,<shot every n>,<dir>]:
+    // LIQUIFY_TEST_SCROLL=<delay ms>,<steps>,<interval ms>,<dy px>[,<shot every n>,<dir>]:
     // wheel events at the window's centre, as a mouse wheel sends them,
     // optionally saving a snapshot every n steps (scroll artefacts).
-    if let Some(spec) = var("RIFFLE_TEST_SCROLL") {
+    if let Some(spec) = var("LIQUIFY_TEST_SCROLL") {
         let p: Vec<String> = spec.split(',').map(str::to_string).collect();
         let num = |i: usize, d: f32| p.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
         let (delay, steps, every, dy) = (num(0, 2500.0) as u64, num(1, 40.0) as u32, num(2, 16.0) as u64, num(3, -40.0));
@@ -1045,11 +1045,11 @@ fn test_hooks(c: &mut Ctx) {
         let dir = p.get(5).cloned();
         slint::Timer::single_shot(std::time::Duration::from_millis(delay), move || test_scroll(0, steps, every, dy, shot_every, dir.clone()));
     }
-    if var("RIFFLE_TEST_EXPAND").is_some() {
+    if var("LIQUIFY_TEST_EXPAND").is_some() {
         // After any navigation the other hooks make (navigating closes it).
         slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
             on(move |c| {
-                let panel = std::env::var("RIFFLE_TEST_PANEL").unwrap_or_default();
+                let panel = std::env::var("LIQUIFY_TEST_PANEL").unwrap_or_default();
                 if !panel.is_empty() {
                     actions::set_panel(c, &panel);
                 } else if let Some(ui) = c.ui() {
@@ -1058,12 +1058,12 @@ fn test_hooks(c: &mut Ctx) {
             })
         });
     }
-    if let Some(cycles) = var("RIFFLE_TEST_ANIMATE").and_then(|v| v.parse::<u32>().ok()) {
+    if let Some(cycles) = var("LIQUIFY_TEST_ANIMATE").and_then(|v| v.parse::<u32>().ok()) {
         animate_step(0, cycles * 7);
     }
-    // RIFFLE_TEST_NAVLOOP=<n>: Home and Local Music alternately, n times,
+    // LIQUIFY_TEST_NAVLOOP=<n>: Home and Local Music alternately, n times,
     // 700 ms apart, then quit (profiling page switches).
-    if let Some(n) = var("RIFFLE_TEST_NAVLOOP").and_then(|v| v.parse::<u32>().ok()) {
+    if let Some(n) = var("LIQUIFY_TEST_NAVLOOP").and_then(|v| v.parse::<u32>().ok()) {
         fn nav(i: u32, n: u32) {
             slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
                 on(move |c| {
@@ -1078,9 +1078,9 @@ fn test_hooks(c: &mut Ctx) {
         }
         nav(0, n);
     }
-    // RIFFLE_TEST_HIDE=<ms>: close the window to the tray then, as the
+    // LIQUIFY_TEST_HIDE=<ms>: close the window to the tray then, as the
     // close button does with close-to-tray on (measuring the tray state).
-    if let Some(ms) = var("RIFFLE_TEST_HIDE").and_then(|v| v.parse::<u64>().ok()) {
+    if let Some(ms) = var("LIQUIFY_TEST_HIDE").and_then(|v| v.parse::<u64>().ok()) {
         slint::Timer::single_shot(std::time::Duration::from_millis(ms), || {
             on(|c| {
                 if let Some(ui) = c.ui() {
@@ -1090,16 +1090,16 @@ fn test_hooks(c: &mut Ctx) {
             })
         });
     }
-    // RIFFLE_TEST_TRIM=<ms>: hand freed heap back to the OS then (measuring).
-    if let Some(ms) = var("RIFFLE_TEST_TRIM").and_then(|v| v.parse::<u64>().ok()) {
+    // LIQUIFY_TEST_TRIM=<ms>: hand freed heap back to the OS then (measuring).
+    if let Some(ms) = var("LIQUIFY_TEST_TRIM").and_then(|v| v.parse::<u64>().ok()) {
         slint::Timer::single_shot(std::time::Duration::from_millis(ms), || {
             let r = unsafe { libc::malloc_trim(0) };
             log::info!("test trim: {r}");
         });
     }
-    if let Some(path) = var("RIFFLE_TEST_SNAPSHOT") {
-        let ms = var("RIFFLE_TEST_SNAPSHOT_MS").and_then(|v| v.parse().ok()).unwrap_or(3000);
-        let quit = var("RIFFLE_TEST_QUIT").is_some();
+    if let Some(path) = var("LIQUIFY_TEST_SNAPSHOT") {
+        let ms = var("LIQUIFY_TEST_SNAPSHOT_MS").and_then(|v| v.parse().ok()).unwrap_or(3000);
+        let quit = var("LIQUIFY_TEST_QUIT").is_some();
         slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
             on(move |c| {
                 let Some(ui) = c.ui() else { return };
@@ -1181,13 +1181,13 @@ fn test_scroll(step: u32, steps: u32, every: u64, dy: f32, shot_every: u32, dir:
         let Some(ui) = c.ui() else { return };
         let w = ui.window();
         let size = w.size().to_logical(w.scale_factor());
-        let fy = std::env::var("RIFFLE_TEST_SCROLL_Y").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
+        let fy = std::env::var("LIQUIFY_TEST_SCROLL_Y").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
         let pos = slint::LogicalPosition::new(size.width * 0.55, size.height * fy);
         if step == 0 {
             w.dispatch_event(slint::platform::WindowEvent::PointerMoved { position: pos });
         }
         if step >= steps {
-            if std::env::var_os("RIFFLE_TEST_QUIT").is_some() {
+            if std::env::var_os("LIQUIFY_TEST_QUIT").is_some() {
                 slint::Timer::single_shot(std::time::Duration::from_millis(600), || {
                     let _ = slint::quit_event_loop();
                 });
@@ -1208,9 +1208,9 @@ fn test_scroll(step: u32, steps: u32, every: u64, dy: f32, shot_every: u32, dir:
     });
 }
 
-/// RIFFLE_TEST_ANIMATE=<cycles>: glass-heavy transitions one after another
+/// LIQUIFY_TEST_ANIMATE=<cycles>: glass-heavy transitions one after another
 /// (the sidebar lens and pages, the Now Playing sheet and its panel), for
-/// frame timing with RIFFLE_FRAME_STATS=1; quits after the last.
+/// frame timing with LIQUIFY_FRAME_STATS=1; quits after the last.
 fn animate_step(step: u32, total: u32) {
     slint::Timer::single_shot(std::time::Duration::from_millis(1100), move || {
         on(move |c| {
@@ -1238,7 +1238,7 @@ fn animate_step(step: u32, total: u32) {
     });
 }
 
-/// RIFFLE_TEST_PLAY: wait for the playlist's rows, then play `row`.
+/// LIQUIFY_TEST_PLAY: wait for the playlist's rows, then play `row`.
 fn test_play_row(list: &'static str, row: usize, tries: u32) {
     slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
         on(move |c| {
@@ -1246,8 +1246,8 @@ fn test_play_row(list: &'static str, row: usize, tries: u32) {
             if ready {
                 actions::play_row(c, list, row);
                 // Testing: open a Now Playing panel once playback has started.
-                if let Ok(panel) = std::env::var("RIFFLE_TEST_PANEL")
-                    && std::env::var_os("RIFFLE_TEST_EXPAND").is_none()
+                if let Ok(panel) = std::env::var("LIQUIFY_TEST_PANEL")
+                    && std::env::var_os("LIQUIFY_TEST_EXPAND").is_none()
                 {
                     slint::Timer::single_shot(std::time::Duration::from_secs(15), move || on(move |c| actions::set_panel(c, &panel)));
                 }

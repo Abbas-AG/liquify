@@ -2207,7 +2207,7 @@ fn default_layer_effects_are_the_no_op_effects_new_describes() {
     assert!(new.mask.is_none());
 }
 
-/// Riffle patch: with retention on, a frame that repeats the previous
+/// Liquify patch: with retention on, a frame that repeats the previous
 /// frame's offscreen work reuses its images (and their framebuffers) instead
 /// of reallocating them; images left unused for RETAIN_FLUSHES flushes are deleted.
 #[test]
@@ -2247,7 +2247,7 @@ fn used_transients_are_reused_across_frames() {
     assert_eq!(canvas.renderer.image_deletion_count, kept);
 }
 
-/// Riffle patch: pooled images never block new work that needs the budget.
+/// Liquify patch: pooled images never block new work that needs the budget.
 #[test]
 fn pooled_transients_are_evicted_under_budget_pressure() {
     use crate::ImageFilter;
@@ -2276,7 +2276,7 @@ fn pooled_transients_are_evicted_under_budget_pressure() {
     canvas.flush_to_output(());
 }
 
-/// Riffle patch: a backdrop blur drawn every frame (Slint's backdrop-blur)
+/// Liquify patch: a backdrop blur drawn every frame (Slint's backdrop-blur)
 /// reuses its scratch and pyramid images instead of reallocating them.
 #[test]
 fn backdrop_blur_reuses_scratches_across_frames() {
@@ -2302,7 +2302,7 @@ fn backdrop_blur_reuses_scratches_across_frames() {
     assert_eq!(canvas.renderer.image_allocation_attempts, allocated, "blur scratches are reused frame to frame");
 }
 
-/// Riffle patch: integrations that flush twice per frame (Slint does) still
+/// Liquify patch: integrations that flush twice per frame (Slint does) still
 /// reuse the blur's images; images idle for RETAIN_FLUSHES flushes go.
 #[test]
 fn backdrop_blur_reuse_survives_two_flushes_per_frame() {
@@ -2335,7 +2335,7 @@ fn backdrop_blur_reuse_survives_two_flushes_per_frame() {
     assert_eq!(canvas.transient_image_bytes(), 0);
 }
 
-/// Riffle patch: an image used within RETAIN_SECS survives idle flushes (a
+/// Liquify patch: an image used within RETAIN_SECS survives idle flushes (a
 /// window redrawing a progress bar between two animations flushes often).
 #[test]
 fn recently_used_transients_outlive_idle_flushes() {
@@ -2362,7 +2362,7 @@ fn recently_used_transients_outlive_idle_flushes() {
     assert_eq!(canvas.transients.images.len(), 0, "past the time and the flush count: deleted");
 }
 
-/// Riffle patch: a recycled image comes back to the next request of its exact
+/// Liquify patch: a recycled image comes back to the next request of its exact
 /// size, format and flags after the flush that released it, with no new
 /// allocation; other sizes allocate.
 #[test]
@@ -2389,7 +2389,7 @@ fn recycled_images_are_reused_by_exact_size() {
     assert_eq!(canvas.renderer.image_deletion_count, 1, "delete_image still deletes");
 }
 
-/// Riffle patch: recycled images wait RECYCLE_SECS, oldest first, within
+/// Liquify patch: recycled images wait RECYCLE_SECS, oldest first, within
 /// RECYCLE_BYTES.
 #[test]
 fn recycled_images_expire() {

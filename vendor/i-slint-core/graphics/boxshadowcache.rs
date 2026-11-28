@@ -72,7 +72,7 @@ impl<ImageType: Clone> BoxShadowCache<ImageType> {
     ) -> Option<ImageType> {
         item_cache.get_or_update_cache_entry(item_rc, || {
             let mut shadow_options = BoxShadowOptions::new(item_rc, box_shadow, scale_factor)?;
-            // RIFFLE-PATCH: one small texture for every size of a shape whose
+            // LIQUIFY-PATCH: one small texture for every size of a shape whose
             // renderer stretches it (BoxShadowOptions::reduce_for_nine_slice).
             if nine_slice {
                 shadow_options.reduce_for_nine_slice();

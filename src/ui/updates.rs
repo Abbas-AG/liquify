@@ -8,15 +8,15 @@ use slint::ComponentHandle;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Toast actions.
-pub(crate) const INSTALL: &str = "riffle:update";
-pub(crate) const RESTART: &str = "riffle:restart";
+pub(crate) const INSTALL: &str = "liquify:update";
+pub(crate) const RESTART: &str = "liquify:restart";
 
 fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 fn http() -> reqwest::Client {
-    reqwest::Client::builder().user_agent(concat!("Riffle/", env!("CARGO_PKG_VERSION"))).build().unwrap_or_default()
+    reqwest::Client::builder().user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION"))).build().unwrap_or_default()
 }
 
 fn set_state(c: &Ctx, state: &str) {
@@ -28,7 +28,7 @@ fn set_state(c: &Ctx, state: &str) {
 /// Quiet checks: 45 s after start, then whenever a day has passed since the
 /// last one (looked at every 6 h). Never in tests on their own profiles.
 pub(crate) fn start(rt: &tokio::runtime::Handle) {
-    if std::env::var_os("RIFFLE_TEST_NO_UPDATES").is_some() {
+    if std::env::var_os("LIQUIFY_TEST_NO_UPDATES").is_some() {
         return;
     }
     if let Some(ui) = super::with(|c| c.ui()).flatten() {
@@ -68,14 +68,14 @@ pub(crate) fn check(c: &mut Ctx, manual: bool) {
                     s.update_offered = rel.version.clone();
                     s.update_offered_at = now();
                     let action = if update::can_install() { "Update" } else { "Get it" };
-                    c.toast_link(format!("Riffle {} is out", rel.version), action, INSTALL.to_string());
+                    c.toast_link(format!("Liquify {} is out", rel.version), action, INSTALL.to_string());
                 }
                 c.update = Some(rel);
             }
             Ok(None) => {
                 set_state(c, "latest");
                 if manual {
-                    c.toast("You have the latest Riffle", false);
+                    c.toast("You have the latest Liquify", false);
                 }
             }
             Err(e) => {
@@ -112,7 +112,7 @@ pub(crate) fn install(c: &mut Ctx) {
         return;
     }
     set_state(c, "downloading");
-    c.toast(format!("Downloading Riffle {}…", rel.version), false);
+    c.toast(format!("Downloading Liquify {}…", rel.version), false);
     let r2: Release = rel.clone();
     c.spawn(
         async move {
@@ -134,7 +134,7 @@ pub(crate) fn install(c: &mut Ctx) {
         move |c, r| match r {
             Ok(()) => {
                 set_state(c, "installed");
-                c.toast_link(format!("Riffle {} is installed", rel.version), "Restart", RESTART.to_string());
+                c.toast_link(format!("Liquify {} is installed", rel.version), "Restart", RESTART.to_string());
             }
             Err(e) => {
                 set_state(c, "available");
@@ -144,7 +144,7 @@ pub(crate) fn install(c: &mut Ctx) {
     );
 }
 
-/// Quits and starts the new Riffle.
+/// Quits and starts the new Liquify.
 pub(crate) fn restart() {
     update::relaunch();
     super::actions::quit();

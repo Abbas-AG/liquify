@@ -1,5 +1,5 @@
-//! MPRIS2 server (`org.mpris.MediaPlayer2.riffle`): KDE's media controls,
-//! media keys, lock screen and KDE Connect all drive Riffle through this.
+//! MPRIS2 server (`org.mpris.MediaPlayer2.liquify`): KDE's media controls,
+//! media keys, lock screen and KDE Connect all drive Liquify through this.
 
 use super::{SysCmd, SysTx};
 use crate::core::model::Art;
@@ -23,7 +23,7 @@ fn track_id(np: &NowPlaying) -> TrackId {
     for b in np.target.bytes() {
         h = (h ^ b as u64).wrapping_mul(0x100000001b3);
     }
-    TrackId::try_from(format!("/org/riffle/track/t{h:016x}")).unwrap_or(TrackId::NO_TRACK)
+    TrackId::try_from(format!("/org/liquify/track/t{h:016x}")).unwrap_or(TrackId::NO_TRACK)
 }
 
 fn status(np: &NowPlaying) -> PlaybackStatus {
@@ -69,7 +69,7 @@ impl Mpris {
         b.build()
     }
     fn send(&self, c: SysCmd) -> fdo::Result<()> {
-        self.tx.send(c).map_err(|_| fdo::Error::Failed("Riffle is shutting down".into()))
+        self.tx.send(c).map_err(|_| fdo::Error::Failed("Liquify is shutting down".into()))
     }
 }
 
@@ -99,7 +99,7 @@ impl RootInterface for Mpris {
         Ok(false)
     }
     async fn identity(&self) -> fdo::Result<String> {
-        Ok("Riffle".into())
+        Ok("Liquify".into())
     }
     async fn desktop_entry(&self) -> fdo::Result<String> {
         Ok(super::sandbox::app_id().into())
@@ -218,7 +218,7 @@ pub fn spawn(tx: SysTx, mut np: watch::Receiver<NowPlaying>, local_art: impl Fn(
     let local_art = std::sync::Arc::new(local_art);
     tokio::spawn(async move {
         let art_file = crate::core::config::cache_dir().join("mpris-cover");
-        let server = match Server::new("riffle", Mpris { tx, np: np.clone(), art_file: art_file.clone() }).await {
+        let server = match Server::new("liquify", Mpris { tx, np: np.clone(), art_file: art_file.clone() }).await {
             Ok(s) => s,
             Err(e) => {
                 log::warn!("MPRIS unavailable: {e}");
@@ -287,7 +287,7 @@ mod tests {
         np.title = "x".into();
         np.source = Source::Local;
         let id = track_id(&np);
-        assert!(id.as_str().starts_with("/org/riffle/track/t"));
+        assert!(id.as_str().starts_with("/org/liquify/track/t"));
         assert_eq!(id, track_id(&np), "stable");
         assert_eq!(status(&np), PlaybackStatus::Paused);
         assert_eq!(loop_status(Repeat::One), LoopStatus::Track);

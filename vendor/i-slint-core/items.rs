@@ -1933,7 +1933,7 @@ pub struct BackdropBlur {
     pub border_top_right_radius: Property<LogicalLength>,
     pub border_bottom_left_radius: Property<LogicalLength>,
     pub border_bottom_right_radius: Property<LogicalLength>,
-    // RIFFLE-PATCH: Liquid Glass material (0 off, 1 clear, 2 regular,
+    // LIQUIFY-PATCH: Liquid Glass material (0 off, 1 clear, 2 regular,
     // 3/4 progressive blur strongest at the top/bottom edge).
     pub glass_material: Property<i32>,
     pub glass_dark: Property<bool>,

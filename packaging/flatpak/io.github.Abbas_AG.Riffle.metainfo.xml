@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
   <id>io.github.Abbas_AG.Riffle</id>
-  <name>Riffle</name>
+  <name>Liquify</name>
   <summary>Your music and Spotify, in liquid glass</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
@@ -9,22 +9,25 @@
     <name>Abbas-AG</name>
   </developer>
   <description>
-    <p>Riffle is a fast native music player for your own files and for Spotify, with an interface made of liquid glass that draws at your display's refresh rate and nothing at all while idle.</p>
+    <p>Liquify is a fast native music player for your own files and for Spotify, with an interface made of liquid glass that draws at your display's refresh rate and nothing at all while idle.</p>
     <ul>
       <li>Local music: FLAC, ALAC, WAV, AIFF, MP3, Ogg Vorbis, AAC and WavPack, gapless and bit-transparent</li>
-      <li>Spotify Premium plays inside Riffle; Spotify Free plays full songs through Spotify's own player, built in and hidden</li>
+      <li>Spotify Premium plays inside Liquify; Spotify Free plays full songs through Spotify's own player, built in and hidden</li>
       <li>One sign-in, sound effects (bass boost, equaliser, width, reverb), lyrics, media keys, tray and notifications</li>
     </ul>
   </description>
   <launchable type="desktop-id">io.github.Abbas_AG.Riffle.desktop</launchable>
-  <url type="homepage">https://github.com/Abbas-AG/riffle</url>
-  <url type="bugtracker">https://github.com/Abbas-AG/riffle/issues</url>
+  <url type="homepage">https://github.com/Abbas-AG/liquify</url>
+  <url type="bugtracker">https://github.com/Abbas-AG/liquify/issues</url>
   <categories>
     <category>Audio</category>
     <category>Player</category>
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="6.0.0" date="2026-11-28">
+      <description><p>Riffle is now Liquify, with a new icon. Premium plays through Spotify's own player when Spotify won't give third-party players its keys; ads no longer stall; the volume and the player bar are right from the start; Save log for problem reports.</p></description>
+    </release>
     <release version="5.7.1" date="2026-11-28">
       <description><p>Sign in with Spotify in your own browser, so Spotify's reCAPTCHA no longer blocks the sign-in.</p></description>
     </release>

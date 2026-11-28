@@ -14,9 +14,9 @@ while i < len(args):
     elif a == "--fresh-cache": fresh = True; i += 1
     else: raise SystemExit("bad arg " + a)
 prof = os.path.join(H, "profile")
-os.makedirs(prof + "/config/riffle", exist_ok=True)
+os.makedirs(prof + "/config/liquify", exist_ok=True)
 if fresh: shutil.rmtree(prof + "/cache", ignore_errors=True)
-st = prof + "/config/riffle/settings.json"
+st = prof + "/config/liquify/settings.json"
 s = {"music_dirs": [H + "/music"], "import_dir": H + "/music", "window_width": 1280, "window_height": 900,
      "notifications": False, "close_to_tray": False, "webplayer_idle_minutes": 0}
 if os.path.exists(st):

@@ -85,26 +85,26 @@ pub(crate) const DEFAULT_BUDGET: usize = 128 * 1024 * 1024;
 /// rates. A pooled image unused for RETAIN_FLUSHES flushes is deleted (some
 /// integrations flush more than once per frame), so idle retention is
 /// bounded by the last few frames' working set and this cap.
-/// (Riffle patch; 0 in femtovg's own unit tests, which assert per-flush
+/// (Liquify patch; 0 in femtovg's own unit tests, which assert per-flush
 /// deletion.)
 pub(crate) const DEFAULT_RETAIN: usize = if cfg!(test) { 0 } else { 48 * 1024 * 1024 };
 
 /// Flushes a pooled image may stay unused before it is deleted.
 pub(crate) const RETAIN_FLUSHES: u64 = 8;
 
-/// RIFFLE-PATCH: a pooled image used within this many seconds stays pooled
+/// LIQUIFY-PATCH: a pooled image used within this many seconds stays pooled
 /// however many flushes went by. A window that redraws a progress bar a few
 /// times a second flushed eight times between two animations and recreated
 /// every scratch at the next animation's first frame (9-11 ms on NVIDIA,
 /// a missed refresh at 144 Hz).
 pub(crate) const RETAIN_SECS: f32 = 4.0;
 
-/// RIFFLE-PATCH: how long a recycled image (`Canvas::recycle_image`) waits
+/// LIQUIFY-PATCH: how long a recycled image (`Canvas::recycle_image`) waits
 /// for its next use, and how many estimated bytes of them are kept.
 pub(crate) const RECYCLE_SECS: f32 = 4.0;
 pub(crate) const RECYCLE_BYTES: usize = 32 * 1024 * 1024;
 
-/// RIFFLE-PATCH: released images of `Canvas::recycle_image`, oldest first.
+/// LIQUIFY-PATCH: released images of `Canvas::recycle_image`, oldest first.
 #[derive(Debug, Default)]
 pub(crate) struct Recycled {
     images: Vec<(ImageInfo, ImageId, usize, std::time::Instant)>,
@@ -188,7 +188,7 @@ pub(crate) struct TransientPool {
     budget: usize,
     /// Flush count at which each image was last acquired.
     last_used: HashMap<ImageId, u64>,
-    /// RIFFLE-PATCH: and when (see RETAIN_SECS).
+    /// LIQUIFY-PATCH: and when (see RETAIN_SECS).
     last_used_at: HashMap<ImageId, std::time::Instant>,
     retain_secs: f32,
     flushes: u64,
@@ -271,9 +271,9 @@ impl TransientPool {
             return Ok(id);
         }
         let id = self.allocate(images, renderer, info, headroom)?;
-        // RIFFLE-PATCH: RIFFLE_FBO_LOG names what a new framebuffer is for.
+        // LIQUIFY-PATCH: LIQUIFY_FBO_LOG names what a new framebuffer is for.
         static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *LOG.get_or_init(|| std::env::var_os("RIFFLE_FBO_LOG").is_some()) {
+        if *LOG.get_or_init(|| std::env::var_os("LIQUIFY_FBO_LOG").is_some()) {
             log::info!("new transient {width}x{height} (pool holds {} B)", self.bytes);
         }
         self.last_used.insert(id, self.flushes);

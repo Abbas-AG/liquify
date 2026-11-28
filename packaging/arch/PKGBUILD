@@ -1,15 +1,19 @@
-# Local package for Riffle 5 (native Rust + Slint, Liquid Glass renderer).
+# Local package for Liquify (until 6.0: Riffle; native Rust + Slint, Liquid Glass renderer).
 # Build the binary first:  cargo build --release
-# Then:                    cd packaging/arch && makepkg -f && sudo pacman -U riffle-*.pkg.tar.zst
-pkgname=riffle
-pkgver=5.7.1
+# Then:                    cd packaging/arch && makepkg -f && sudo pacman -U liquify-*.pkg.tar.zst
+pkgname=liquify
+pkgver=6.0.0
 pkgrel=1
 pkgdesc="Native Rust music player: local files; Spotify browsing for every plan; Premium playback via librespot; Free playback via Spotify's own player, built in and headless"
 arch=('x86_64')
 license=('MIT')
+# Riffle is Liquify's old name: installing Liquify takes its place (and
+# Liquify moves Riffle's settings, library and sign-in on its first start).
+conflicts=('riffle')
+replaces=('riffle')
 depends=('gcc-libs' 'glibc' 'fontconfig' 'freetype2' 'libxkbcommon' 'wayland' 'libglvnd'
          'alsa-lib' 'libpulse' 'dbus' 'inter-font'
-         'qt6-webengine')   # Spotify Free playback (riffle-player)
+         'qt6-webengine')   # Spotify Free playback (liquify-player)
 optdepends=('pipewire: output-device selection and sound effects (pw-dump, pw-cli, pipewire filter chain)'
             'pipewire-alsa: route local playback to a chosen PipeWire sink'
             'xdg-desktop-portal-kde: folder/file pickers')
@@ -24,13 +28,13 @@ build() {
 
 package() {
   DESTDIR="$pkgdir" cmake --install "$srcdir/player-build"
-  install -Dm755 "$_root/target/release/riffle" "$pkgdir/usr/bin/riffle"
-  install -Dm644 "$_root/assets/riffle.desktop" "$pkgdir/usr/share/applications/riffle.desktop"
-  install -Dm644 "$_root/assets/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/riffle.png"
-  install -Dm644 "$_root/assets/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/riffle.png"
-  install -Dm644 "$_root/assets/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/riffle.png"
-  install -Dm644 "$_root/assets/icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/riffle.svg"
-  install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/riffle/LICENSE"
+  install -Dm755 "$_root/target/release/liquify" "$pkgdir/usr/bin/liquify"
+  install -Dm644 "$_root/assets/liquify.desktop" "$pkgdir/usr/share/applications/liquify.desktop"
+  install -Dm644 "$_root/assets/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/liquify.png"
+  install -Dm644 "$_root/assets/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/liquify.png"
+  install -Dm644 "$_root/assets/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/liquify.png"
+  install -Dm644 "$_root/assets/icon.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/liquify.svg"
+  install -Dm644 "$_root/LICENSE" "$pkgdir/usr/share/licenses/liquify/LICENSE"
   # The glass material is ported from Glass-HQ's liquid-glass (MIT).
-  install -Dm644 "$_root/assets/LICENSE-liquid-glass" "$pkgdir/usr/share/licenses/riffle/LICENSE-liquid-glass"
+  install -Dm644 "$_root/assets/LICENSE-liquid-glass" "$pkgdir/usr/share/licenses/liquify/LICENSE-liquid-glass"
 }

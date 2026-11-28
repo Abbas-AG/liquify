@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Generate a silent local library with tags + embedded covers for Riffle tests.
+# Generate a silent local library with tags + embedded covers for Liquify tests.
 import os, subprocess, sys, random
 from PIL import Image, ImageDraw
 out = sys.argv[1]

@@ -53,7 +53,7 @@ impl TextureImporter for femtovg::renderer::WGPURenderer {
 pub struct Texture<R: femtovg::Renderer + TextureImporter> {
     pub id: femtovg::ImageId,
     canvas: CanvasRc<R>,
-    /// RIFFLE-PATCH: returned to femtovg's recycled images when dropped
+    /// LIQUIFY-PATCH: returned to femtovg's recycled images when dropped
     /// (offscreen images: layers, shadows, filter results).
     recycle: bool,
 }
@@ -117,7 +117,7 @@ impl<R: femtovg::Renderer + TextureImporter> Texture<R> {
         self.as_paint_with_alpha(1.0)
     }
 
-    /// RIFFLE-PATCH: the texture drawn as `width` x `height` at `x`, `y`
+    /// LIQUIFY-PATCH: the texture drawn as `width` x `height` at `x`, `y`
     /// (nine-sliced box shadows).
     pub fn as_paint_mapped(&self, x: f32, y: f32, width: f32, height: f32) -> femtovg::Paint {
         femtovg::Paint::image(self.id, x, y, width, height, 0., 1.0)

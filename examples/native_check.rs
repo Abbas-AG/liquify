@@ -12,7 +12,7 @@ use std::time::Instant;
 async fn main() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let dir = dirs::data_dir().unwrap().join("riffle/librespot");
+    let dir = dirs::data_dir().unwrap().join("liquify/librespot");
     let t = Instant::now();
     let b = native::Browse::connect(&dir, None, std::env::var("STORE").ok().map(|p| std::sync::Arc::new(metastore::Store::open(std::path::Path::new(&p))))).await.expect("connect");
     println!("connect {:?} product={:?}", t.elapsed(), b.product());
@@ -121,7 +121,7 @@ async fn main() {
         let inner = if first["track"].is_object() { &first["track"] } else if first["item"].is_object() { &first["item"] } else if first["album"].is_object() && first["name"].is_null() { &first["album"] } else { &first };
         let keys: Vec<&str> = inner.as_object().map(|o| o.keys().map(|k| k.as_str()).collect()).unwrap_or_default();
         let img = inner["images"].get(0).or(inner["album"]["images"].get(0)).and_then(|i| i["url"].as_str()).map(|u| u.split('/').take(3).collect::<Vec<_>>().join("/"));
-        println!("{name:<28} {ms:>5} ms  items={items:?} total={} next={} title={:?} keys={keys:?} img={img:?}", v["total"], !v["next"].is_null(), v["riffle_title"].as_str());
+        println!("{name:<28} {ms:>5} ms  items={items:?} total={} next={} title={:?} keys={keys:?} img={img:?}", v["total"], !v["next"].is_null(), v["liquify_title"].as_str());
     };
     let mut ids: Vec<(String, String)> = vec![];
     for path in ["/me", "/me/playlists?limit=50", "/me/player/recently-played?limit=30", "/me/top/tracks?limit=20", "/me/top/artists?limit=12",

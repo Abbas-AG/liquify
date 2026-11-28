@@ -331,8 +331,8 @@ pub const RESERVED_INNER_SHADOW_PROPERTIES: &[(&str, Type)] = &[
     ("inner-shadow-color", Type::Color),
 ];
 
-// RIFFLE-PATCH: the `glass-*` properties turn the backdrop pass into Riffle's
-// Liquid Glass material (see vendor/RIFFLE-SLINT-PATCH.md).
+// LIQUIFY-PATCH: the `glass-*` properties turn the backdrop pass into Liquify's
+// Liquid Glass material (see vendor/LIQUIFY-SLINT-PATCH.md).
 pub const RESERVED_BACKDROP_BLUR_PROPERTIES: &[(&str, Type)] = &[
     ("backdrop-blur", Type::LogicalLength),
     ("glass-material", Type::Int32),

@@ -25,7 +25,7 @@ pub fn parse_pw_dump(json: &str) -> Vec<OutputDevice> {
         .filter_map(|o| {
             let p = &o["info"]["props"];
             let name = p["node.name"].as_str()?.to_string();
-            // Riffle's own effects chain is where audio goes *through*, not a device.
+            // Liquify's own effects chain is where audio goes *through*, not a device.
             if name == crate::playback::effects::SINK {
                 return None;
             }

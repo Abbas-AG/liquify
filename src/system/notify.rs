@@ -21,7 +21,7 @@ pub async fn track(conn: &zbus::Connection, title: &str, body: &str, icon_path: 
             "/org/freedesktop/Notifications",
             Some("org.freedesktop.Notifications"),
             "Notify",
-            &("Riffle", LAST_ID.load(Ordering::Relaxed), "riffle", title, body, Vec::<&str>::new(), hints, 4000i32),
+            &("Liquify", LAST_ID.load(Ordering::Relaxed), "liquify", title, body, Vec::<&str>::new(), hints, 4000i32),
         )
         .await;
     match res {

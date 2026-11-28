@@ -1,8 +1,8 @@
 //! Settings and secrets persistence.
 //!
-//! Settings live in `~/.config/riffle/settings.json` (plain, non-secret).
+//! Settings live in `~/.config/liquify/settings.json` (plain, non-secret).
 //! Secrets (the Spotify refresh token) live in
-//! `~/.config/riffle/secrets.json`, created with mode 0600 and never sent
+//! `~/.config/liquify/secrets.json`, created with mode 0600 and never sent
 //! to the frontend or written to logs.
 
 use anyhow::{Context, Result};
@@ -13,17 +13,17 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 pub fn config_dir() -> PathBuf {
-    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("riffle")
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 pub fn data_dir() -> PathBuf {
-    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("riffle")
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 /// librespot's stored reusable credentials (shared by playback and browsing).
 pub fn librespot_dir() -> PathBuf {
     data_dir().join("librespot")
 }
 pub fn cache_dir() -> PathBuf {
-    dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("riffle")
+    dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -54,7 +54,7 @@ pub struct Settings {
     /// When librespot last failed to play for this (Premium) account (unix
     /// seconds, 0 = never): Spotify's web player plays for a few days.
     pub librespot_failed_at: u64,
-    /// Desktop notification on track change while Riffle isn't focused.
+    /// Desktop notification on track change while Liquify isn't focused.
     pub notifications: bool,
     /// Translucent window with KDE (KWin) background blur. Applied at startup.
     pub window_blur: bool,
@@ -62,7 +62,7 @@ pub struct Settings {
     /// without playback (0 = never).
     pub webplayer_idle_minutes: u32,
     /// Free plan: allow Spotify's own web player (a separate Chromium-based
-    /// process) for Free playback. Off by default: Riffle then never starts a
+    /// process) for Free playback. Off by default: Liquify then never starts a
     /// browser engine, and Free playback is handed to Spotify's own apps.
     pub free_web_player: bool,
     /// Pause playback when the system goes to sleep.
@@ -83,7 +83,7 @@ pub struct Settings {
     pub block_ads: bool,
     /// Bass boost, equaliser, stereo width and reverb (PipeWire filter chain).
     pub effects: crate::playback::effects::EffectsSettings,
-    /// Look for a newer Riffle on GitHub (about once a day) and offer it.
+    /// Look for a newer Liquify on GitHub (about once a day) and offer it.
     pub update_checks: bool,
     /// When that last happened (Unix seconds).
     pub update_checked_at: u64,
@@ -99,7 +99,7 @@ impl Default for Settings {
             .unwrap_or_else(|_| "Linux".into());
         let music = dirs::audio_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Music"));
         Self {
-            device_name: format!("Riffle ({host})"),
+            device_name: format!("Liquify ({host})"),
             bitrate: 320,
             normalisation: false,
             output_device: String::new(),
@@ -189,7 +189,7 @@ mod tests {
     use super::*;
     #[test]
     fn secrets_file_is_private() {
-        let dir = std::env::temp_dir().join(format!("riffle-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("liquify-test-{}", std::process::id()));
         let p = dir.join("s.json");
         write_private(&p, b"{}", 0o600).unwrap();
         let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;

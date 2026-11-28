@@ -1,20 +1,20 @@
 //! Spotify **Free** playback: Spotify's official web player, run inside
-//! Riffle by the `riffle-player` component (Qt WebEngine + Google Widevine).
+//! Liquify by the `liquify-player` component (Qt WebEngine + Google Widevine).
 //!
 //! Spotify only lets third-party players stream Premium accounts. Free
-//! accounts are served by Spotify's own players, so Riffle runs Spotify's own
+//! accounts are served by Spotify's own players, so Liquify runs Spotify's own
 //! web player, signed in through Spotify's own sign-in page, with Spotify's
 //! Free rules (ads, skip limits, quality) untouched.
 //!
 //! The component runs **headless** (Qt's offscreen platform): no window
-//! appears; everything is shown in Riffle's own interface. Riffle starts it
+//! appears; everything is shown in Liquify's own interface. Liquify starts it
 //! on the first Spotify play, operates it through the standard Media Session
 //! API (what OS media keys use) and the player's own buttons, and stops it
 //! when playback has been idle for a while.
 //!
-//! It is also Riffle's one sign-in ([`Mode::SignIn`]): Spotify's own
+//! It is also Liquify's one sign-in ([`Mode::SignIn`]): Spotify's own
 //! sign-in page, on screen only when Spotify needs the person. Signing in
-//! there signs this profile in (the web player's session) and hands Riffle
+//! there signs this profile in (the web player's session) and hands Liquify
 //! its account authorisation (OAuth, through the loopback redirect), so a
 //! single sign-in covers browsing, the library and Free playback.
 
@@ -30,7 +30,7 @@ use std::sync::Arc;
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 
 /// The error a play gets while Spotify's player is signed out (the UI
-/// offers Sign in with it, in Riffle's sign-in window). Spotify Free plays
+/// offers Sign in with it, in Liquify's sign-in window). Spotify Free plays
 /// through this player, which keeps its own login.
 pub const SIGN_IN_AGAIN: &str = "Spotify's player needs you to sign in before it plays.";
 
@@ -54,26 +54,26 @@ pub struct WebStatus {
 pub enum Mode {
     /// Normal playback: no window (Qt's offscreen platform).
     Headless,
-    /// Riffle's sign-in at Spotify's authorisation page `url`. The window
+    /// Liquify's sign-in at Spotify's authorisation page `url`. The window
     /// comes up when Spotify waits for the person; `show` brings it up at
     /// once (no session in the profile), `hidden` never shows it and
     /// reports `needs_user` instead (a silent check of a saved session).
     SignIn { url: String, show: bool, hidden: bool },
 }
 
-/// Where the player component lives: next to the Riffle binary (dev builds,
-/// `RIFFLE_PLAYER_BIN`), else the packaged location.
+/// Where the player component lives: next to the Liquify binary (dev builds,
+/// `LIQUIFY_PLAYER_BIN`), else the packaged location.
 pub fn player_binary() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("RIFFLE_PLAYER_BIN") {
+    if let Some(p) = std::env::var_os("LIQUIFY_PLAYER_BIN") {
         return Some(PathBuf::from(p));
     }
-    let mut c = vec![PathBuf::from("/usr/lib/riffle/riffle-player")];
+    let mut c = vec![PathBuf::from("/usr/lib/liquify/liquify-player")];
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()
     {
-        c.insert(0, dir.join("riffle-player"));
-        c.push(dir.join("../lib/riffle/riffle-player")); // <prefix>/bin/riffle (Flatpak: /app)
-        c.push(dir.join("../../player/build/riffle-player")); // target/<profile>/riffle
+        c.insert(0, dir.join("liquify-player"));
+        c.push(dir.join("../lib/liquify/liquify-player")); // <prefix>/bin/liquify (Flatpak: /app)
+        c.push(dir.join("../../player/build/liquify-player")); // target/<profile>/liquify
     }
     c.into_iter().find(|p| p.is_file())
 }
@@ -82,7 +82,7 @@ pub fn player_binary() -> Option<PathBuf> {
 /// Chromium to a single renderer process and trim background features
 /// that only cost memory for a single-site music player.
 pub fn chromium_flags(widevine: Option<&std::path::Path>) -> String {
-    let extra = std::env::var("RIFFLE_WEB_EXTRA_FLAGS").unwrap_or_default();
+    let extra = std::env::var("LIQUIFY_WEB_EXTRA_FLAGS").unwrap_or_default();
     [
         widevine.map(|w| format!("--widevine-path={}", w.display())).unwrap_or_default(),
         "--autoplay-policy=no-user-gesture-required".into(),
@@ -173,7 +173,7 @@ fn now_ms() -> u64 {
 /// Bridge `state` message → frontend `playback_state` (same shape as
 /// librespot's, plus `ad` and the controls Spotify currently allows).
 /// `uri` is the track playing when known (from the page, or worked out from
-/// the list Riffle started).
+/// the list Liquify started).
 pub fn state_to_playback(st: &Value, volume: u8, uri: &str) -> Value {
     let meta = &st["meta"];
     let playing = st["playback"] == "playing";
@@ -239,7 +239,7 @@ struct Inner {
     stdin: ChildStdin,
     pid: u32,
     last_state: Value,
-    /// Riffle's volume for the player's audio (the slider's).
+    /// Liquify's volume for the player's audio (the slider's).
     volume: u8,
     /// Was playing at the last report (a new start sets the stream's volume).
     playing: bool,
@@ -249,7 +249,7 @@ struct Inner {
     page_ready: bool,
     /// Page commands sent before the page was ready; flushed on first state.
     pending: Vec<Value>,
-    /// The list Riffle started (uri, title) and where in it playback is,
+    /// The list Liquify started (uri, title) and where in it playback is,
     /// to name the track playing when the page doesn't show it.
     context: Vec<(String, String)>,
     /// Relinked version's ID → the list's own ID for it.
@@ -260,13 +260,13 @@ struct Inner {
     next_search: i64,
 }
 
-/// Start a child process from one thread that lives as long as Riffle.
+/// Start a child process from one thread that lives as long as Liquify.
 ///
 /// PR_SET_PDEATHSIG fires when the *thread* that started the child exits,
 /// not the process. Started from a tokio thread, the web player was killed
 /// whenever the runtime retired that thread (an idle blocking-pool thread
 /// ends after `thread_keep_alive`): Spotify stopped about 10 s later.
-/// A helper process that ends with Riffle (PR_SET_PDEATHSIG), started from
+/// A helper process that ends with Liquify (PR_SET_PDEATHSIG), started from
 /// the launcher thread (see [`spawn_from_launcher`]).
 pub(crate) fn spawn_child(mut cmd: Command) -> std::io::Result<Child> {
     // SAFETY: prctl is async-signal-safe; it only affects the child.
@@ -287,7 +287,7 @@ fn spawn_from_launcher(cmd: Command) -> std::io::Result<Child> {
     let tx = LAUNCHER.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::Builder::new()
-            .name("riffle-launcher".into())
+            .name("liquify-launcher".into())
             .spawn(move || {
                 for (mut cmd, reply) in rx {
                     let _ = reply.send(cmd.spawn());
@@ -317,21 +317,21 @@ impl WebPlayer {
     #[allow(clippy::too_many_arguments)]
     pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, sink: Option<String>, volume: u8, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
         let headless = mode == Mode::Headless;
-        let bin = player_binary().ok_or_else(|| anyhow!("Riffle's web-player component (riffle-player) is missing; reinstall Riffle"))?;
+        let bin = player_binary().ok_or_else(|| anyhow!("Liquify's web-player component (liquify-player) is missing; reinstall Liquify"))?;
         std::fs::create_dir_all(&data)?;
         std::fs::create_dir_all(&cache)?;
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
         let mut cmd = Command::new(&bin);
-        cmd.env("RIFFLE_WEB_DATA", &data)
-            .env("RIFFLE_WEB_CACHE", &cache)
+        cmd.env("LIQUIFY_WEB_DATA", &data)
+            .env("LIQUIFY_WEB_CACHE", &cache)
             .env("QTWEBENGINE_CHROMIUM_FLAGS", chromium_flags(widevine))
             .env_remove("PIPEWIRE_NODE")
-            .env_remove("RIFFLE_WEB_SHOW")
-            .env_remove("RIFFLE_WEB_SIGNIN_URL")
-            .env_remove("RIFFLE_WEB_SIGNIN_SHOW")
-            .env_remove("RIFFLE_WEB_SIGNIN_HIDDEN")
-            .env("RIFFLE_ADBLOCK", if adblock { "1" } else { "0" })
+            .env_remove("LIQUIFY_WEB_SHOW")
+            .env_remove("LIQUIFY_WEB_SIGNIN_URL")
+            .env_remove("LIQUIFY_WEB_SIGNIN_SHOW")
+            .env_remove("LIQUIFY_WEB_SIGNIN_HIDDEN")
+            .env("LIQUIFY_ADBLOCK", if adblock { "1" } else { "0" })
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -344,11 +344,11 @@ impl WebPlayer {
                 cmd.env("QT_QPA_PLATFORM", "offscreen");
             }
             Mode::SignIn { url, show, hidden } => {
-                cmd.env("RIFFLE_WEB_SIGNIN_URL", url);
+                cmd.env("LIQUIFY_WEB_SIGNIN_URL", url);
                 if *hidden {
-                    cmd.env("RIFFLE_WEB_SIGNIN_HIDDEN", "1");
+                    cmd.env("LIQUIFY_WEB_SIGNIN_HIDDEN", "1");
                 } else if *show {
-                    cmd.env("RIFFLE_WEB_SIGNIN_SHOW", "1");
+                    cmd.env("LIQUIFY_WEB_SIGNIN_SHOW", "1");
                 }
             }
         }
@@ -363,7 +363,7 @@ impl WebPlayer {
         };
         on_status(wp.status());
         let me = wp.clone();
-        std::thread::Builder::new().name("riffle-webplayer".into()).spawn(move || {
+        std::thread::Builder::new().name("liquify-webplayer".into()).spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
                 let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
@@ -386,7 +386,7 @@ impl WebPlayer {
     fn on_message(&self, v: &Value, emit: &Emit, on_status: &Arc<dyn Fn(WebStatus) + Send + Sync>) {
         match v["type"].as_str() {
             Some("state") => {
-                // A start: its audio stream gets Riffle's volume. (PipeWire
+                // A start: its audio stream gets Liquify's volume. (PipeWire
                 // gives a new stream the level it last remembered for the
                 // app, so the slider could say 100 % over a quiet stream
                 // until it was moved.)
@@ -480,7 +480,7 @@ impl WebPlayer {
             // Something the listener should know that isn't a failure (the
             // start goes on), shown the same way.
             Some("notice") => emit(json!({"type": "error", "message": v["message"]})),
-            Some("show_riffle") | Some("signin") => emit(v.clone()),
+            Some("show_liquify") | Some("signin") => emit(v.clone()),
             Some("open_external") => {
                 if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
                     let _ = Command::new("xdg-open").arg(u).spawn();
@@ -537,7 +537,7 @@ impl WebPlayer {
                 if self.status.lock().logged_in == Some(false) {
                     bail!("{SIGN_IN_AGAIN}");
                 }
-                // The list Riffle started, to name each track as it plays.
+                // The list Liquify started, to name each track as it plays.
                 if let Some(list) = cmd["context_tracks"].as_array()
                     && let Some(i) = self.inner.lock().as_mut()
                 {
@@ -606,7 +606,7 @@ impl WebPlayer {
             "set_repeat_context" => self.write(json!({"cmd": "repeat", "mode": if cmd["enabled"].as_bool().unwrap_or(false) { "all" } else { "off" }})),
             "set_repeat_track" => self.write(json!({"cmd": "repeat", "mode": if cmd["enabled"].as_bool().unwrap_or(false) { "one" } else { "all" }})),
             "set_adblock" => self.write(json!({"cmd": "adblock", "on": cmd["enabled"].as_bool().unwrap_or(false)})),
-            "add_to_queue" | "clear_queue" => bail!("Adding to the queue isn't available with Spotify Free playback in Riffle yet."),
+            "add_to_queue" | "clear_queue" => bail!("Adding to the queue isn't available with Spotify Free playback in Liquify yet."),
             other => bail!("unknown command: {other}"),
         }
     }
@@ -645,7 +645,7 @@ impl WebPlayer {
         }
     }
 
-    /// The player's audio streams that aren't at Riffle's volume yet get it
+    /// The player's audio streams that aren't at Liquify's volume yet get it
     /// (checked a few times as the stream appears just after a start).
     fn volume_to_new_streams(&self) {
         for _ in 0..8 {
@@ -707,7 +707,7 @@ impl WebPlayer {
         }
     }
 
-    /// Quit it and block until it has exited (Riffle quitting: its window
+    /// Quit it and block until it has exited (Liquify quitting: its window
     /// is already gone). Then it's killed.
     pub fn stop_blocking(&self, timeout: std::time::Duration) {
         let Some(mut i) = self.inner.lock().take() else { return };
@@ -773,7 +773,7 @@ pub fn resolve_track(context: &mut [(String, String)], pos: &mut usize, page_uri
     }
 }
 
-/// Riffle section → web player page.
+/// Liquify section → web player page.
 pub fn page_path(page: &str) -> Option<&'static str> {
     Some(match page {
         "home" => "/",

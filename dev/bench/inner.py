@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# Runs inside dbus-run-session: nested KWin (virtual) + Riffle with an isolated profile.
-# argv: <riffle bin> <profile dir> <log file> <json env> <sample spec "t1,t2,..."> <W>x<H>
+# Runs inside dbus-run-session: nested KWin (virtual) + Liquify with an isolated profile.
+# argv: <liquify bin> <profile dir> <log file> <json env> <sample spec "t1,t2,..."> <W>x<H>
 import os, sys, json, subprocess, time, signal
 binp, prof, logf, envj, samples, geo = sys.argv[1:7]
 W, H = geo.split("x")
@@ -15,8 +15,8 @@ time.sleep(float(os.environ.get("KWIN_SETTLE", "2.5")))
 env = dict(os.environ)
 for k in ("DISPLAY",): env.pop(k, None)
 env.update({"WAYLAND_DISPLAY": sock, "XDG_CONFIG_HOME": prof + "/config", "XDG_DATA_HOME": prof + "/data",
-            "XDG_CACHE_HOME": prof + "/cache", "XDG_STATE_HOME": prof + "/state", "RIFFLE_INSTANCE": "perf" + str(os.getpid()),
-            "RUST_LOG": "warn,riffle=info"})
+            "XDG_CACHE_HOME": prof + "/cache", "XDG_STATE_HOME": prof + "/state", "LIQUIFY_INSTANCE": "perf" + str(os.getpid()),
+            "RUST_LOG": "warn,liquify=info"})
 env.update(json.loads(envj))
 t0 = time.time()
 p = subprocess.Popen([binp], env=env, stdout=open(logf, "w"), stderr=subprocess.STDOUT)

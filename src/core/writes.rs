@@ -6,7 +6,7 @@
 //! (optimistically), and this queue delivers it.
 //!
 //! * Edits are stored (metadata store, `writes` table) until Spotify accepts
-//!   them, so quitting Riffle doesn't lose them.
+//!   them, so quitting Liquify doesn't lose them.
 //! * One worker sends them in order. `Retry-After`, network loss and server
 //!   errors wait and retry (exponential backoff with jitter, ≤ 5 min).
 //! * A definitive rejection (4xx other than 429) drops the edit and is

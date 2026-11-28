@@ -599,7 +599,7 @@ component NowPlaying inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             Text { text: "PLAYING FROM"; color: Theme.text-3; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
-            Text { text: State.np-album != "" ? State.np-album : "Riffle"; color: Theme.text; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
+            Text { text: State.np-album != "" ? State.np-album : "Liquify"; color: Theme.text; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
         }
         GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
     }
@@ -891,7 +891,7 @@ component ContextMenu inherits Rectangle {
 
 // ------------------------------------------------------------------ Window
 export component AppWindow inherits Window {
-    title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Riffle";
+    title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Liquify";
     icon: @image-url("../assets/128x128.png");
     preferred-width: 1280px;
     preferred-height: 820px;

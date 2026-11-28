@@ -56,9 +56,9 @@ component SpotifyUnavailable inherits EmptyState {
     icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
     title: State.error-kind == "offline" ? "You're offline" : State.error-kind == "limited" ? "Spotify is busy right now" : "Couldn't load this";
     text: State.error-kind == "offline"
-        ? "Riffle will load this as soon as the connection is back. Your local music keeps working."
+        ? "Liquify will load this as soon as the connection is back. Your local music keeps working."
         : State.error-kind == "limited"
-            ? "Spotify is rate-limiting the desktop login that every third-party app shares. Riffle retries on its own and shows saved copies whenever it has them."
+            ? "Spotify is rate-limiting the desktop login that every third-party app shares. Liquify retries on its own and shows saved copies whenever it has them."
             : State.error;
     action: State.free-plan ? "Open in Spotify" : "";
     action2: "Local music";
@@ -129,10 +129,10 @@ export component HomePage inherits Rectangle {
                         Text { text: "Connect your Spotify account"; font-size: 18px; font-weight: 700; color: Theme.text; }
                         Text {
                             text: State.login-stage == "browser"
-                                ? "Sign in on Spotify's page in your browser. Riffle carries on by itself when you're done (the button opens the page again)."
+                                ? "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done (the button opens the page again)."
                                 : State.login-stage == "window"
                                 ? "Sign in on Spotify's page in the small window that opened."
-                                : "Sign in with your normal Spotify account, on Spotify's page in your browser. Premium and Free both play inside Riffle. Local music works without an account.";
+                                : "Sign in with your normal Spotify account, on Spotify's page in your browser. Premium and Free both play inside Liquify. Local music works without an account.";
                             font-size: 13.5px; color: Theme.text-2; wrap: word-wrap;
                         }
                     }
@@ -862,7 +862,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     if State.free-plan: SettingRow {
                         title: "Spotify Free playback";
-                        detail: "Built in: Spotify's own player runs hidden inside Riffle while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle.";
+                        detail: "Built in: Spotify's own player runs hidden inside Liquify while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle.";
                         ActionButton { y: (parent.height - self.height) / 2; text: State.logging-in ? State.login-label : "Sign in to the player"; clicked => { State.login-player(); } }
                     }
                     if State.free-plan: SettingRow {
@@ -914,7 +914,7 @@ export component SettingsPage inherits Rectangle {
                 Group {
                     SettingRow {
                         title: "Sound effects";
-                        detail: State.fx-status != "" ? State.fx-status : "Bass boost, equaliser, stereo width and reverb for everything Riffle plays.";
+                        detail: State.fx-status != "" ? State.fx-status : "Bass boost, equaliser, stereo width and reverb for everything Liquify plays.";
                         last: true;
                         GlassSwitch { label: "Sound effects"; y: (parent.height - self.height) / 2; checked: State.fx-enabled; toggled(v) => { State.set-toggle("effects", v); } }
                     }
@@ -1016,7 +1016,7 @@ export component SettingsPage inherits Rectangle {
                 Group {
                     SettingRow {
                         title: "Appearance";
-                        detail: State.s-appearance == 2 ? "Follows the system's light or dark setting." : "Dark is Riffle's default.";
+                        detail: State.s-appearance == 2 ? "Follows the system's light or dark setting." : "Dark is Liquify's default.";
                         GlassTabs {
                             y: (parent.height - self.height) / 2;
                             width: 240px;
@@ -1035,8 +1035,8 @@ export component SettingsPage inherits Rectangle {
                         GlassSwitch { y: (parent.height - self.height) / 2; checked: State.reduce-motion; enabled: !State.s-reduce-motion-system; toggled(v) => { State.set-toggle("reduce-motion", v); } }
                     }
                     SettingRow { title: "Keep running in the tray when closed"; GlassSwitch { label: "Keep running in the tray when closed"; y: (parent.height - self.height) / 2; checked: State.s-close-to-tray; toggled(v) => { State.set-toggle("close-to-tray", v); } } }
-                    SettingRow { title: "Notify on track change"; detail: "Only while Riffle's window isn't focused."; GlassSwitch { label: "Notify on track change"; y: (parent.height - self.height) / 2; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }
-                    SettingRow { title: "Translucent window (KDE blur)"; detail: "Lets KWin blur your desktop behind Riffle. Applies after restart."; last: true; GlassSwitch { label: "Translucent window (KDE blur)"; y: (parent.height - self.height) / 2; checked: State.s-blur; toggled(v) => { State.set-toggle("blur", v); } } }
+                    SettingRow { title: "Notify on track change"; detail: "Only while Liquify's window isn't focused."; GlassSwitch { label: "Notify on track change"; y: (parent.height - self.height) / 2; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }
+                    SettingRow { title: "Translucent window (KDE blur)"; detail: "Lets KWin blur your desktop behind Liquify. Applies after restart."; last: true; GlassSwitch { label: "Translucent window (KDE blur)"; y: (parent.height - self.height) / 2; checked: State.s-blur; toggled(v) => { State.set-toggle("blur", v); } } }
                 }
                 Group {
                     SettingRow { title: "Space  ·  Ctrl ← →  ·  Shift ← →"; detail: "Play/pause · previous/next · seek 10 s"; }
@@ -1048,17 +1048,17 @@ export component SettingsPage inherits Rectangle {
 
             if State.settings-section == "about": SettingsSection {
                 Group {
-                    SettingRow { title: "Riffle " + State.version; detail: "Native Rust music player. Memory in use: " + State.memory-usage; }
+                    SettingRow { title: "Liquify " + State.version; detail: "Native Rust music player. Memory in use: " + State.memory-usage; }
                     SettingRow {
                         property <bool> offer: State.update-state == "available" || State.update-state == "downloading" || State.update-state == "installing" || State.update-state == "installed";
-                        title: offer ? "Riffle " + State.update-version + " is out" : "Updates";
-                        detail: State.update-state == "checking" ? "Looking for a newer Riffle…"
-                            : State.update-state == "latest" ? "You have the latest Riffle."
+                        title: offer ? "Liquify " + State.update-version + " is out" : "Updates";
+                        detail: State.update-state == "checking" ? "Looking for a newer Liquify…"
+                            : State.update-state == "latest" ? "You have the latest Liquify."
                             : State.update-state == "downloading" ? "Downloading… " + State.update-progress + " %"
                             : State.update-state == "installing" ? "Installing…"
-                            : State.update-state == "installed" ? "Installed. Restart Riffle to use it."
+                            : State.update-state == "installed" ? "Installed. Restart Liquify to use it."
                             : offer ? (State.update-summary != "" ? State.update-summary : "A new version is ready.")
-                            : "Riffle looks for new versions on GitHub.";
+                            : "Liquify looks for new versions on GitHub.";
                         ActionButton {
                             y: (parent.height - self.height) / 2;
                             text: State.update-state == "installed" ? "Restart"
@@ -1075,15 +1075,15 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingRow {
                         title: "Check for updates";
-                        detail: "About once a day, from Riffle's GitHub releases. Riffle offers a new version and installs it in one click.";
+                        detail: "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it in one click.";
                         GlassSwitch { label: "Check for updates"; y: (parent.height - self.height) / 2; checked: State.s-update-checks; toggled(v) => { State.set-toggle("update-checks", v); } }
                     }
-                    SettingRow { title: "Liquid Glass"; detail: "Material ported from Glass-HQ's liquid-glass (MIT): refraction, frost, tone, rim light and specular, drawn by Riffle's renderer."; }
+                    SettingRow { title: "Liquid Glass"; detail: "Material ported from Glass-HQ's liquid-glass (MIT): refraction, frost, tone, rim light and specular, drawn by Liquify's renderer."; }
                     SettingRow { title: "Spotify requests this session"; detail: State.net-stats; }
                     SettingRow { title: "Display"; detail: State.display-text; }
                     SettingRow {
                         title: "Problem report";
-                        detail: "Saves what Riffle did recently (its log, without your password or username) to a file and opens it, to send along with a bug report.";
+                        detail: "Saves what Liquify did recently (its log, without your password or username) to a file and opens it, to send along with a bug report.";
                         last: true;
                         ActionButton { y: (parent.height - self.height) / 2; text: "Save log"; clicked => { State.save-log(); } }
                     }

@@ -1,6 +1,6 @@
 [package]
-name = "riffle"
-version = "5.7.1"
+name = "liquify"
+version = "6.0.0"
 edition = "2024"
 description = "Native Rust music player for Linux: Spotify (native browsing for all plans; Premium in-app via librespot; Free via Spotify's own player, built in and headless) and local files"
 license = "MIT"
@@ -86,7 +86,7 @@ debug = "line-tables-only"
 opt-level = 2
 
 # librespot-core with upstream PR #1855 (no process exit on non-Premium accounts)
-# and Riffle's browse-only mode (SessionConfig::metadata_only: stays connected for
+# and Liquify's browse-only mode (SessionConfig::metadata_only: stays connected for
 # any plan, refuses audio keys/storage/CDN audio; see docs/SPOTIFY.md §7).
 [patch."https://github.com/librespot-org/librespot"]
 librespot-core = { path = "vendor/librespot-core" }
@@ -97,9 +97,9 @@ librespot-core = { path = "vendor/librespot-core" }
 # GL framebuffers each frame (NVIDIA busy-waits in framebuffer setup).
 [patch.crates-io]
 femtovg = { path = "vendor/femtovg" }
-# Slint 1.19.0 with Riffle's Liquid Glass material: `glass-*` properties on
+# Slint 1.19.0 with Liquify's Liquid Glass material: `glass-*` properties on
 # Rectangle (compiler + core) drawn by femtovg's glass pass (renderer).
-# See vendor/RIFFLE-SLINT-PATCH.md.
+# See vendor/LIQUIFY-SLINT-PATCH.md.
 i-slint-compiler = { path = "vendor/i-slint-compiler" }
 i-slint-core = { path = "vendor/i-slint-core" }
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }

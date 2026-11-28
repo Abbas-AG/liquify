@@ -526,7 +526,7 @@ mod tests {
 
     #[test]
     fn import_copy_move_and_never_overwrite() {
-        let base = std::env::temp_dir().join(format!("riffle-import-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("liquify-import-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let src = base.join("src");
         let lib_root = base.join("lib");

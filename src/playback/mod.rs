@@ -58,7 +58,7 @@ pub struct NowPlaying {
     pub shuffle: bool,
     pub repeat: Repeat,
     pub quality: String,
-    /// Shuffle/repeat/queue editing are controlled by Riffle (false on
+    /// Shuffle/repeat/queue editing are controlled by Liquify (false on
     /// Spotify Free, whose player doesn't offer them to other apps).
     pub full_control: bool,
     /// Spotify Free: an advertisement is playing.
@@ -161,7 +161,7 @@ const SUPERSEDE_WINDOW: std::time::Duration = std::time::Duration::from_secs(30)
 #[derive(Debug, Clone, Copy)]
 struct Superseded {
     at: Instant,
-    /// Riffle paused the late start again and waits for Spotify to confirm.
+    /// Liquify paused the late start again and waits for Spotify to confirm.
     repaused: bool,
 }
 
@@ -405,7 +405,7 @@ impl Player {
                 self.notice(Notice::Engine(st));
                 self.publish();
             }
-            EngineEvent::ShowRiffle => self.notice(Notice::ShowWindow),
+            EngineEvent::ShowLiquify => self.notice(Notice::ShowWindow),
             EngineEvent::Json(v) => self.on_engine_json(&v),
         }
     }
@@ -633,7 +633,7 @@ impl Player {
         r
     }
 
-    /// Play `tracks` starting at `index`. Local tracks use Riffle's queue;
+    /// Play `tracks` starting at `index`. Local tracks use Liquify's queue;
     /// Spotify tracks play in `context_uri` (album/playlist) when given.
     pub async fn play_list(&self, tracks: Vec<Track>, index: usize, context_uri: Option<String>) -> Result<()> {
         let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("nothing to play"))?;
@@ -1016,7 +1016,7 @@ impl Player {
         let fx = config::load_settings().effects;
         if fx.enabled {
             // Local audio stays on the effects chain; the chain moves (it is
-            // rebuilt, so Riffle's streams are routed into the new one).
+            // rebuilt, so Liquify's streams are routed into the new one).
             let me = self.clone();
             tokio::task::spawn_blocking(move || match me.effects.apply(&fx, &node) {
                 Ok(true) => {
@@ -1033,7 +1033,7 @@ impl Player {
         }
     }
 
-    /// Apply sound-effect settings and send Riffle's audio through the
+    /// Apply sound-effect settings and send Liquify's audio through the
     /// effects chain (or back to the output device when they're off).
     pub async fn set_effects(&self, fx: effects::EffectsSettings) -> Result<()> {
         let output = config::load_settings().output_device;

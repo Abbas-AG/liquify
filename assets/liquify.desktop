@@ -1,26 +1,26 @@
 [Desktop Entry]
 Type=Application
-Name=Riffle
+Name=Liquify
 GenericName=Music Player
 Comment=Native music player for local files and Spotify
-Exec=riffle %U
-Icon=riffle
+Exec=liquify %U
+Icon=liquify
 Terminal=false
 Categories=AudioVideo;Audio;Player;Music;
 MimeType=audio/flac;audio/x-flac;audio/mpeg;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/wav;audio/x-wav;audio/mp4;audio/x-m4a;audio/aac;audio/x-aiff;x-scheme-handler/spotify;
 Keywords=spotify;music;player;flac;
-StartupWMClass=riffle
+StartupWMClass=liquify
 StartupNotify=true
 Actions=PlayPause;Next;Previous;
 
 [Desktop Action PlayPause]
 Name=Play/Pause
-Exec=riffle --play-pause
+Exec=liquify --play-pause
 
 [Desktop Action Next]
 Name=Next
-Exec=riffle --next
+Exec=liquify --next
 
 [Desktop Action Previous]
 Name=Previous
-Exec=riffle --previous
+Exec=liquify --previous

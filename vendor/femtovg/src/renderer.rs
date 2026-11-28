@@ -168,7 +168,7 @@ pub enum CommandType {
         /// toward the blur by it takes an erase first, as one blend can't do
         /// it for alpha.
         erase: bool,
-        /// RIFFLE-PATCH: Liquid Glass that reads the screen itself. The
+        /// LIQUIFY-PATCH: Liquid Glass that reads the screen itself. The
         /// renderer copies these pixels of the screen (`[x, y, width,
         /// height]`) and the fill samples the copy in the image slot, with
         /// no `StartBlur` and no offscreen pass. Drawn whether or not the
@@ -178,11 +178,11 @@ pub enum CommandType {
     },
 }
 
-/// RIFFLE-PATCH: `Params::tex_type` of a glass fill whose image slot is
+/// LIQUIFY-PATCH: `Params::tex_type` of a glass fill whose image slot is
 /// the screen copy (see `CommandType::FinishBlur::screen_src`).
 pub(crate) const GLASS_SCREEN_SOURCE: f32 = 7.0;
 
-/// RIFFLE-PATCH: `Params::tex_type` of an image paint that reads its texels'
+/// LIQUIFY-PATCH: `Params::tex_type` of an image paint that reads its texels'
 /// alpha alone (`Paint::image_colorized`).
 pub(crate) const ALPHA_MASK_TEX_TYPE: f32 = 3.0;
 
@@ -520,7 +520,7 @@ pub enum ShaderType {
     /// clamped at the image's edges. A blur draws with it onto and from the
     /// render target.
     FillBlur,
-    /// RIFFLE-PATCH: Liquid Glass (see `src/glass.rs`): the backdrop (or its
+    /// LIQUIFY-PATCH: Liquid Glass (see `src/glass.rs`): the backdrop (or its
     /// frost) in the image slot and, for a progressive blur, a blurred level
     /// in the glyph slot, refracted, toned and lit inside a continuous
     /// corner.

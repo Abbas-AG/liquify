@@ -140,7 +140,7 @@ pub(crate) fn refresh_me(c: &mut Ctx) {
     follow_plan(c);
 }
 
-/// A plan that changed since Riffle last saw it (an upgrade to Premium, a
+/// A plan that changed since Liquify last saw it (an upgrade to Premium, a
 /// lapsed subscription): Spotify's player and the plan shown follow it
 /// without a Re-check plan.
 fn follow_plan(c: &mut Ctx) {
@@ -272,7 +272,7 @@ fn home_local(c: &mut Ctx) {
             c.home_local.clear();
             if !hist.is_empty() {
                 let m = c.set_rows("home:history", hist, None);
-                c.home_local.push(UiSection { title: ss("Played on Riffle"), list: ss("home:history"), style: ss("rows"), cards: empty_cards(), rows: m });
+                c.home_local.push(UiSection { title: ss("Played on Liquify"), list: ss("home:history"), style: ss("rows"), cards: empty_cards(), rows: m });
             }
             if !albums.is_empty() {
                 let m = c.set_cards("home:local", albums.into_iter().take(20).collect());
@@ -544,7 +544,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                         return;
                     }
                     // Spotify can't answer right now: say so calmly, show what
-                    // Riffle has, and search again by itself when Spotify is back.
+                    // Liquify has, and search again by itself when Spotify is back.
                     s.set_search_note(ss(if kind == "offline" {
                         "You're offline. These are matches from your library and songs you've browsed."
                     } else {

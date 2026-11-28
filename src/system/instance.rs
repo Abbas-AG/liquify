@@ -1,4 +1,4 @@
-//! Single instance: the first Riffle listens on a Unix socket in
+//! Single instance: the first Liquify listens on a Unix socket in
 //! `$XDG_RUNTIME_DIR`; a second launch asks it to raise its window and exits.
 
 use super::{SysCmd, SysTx};
@@ -16,9 +16,9 @@ pub fn socket_path() -> PathBuf {
             dir = shared;
         }
     }
-    // RIFFLE_INSTANCE lets a second, separate instance run (development/testing).
-    let suffix = std::env::var("RIFFLE_INSTANCE").map(|s| format!("-{}", s.replace(['/', '.'], "_"))).unwrap_or_default();
-    dir.join(format!("riffle-{}{suffix}.sock", unsafe { libc::getuid() }))
+    // LIQUIFY_INSTANCE lets a second, separate instance run (development/testing).
+    let suffix = std::env::var("LIQUIFY_INSTANCE").map(|s| format!("-{}", s.replace(['/', '.'], "_"))).unwrap_or_default();
+    dir.join(format!("liquify-{}{suffix}.sock", unsafe { libc::getuid() }))
 }
 
 /// True if another instance was found; it is asked to show itself and to

@@ -11,7 +11,7 @@
 <footer>
   <div data-testid="now-playing-widget-v2" id="npw" aria-label="">
     <a data-testid="context-item-link" id="albumlink" href="/album/AAAAAAAAAAAAAAAAAAAAAA">album</a>
-    <span data-testid="now-playing-widget-v2-byline"><a id="artistlink" href="/artist/RRRRRRRRRRRRRRRRRRRRRR">Riffle</a></span>
+    <span data-testid="now-playing-widget-v2-byline"><a id="artistlink" href="/artist/RRRRRRRRRRRRRRRRRRRRRR">Liquify</a></span>
   </div>
   <button data-testid="control-button-skip-back" id="back">back</button>
   <button data-testid="control-button-playpause" id="pp" aria-label="Play">pp</button>
@@ -47,10 +47,10 @@ let adStyle = "label", stuck = false;
 const isAd = () => track === 3;
 const meta = () => {
   title = isAd() ? "Brand X" : (title.startsWith("Row ") ? title : "Bridge Test " + track);
-  navigator.mediaSession.metadata = new MediaMetadata({title, artist: isAd() ? "" : "Riffle", album: "Test Album",
+  navigator.mediaSession.metadata = new MediaMetadata({title, artist: isAd() ? "" : "Liquify", album: "Test Album",
     artwork: [{src: "https://i.scdn.co/image/test", sizes: "300x300"}]});
   const w = document.getElementById("npw");
-  w.setAttribute("aria-label", isAd() ? (adStyle === "marked" ? "Now playing: Brand X" : "Now playing: Advertisement") : "Now playing: " + title + " by Riffle");
+  w.setAttribute("aria-label", isAd() ? (adStyle === "marked" ? "Now playing: Brand X" : "Now playing: Advertisement") : "Now playing: " + title + " by Liquify");
   let mark = document.getElementById("admark");
   if (isAd() && adStyle === "marked" && !mark) {
     mark = document.createElement("span"); mark.id = "admark"; mark.setAttribute("data-testid", "context-item-info-ad-title"); mark.textContent = "Brand X"; w.appendChild(mark);

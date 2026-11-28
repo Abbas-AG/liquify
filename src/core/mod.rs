@@ -8,6 +8,7 @@ pub mod devices;
 pub mod library;
 pub mod lyrics;
 pub mod metastore;
+pub mod migrate;
 pub mod model;
 pub mod native;
 pub mod spotify_api;

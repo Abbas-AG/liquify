@@ -333,7 +333,7 @@ where
         let now = std::time::Instant::now();
         for id in releasable {
             self.pending_image_deletions.remove(&id);
-            // RIFFLE-PATCH: a recycled image waits for its next use.
+            // LIQUIFY-PATCH: a recycled image waits for its next use.
             if self.pending_recycles.remove(&id) {
                 if let Some(info) = self.images.info(id) {
                     let bytes = self.renderer.transient_image_cost(info);

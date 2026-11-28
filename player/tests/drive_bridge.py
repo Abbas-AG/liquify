@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Drives riffle-player against tests/bridge_test.html served over local HTTP,
-exactly as Riffle does over stdin/stdout. Audio goes to a temporary null sink."""
+"""Drives liquify-player against tests/bridge_test.html served over local HTTP,
+exactly as Liquify does over stdin/stdout. Audio goes to a temporary null sink."""
 import http.server, json, os, subprocess, sys, threading, time, tempfile, select
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -15,11 +15,11 @@ srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
 threading.Thread(target=srv.serve_forever, daemon=True).start()
 port = srv.server_address[1]
 
-mod = subprocess.run(["pactl", "load-module", "module-null-sink", "sink_name=riffle_bridge_test", "sink_properties=device.description=RiffleTest"], capture_output=True, text=True).stdout.strip()
+mod = subprocess.run(["pactl", "load-module", "module-null-sink", "sink_name=liquify_bridge_test", "sink_properties=device.description=LiquifyTest"], capture_output=True, text=True).stdout.strip()
 tmp = tempfile.mkdtemp()
-env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_SINK="riffle_bridge_test", RIFFLE_WEB_REST_MS="4000", RIFFLE_WEB_DEV="1",
-           RIFFLE_WEB_DATA=tmp + "/data", RIFFLE_WEB_CACHE=tmp + "/cache",
-           RIFFLE_WEB_TEST_URL=f"http://127.0.0.1:{port}/album/AAAAAAAAAAAAAAAAAAAAAA")
+env = dict(os.environ, QT_QPA_PLATFORM="offscreen", PULSE_SINK="liquify_bridge_test", LIQUIFY_WEB_REST_MS="4000", LIQUIFY_WEB_DEV="1",
+           LIQUIFY_WEB_DATA=tmp + "/data", LIQUIFY_WEB_CACHE=tmp + "/cache",
+           LIQUIFY_WEB_TEST_URL=f"http://127.0.0.1:{port}/album/AAAAAAAAAAAAAAAAAAAAAA")
 p = subprocess.Popen([BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, text=True, bufsize=1)
 state = {}
 events = []
@@ -61,13 +61,13 @@ try:
     check("media handlers captured", {"play", "pause", "nexttrack", "seekto"} <= set(state.get("actions", [])))
     cmd({"cmd": "open", "path": "/track/BBBBBBBBBBBBBBBBBBBBBB", "play": True})
     pump(7)
-    # (RIFFLE_WEB_REST_MS after starting (45 s normally, 4 s here), the player rests on a light page.)
+    # (LIQUIFY_WEB_REST_MS after starting (45 s normally, 4 s here), the player rests on a light page.)
     check("open + play button -> playing", state.get("playback") == "playing" and any(e.get("type") == "started" for e in events))
     check("rests on a light page after starting", state.get("path") == "/preferences")
     check("now-playing metadata", (state.get("meta") or {}).get("title") == "Bridge Test 1")
     si = json.loads(subprocess.run(["pactl", "-f", "json", "list", "sink-inputs"], capture_output=True, text=True).stdout or "[]")
     sinks = {s["index"]: s["name"] for s in json.loads(subprocess.run(["pactl", "-f", "json", "list", "sinks"], capture_output=True, text=True).stdout)}
-    ours = [s for s in si if sinks.get(s.get("sink")) == "riffle_bridge_test"]
+    ours = [s for s in si if sinks.get(s.get("sink")) == "liquify_bridge_test"]
     check("real audio stream on the (silent) test sink", len(ours) >= 1 and not ours[0].get("corked", True))
     cmd({"cmd": "media", "action": "nexttrack"}); pump(1.5)
     check("next track", (state.get("meta") or {}).get("title") == "Bridge Test 2")
@@ -120,7 +120,7 @@ try:
     check("a list that's playing isn't paused by playing it again" + ("" if len(seen) == n0 and state.get("playback") == "playing" else f" (saw {seen[n0:]} {state.get('playback')})"), len(seen) == n0 and state.get("playback") == "playing" and any(e.get("type") == "started" and e.get("already") for e in events))
     # An advertisement (track 3 in the fixture): flagged, skip controls off.
     cmd({"cmd": "media", "action": "nexttrack"}); pump(1.5)  # fixture track 3 = an ad
-    seen = (state.get("ad"), state.get("album_uri"), (state.get("meta") or {}).get("title"), ev("track"), ev("document.getElementById('npw').getAttribute('aria-label')"), ev("JSON.stringify(window.__riffle && [document.getElementById('fwd').disabled])"))
+    seen = (state.get("ad"), state.get("album_uri"), (state.get("meta") or {}).get("title"), ev("track"), ev("document.getElementById('npw').getAttribute('aria-label')"), ev("JSON.stringify(window.__liquify && [document.getElementById('fwd').disabled])"))
     check("ad detected" + ("" if seen[:2] == (True, None) else f" (saw {seen} {[e for e in events if e.get('type') == 'bridge_error']})"), seen[:2] == (True, None))
     check("Spotify's disabled controls during an ad", (state.get("controls") or {}).get("next") is False and (state.get("controls") or {}).get("prev") is False)
     cmd({"cmd": "media", "action": "nexttrack"}); pump(1.5)  # track 4: music again
@@ -142,7 +142,7 @@ try:
     cmd({"cmd": "open", "path": undo, "play": True}); pump(5)
     seen = (state.get("playback"), count("resumed"), (state.get("meta") or {}).get("title"), (state.get("pos") or {}).get("position"))
     check("a start Spotify undoes plays again" + ("" if seen[:2] == ("playing", 1) else f" (saw {seen})"), seen[:2] == ("playing", 1))
-    # ...but a pause Riffle asks for right after a start stays a pause. (This
+    # ...but a pause Liquify asks for right after a start stays a pause. (This
     # also caught a stale navigation fallback reloading the page onto an
     # old path when a start followed the previous start's rest.)
     cmd({"cmd": "media", "action": "pause"}); pump(1)
@@ -224,7 +224,7 @@ try:
     # links are missing for a moment while it loads (seen live: a new song
     # counted as an ad and was muted), are songs.
     starts0 = count("ad_start")
-    ev("track = 4; meta(); document.getElementById('npw').setAttribute('aria-label', 'Now playing: Sponsored by Riffle'); a.currentTime = 0; a.play(); 1"); pump(1.5)
+    ev("track = 4; meta(); document.getElementById('npw').setAttribute('aria-label', 'Now playing: Sponsored by Liquify'); a.currentTime = 0; a.play(); 1"); pump(1.5)
     ev("document.getElementById('albumlink').removeAttribute('href'); document.getElementById('artistlink').removeAttribute('href'); setTimeout(() => meta(), 1000); 1"); pump(2.5)
     seen = (count("ad_start") - starts0, state.get("ad"), ev("a.muted"))
     check("songs aren't taken for ads" + ("" if seen == (0, False, False) else f" (saw {seen})"), seen == (0, False, False))

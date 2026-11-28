@@ -17,7 +17,7 @@ slint::slint! {
             width: 24px;
             background: mod(i, 3) == 0 ? #ff5a5f : mod(i, 3) == 1 ? #2f80ed : #f2c94c;
         }
-        for i in 10: Text { x: 20px; y: 20px + i * 80px; text: "Liquid Glass · Riffle · The quick brown fox jumps"; font-size: 40px; color: white; }
+        for i in 10: Text { x: 20px; y: 20px + i * 80px; text: "Liquid Glass · Liquify · The quick brown fox jumps"; font-size: 40px; color: white; }
         // something moving every frame, so every frame is drawn
         Rectangle {
             x: mod(animation-tick() / 4ms, 1200) * 1px;

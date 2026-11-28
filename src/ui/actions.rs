@@ -241,7 +241,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     // ---- account
     s.on_login(|| on(login));
     s.on_save_log(|| {
-        on(|c| match crate::system::logbuf::save("Riffle", env!("CARGO_PKG_VERSION")) {
+        on(|c| match crate::system::logbuf::save("Liquify", env!("CARGO_PKG_VERSION")) {
             Ok(path) => {
                 log::info!("problem report saved to {}", path.display());
                 c.toast_link("Problem report saved", "Open", format!("file://{}", path.display()));
@@ -382,7 +382,7 @@ pub(crate) fn wire(ui: &AppWindow) {
             match name.as_str() {
                 "match-rate" => c.svc.player.set_match_rate(v),
                 "normalisation" => restart_engine_if_premium(c),
-                "blur" => c.toast("The translucent window applies the next time Riffle starts", false),
+                "blur" => c.toast("The translucent window applies the next time Liquify starts", false),
                 _ => {}
             }
             load_settings_into_ui_ctx(c);
@@ -482,7 +482,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_open_in_spotify(|section| {
         on(move |_c| {
             // Spotify's own app (or the user's browser) via the desktop:
-            // Riffle's built-in Spotify player has no window to show.
+            // Liquify's built-in Spotify player has no window to show.
             let path = match section.as_str() {
                 "playlists" => "collection/playlists",
                 "albums" => "collection/albums",
@@ -808,7 +808,7 @@ pub(crate) fn apply_appearance(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let st = config::load_settings();
     let s = ui.global::<State>();
-    let dark = match std::env::var("RIFFLE_TEST_APPEARANCE").ok().as_deref() {
+    let dark = match std::env::var("LIQUIFY_TEST_APPEARANCE").ok().as_deref() {
         Some("light") => false,
         Some("dark") => true,
         _ => match st.appearance {
@@ -1214,16 +1214,16 @@ fn login(c: &mut Ctx) {
 /// Where a Spotify sign-in happens.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum SignInVia {
-    /// Signing in to Riffle: Spotify's page in the person's own browser,
+    /// Signing in to Liquify: Spotify's page in the person's own browser,
     /// which passes Spotify's reCAPTCHA and often has Spotify's login
-    /// already. (In Riffle's window the captcha never let some people
+    /// already. (In Liquify's window the captcha never let some people
     /// through, reported Nov 2026.) The authorisation comes back through
-    /// Riffle's loopback address. Library, browsing and Premium playback
+    /// Liquify's loopback address. Library, browsing and Premium playback
     /// need nothing more.
     Browser,
-    /// Spotify Free's player: Spotify's page in Riffle's sign-in window,
+    /// Spotify Free's player: Spotify's page in Liquify's sign-in window,
     /// which signs in the player's own profile (the web player Free plays
-    /// through) and authorises Riffle as well.
+    /// through) and authorises Liquify as well.
     Window,
     /// A quiet check of the player profile's saved session: no window,
     /// and nothing said if it needs the person.
@@ -1303,7 +1303,7 @@ enum SignInEnd {
 }
 
 /// Signs in to Spotify (see [`SignInVia`]). The account sign-in happens in
-/// the person's browser; Spotify's own page in a small window of Riffle's
+/// the person's browser; Spotify's own page in a small window of Liquify's
 /// Spotify component signs in the web player Free plays through (and
 /// opens nothing at all when the session saved there is still live).
 pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
@@ -1838,7 +1838,7 @@ pub(crate) fn sys(c: &mut Ctx, cmd: SysCmd) {
                     .await
                     .unwrap_or_default();
                     if tracks.is_empty() {
-                        anyhow::bail!("Riffle can't play those files");
+                        anyhow::bail!("Liquify can't play those files");
                     }
                     p.play_list(tracks, 0, None).await
                 },

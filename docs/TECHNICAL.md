@@ -1,26 +1,26 @@
-# Riffle: how it works
+# Liquify: how it works
 
-The engineering notes behind Riffle: how it talks to Spotify, how it draws, what it measures, and what it can't do yet. For installing and using it, see the [README](../README.md); for what changed when, the [changelog](../CHANGELOG.md).
+The engineering notes behind Liquify: how it talks to Spotify, how it draws, what it measures, and what it can't do yet. For installing and using it, see the [README](../README.md); for what changed when, the [changelog](../CHANGELOG.md).
 
 ## Using it
 
 | | |
 |---|---|
-| **Home** | Greeting, Jump back in, Recently played, On repeat, top artists, saved albums, what you played in Riffle, and your local albums |
+| **Home** | Greeting, Jump back in, Recently played, On repeat, top artists, saved albums, what you played in Liquify, and your local albums |
 | **Search** | Spotify and your local files, as you type |
 | **Your Library** | Playlists (including Liked Songs), albums, artists. You can create, rename and edit your own playlists |
 | **Local Music** | Albums, songs and local playlists. Rescan, and Import & organize (copies into `Artist/Album/NN - Title`, never overwrites) |
 | **Now Playing** | Click the player bar. Shows large artwork, lighting taken from the cover, lyrics (synced, tap a line to seek) and the queue |
 | **Mini player** | The ▣ button or `Ctrl+M` |
-| **Open with Riffle** | Audio files play. `spotify:` URIs and `open.spotify.com` links to an album, playlist or artist open its page, as Spotify's app does; track links play |
+| **Open with Liquify** | Audio files play. `spotify:` URIs and `open.spotify.com` links to an album, playlist or artist open its page, as Spotify's app does; track links play |
 
 Keyboard: `Space` play/pause · `Ctrl ←/→` previous/next · `Shift ←/→` seek 10 s · `Ctrl ↑/↓` volume · `M` mute · `S` shuffle · `R` repeat · `Ctrl K` or `/` search · `Q` queue · `L` lyrics · `F` full‑screen player · `Esc` close · `Alt ←/→` back/forward · `Ctrl ,` settings · `Ctrl M` mini player · `Ctrl Q` quit.
 
 ## Spotify requests and rate limits
 
-**3.1: browsing no longer uses the shared quota.** `src/core/native.rs` opens a browse-only librespot session with the stored login and reads everything Riffle shows from Spotify's client endpoints:
+**3.1: browsing no longer uses the shared quota.** `src/core/native.rs` opens a browse-only librespot session with the stored login and reads everything Liquify shows from Spotify's client endpoints:
 
-| Riffle needs | Native source |
+| Liquify needs | Native source |
 |---|---|
 | Account, plan, country, name, picture | access-point session attributes, `user-profile-view/v3` |
 | Your playlists (names, owners, covers, counts) | playlist rootlist (`playlist/v2/user/…/rootlist`), playlist mosaics built from the first albums |
@@ -28,22 +28,22 @@ Keyboard: `Space` play/pause · `Ctrl ←/→` previous/next · `Shift ←/→` 
 | Liked Songs, saved albums, followed artists, "liked" hearts | `collection/v2/paging` (the collection service Spotify's apps sync from) |
 | Recently played | `recently-played/v3` |
 
-The answers are shaped like Web API objects, so the cache, de-duplication and UI above didn't change. A full Home loads with about 10 native requests and **no** Web API requests. In the live test, 40 parallel metadata requests came back in 0.7 s with no rate limiting, and a 256-song playlist took 1.3 s (two batched requests). If the session can't connect, Riffle falls back to the Web API with everything described below, and it retries the session 30 s later. `RIFFLE_NO_NATIVE=1` turns the native route off.
+The answers are shaped like Web API objects, so the cache, de-duplication and UI above didn't change. A full Home loads with about 10 native requests and **no** Web API requests. In the live test, 40 parallel metadata requests came back in 0.7 s with no rate limiting, and a 256-song playlist took 1.3 s (two batched requests). If the session can't connect, Liquify falls back to the Web API with everything described below, and it retries the session 30 s later. `LIQUIFY_NO_NATIVE=1` turns the native route off.
 
-Still on the Web API: **search** and **edits** (liking, saving, playlist changes). These can still briefly show "Spotify is busy". Spotify's apps search through a GraphQL service (`pathfinder`), which needs query hashes taken from Spotify's web app code. Riffle doesn't scrape those.
+Still on the Web API: **search** and **edits** (liking, saving, playlist changes). These can still briefly show "Spotify is busy". Spotify's apps search through a GraphQL service (`pathfinder`), which needs query hashes taken from Spotify's web app code. Liquify doesn't scrape those.
 
-**Why "Spotify is limiting requests" happened.** Riffle logs in with OAuth PKCE, using the public client ID of Spotify's own desktop app. That's what lets a normal account log in without anyone creating a developer application. Spotify rate-limits **per client ID**, so that quota is shared by every app that logs in this way. When it runs out, Spotify answers **every** request with `429 Too Many Requests` and a `Retry-After` delay. During the investigation Spotify answered every request with `429, Retry-After: 59` for six minutes, while Riffle sat idle. Spotify only gives an app its own quota for its own registered client ID, and that's exactly the developer setup Riffle must not require. So Riffle doesn't try to get around the limit. It sends as few requests as possible and handles the limit gracefully:
+**Why "Spotify is limiting requests" happened.** Liquify logs in with OAuth PKCE, using the public client ID of Spotify's own desktop app. That's what lets a normal account log in without anyone creating a developer application. Spotify rate-limits **per client ID**, so that quota is shared by every app that logs in this way. When it runs out, Spotify answers **every** request with `429 Too Many Requests` and a `Retry-After` delay. During the investigation Spotify answered every request with `429, Retry-After: 59` for six minutes, while Liquify sat idle. Spotify only gives an app its own quota for its own registered client ID, and that's exactly the developer setup Liquify must not require. So Liquify doesn't try to get around the limit. It sends as few requests as possible and handles the limit gracefully:
 
 - **One request manager** (`src/core/spotify_api.rs`) for all Web API traffic: at most 2 requests in flight, at least 150 ms apart.
 - **Cache first.** Responses go into a SQLite cache. Each kind of data has its own freshness: home sections, playlists, albums, artists, library, search. Fresh data is served without a request. Stale data is shown at once and refreshed in the background (stale‑while‑revalidate). Artwork has its own disk cache.
 - **Identical requests in flight are merged:** eight views asking for the same playlist send one request.
-- **A 429 starts one global cooldown** for `Retry-After` plus jitter, and for longer on repeated limits (exponential backoff with jitter, capped). During a cooldown Riffle **sends nothing**. Pages show cached content. A small pill says "Spotify is busy" with a countdown, and anything not cached waits quietly.
+- **A 429 starts one global cooldown** for `Retry-After` plus jitter, and for longer on repeated limits (exponential backoff with jitter, capped). During a cooldown Liquify **sends nothing**. Pages show cached content. A small pill says "Spotify is busy" with a countdown, and anything not cached waits quietly.
 - **When the cooldown ends, a single probe request goes out first.** Only when it succeeds do the waiting requests follow, so a still-limited quota costs one request per cooldown, not a burst.
-- **Recovery is automatic.** A page that couldn't load reloads itself when the service is reachable again. With no network, Riffle shows "Offline · showing saved content" and keeps working from the cache.
+- **Recovery is automatic.** A page that couldn't load reloads itself when the service is reachable again. With no network, Liquify shows "Offline · showing saved content" and keeps working from the cache.
 - **The UI asks less.** Search is debounced (450 ms, at least 2 characters) and cancels superseded queries. Pages load lazily and incrementally. Returning to a page you've seen sends nothing. Home's sections load independently, so one slow or limited section never blanks the others.
-- **Token refresh is single-flight** and survives refresh-token rotation by other Riffle processes. Without that, a refresh race can make Spotify revoke the login.
+- **Token refresh is single-flight** and survives refresh-token rotation by other Liquify processes. Without that, a refresh race can make Spotify revoke the login.
 
-Measured against a local mock of the Web API (`RIFFLE_SPOTIFY_API`, accepted only for loopback addresses):
+Measured against a local mock of the Web API (`LIQUIFY_SPOTIFY_API`, accepted only for loopback addresses):
 
 | Action | Requests |
 |---|---|
@@ -60,9 +60,9 @@ Settings → About shows this session's counts (sent, from cache, stale, shared,
 
 ## Rendering and refresh rate
 
-**Frame pacing.** On Wayland, Riffle draws a frame only when something changed. Before drawing the next frame it waits for the compositor's *frame callback*. KWin sends that callback when it's ready for a new frame on the output the window is on. Rendering therefore follows the display's real refresh rate, whether 60, 144 or 280 Hz. Riffle has no FPS cap of its own, and it never busy-waits or redraws while idle. When you move the window to a monitor with another refresh rate, the pacing follows by itself. Swaps are vsynced, so there's no tearing. On X11, Slint paces with a timer at the monitor's refresh rate.
+**Frame pacing.** On Wayland, Liquify draws a frame only when something changed. Before drawing the next frame it waits for the compositor's *frame callback*. KWin sends that callback when it's ready for a new frame on the output the window is on. Rendering therefore follows the display's real refresh rate, whether 60, 144 or 280 Hz. Liquify has no FPS cap of its own, and it never busy-waits or redraws while idle. When you move the window to a monitor with another refresh rate, the pacing follows by itself. Swaps are vsynced, so there's no tearing. On X11, Slint paces with a timer at the monitor's refresh rate.
 
-**What the compositor decides.** On Wayland the compositor owns presentation. KWin stops sending frame callbacks to minimized or fully hidden windows, so they cost nothing. Adaptive sync (VRR) and the exact presentation time are also KWin's decisions. A client can't force more frames than the compositor presents, and Riffle doesn't pretend to.
+**What the compositor decides.** On Wayland the compositor owns presentation. KWin stops sending frame callbacks to minimized or fully hidden windows, so they cost nothing. Adaptive sync (VRR) and the exact presentation time are also KWin's decisions. A client can't force more frames than the compositor presents, and Liquify doesn't pretend to.
 
 **Measured in 5.1** with the Liquid Glass UI and the release build, on an RTX 2070 SUPER (NVIDIA 620.70). 144 Hz is a real 144 Hz monitor under KWin (Plasma 6, Wayland). The other rates are headless Weston (GL renderer) at fixed rates, since no 280 Hz display is attached. A local song was playing throughout. Each run is 17 animation bursts (three cycles of Search → Local → Settings → Now Playing → Queue → close → Home), excluding the cold first burst after launch. `p50` is the median time between frames.
 
@@ -73,19 +73,19 @@ Settings → About shows this session's counts (sent, from cache, stale, shared,
 | 240 Hz | 238.7 | 4.16 / 4.3–6.1 ms | 46 of 3635 | 0.7–1.2 / 0.9–3.2 ms |
 | 280 Hz | 278.1 | 3.57 / 3.7–5.3 ms | 61 of 4221 | 0.8–1.3 / 0.9–3.0 ms |
 
-The few misses are frames that build a new screen, such as Home's artwork or Now Playing's panel (7–14 ms of CPU, once per transition). The first burst after launch runs at 110–130 fps while textures and glyphs are created. Glass adds 1.2–1.6 ms (median) of GPU-inclusive frame time over solid surfaces (`RIFFLE_FRAME_STATS=gpu`, 60 Hz). During continuous animation the GPU was 23.5 % busy on average (Riffle and the compositor together, at 60 Hz). Riffle uses about 90 MB of video memory.
+The few misses are frames that build a new screen, such as Home's artwork or Now Playing's panel (7–14 ms of CPU, once per transition). The first burst after launch runs at 110–130 fps while textures and glyphs are created. Glass adds 1.2–1.6 ms (median) of GPU-inclusive frame time over solid surfaces (`LIQUIFY_FRAME_STATS=gpu`, 60 Hz). During continuous animation the GPU was 23.5 % busy on average (Liquify and the compositor together, at 60 Hz). Liquify uses about 90 MB of video memory.
 
-**Earlier measurements (3.0, before the glass).** These numbers aren't an internal counter. They were cross-checked from the compositor's side: Weston's protocol log records every frame callback it sends after a repaint that presented Riffle's new buffer. Navigation animations were **presented** at 139–142 fps at 144 Hz and 263–270 fps at 280 Hz. The median and 95th-percentile intervals were one refresh at both rates. Building and submitting a frame takes about **1.0 ms** of CPU (95th percentile 1.2–2.5 ms), well inside even the 3.57 ms budget at 280 Hz. The first ~0.8 s after launch is slower, because textures, glyphs and shadows are created as Home fills in. Track changes occasionally miss a refresh while the new artwork's textures are uploaded.
+**Earlier measurements (3.0, before the glass).** These numbers aren't an internal counter. They were cross-checked from the compositor's side: Weston's protocol log records every frame callback it sends after a repaint that presented Liquify's new buffer. Navigation animations were **presented** at 139–142 fps at 144 Hz and 263–270 fps at 280 Hz. The median and 95th-percentile intervals were one refresh at both rates. Building and submitting a frame takes about **1.0 ms** of CPU (95th percentile 1.2–2.5 ms), well inside even the 3.57 ms budget at 280 Hz. The first ~0.8 s after launch is slower, because textures, glyphs and shadows are created as Home fills in. Track changes occasionally miss a refresh while the new artwork's textures are uploaded.
 
-**Why 3.0 holds high refresh rates.** Profiling (`perf`) showed most of the frame time going into creating GPU framebuffers, not drawing. In femtovg, Slint's renderer, the blur and layer textures behind backdrop blur were deleted after every frame. They were recreated on the next frame, and NVIDIA's driver busy-waits while setting up each framebuffer. Riffle ships a patched femtovg (`vendor/femtovg`, see [RIFFLE-PATCH.md](vendor/femtovg/RIFFLE-PATCH.md)) that keeps recently used textures pooled across frames. The UI also follows rules that keep Slint's texture caches valid during animations:
+**Why 3.0 holds high refresh rates.** Profiling (`perf`) showed most of the frame time going into creating GPU framebuffers, not drawing. In femtovg, Slint's renderer, the blur and layer textures behind backdrop blur were deleted after every frame. They were recreated on the next frame, and NVIDIA's driver busy-waits while setting up each framebuffer. Liquify ships a patched femtovg (`vendor/femtovg`, see [LIQUIFY-PATCH.md](vendor/femtovg/LIQUIFY-PATCH.md)) that keeps recently used textures pooled across frames. The UI also follows rules that keep Slint's texture caches valid during animations:
 
 - Shadows never animate their size, blur or colour. A hover cross-fades to a second, fixed shadow.
 - Icons switch colour instantly and fade only their alpha. An animated tint re-colours the icon into a new texture on every frame.
 - Opacity goes on the blurred element itself, never on a wrapper.
 
-Rendering continuously at 144 Hz went from 81–112 fps (and falling) to a steady 144 fps, at 29 % of one core, with the GPU 21 % busy (Riffle and the compositor together; 13 % at rest). Track-change animations went from 53–59 fps to 140+ fps. Riffle uses 75–98 MB of video memory.
+Rendering continuously at 144 Hz went from 81–112 fps (and falling) to a steady 144 fps, at 29 % of one core, with the GPU 21 % busy (Liquify and the compositor together; 13 % at rest). Track-change animations went from 53–59 fps to 140+ fps. Liquify uses 75–98 MB of video memory.
 
-**Check it on your display:** run `RIFFLE_FRAME_STATS=1 riffle` from a terminal. Every animation logs a line such as `frame burst: 252 frames in 1.74 s = 144.0 fps | interval ms p50 6.95 p95 7.50 …`.
+**Check it on your display:** run `LIQUIFY_FRAME_STATS=1 liquify` from a terminal. Every animation logs a line such as `frame burst: 252 frames in 1.74 s = 144.0 fps | interval ms p50 6.95 p95 7.50 …`.
 
 ## Measurements
 
@@ -96,53 +96,53 @@ Measured for 5.1 on the development machine (CachyOS, RTX 2070 SUPER with NVIDIA
 | Idle RAM (Home, 10 s after start) | **RSS 156 MB · PSS 122 MB** (private 104 MB). 5.0: PSS 177 MB |
 | RAM after browsing (pages, Now Playing, queue) | RSS 167 MB · PSS 132 MB |
 | RAM while playing local FLAC | RSS 169 MB · PSS 133 MB |
-| RAM, Spotify Free playback (*real account*) | Riffle **PSS 127–154 MB**. The Spotify engine adds **≈ 600–700 MB PSS** while playing (up to ~745 MB just after a start) and 0 once stopped |
+| RAM, Spotify Free playback (*real account*) | Liquify **PSS 127–154 MB**. The Spotify engine adds **≈ 600–700 MB PSS** while playing (up to ~745 MB just after a start) and 0 once stopped |
 | Startup to first frame | **0.33–0.36 s** (warm), 0.8 s on a cold start on the 144 Hz desktop |
 | Idle CPU | **0.0 %**, and no redraws while idle |
 | CPU while playing local audio | 4 % of one core with short test tracks, whose progress bar redraws often. A 3-minute song redraws every 180 ms |
-| CPU while Spotify plays (*real account*) | Riffle **0.17 %** of one core. Riffle plus the engine's main processes: 0.2 % (Chromium's renderer process isn't counted there) |
+| CPU while Spotify plays (*real account*) | Liquify **0.17 %** of one core. Liquify plus the engine's main processes: 0.2 % (Chromium's renderer process isn't counted there) |
 | Frame rate | see [Rendering](#rendering-and-refresh-rate) |
 | Spotify engine when not needed | **stopped** after the idle time. Live: switched to local music, closed by the idle reaper on schedule; gone after quitting (`pgrep`) |
 
-Where the memory goes: Riffle's own heap is about 12 MB (heaptrack). The rest is mostly NVIDIA's OpenGL driver: about 28 MB of driver heap, plus its shared libraries, which RSS counts in full. Slint's glyph and texture caches and the decoded artwork on screen account for the remainder. The backdrop blur's offscreen textures cost about 22 MB, and *Reduce transparency* removes them. The 120/180 MB targets aren't met on this NVIDIA setup. The driver alone is a fixed cost that doesn't depend on what Riffle draws. On NVIDIA-only systems Riffle asks libglvnd for NVIDIA's EGL alone. Without that, libglvnd also loads Mesa and LLVM, which cost about 55 MB for nothing. Riffle skips this on hybrid-GPU machines, or if you set `__EGL_VENDOR_LIBRARY_FILENAMES` yourself.
+Where the memory goes: Liquify's own heap is about 12 MB (heaptrack). The rest is mostly NVIDIA's OpenGL driver: about 28 MB of driver heap, plus its shared libraries, which RSS counts in full. Slint's glyph and texture caches and the decoded artwork on screen account for the remainder. The backdrop blur's offscreen textures cost about 22 MB, and *Reduce transparency* removes them. The 120/180 MB targets aren't met on this NVIDIA setup. The driver alone is a fixed cost that doesn't depend on what Liquify draws. On NVIDIA-only systems Liquify asks libglvnd for NVIDIA's EGL alone. Without that, libglvnd also loads Mesa and LLVM, which cost about 55 MB for nothing. Liquify skips this on hybrid-GPU machines, or if you set `__EGL_VENDOR_LIBRARY_FILENAMES` yourself.
 
 ## Spotify Free playback
 
-**Why a built-in engine.** Spotify serves Free-account audio only to its own players. Every outside route needs Premium (librespot, the Web Playback SDK, the Web API's player endpoints, Spotify Soloist). The alternatives mean defeating Spotify's DRM (PlayPlay, Widevine outside a browser) or playing Free audio without Spotify's ads. Riffle does none of those. The full investigation, with sources, is in [docs/RESEARCH.md](docs/RESEARCH.md) and [docs/SPOTIFY.md](docs/SPOTIFY.md). The legitimate route is Spotify's own web player, which plays Free accounts with ads. Riffle runs it as its playback engine for Free accounts.
+**Why a built-in engine.** Spotify serves Free-account audio only to its own players. Every outside route needs Premium (librespot, the Web Playback SDK, the Web API's player endpoints, Spotify Soloist). The alternatives mean defeating Spotify's DRM (PlayPlay, Widevine outside a browser) or playing Free audio without Spotify's ads. Liquify does none of those. The full investigation, with sources, is in [docs/RESEARCH.md](docs/RESEARCH.md) and [docs/SPOTIFY.md](docs/SPOTIFY.md). The legitimate route is Spotify's own web player, which plays Free accounts with ads. Liquify runs it as its playback engine for Free accounts.
 
 **How it works**
-- `riffle-player` (`player/`, about 300 lines of C++) hosts Spotify's web player in Qt WebEngine. It uses Google's Widevine module, downloaded and checked the way Firefox does it. It runs on Qt's **offscreen** platform, so no window ever appears on your desktop.
-- Riffle talks to it over a pipe, one JSON message per line. A small in-page bridge (`player/bridge.js`) reads the player's state:
+- `liquify-player` (`player/`, about 300 lines of C++) hosts Spotify's web player in Qt WebEngine. It uses Google's Widevine module, downloaded and checked the way Firefox does it. It runs on Qt's **offscreen** platform, so no window ever appears on your desktop.
+- Liquify talks to it over a pipe, one JSON message per line. A small in-page bridge (`player/bridge.js`) reads the player's state:
   - the Media Session metadata;
   - the player's own play/pause button;
   - the now-playing area (album and artist links, ad label);
   - which skip and seek controls Spotify currently allows.
 
   It operates the player only the way a person does: media-key handlers, a click on a row's or list's own play button, and the player's own shuffle and repeat controls. It never touches skip limits or entitlements. Ads are left alone unless you switch the ad blocker on (see What's new in 5.3).
-- **Starting a song:** Riffle opens the playlist, album or Liked Songs inside the player and presses the play button of the exact row you clicked. It checks that the expected track is there; long lists are scrolled to the row. The page is made visible to the engine (never to the screen) only for that moment, so it isn't painted while music plays.
-- **Identity:** the track playing is read from the page, or from the list Riffle started, matched in order. That gives Riffle the heart, album and artist links and "Up next".
-- **Lifecycle:** the engine starts on the first Spotify play and stops after the idle time set in Settings → Account. It also stops when Riffle quits (parent-death signal plus closed pipe), or when you sign out (which also clears its Spotify sign-in). Local music and Spotify never play at once: starting one pauses the other.
-- **Sign-in:** the engine keeps Spotify's own web sign-in. If Spotify ever asks again, Riffle shows "Spotify asks you to sign in once" with a **Sign in** button. Spotify's sign-in page then opens on screen, and the engine goes back to headless as soon as Spotify reports you signed in.
+- **Starting a song:** Liquify opens the playlist, album or Liked Songs inside the player and presses the play button of the exact row you clicked. It checks that the expected track is there; long lists are scrolled to the row. The page is made visible to the engine (never to the screen) only for that moment, so it isn't painted while music plays.
+- **Identity:** the track playing is read from the page, or from the list Liquify started, matched in order. That gives Liquify the heart, album and artist links and "Up next".
+- **Lifecycle:** the engine starts on the first Spotify play and stops after the idle time set in Settings → Account. It also stops when Liquify quits (parent-death signal plus closed pipe), or when you sign out (which also clears its Spotify sign-in). Local music and Spotify never play at once: starting one pauses the other.
+- **Sign-in:** the engine keeps Spotify's own web sign-in. If Spotify ever asks again, Liquify shows "Spotify asks you to sign in once" with a **Sign in** button. Spotify's sign-in page then opens on screen, and the engine goes back to headless as soon as Spotify reports you signed in.
 
-**Verified on a Free account** (20 November 2026). These ran through Riffle itself in a nested KWin session, driven by Riffle's own MPRIS controls. Audio went to a silent test output and its level was measured each second.
+**Verified on a Free account** (20 November 2026). These ran through Liquify itself in a nested KWin session, driven by Liquify's own MPRIS controls. Audio went to a silent test output and its level was measured each second.
 
 | Check | Result |
 |---|---|
-| Account | Spotify reports `free`; Riffle shows "Spotify Free" |
+| Account | Spotify reports `free`; Liquify shows "Spotify Free" |
 | Start row 101 of a 256-song playlist (as a click does) | "Death Is No More" (the exact track at row 101) playing after ~7 s |
 | Full length | still playing at 35.9 s, with continuous sound; a 24-minute session (see below) |
 | Pause / resume | Paused, then silence; Playing again from 42.4 s, sound back |
 | Seek +90 s | 42 s → 134.5 s |
 | Next / previous | row 102 "Shadows"; previous restarted it (Spotify's rule after 3 s) |
 | Volume 0.3 → 1.0 | sound level 550 → 15 → 745 |
-| Quit, restart Riffle, play another row | engine gone with Riffle; the new row played without signing in again |
+| Quit, restart Liquify, play another row | engine gone with Liquify; the new row played without signing in again |
 | Idle shutdown (1 min, for the test) | engine stopped on its own after the pause |
-| Spotify app / extra browser | none running; the engine is `riffle-player` and its WebEngine processes only |
+| Spotify app / extra browser | none running; the engine is `liquify-player` and its WebEngine processes only |
 | Ads | see "Ads" below |
 
 **Ads.** Detecting an ad uses Spotify's own markers: the now-playing area's "Advertisement" label, its ad link and ad subtitle, the like/dislike-ad buttons, no album or artist links, and disabled skip buttons. Seen live in November 2026, an ad's audio is an MP3 from `adstudio-assets.scdn.co/mp3/` played in its own media element, and an ad break is usually two 30-second ads. With the ad blocker off, ads play as Spotify sends them. With it on, they're swapped for silence and over in about 2 s (see What's new in 5.3).
 
-**Memory** (PSS of the engine and all its processes, release Riffle, Qt WebEngine 6.14):
+**Memory** (PSS of the engine and all its processes, release Liquify, Qt WebEngine 6.14):
 
 | | Before 5.0 (opt-in web player) | 5.0 engine |
 |---|---|---|
@@ -161,7 +161,7 @@ The rest is the floor for Chromium plus Widevine:
 - **About 250 MB is shared library code** (Qt WebEngine mapped into each process). It's counted per process but shared with the system page cache.
 - **Spotify's app itself** is about 180 MB, with a 78 MB JavaScript heap.
 
-These made no measurable difference: V8 "lite mode", a smaller V8 young generation, and Chromium's low-end-device mode. Two things would save more, but Riffle doesn't do them:
+These made no measurable difference: V8 "lite mode", a smaller V8 young generation, and Chromium's low-end-device mode. Two things would save more, but Liquify doesn't do them:
 - **Turning off Chromium's sandbox** would save ~40 MB, but would expose your session to the third-party ad scripts the page runs.
 - **Blocking images** would also block Spotify's display ads.
 
@@ -189,23 +189,23 @@ src/
 │   ├── local.rs         audio thread: Symphonia → rodio, gapless queue hand-over, native rate
 │   ├── queue.rs         order, shuffle, repeat, up-next
 │   ├── spotify_engine.rs librespot Spirc (Premium) / web-player route (Free), reconnect, idle reaper
-│   ├── webplayer.rs     riffle-player process bridge (JSON over stdin/stdout)
+│   ├── webplayer.rs     liquify-player process bridge (JSON over stdin/stdout)
 │   └── widevine.rs      Google's Widevine module via Mozilla's update service, SHA-512 verified
 ├── system/
 │   ├── mpris.rs  tray.rs  notify.rs  sleep.rs  portal.rs  instance.rs   (all zbus on the shared runtime)
 └── ui/                  Slint glue: navigation, lazy artwork, page loaders, now playing, actions,
                          net.rs (status pill, auto-reload after a cooldown)
 ui/*.slint               the interface: glass materials, motion vocabulary, pages, player, lyrics, queue, mini player
-vendor/femtovg/          femtovg 0.28.0: transient textures pooled across frames + the Liquid Glass pass (RIFFLE-PATCH.md)
-vendor/i-slint-*/        Slint 1.19.0 compiler/core/renderer: the glass-* properties (RIFFLE-SLINT-PATCH.md)
-player/                  riffle-player (headless Qt WebEngine engine for Spotify Free) + bridge.js + tests/
+vendor/femtovg/          femtovg 0.28.0: transient textures pooled across frames + the Liquid Glass pass (LIQUIFY-PATCH.md)
+vendor/i-slint-*/        Slint 1.19.0 compiler/core/renderer: the glass-* properties (LIQUIFY-SLINT-PATCH.md)
+player/                  liquify-player (headless Qt WebEngine engine for Spotify Free) + bridge.js + tests/
 ```
 
-**Threads:** UI (Slint) · tokio runtime (2 workers, capped blocking pool) · one audio thread · a process-launcher thread (child processes are started from a thread that lives as long as Riffle, so `PR_SET_PDEATHSIG` only fires when Riffle exits) · librespot's threads (Premium only).
+**Threads:** UI (Slint) · tokio runtime (2 workers, capped blocking pool) · one audio thread · a process-launcher thread (child processes are started from a thread that lives as long as Liquify, so `PR_SET_PDEATHSIG` only fires when Liquify exits) · librespot's threads (Premium only).
 
 **Glass.** A `glass-material` element is drawn by `Canvas::glass_rect` in the vendored femtovg: one fragment shader evaluates Glass-HQ's material per pixel (the continuous-corner distance field and normal, refraction along the normal, the frost and fill blurs, tone curve, tint, rim light, specular lobes and the press glow). Clear glass reads a copy of the screen in its single draw. Regular glass copies its footprint at half resolution and blurs it once, and the wider fill blur is a ring of taps over that in the shader. One copy of the screen per frame serves every surface whose area nothing has drawn over since.
 
-The window background is the playing cover, blurred and colour-graded once in Rust into a 96×96 texture. The GPU scales it to fill the window and cross-fades it between tracks. A static screen costs nothing to redraw. The optional *Translucent window* setting asks KWin to blur your desktop behind Riffle (`org_kde_kwin_blur` through winit).
+The window background is the playing cover, blurred and colour-graded once in Rust into a 96×96 texture. The GPU scales it to fill the window and cross-fades it between tracks. A static screen costs nothing to redraw. The optional *Translucent window* setting asks KWin to blur your desktop behind Liquify (`org_kde_kwin_blur` through winit).
 
 **Playback ticks.** While playing, the progress bar updates about once per pixel of movement (duration/1000, 50–500 ms; ≤ 100 ms with synced lyrics), and never while the window is hidden. Each tick is one redraw.
 
@@ -213,20 +213,20 @@ The window background is the playing cover, blurred and colour-graded once in Ru
 
 ```bash
 cargo test                                   # unit, UI interaction and integration tests
-RIFFLE_TEST_SINK=<null sink> cargo test -- --ignored gapless    # real-audio gapless test
+LIQUIFY_TEST_SINK=<null sink> cargo test -- --ignored gapless    # real-audio gapless test
 cargo build --release
-cmake -S player -B player/build && cmake --build player/build   # the Spotify engine (riffle-player)
-python3 player/tests/drive_bridge.py player/build/riffle-player # the engine's offline bridge tests
+cmake -S player -B player/build && cmake --build player/build   # the Spotify engine (liquify-player)
+python3 player/tests/drive_bridge.py player/build/liquify-player # the engine's offline bridge tests
 ```
 
 Packages:
 
 - **Flatpak** (every distribution): `packaging/flatpak/io.github.Abbas_AG.Riffle.yml`, built with `org.flatpak.Builder` (see the comment at its top).
-- **Arch Linux**: `cd packaging/arch && makepkg -f && sudo pacman -U riffle-*.pkg.tar.zst` after `cargo build --release`.
+- **Arch Linux**: `cd packaging/arch && makepkg -f && sudo pacman -U liquify-*.pkg.tar.zst` after `cargo build --release`.
 
 Dependencies for a native build: Rust ≥ 1.88, `fontconfig`, `libxkbcommon`, `wayland`, `libglvnd`, `alsa-lib`, `libpulse`, and the Inter font. The Spotify engine needs Qt ≥ 6.8 with Qt WebEngine. PipeWire (`pw-dump`, `pw-cli`, `pipewire`) for device choice and sound effects.
 
-Diagnostics: `RIFFLE_FRAME_STATS=1` logs frame timing per animation. `RUST_LOG=riffle=debug` logs request-manager decisions, but never tokens. `RUST_LOG=riffle::playback=debug` logs the engine's reports, and each shuffle/repeat press with the labels it went through. The ad blocker's steps (ad start/end, swaps, stalls) log at info level. `examples/native_check` checks the native browse layer against a signed-in account (counts only).
+Diagnostics: `LIQUIFY_FRAME_STATS=1` logs frame timing per animation. `RUST_LOG=liquify=debug` logs request-manager decisions, but never tokens. `RUST_LOG=liquify::playback=debug` logs the engine's reports, and each shuffle/repeat press with the labels it went through. The ad blocker's steps (ad start/end, swaps, stalls) log at info level. `examples/native_check` checks the native browse layer against a signed-in account (counts only).
 
 ## Files
 
@@ -234,12 +234,12 @@ Paths for a native install; the Flatpak keeps the same layout under `~/.var/app/
 
 | Path | Contents |
 |---|---|
-| `~/.config/riffle/settings.json` | preferences |
-| `~/.config/riffle/secrets.json` | Spotify refresh token (mode 0600, never logged) |
-| `~/.local/share/riffle/library.sqlite3` | local library, playlists, play history, lyrics cache |
-| `~/.local/share/riffle/librespot/` | Premium playback credentials |
-| `~/.local/share/riffle/webplayer/`, `widevine/` | the built-in Spotify engine's profile (its Spotify session) and Google's Widevine module |
-| `~/.cache/riffle/` | artwork (≤ 200 MB), Web API cache, Spotify audio cache (Premium, size in Settings) |
+| `~/.config/liquify/settings.json` | preferences |
+| `~/.config/liquify/secrets.json` | Spotify refresh token (mode 0600, never logged) |
+| `~/.local/share/liquify/library.sqlite3` | local library, playlists, play history, lyrics cache |
+| `~/.local/share/liquify/librespot/` | Premium playback credentials |
+| `~/.local/share/liquify/webplayer/`, `widevine/` | the built-in Spotify engine's profile (its Spotify session) and Google's Widevine module |
+| `~/.cache/liquify/` | artwork (≤ 200 MB), Web API cache, Spotify audio cache (Premium, size in Settings) |
 
 ## Known limitations
 
@@ -248,13 +248,13 @@ Paths for a native install; the Flatpak keeps the same layout under `~/.var/app/
 - **Premium playback paths are untested live** (the test account is Free). That includes starting a duplicated song at its own position.
 - **The first ~0.8 s after launch animates below the display rate,** while Home's textures, glyphs and shadows are created.
 - **Glass costs GPU time.** It's used only on floating and chrome surfaces, 1.2–1.6 ms per frame in total on an RTX 2070 SUPER. *Reduce transparency* turns it off.
-- **Glass-HQ's React components don't run in Riffle.** Its material is ported into Riffle's renderer, and its components are re-implemented natively under the same names (see 5.1). That library's own WebGPU path, diagnostics and counters therefore don't apply. Riffle's equivalent is `RIFFLE_FRAME_STATS`.
-- **Spotify's player sometimes undoes a start** as it settles it. Riffle presses play once more when it can tell the new song was undone. It never presses play before the new song shows, so a slow start can't resume the previous song.
-- **Spotify Free plays through Spotify's own web player** (the built-in engine). It needs Qt WebEngine and Google's Widevine module, and uses ~600–670 MB while playing. Adding to Spotify's queue isn't offered on Free in Riffle yet ("Up next" shows what Spotify plays next from your list). Riffle depends on the web player's page structure and shortcuts, which Spotify can change. The ad blocker in particular depends on where Spotify serves ad audio from: uBlock Origin's own rules for it changed twice in 2025–26.
+- **Glass-HQ's React components don't run in Liquify.** Its material is ported into Liquify's renderer, and its components are re-implemented natively under the same names (see 5.1). That library's own WebGPU path, diagnostics and counters therefore don't apply. Liquify's equivalent is `LIQUIFY_FRAME_STATS`.
+- **Spotify's player sometimes undoes a start** as it settles it. Liquify presses play once more when it can tell the new song was undone. It never presses play before the new song shows, so a slow start can't resume the previous song.
+- **Spotify Free plays through Spotify's own web player** (the built-in engine). It needs Qt WebEngine and Google's Widevine module, and uses ~600–670 MB while playing. Adding to Spotify's queue isn't offered on Free in Liquify yet ("Up next" shows what Spotify plays next from your list). Liquify depends on the web player's page structure and shortcuts, which Spotify can change. The ad blocker in particular depends on where Spotify serves ad audio from: uBlock Origin's own rules for it changed twice in 2025–26.
 - **Spotify's first play after it restores a session is slow** (4–5 s when the song you click is the one it had loaded): that's Spotify's player, not the engine.
 - **The shared Web API quota was exhausted throughout the 3.0 live test** (`429`, `Retry-After` 37–59 s on every request). That's why 3.1 moved browsing to the native session. A cold-cache 3.1 start in the same conditions loaded Home with 0 Web API requests.
-- **Native browsing uses Spotify's internal client endpoints,** as librespot does for playback. They aren't a documented public API and may change. Riffle falls back to the Web API when they fail.
+- **Native browsing uses Spotify's internal client endpoints,** as librespot does for playback. They aren't a documented public API and may change. Liquify falls back to the Web API when they fail.
 
 ## Licenses
 
-Riffle is MIT. The UI toolkit Slint is used under its Royalty‑free Desktop license (attribution under Settings → About). The vendored femtovg is MIT/Apache‑2.0. The Liquid Glass material is ported from Glass-HQ's liquid-glass (MIT; its licence ships as `/usr/share/licenses/riffle/LICENSE-liquid-glass`). Spotify is a trademark of Spotify AB, and Riffle isn't affiliated with Spotify.
+Liquify is MIT. The UI toolkit Slint is used under its Royalty‑free Desktop license (attribution under Settings → About). The vendored femtovg is MIT/Apache‑2.0. The Liquid Glass material is ported from Glass-HQ's liquid-glass (MIT; its licence ships as `/usr/share/licenses/liquify/LICENSE-liquid-glass`). Spotify is a trademark of Spotify AB, and Liquify isn't affiliated with Spotify.

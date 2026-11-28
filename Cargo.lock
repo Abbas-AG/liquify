@@ -3366,6 +3366,48 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
+name = "liquify"
+version = "6.0.0"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "dirs",
+ "env_logger",
+ "flate2",
+ "futures-util",
+ "i-slint-backend-testing",
+ "image",
+ "ksni",
+ "libc",
+ "librespot-connect",
+ "librespot-core",
+ "librespot-metadata",
+ "librespot-playback",
+ "librespot-protocol",
+ "lofty",
+ "log",
+ "mpris-server",
+ "parking_lot",
+ "protobuf",
+ "rand 0.9.5",
+ "reqwest 0.13.5",
+ "rodio",
+ "rusqlite",
+ "rustls 0.23.46",
+ "serde",
+ "serde_json",
+ "sha2",
+ "slint",
+ "slint-build",
+ "tempfile",
+ "tokio",
+ "url",
+ "walkdir",
+ "winit",
+ "zbus 5.19.0",
+]
+
+[[package]]
 name = "litemap"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5158,48 +5200,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 dependencies = [
  "bytemuck",
-]
-
-[[package]]
-name = "riffle"
-version = "5.7.1"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "dirs",
- "env_logger",
- "flate2",
- "futures-util",
- "i-slint-backend-testing",
- "image",
- "ksni",
- "libc",
- "librespot-connect",
- "librespot-core",
- "librespot-metadata",
- "librespot-playback",
- "librespot-protocol",
- "lofty",
- "log",
- "mpris-server",
- "parking_lot",
- "protobuf",
- "rand 0.9.5",
- "reqwest 0.13.5",
- "rodio",
- "rusqlite",
- "rustls 0.23.46",
- "serde",
- "serde_json",
- "sha2",
- "slint",
- "slint-build",
- "tempfile",
- "tokio",
- "url",
- "walkdir",
- "winit",
- "zbus 5.19.0",
 ]
 
 [[package]]

@@ -4,26 +4,26 @@ use super::{SysCmd, SysTx};
 use ksni::menu::StandardItem;
 use ksni::{MenuItem, Tray, TrayMethods};
 
-pub struct RiffleTray {
+pub struct LiquifyTray {
     tx: SysTx,
     pub playing: bool,
     pub title: String,
     pub free_plan: bool,
 }
 
-impl Tray for RiffleTray {
+impl Tray for LiquifyTray {
     fn id(&self) -> String {
-        "riffle".into()
+        "liquify".into()
     }
     fn title(&self) -> String {
-        "Riffle".into()
+        "Liquify".into()
     }
     fn icon_name(&self) -> String {
         super::sandbox::app_id().into()
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: "Riffle".into(),
+            title: "Liquify".into(),
             description: if self.title.is_empty() { String::new() } else { self.title.clone() },
             ..Default::default()
         }
@@ -52,7 +52,7 @@ impl Tray for RiffleTray {
             item("Previous", "media-skip-backward", SysCmd::Prev),
             item("Next", "media-skip-forward", SysCmd::Next),
             MenuItem::Separator,
-            item("Show / Hide Riffle", "riffle", SysCmd::ShowHide),
+            item("Show / Hide Liquify", "liquify", SysCmd::ShowHide),
         ];
         if self.free_plan {
             m.push(item("Show Spotify window", "internet-web-browser", SysCmd::OpenSpotifyWindow));
@@ -63,10 +63,10 @@ impl Tray for RiffleTray {
     }
 }
 
-pub async fn spawn(tx: SysTx) -> Option<ksni::Handle<RiffleTray>> {
+pub async fn spawn(tx: SysTx) -> Option<ksni::Handle<LiquifyTray>> {
     // In a Flatpak, the item registers under its connection's own name: a
     // sandbox may not take an org.kde.StatusNotifierItem-… name.
-    let tray = RiffleTray { tx, playing: false, title: String::new(), free_plan: false };
+    let tray = LiquifyTray { tx, playing: false, title: String::new(), free_plan: false };
     match tray.disable_dbus_name(super::sandbox::in_flatpak()).spawn().await {
         Ok(h) => Some(h),
         Err(e) => {

@@ -1,8 +1,8 @@
-//! RIFFLE_TEST_RECORD=<out.mp4>: records the window, frame by frame as it's
+//! LIQUIFY_TEST_RECORD=<out.mp4>: records the window, frame by frame as it's
 //! drawn, into a video (for demos). Each rendered frame is read back from the
 //! GPU after drawing; a writer feeds ffmpeg a steady 60 fps stream, repeating
-//! the last frame while nothing changes (Riffle draws nothing when idle).
-//! RIFFLE_TEST_RECORD_FROM=<ms> starts it later (skips startup).
+//! the last frame while nothing changes (Liquify draws nothing when idle).
+//! LIQUIFY_TEST_RECORD_FROM=<ms> starts it later (skips startup).
 
 use std::io::Write;
 use std::sync::{Arc, Condvar, Mutex};
@@ -16,8 +16,8 @@ struct Shared {
     done: (Mutex<bool>, Condvar),
 }
 
-/// When the scripted test timeline (RIFFLE_TEST_UI) started: the recording's
-/// clock starts from it, so video time = timeline time − RIFFLE_TEST_RECORD_FROM.
+/// When the scripted test timeline (LIQUIFY_TEST_UI) started: the recording's
+/// clock starts from it, so video time = timeline time − LIQUIFY_TEST_RECORD_FROM.
 static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 pub fn set_epoch() {
     let _ = EPOCH.set(Instant::now());
@@ -35,8 +35,8 @@ static ACTIVE: Mutex<Option<Arc<Shared>>> = Mutex::new(None);
 
 impl Recorder {
     pub fn from_env() -> Option<Self> {
-        let out = std::env::var("RIFFLE_TEST_RECORD").ok().filter(|s| !s.is_empty())?;
-        let from = std::env::var("RIFFLE_TEST_RECORD_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0u64);
+        let out = std::env::var("LIQUIFY_TEST_RECORD").ok().filter(|s| !s.is_empty())?;
+        let from = std::env::var("LIQUIFY_TEST_RECORD_FROM").ok().and_then(|v| v.parse().ok()).unwrap_or(0u64);
         let shared = Arc::new(Shared { frame: Mutex::new(None), stop: Mutex::new(false), done: (Mutex::new(false), Condvar::new()) });
         *ACTIVE.lock().unwrap() = Some(shared.clone());
         Some(Self { read: None, from_ms: from, shared, started: false, out })

@@ -2,6 +2,17 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## 6.0 — Liquify
+
+- **Riffle is now Liquify**, with a new icon. Updating moves your settings, library, Spotify sign-in and caches over by itself; the Arch package `liquify` replaces `riffle`.
+- **Spotify Premium plays even when Spotify won't give third-party players its keys.** Spotify stopped doing so for newer accounts (every song was "not available"). Liquify asks once as Premium connects and, if refused, plays through Spotify's own player (no ads) before you ever see an error. Accounts that still get keys play natively as before.
+- **Your plan follows Spotify**: an upgrade to Premium (or back to Free) is noticed at startup, and *Re-check plan* asks Spotify itself instead of a saved answer.
+- **Ads no longer stall** when Spotify's player misses the end of one: Liquify nudges it on by itself.
+- **The volume is right from the start**: Spotify's player starts at the slider's level (it could play quieter until the slider was moved).
+- **The player bar sits fully in the window** before the first song too.
+- **Settings → About → Save log** writes a problem report (without your password or username) to send with a bug report.
+- Play/Pause, Next and Previous in Liquify's menu in your launcher or taskbar.
+
 ## 5.7.1 — Sign in from your browser
 
 - **Sign in with Spotify opens your own browser.** In Riffle's sign-in window, Spotify's reCAPTCHA wouldn't let some people through. Your browser passes it, and is often signed in to Spotify already. Riffle picks up the sign-in by itself when you're done.

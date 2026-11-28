@@ -2412,7 +2412,7 @@ fn build(l: &mut Loader) {
         in property <length> border-top-right-radius;
         in property <length> border-bottom-left-radius;
         in property <length> border-bottom-right-radius;
-        // RIFFLE-PATCH: Liquid Glass material.
+        // LIQUIFY-PATCH: Liquid Glass material.
         in property <int> glass-material;
         in property <bool> glass-dark;
         in property <length> glass-refraction;

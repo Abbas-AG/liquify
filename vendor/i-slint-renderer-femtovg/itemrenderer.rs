@@ -141,11 +141,11 @@ fn rect_with_radius_to_path(
     path
 }
 
-/// RIFFLE-PATCH: rounded clips as femtovg clip shapes (see `visit_clip`);
-/// `RIFFLE_CLIP_LAYERS=1` brings back the layer path.
+/// LIQUIFY-PATCH: rounded clips as femtovg clip shapes (see `visit_clip`);
+/// `LIQUIFY_CLIP_LAYERS=1` brings back the layer path.
 fn rounded_clip_shapes() -> bool {
     static SHAPES: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SHAPES.get_or_init(|| std::env::var_os("RIFFLE_CLIP_LAYERS").is_none())
+    *SHAPES.get_or_init(|| std::env::var_os("LIQUIFY_CLIP_LAYERS").is_none())
 }
 
 /// Whether the walk from an `Opacity` down to the `BackdropBlur` it wraps passes through `item`,
@@ -572,7 +572,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
 
                 let shadow_image_width = shadow_rect.width().ceil() as u32;
                 let shadow_image_height = shadow_rect.height().ceil() as u32;
-                if std::env::var_os("RIFFLE_FBO_LOG").is_some() {
+                if std::env::var_os("LIQUIFY_FBO_LOG").is_some() {
                     i_slint_core::debug_log!(
                         "new shadow {shadow_image_width}x{shadow_image_height} for {:?} blur {} radius {:?} solid {}",
                         item_rc.geometry().size,
@@ -669,7 +669,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         let pad = ((box_shadow.blur() + box_shadow.spread()) * self.scale_factor).get();
         let offset = LogicalPoint::from_lengths(box_shadow.offset_x(), box_shadow.offset_y())
             * self.scale_factor;
-        // RIFFLE-PATCH: a shadow reduced for nine-slicing (see
+        // LIQUIFY-PATCH: a shadow reduced for nine-slicing (see
         // BoxShadowOptions::reduce_for_nine_slice) is drawn at the element's
         // full size by stretching its middle texel column and row.
         let (tw, th) = (shadow_image_size.width as f32, shadow_image_size.height as f32);
@@ -774,7 +774,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
             return RenderingResult::ContinueRenderingWithoutChildren;
         }
 
-        // RIFFLE-PATCH: femtovg 0.28 clips to a rounded rectangle in the
+        // LIQUIFY-PATCH: femtovg 0.28 clips to a rounded rectangle in the
         // fragment shader of each draw under it (a clip shape), so a rounded
         // clip no longer renders its children into a layer: one offscreen
         // pass (a framebuffer switch, which NVIDIA's driver makes costly)
@@ -1409,7 +1409,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         backdrop_blur: Pin<&i_slint_core::items::BackdropBlur>,
         size: LogicalSize,
     ) {
-        // RIFFLE-PATCH: Liquid Glass (vendor/femtovg/src/glass.rs).
+        // LIQUIFY-PATCH: Liquid Glass (vendor/femtovg/src/glass.rs).
         let material = match backdrop_blur.glass_material() {
             1 => Some(femtovg::GlassMaterial::Clear),
             2 => Some(femtovg::GlassMaterial::Regular),
@@ -1631,7 +1631,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                 })
                 .map(ItemGraphicsCacheEntry::Texture)
                 .map(|cache_entry| {
-                    // RIFFLE-PATCH: a solid color tints at draw time
+                    // LIQUIFY-PATCH: a solid color tints at draw time
                     // (femtovg::Paint::image_colorized); only a gradient
                     // is rendered into an image of its own.
                     match item.colorize() {
@@ -1675,7 +1675,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         };
 
         let image_id = cached_image.id;
-        // RIFFLE-PATCH: see the cache entry above.
+        // LIQUIFY-PATCH: see the cache entry above.
         let solid_tint = match item.colorize() {
             Brush::SolidColor(color) if color.alpha() > 0 => Some(to_femtovg_color(&color)),
             _ => None,

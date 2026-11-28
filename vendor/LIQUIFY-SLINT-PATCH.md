@@ -1,16 +1,16 @@
-# Slint 1.19.0, patched for Riffle's Liquid Glass
+# Slint 1.19.0, patched for Liquify's Liquid Glass
 
 Three Slint crates are vendored unmodified from crates.io 1.19.0 except for
-the changes below. `Cargo.toml` at the Riffle root points `[patch.crates-io]`
-at them. Every change is marked `RIFFLE-PATCH` in the source.
+the changes below. `Cargo.toml` at the Liquify root points `[patch.crates-io]`
+at them. Every change is marked `LIQUIFY-PATCH` in the source.
 
 ## Why
 
-Riffle's glass is ported from [Glass-HQ's liquid-glass](https://github.com/Glass-HQ/liquid-glass)
+Liquify's glass is ported from [Glass-HQ's liquid-glass](https://github.com/Glass-HQ/liquid-glass)
 (MIT). That library refracts browser DOM with SVG filters and renders its
 displacement maps with WebGPU, so it can't run in a native Slint window, and
 adding a browser engine for it was ruled out. The same material is drawn here
-by Riffle's renderer instead (see `femtovg/RIFFLE-PATCH.md`). Slint needed a
+by Liquify's renderer instead (see `femtovg/LIQUIFY-PATCH.md`). Slint needed a
 way to ask for it per element.
 
 ## i-slint-compiler
@@ -42,10 +42,10 @@ way to ask for it per element.
 - `itemrenderer.rs`, `visit_clip`: a rounded clip (`clip: true` with a border
   radius, such as every rounded cover) is a femtovg clip shape, evaluated in
   the fragment shader of each draw under it, instead of rendering the
-  children into an offscreen layer every frame. `RIFFLE_CLIP_LAYERS=1` brings
+  children into an offscreen layer every frame. `LIQUIFY_CLIP_LAYERS=1` brings
   back the layer path.
 
-## Riffle 5.4: drawing cost
+## Liquify 5.4: drawing cost
 
 - `i-slint-core/graphics/boxshadow.rs`, `boxshadowcache.rs`: **nine-sliced
   drop shadows.** `BoxShadowOptions::reduce_for_nine_slice` shrinks the
@@ -64,14 +64,14 @@ way to ask for it per element.
 - `i-slint-renderer-femtovg/images.rs`: `Texture::new_empty_on_gpu` takes a
   recycled image (`create_image_empty_recycled`) and returns it when
   dropped (`recycle_image`).
-- `RIFFLE_FBO_LOG=1` also logs each shadow rendered.
+- `LIQUIFY_FBO_LOG=1` also logs each shadow rendered.
 
-Tests: `graphics::boxshadow::riffle_nine_slice_tests` (448 `i-slint-core`
+Tests: `graphics::boxshadow::liquify_nine_slice_tests` (448 `i-slint-core`
 tests pass; they need Slint's `internal/common/sharedfontique/Inter-VariableFont.ttf`
 next to the vendored crates as `vendor/common/sharedfontique/`).
 
 ## Tests
 
-`cargo test` in Riffle runs the UI interaction tests (`src/ui/ui_tests.rs`)
+`cargo test` in Liquify runs the UI interaction tests (`src/ui/ui_tests.rs`)
 against the patched compiler; `cargo test --lib` in `femtovg` covers the
 glass outline and the pass structure.

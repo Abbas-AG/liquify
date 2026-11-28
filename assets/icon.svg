@@ -1,16 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1ed760"/><stop offset="1" stop-color="#0b8f6a"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8b5cf6"/>
+      <stop offset="0.55" stop-color="#6d28d9"/>
+      <stop offset="1" stop-color="#0891b2"/>
+    </linearGradient>
+    <radialGradient id="bgglow" cx="0.3" cy="0.2" r="0.8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="drop" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.98"/>
+      <stop offset="1" stop-color="#e0f2fe" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c3aed"/>
+      <stop offset="1" stop-color="#0e7490"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <rect x="64" y="64" width="896" height="896" rx="220" fill="#121614"/>
-  <g fill="url(#g)">
-    <rect x="232" y="420" width="88" height="184" rx="44"/>
-    <rect x="372" y="300" width="88" height="424" rx="44"/>
-    <rect x="512" y="210" width="88" height="604" rx="44"/>
-    <rect x="652" y="340" width="88" height="344" rx="44"/>
-    <rect x="792" y="450" width="0" height="0"/>
+  <!-- background squircle -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bg)"/>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bgglow)"/>
+  <rect x="17.5" y="17.5" width="477" height="477" rx="114.5" fill="none" stroke="url(#rim)" stroke-width="3"/>
+  <!-- the glass drop -->
+  <path d="M256 84 C222 146 124 230 124 306 C124 380 183 438 256 438 C329 438 388 380 388 306 C388 230 290 146 256 84 Z" fill="#1e1b4b" fill-opacity="0.22" transform="translate(0 14)"/>
+  <path d="M256 84 C222 146 124 230 124 306 C124 380 183 438 256 438 C329 438 388 380 388 306 C388 230 290 146 256 84 Z" fill="url(#drop)"/>
+  <!-- sound in the drop -->
+  <g fill="url(#bars)">
+    <rect x="183" y="294" width="24" height="56" rx="12"/>
+    <rect x="221" y="258" width="24" height="128" rx="12"/>
+    <rect x="259" y="276" width="24" height="92" rx="12"/>
+    <rect x="297" y="300" width="24" height="44" rx="12"/>
   </g>
-  <circle cx="790" cy="512" r="44" fill="url(#g)"/>
+  <!-- specular highlight -->
+  <path d="M206 210 C222 182 240 160 252 146" fill="none" stroke="#ffffff" stroke-opacity="0.9" stroke-width="14" stroke-linecap="round"/>
+  <ellipse cx="190" cy="250" rx="9" ry="13" fill="#ffffff" opacity="0.8" transform="rotate(25 190 250)"/>
 </svg>

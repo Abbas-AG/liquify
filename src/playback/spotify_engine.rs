@@ -1,5 +1,5 @@
 //! Spotify playback engine: librespot running in-process as a Spotify
-//! Connect device ("Riffle (hostname)").
+//! Connect device ("Liquify (hostname)").
 //!
 //! The engine emits events on `engine://event` using the same small JSON
 //! vocabulary the frontend player understands (playback_state,
@@ -37,8 +37,8 @@ pub enum EngineEvent {
     /// volume_changed, options_changed, error).
     Json(Value),
     Status(EngineStatus),
-    /// The Spotify window asked to bring Riffle's window forward.
-    ShowRiffle,
+    /// The Spotify window asked to bring Liquify's window forward.
+    ShowLiquify,
 }
 
 pub type EngineListener = Arc<dyn Fn(EngineEvent) + Send + Sync>;
@@ -79,7 +79,7 @@ pub struct EngineStatus {
     pub connected: bool,
     /// Account plan as reported by Spotify: "premium", "free", … (None = unknown yet).
     pub tier: Option<String>,
-    /// "librespot" (in-process, Premium), "webplayer" (Spotify's web player inside Riffle, Free) or "none".
+    /// "librespot" (in-process, Premium), "webplayer" (Spotify's web player inside Liquify, Free) or "none".
     pub backend: String,
     /// Built-in Spotify web player (Free route) state.
     pub web: WebStatus,
@@ -146,7 +146,7 @@ struct Inner {
     web: Option<WebPlayer>,
     /// Last time the web player was playing (idle shutdown).
     web_last_active: Option<Instant>,
-    /// Riffle's sign-in (the component in sign-in mode), while it runs.
+    /// Liquify's sign-in (the component in sign-in mode), while it runs.
     signin: Option<WebPlayer>,
     /// The last start librespot was asked for ("play" with a song, or
     /// "load"), to start again on the web player if librespot can't play.
@@ -218,7 +218,7 @@ fn librespot_usable(tier: &str, failed_at: u64) -> bool {
     tier_uses_librespot(Some(tier)) && unix_now().saturating_sub(failed_at) >= LIBRESPOT_RETRY_SECS
 }
 
-/// Where Riffle's sign-in is (see [`Engine::open_signin`]).
+/// Where Liquify's sign-in is (see [`Engine::open_signin`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum SignIn {
     /// Spotify's page is loading; no window yet.
@@ -227,7 +227,7 @@ pub enum SignIn {
     Shown,
     /// A silent check found no live session: the person is needed.
     NeedsUser,
-    /// Spotify sent the authorisation on to Riffle's loopback listener.
+    /// Spotify sent the authorisation on to Liquify's loopback listener.
     Redirected,
     /// The window was closed (or the component ended) before that.
     Closed,
@@ -389,8 +389,8 @@ impl Engine {
         }
     }
 
-    /// Riffle's one sign-in: Spotify's own sign-in page at `url` (the
-    /// account authorisation Riffle asks for), in the Spotify component's
+    /// Liquify's one sign-in: Spotify's own sign-in page at `url` (the
+    /// account authorisation Liquify asks for), in the Spotify component's
     /// profile. Signing in there also signs the web player in, so Free
     /// playback needs nothing more. The window appears only if Spotify
     /// needs the person; a saved session goes straight through. `silent`:
@@ -529,7 +529,7 @@ impl Engine {
                 let mut s = config::load_settings();
                 s.librespot_failed_at = unix_now();
                 let _ = config::save_settings(&s);
-                self.emit(json!({"type": "takeover", "message": "Spotify only lets this account play through its own player, so Riffle uses Spotify's web player (still Premium, no ads)."}));
+                self.emit(json!({"type": "takeover", "message": "Spotify only lets this account play through its own player, so Liquify uses Spotify's web player (still Premium, no ads)."}));
             }
         }
         let again = {
@@ -545,7 +545,7 @@ impl Engine {
         }
     }
 
-    /// Free plans: run Spotify's own web player inside Riffle, headless.
+    /// Free plans: run Spotify's own web player inside Liquify, headless.
     pub async fn use_webplayer(&self) -> Result<()> {
         self.stop_librespot();
         if self.inner.lock().web.as_ref().is_some_and(|w| w.status().running) {
@@ -567,12 +567,15 @@ impl Engine {
         }
         self.emit_status();
         let res = async {
-            let http = reqwest::Client::builder().user_agent(concat!("Riffle/", env!("CARGO_PKG_VERSION"))).build()?;
+            let http = reqwest::Client::builder().user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION"))).build()?;
             let cdm = widevine::ensure(&http).await?;
             self.inner.lock().status.widevine = widevine::version_of(&cdm);
             let me = self.clone();
             let me2 = self.clone();
             let st = config::load_settings();
+            // (Read before the call: a lock held across it would deadlock with
+            // the status the player reports while it starts.)
+            let volume = self.inner.lock().state.volume;
             WebPlayer::start(
                 Some(&cdm),
                 config::data_dir().join("webplayer"),
@@ -580,10 +583,10 @@ impl Engine {
                 Mode::Headless,
                 st.block_ads,
                 st.effects.enabled.then(|| super::effects::SINK.to_string()),
-                self.inner.lock().state.volume,
+                volume,
                 Arc::new(move |v| {
-                    if v["type"] == "show_riffle" {
-                        (me.listener)(EngineEvent::ShowRiffle);
+                    if v["type"] == "show_liquify" {
+                        (me.listener)(EngineEvent::ShowLiquify);
                     } else {
                         if v["type"] == "playback_state" {
                             me.inner.lock().state.status = match v["status"].as_str() {
@@ -1053,8 +1056,8 @@ impl Engine {
     }
 
     /// Stop everything (librespot and the Spotify-app controller; the app itself keeps running).
-    /// Riffle is quitting: the Spotify component (and a sign-in) end
-    /// cleanly, so the session they saved is written out, before Riffle
+    /// Liquify is quitting: the Spotify component (and a sign-in) end
+    /// cleanly, so the session they saved is written out, before Liquify
     /// exits (its exit would otherwise kill them at once).
     pub fn shutdown(&self) {
         let (web, signin) = {

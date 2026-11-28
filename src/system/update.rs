@@ -1,7 +1,7 @@
-//! Updates. Riffle asks GitHub for its latest release, quietly (45 s after
+//! Updates. Liquify asks GitHub for its latest release, quietly (45 s after
 //! starting, then about once a day; switch it off in Settings → About), and
 //! offers a newer one. In the Flatpak, Update downloads the new bundle, has
-//! the system's flatpak install it over this one and restarts Riffle; other
+//! the system's flatpak install it over this one and restarts Liquify; other
 //! installs (the Arch package, a build from source) get the release page.
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -9,7 +9,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// Where releases are published.
-pub const REPO: &str = "Abbas-AG/riffle";
+pub const REPO: &str = "Abbas-AG/liquify";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
@@ -51,7 +51,7 @@ pub fn release_of(v: &Value) -> Option<Release> {
     })
 }
 
-/// The latest release, when it's newer than this Riffle.
+/// The latest release, when it's newer than this Liquify.
 pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
     let resp = http
         .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
@@ -83,15 +83,15 @@ fn user_install() -> bool {
 }
 
 /// Downloads the new bundle and installs it over this Flatpak (the host's
-/// flatpak, which keeps Riffle's data). `progress` gets 0..=100.
+/// flatpak, which keeps Liquify's data). `progress` gets 0..=100.
 pub async fn install(http: &reqwest::Client, rel: &Release, progress: impl Fn(u8)) -> Result<()> {
     let id = super::sandbox::flatpak_id().ok_or_else(|| anyhow!("not running as a Flatpak"))?;
     let url = rel.bundle.as_deref().ok_or_else(|| anyhow!("this release has no Flatpak bundle"))?;
-    // Riffle's cache directory has the same path on the host.
+    // Liquify's cache directory has the same path on the host.
     let dir = crate::core::config::cache_dir().join("update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
-    let file = dir.join(format!("riffle-{}.flatpak", rel.version));
+    let file = dir.join(format!("liquify-{}.flatpak", rel.version));
     let mut resp = http.get(url).timeout(Duration::from_secs(900)).send().await.context("couldn't download the update")?;
     if !resp.status().is_success() {
         bail!("the update download failed: HTTP {}", resp.status());
@@ -117,11 +117,11 @@ pub async fn install(http: &reqwest::Client, rel: &Release, progress: impl Fn(u8
     if !status.success() {
         bail!("flatpak couldn't install the update (exit {})", status.code().unwrap_or(-1));
     }
-    log::info!("installed Riffle {} over {id}", rel.version);
+    log::info!("installed Liquify {} over {id}", rel.version);
     Ok(())
 }
 
-/// Starts the freshly installed Riffle a moment after this one has quit.
+/// Starts the freshly installed Liquify a moment after this one has quit.
 pub fn relaunch() {
     if let Some(id) = super::sandbox::flatpak_id() {
         let _ = std::process::Command::new("flatpak-spawn").args(["--host", "sh", "-c", &format!("sleep 1.5; exec flatpak run {id}")]).spawn();
@@ -142,9 +142,9 @@ mod tests {
     #[test]
     fn release_json_is_read() {
         let v = serde_json::json!({"tag_name": "v5.7.0", "html_url": "https://github.com/x/y/releases/tag/v5.7.0", "body": "## Smoother sliders\nmore",
-            "assets": [{"name": "riffle.flatpak", "browser_download_url": "https://example/riffle.flatpak"}, {"name": "x.zst", "browser_download_url": "z"}]});
+            "assets": [{"name": "liquify.flatpak", "browser_download_url": "https://example/liquify.flatpak"}, {"name": "x.zst", "browser_download_url": "z"}]});
         let r = release_of(&v).unwrap();
-        assert_eq!((r.version.as_str(), r.summary.as_str(), r.bundle.as_deref()), ("5.7.0", "Smoother sliders", Some("https://example/riffle.flatpak")));
+        assert_eq!((r.version.as_str(), r.summary.as_str(), r.bundle.as_deref()), ("5.7.0", "Smoother sliders", Some("https://example/liquify.flatpak")));
         assert!(release_of(&serde_json::json!({"tag_name": "v9", "draft": true})).is_none());
     }
 }

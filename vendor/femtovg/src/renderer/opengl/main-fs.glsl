@@ -319,7 +319,7 @@ vec4 transferColor(vec4 c, bool toSrgb) {
 vec4 paintTexel(vec4 color) {
     if (texType == 1) color = vec4(color.xyz * color.w, color.w);
     if (texType == 2) color = vec4(color.x);
-    // RIFFLE-PATCH: an alpha mask (Paint::image_colorized) is the tint
+    // LIQUIFY-PATCH: an alpha mask (Paint::image_colorized) is the tint
     // wherever the image is opaque.
     if (texType == 3) color = vec4(color.w);
     if (imageTransfer != 0) color = floor(transferColor(color, imageTransfer == 1) * 255.0 + 0.5) / 255.0;
@@ -419,7 +419,7 @@ vec4 renderFillBlur() {
 
 #if SELECT_SHADER == SHADER_TYPE_FillGlass
 // ---------------------------------------------------------------- Liquid Glass
-// RIFFLE-PATCH, see src/glass.rs. A port of Glass-HQ liquid-glass (MIT):
+// LIQUIFY-PATCH, see src/glass.rs. A port of Glass-HQ liquid-glass (MIT):
 // the field and light of src/gpu/maps.wgsl, the filter graph of
 // src/dom/material-graph.ts and lens-layers.ts, the specular of
 // src/dom/specular.ts. Lengths named *Css are CSS pixels, the rest device
@@ -535,7 +535,7 @@ vec4 renderGlass() {
     float depth = glassSat(-dc * 0.05);
     float edge = 1.0 - glassSat(sqrt((2.0 - depth) * depth));
     vec2 at = fpos - glassRefraction * n * edge;
-    // RIFFLE-PATCH (5.2) dispersion: toward the rim red bends a little less
+    // LIQUIFY-PATCH (5.2) dispersion: toward the rim red bends a little less
     // and blue a little more than green, the faint prismatic fringe real
     // glass edges show. Two more taps, only where the bevel bends light.
     vec2 fringe = glassRefraction * n * edge * 0.07;
@@ -621,7 +621,7 @@ vec4 renderGlass() {
         float v = abs(edge * dot(n, axis));
         float t = glassSat((v - 0.12) / 0.68);
         float lit = pow(t * t * (3.0 - 2.0 * t), 1.3) * glassSpecular * mix(1.0, 0.8, dark);
-        // RIFFLE-PATCH (5.2) sheen: a broad, soft light across the body on
+        // LIQUIFY-PATCH (5.2) sheen: a broad, soft light across the body on
         // the side facing the light, so the surface reads as curved glass
         // rather than a flat pane. Strongest near the rim on that side.
         vec2 rel = (fpos - glassOrigin - glassSize * 0.5) / max(glassSize * 0.5, vec2(1.0));
@@ -630,7 +630,7 @@ vec4 renderGlass() {
         lit = glassSat(lit + sheen * (1.0 - lit));
         glass = vec4(glass.rgb * (1.0 - lit) + vec3(lit), glass.a * (1.0 - lit) + lit);
     }
-    // RIFFLE-PATCH (5.5) dither: the frost is a slow, dark gradient of the
+    // LIQUIFY-PATCH (5.5) dither: the frost is a slow, dark gradient of the
     // backdrop; written straight to 8 bits it showed bands. Interleaved
     // gradient noise, ±0.75 of a level, breaks them up invisibly.
     float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));

@@ -1,4 +1,4 @@
-# Riffle 4.0: research notes (November 2026)
+# Liquify 4.0: research notes (November 2026)
 
 The sources were read directly. Each project's repository was cloned at its latest commit on 20 November 2026,
 then its README, docs and the relevant source files were read. Issues and
@@ -24,28 +24,28 @@ lensing through a squircle bevel. [iced_glass](https://github.com/maxbergmark/ic
 is a Liquid Glass widget crate for iced. Neither plugs into Slint's
 renderer. See §4.
 
-### What Riffle took from them
+### What Liquify took from them
 
 1. **Revision-consistent playlist reads** (spotifast `session_reads.rs`,
    `playlist_uris`). Every page of a playlist must carry the first page's
    revision, otherwise the read starts over, so songs from two versions of
-   a list can never be mixed. Riffle: `native::assemble_pages`, tested.
+   a list can never be mixed. Liquify: `native::assemble_pages`, tested.
 2. **Duplicate-safe removal.** The Web API removes every copy of a song.
    spotifast removes a single row by index through the playlist service
-   and refuses otherwise. Riffle refuses removing a song that appears more
+   and refuses otherwise. Liquify refuses removing a song that appears more
    than once and explains why.
 3. **Library reads over the librespot session** (spotifast, librespot).
    This bypasses the shared Web API quota for rootlist, playlists,
-   collection and metadata. Riffle has done it since 3.1.
+   collection and metadata. Liquify has done it since 3.1.
 4. **Independent confirmation of the quota problem.** spotifast found that
    Spotify's desktop client identity "signs in to the Web API, but every
    request it makes there is answered with 'too many requests' from the
    first one (tried 2026-10-25)" (`docs/_reference/what-spotify-allows.md`).
-   Riffle's logs show the same thing on 19 and 20 November.
+   Liquify's logs show the same thing on 19 and 20 November.
 5. **Liked Songs sorted by date added** (spotifast `liked.rs` sorts by
    `added_at`). Spotify's collection service returns them unordered. See §3.
 
-### What Riffle deliberately doesn't do
+### What Liquify deliberately doesn't do
 
 | Idea | Who does it | Why not |
 |---|---|---|
@@ -60,7 +60,7 @@ renderer. See §4.
 |---|---|---|
 | librespot, or any client using the access point's audio-key channel | Refused by librespot's own policy. Getting audio this way would mean a Free account streaming **without Spotify's ads** | librespot README; #1130 (maintainer: "Keeping it Premium-only makes sure … Spotify and artists get their share"); #1720 |
 | The same channel, server side | Being withdrawn account by account: `audio key error 0 1`, including for Premium accounts | librespot #1649 (Nov 2025), #1735 (Aug 2026, "fails for one Premium account but succeeds for another") |
-| Spotify's desktop apps' key service | **PlayPlay**, proprietary DRM | riff README; Riffle `docs/SPOTIFY.md` §1 |
+| Spotify's desktop apps' key service | **PlayPlay**, proprietary DRM | riff README; Liquify `docs/SPOTIFY.md` §1 |
 | Web player audio | **Widevine**, licensed to browsers only | `docs/SPOTIFY.md` §3 |
 | Web Playback SDK / Web API player endpoints | Premium only (`403 PREMIUM_REQUIRED`) | Spotify docs; `docs/SPOTIFY.md` §3 |
 | **Spotify Soloist** (official, 2026) | Not for you: "The Spotify account that creates the Spotify Soloist API key must have Premium". It also needs a developer dashboard key, and pairs "through Spotify Connect" from the official app | developer.spotify.com/documentation/soloist (overview, getting started, authentication) |
@@ -69,7 +69,7 @@ renderer. See §4.
 
 **Exact answer to "which server-side restriction".** No documented server
 check refuses Free accounts specifically. A librespot maintainer said in
-2019 that he knew of none (#415), and Riffle deliberately never asked for a
+2019 that he knew of none (#415), and Liquify deliberately never asked for a
 Free audio key. What makes full-length Free playback impossible to do
 legitimately is the combination of three things:
 1. Free audio is meant to play with Spotify's ads, which only its own
@@ -81,7 +81,7 @@ legitimately is the combination of three things:
 Any client that plays Free audio anyway is bypassing the ad-supported tier,
 which you ruled out.
 
-**Riffle keeps the door open.** Playback goes through `playback::Engine`
+**Liquify keeps the door open.** Playback goes through `playback::Engine`
 routes: librespot (Premium), the opt-in web player, and the hand-off to
 Spotify's app. A future supported route (for example Soloist opening to
 Free, or a licensed SDK) slots in as another route without touching
@@ -142,5 +142,5 @@ about 1 ms of CPU per frame, and no redraws while idle.
   lines of Slint) for one effect.
 - **GPUI** has no stable Linux/Wayland story yet.
 
-Riffle's glass (backdrop blur, specular rim, inner light, five material
+Liquify's glass (backdrop blur, specular rim, inner light, five material
 levels) works within Slint's renderer through the patched femtovg.

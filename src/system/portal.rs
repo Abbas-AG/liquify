@@ -1,5 +1,5 @@
 //! XDG desktop portal file chooser (KDE's native dialog on Plasma, works on
-//! Wayland without any toolkit dependency in Riffle).
+//! Wayland without any toolkit dependency in Liquify).
 
 use anyhow::{Result, anyhow};
 use futures_util::StreamExt;
@@ -9,7 +9,7 @@ use zbus::zvariant::{OwnedValue, Value};
 /// Ask the user for folders (`directory = true`) or files. Returns local paths.
 pub async fn choose(title: &str, directory: bool, multiple: bool) -> Result<Vec<String>> {
     let conn = zbus::Connection::session().await?;
-    let token = format!("riffle{}", rand::random::<u32>());
+    let token = format!("liquify{}", rand::random::<u32>());
     let sender = conn.unique_name().ok_or_else(|| anyhow!("no D-Bus name"))?.trim_start_matches(':').replace('.', "_");
     let handle = format!("/org/freedesktop/portal/desktop/request/{sender}/{token}");
     // Subscribe before calling so the Response can't be missed.

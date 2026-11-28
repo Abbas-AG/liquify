@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Riffle
+Name=Liquify
 GenericName=Music Player
 Comment=Your music and Spotify, in liquid glass
-Exec=riffle %U
+Exec=liquify %U
 Icon=io.github.Abbas_AG.Riffle
 Terminal=false
 Categories=AudioVideo;Audio;Player;Music;
@@ -15,12 +15,12 @@ Actions=PlayPause;Next;Previous;
 
 [Desktop Action PlayPause]
 Name=Play/Pause
-Exec=riffle --play-pause
+Exec=liquify --play-pause
 
 [Desktop Action Next]
 Name=Next
-Exec=riffle --next
+Exec=liquify --next
 
 [Desktop Action Previous]
 Name=Previous
-Exec=riffle --previous
+Exec=liquify --previous

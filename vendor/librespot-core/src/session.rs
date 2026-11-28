@@ -365,7 +365,7 @@ impl Session {
     fn check_catalogue(&self, account_type: Option<&str>) {
         if let Some(account_type) = account_type {
             if self.config().metadata_only {
-                // Browse-only session (Riffle patch): no audio, any plan.
+                // Browse-only session (Liquify patch): no audio, any plan.
                 info!("{account_type:?} account: browse-only session, audio disabled");
                 return;
             }
@@ -388,7 +388,7 @@ impl Session {
         self.0.cache.as_ref()
     }
 
-    /// Riffle patch: true for browse-only sessions, which never fetch audio.
+    /// Liquify patch: true for browse-only sessions, which never fetch audio.
     pub fn is_metadata_only(&self) -> bool {
         self.config().metadata_only
     }

@@ -38,9 +38,9 @@ pub enum SysCmd {
     Quit,
     /// System is about to sleep (true) / just resumed (false).
     Sleep(bool),
-    /// Play these local files ("Open with Riffle", or a second launch with files).
+    /// Play these local files ("Open with Liquify", or a second launch with files).
     Open(Vec<String>),
-    /// Play a Spotify URI (`spotify:album:…`), from a link opened with Riffle.
+    /// Play a Spotify URI (`spotify:album:…`), from a link opened with Liquify.
     OpenUri(String),
 }
 

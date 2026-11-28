@@ -1,4 +1,4 @@
-//! RIFFLE-PATCH: Liquid Glass.
+//! LIQUIFY-PATCH: Liquid Glass.
 //!
 //! A port of the material of Glass-HQ's liquid-glass (MIT License,
 //! <https://github.com/Glass-HQ/liquid-glass>, packages/liquid-glass: the map

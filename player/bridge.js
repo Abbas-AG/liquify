@@ -1,16 +1,16 @@
-// Riffle bridge, injected into Spotify's web player (open.spotify.com).
+// Liquify bridge, injected into Spotify's web player (open.spotify.com).
 //
 // It observes the player (the standard Media Session API that the web
 // player publishes for OS media keys, and the player's own controls) and
 // operates it the way a person would: media-key handlers, a click on the
 // play button of a row or list, the player's own shuffle and repeat
 // controls. It never changes skip limits or entitlements; when Spotify
-// disables a control (during an ad, for example) Riffle's matching control
+// disables a control (during an ad, for example) Liquify's matching control
 // is disabled too. Ads are left alone unless the listener switched on the
 // ad blocker (see "ad blocker" below).
 (() => {
-  if (window.__riffle) return;
-  const R = (window.__riffle = { handlers: {}, pos: null, adblock: !!window.__riffleAdblock, media: new Set() });
+  if (window.__liquify) return;
+  const R = (window.__liquify = { handlers: {}, pos: null, adblock: !!window.__liquifyAdblock, media: new Set() });
   // The player's media elements (not in the document): playing ones are
   // remembered so an ad that gets through the ad blocker can be muted and
   // ended. Nothing is changed unless the listener turned the blocker on.
@@ -41,11 +41,11 @@
   };
   R.swaps = 0;
   const swapAd = (el, url) => {
-    if (!R.adblock || typeof url !== "string" || !AD_MEDIA.test(url)) { if (el) el.__riffleAdSrc = null; return url; }
+    if (!R.adblock || typeof url !== "string" || !AD_MEDIA.test(url)) { if (el) el.__liquifyAdSrc = null; return url; }
     if (el) {
-      el.__riffleAdSrc = url;
+      el.__liquifyAdSrc = url;
       // When its silence ended (the ad guard replays only the current ad's).
-      if (!el.__riffleEndWatch) { el.__riffleEndWatch = true; el.addEventListener("ended", () => { el.__riffleEndedAt = Date.now(); }); }
+      if (!el.__liquifyEndWatch) { el.__liquifyEndWatch = true; el.addEventListener("ended", () => { el.__liquifyEndedAt = Date.now(); }); }
     }
     R.swaps++;
     R.swappedAt = Date.now();
@@ -57,7 +57,7 @@
     Object.defineProperty(HTMLMediaElement.prototype, "src", {
       configurable: true, enumerable: d.enumerable,
       // The page reads back what it set (it may compare before setting again).
-      get() { const v = d.get.call(this); return this.__riffleAdSrc && v === silent ? this.__riffleAdSrc : v; },
+      get() { const v = d.get.call(this); return this.__liquifyAdSrc && v === silent ? this.__liquifyAdSrc : v; },
       set(v) { d.set.call(this, swapAd(this, v)); },
     });
     const setAttr = Element.prototype.setAttribute;
@@ -79,7 +79,7 @@
       for (const el of R.media) {
         if (R.media.size <= 4) break;
         if (el === this || !(el.paused || el.ended)) continue;
-        if (el.__riffleMuted) { el.muted = false; el.__riffleMuted = false; }
+        if (el.__liquifyMuted) { el.muted = false; el.__liquifyMuted = false; }
         R.media.delete(el);
       }
       return play.apply(this, arguments);
@@ -100,7 +100,7 @@
       };
     }
   }
-  const send = (o) => console.log("RIFFLE:" + JSON.stringify(o));
+  const send = (o) => console.log("LIQUIFY:" + JSON.stringify(o));
   const $ = (sel, root) => (root || document).querySelector(sel);
   const idOf = (href, kind) => {
     const m = (href || "").match(new RegExp("/" + kind + "/([A-Za-z0-9]{22})"));
@@ -110,7 +110,7 @@
   // ---------------------------------------------------------------- state
   // The player's own play/pause button is the ground truth: Spotify plays
   // through a media element that isn't in the document, and doesn't keep
-  // mediaSession.playbackState current. (Riffle loads the page in English.)
+  // mediaSession.playbackState current. (Liquify loads the page in English.)
   const playButton = () => $('[data-testid="control-button-playpause"]');
   const playback = () => {
     const b = playButton();
@@ -202,9 +202,9 @@
   const cancelPending = () => {
     let had = !!(R.pending && R.pending.play);
     try {
-      const s = JSON.parse(sessionStorage.getItem("riffle.pending") || "null");
+      const s = JSON.parse(sessionStorage.getItem("liquify.pending") || "null");
       had = had || !!(s && s.play);
-      sessionStorage.removeItem("riffle.pending");
+      sessionStorage.removeItem("liquify.pending");
     } catch (e) {}
     R.pending = null;
     return had;
@@ -234,7 +234,7 @@
   // then start it: at row `index` (0-based) when given, else with the
   // page's play button. Survives a full reload via sessionStorage.
   R.openAndPlay = (path, play, index, uri, linked) => {
-    // A page opened ahead of time (Riffle shows that list, so a click in
+    // A page opened ahead of time (Liquify shows that list, so a click in
     // it starts at once) never replaces a start or a search under way.
     if (!play && ((R.pending && R.pending.play) || R.searching)) return;
     if (play) R.userPaused = false;
@@ -243,7 +243,7 @@
     // `linked`: the IDs Spotify shows the song under where it's relinked
     // (not available here, another version is): the same song.
     const pending = { path, play, index: Number.isInteger(index) ? index : null, uri: uri || null, linked: Array.isArray(linked) ? linked : [], t: Date.now(), snap: location.pathname === path ? null : pageSnap() };
-    try { sessionStorage.setItem("riffle.pending", JSON.stringify(pending)); } catch (e) {}
+    try { sessionStorage.setItem("liquify.pending", JSON.stringify(pending)); } catch (e) {}
     R.pending = pending;
     go(path);
     kick();
@@ -276,7 +276,7 @@
     fast = setInterval(() => {
       tryPending();
       let stored = null;
-      try { stored = sessionStorage.getItem("riffle.pending"); } catch (e) {}
+      try { stored = sessionStorage.getItem("liquify.pending"); } catch (e) {}
       if (!R.pending && !stored) { clearInterval(fast); fast = null; }
     }, 60);
   };
@@ -326,7 +326,7 @@
       const at = rowUri(row);
       const same = (u) => u === p.uri || (p.linked || []).includes(u);
       if (p.uri && at && !same(at)) {
-        // Spotify's list differs from Riffle's copy (changed in another
+        // Spotify's list differs from Liquify's copy (changed in another
         // app, say): the clicked song where it is now, else after a
         // moment the song at that position, said once.
         const match = trackRows().find((r) => same(rowUri(r)));
@@ -367,11 +367,11 @@
     let p = R.pending;
     if (!p) {
       // A start that survived a full page load (kept, so its scroll state lasts).
-      try { p = JSON.parse(sessionStorage.getItem("riffle.pending") || "null"); } catch (e) {}
+      try { p = JSON.parse(sessionStorage.getItem("liquify.pending") || "null"); } catch (e) {}
       if (p) R.pending = p;
     }
     if (!p) return;
-    const done = () => { R.pending = null; try { sessionStorage.removeItem("riffle.pending"); } catch (e) {} };
+    const done = () => { R.pending = null; try { sessionStorage.removeItem("liquify.pending"); } catch (e) {} };
     if (Date.now() - p.t > 25000) {
       done();
       if (p.play) send({ type: "error", message: "Spotify didn't start that in time. Try again." });
@@ -406,7 +406,7 @@
   // then paused at 0:00 half a second later (sometimes it then restarts,
   // sometimes it stays paused). Within 6 s of a start, once the *new*
   // track is in (another title, or the position back near 0:00), a pause
-  // of it in its first seconds that Riffle didn't ask for (R.act("pause")
+  // of it in its first seconds that Liquify didn't ask for (R.act("pause")
   // clears the watch) gets one press of the player's own play handler,
   // which only ever plays the loaded song. Before the new track shows,
   // nothing is pressed: a slow start would otherwise resume the old song.
@@ -435,7 +435,7 @@
       const a = v.again;
       if (a && !v.pressedAgain && Date.now() - v.at > 4500 && pb !== "playing" && a.title && n.title && norm(n.title) !== norm(a.title)) {
         v.pressedAgain = true;
-        send({ type: "pressed_again", index: a.p.index });   // (riffle-player shows the page meanwhile)
+        send({ type: "pressed_again", index: a.p.index });   // (liquify-player shows the page meanwhile)
         R.openAndPlay(a.p.path, true, a.p.index, a.p.uri, a.p.linked);
       }
       return;
@@ -563,7 +563,7 @@
   R.setRepeat = (mode) => { want.repeat = mode; applyControls(); };
 
   // ------------------------------------------------------------ ad blocker
-  // On only when the listener switched it on in Riffle. Spotify puts audio
+  // On only when the listener switched it on in Liquify. Spotify puts audio
   // ads into the play queue on its servers, and an ad has to end before
   // the next song comes: blocking what the player needs for it (Spotify's
   // /ads/ and /ad-logic/ services) froze playback on the ad for good (seen
@@ -583,11 +583,11 @@
   // after 30 s reloads the page, which then plays on.
   R.setAdblock = (on) => { R.adblock = !!on; if (!on) unmuteAll(); };
   const unmuteAll = () => {
-    for (const el of R.media) if (el.__riffleMuted) { el.muted = false; el.__riffleMuted = false; }
+    for (const el of R.media) if (el.__liquifyMuted) { el.muted = false; el.__liquifyMuted = false; }
   };
   const round = (x) => (isFinite(x) ? Math.round(x * 10) / 10 : null);
   const bufferedEnd = (el) => { try { const b = el.buffered; return b.length ? b.end(b.length - 1) : 0; } catch (e) { return 0; } };
-  // For Riffle's log: what the player's media elements are doing.
+  // For Liquify's log: what the player's media elements are doing.
   const mediaInfo = () => [...R.media].map((el) => ({
     tag: el.tagName.toLowerCase(), paused: el.paused, ended: el.ended, muted: el.muted,
     t: round(el.currentTime), d: round(el.duration), buf: round(bufferedEnd(el)), rs: el.readyState, err: el.error ? el.error.code : null,
@@ -633,7 +633,7 @@
     AD.clocks = clocks;
     if (!R.adblock) return;   // the listener hears ads as Spotify plays them
     // Its silence over, the player still on the ad (above).
-    const done = [...R.media].reverse().find((el) => el.__riffleAdSrc && el.ended && (el.__riffleEndedAt || 0) >= AD.since - 2000);
+    const done = [...R.media].reverse().find((el) => el.__liquifyAdSrc && el.ended && (el.__liquifyEndedAt || 0) >= AD.since - 2000);
     if (!done || R.userPaused) AD.endedAt = 0;
     else if (!AD.endedAt) AD.endedAt = t;
     else if (t - AD.endedAt > 1500 && AD.replays < 1) {
@@ -648,14 +648,14 @@
     }
     for (const el of R.media) {
       if (el.paused || el.ended) continue;
-      if (!el.muted) { el.muted = true; el.__riffleMuted = true; }
+      if (!el.muted) { el.muted = true; el.__liquifyMuted = true; }
       // Run to its end: one seek per ad, once it has really started and
       // all of it is downloaded.
       const d = el.duration;
-      if (el.__riffleAdSrc || AD.noSkip || !(isFinite(d) && d > 1 && d <= 65)) continue;
+      if (el.__liquifyAdSrc || AD.noSkip || !(isFinite(d) && d > 1 && d <= 65)) continue;
       const key = AD.item + ":" + Math.round(d * 10);
-      if (el.__riffleSkipped === key || el.readyState < 3 || el.currentTime < 0.5 || el.currentTime >= d - 1 || bufferedEnd(el) < d - 0.3) continue;
-      el.__riffleSkipped = key;
+      if (el.__liquifySkipped === key || el.readyState < 3 || el.currentTime < 0.5 || el.currentTime >= d - 1 || bufferedEnd(el) < d - 0.3) continue;
+      el.__liquifySkipped = key;
       try { el.currentTime = Math.min(d, bufferedEnd(el)) - 0.25; AD.skips++; } catch (e) {}
     }
     // Safety net (above). Paused by the listener is not stuck.
@@ -677,11 +677,11 @@
     }
     // At most one reload in 5 minutes (it survives the reload itself).
     let lastReload = 0;
-    try { lastReload = Number(sessionStorage.getItem("riffle.adReloadAt") || 0); } catch (e) {}
+    try { lastReload = Number(sessionStorage.getItem("liquify.adReloadAt") || 0); } catch (e) {}
     if (still > 30000 && !AD.reloaded && !R.pending && !R.searching && t - lastReload > 300000) {
       AD.reloaded = true;
       send({ type: "ad_reload", playback: pb, media: mediaInfo() });
-      try { sessionStorage.setItem("riffle.adReloadAt", String(t)); sessionStorage.setItem("riffle.resume", String(t)); } catch (e) {}
+      try { sessionStorage.setItem("liquify.adReloadAt", String(t)); sessionStorage.setItem("liquify.resume", String(t)); } catch (e) {}
       location.reload();
     }
   };
@@ -706,11 +706,11 @@
       try { el.currentTime = el.currentTime; } catch (e) {}
     }
     let lastReload = 0;
-    try { lastReload = Number(sessionStorage.getItem("riffle.adReloadAt") || 0); } catch (e) {}
+    try { lastReload = Number(sessionStorage.getItem("liquify.adReloadAt") || 0); } catch (e) {}
     if (still > 30000 && t - lastReload > 300000) {
       SG.el = null;
       send({ type: "stall_reload", media: mediaInfo() });
-      try { sessionStorage.setItem("riffle.adReloadAt", String(t)); sessionStorage.setItem("riffle.resume", String(t)); } catch (e) {}
+      try { sessionStorage.setItem("liquify.adReloadAt", String(t)); sessionStorage.setItem("liquify.resume", String(t)); } catch (e) {}
       location.reload();
     }
   };
@@ -903,7 +903,7 @@
     adGuard(state.ad, pb, np);
     stallGuard(pb, state.ad);
     // Only a change in the implied start time (seek, pause, track change)
-    // or a 5 s heartbeat sends a message; Riffle interpolates in between.
+    // or a 5 s heartbeat sends a message; Liquify interpolates in between.
     let posKey = null;
     if (p && p.duration) {
       state.pos = { duration: p.duration, position: p.position, rate: 1, at: Date.now() };
@@ -913,23 +913,23 @@
     if (key !== last || Date.now() - lastSent > 5000) {
       last = key;
       lastSent = Date.now();
-      console.log("RIFFLE:" + JSON.stringify(state));
+      console.log("LIQUIFY:" + JSON.stringify(state));
     }
   };
   // A report that throws (Spotify changed something the bridge reads) is
-  // logged once, not silently repeated: Riffle would just stop hearing.
+  // logged once, not silently repeated: Liquify would just stop hearing.
   setInterval(() => {
     try { report(); } catch (e) {
       if (!R.reportFailed) { R.reportFailed = true; send({ type: "bridge_error", message: String((e && e.stack) || e).slice(0, 400) }); }
     }
   }, 500);
   // A start that survived a full page load continues at once.
-  try { if (sessionStorage.getItem("riffle.pending")) kick(); } catch (e) {}
+  try { if (sessionStorage.getItem("liquify.pending")) kick(); } catch (e) {}
   // After the ad blocker's last-resort reload, play on once the player is
   // back (its own play button, as a listener would), unless paused since.
   try {
-    const at = Number(sessionStorage.getItem("riffle.resume") || 0);
-    sessionStorage.removeItem("riffle.resume");
+    const at = Number(sessionStorage.getItem("liquify.resume") || 0);
+    sessionStorage.removeItem("liquify.resume");
     if (at && Date.now() - at < 60000) {
       const end = Date.now() + 25000;
       const resume = setInterval(() => {

@@ -53,7 +53,7 @@ use crate::image::ImageStore;
 mod budgets;
 mod clip;
 mod filters;
-// RIFFLE-PATCH: Liquid Glass (see src/glass.rs).
+// LIQUIFY-PATCH: Liquid Glass (see src/glass.rs).
 mod glass;
 pub use glass::{glass_corner, glass_outline, Glass, GlassMaterial};
 mod layers;
@@ -436,7 +436,7 @@ pub struct Canvas<T: Renderer> {
     verts: Vec<Vertex>,
     images: ImageStore<T::Image>,
     pending_image_deletions: HashSet<ImageId>,
-    /// RIFFLE-PATCH: deletions that return the image to `recycled` instead
+    /// LIQUIFY-PATCH: deletions that return the image to `recycled` instead
     /// (see `Canvas::recycle_image`).
     pending_recycles: HashSet<ImageId>,
     recycled: crate::transient::Recycled,
@@ -1072,7 +1072,7 @@ where
         self.images.update(&mut self.renderer, id, src.into(), x, y)
     }
 
-    /// RIFFLE-PATCH: [`create_image_empty`](Self::create_image_empty), but
+    /// LIQUIFY-PATCH: [`create_image_empty`](Self::create_image_empty), but
     /// takes back an image of the same size, format and flags that
     /// [`recycle_image`](Self::recycle_image) released recently, if there is
     /// one. Its contents are undefined, as an empty image's are. On OpenGL
@@ -1093,7 +1093,7 @@ where
         self.create_image_empty(width, height, format, flags)
     }
 
-    /// RIFFLE-PATCH: [`delete_image`](Self::delete_image) for an image that
+    /// LIQUIFY-PATCH: [`delete_image`](Self::delete_image) for an image that
     /// [`create_image_empty_recycled`](Self::create_image_empty_recycled)
     /// may hand out again: after the next flush it waits a few seconds
     /// (`transient::RECYCLE_SECS`, within `transient::RECYCLE_BYTES`)

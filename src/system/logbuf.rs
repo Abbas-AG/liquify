@@ -1,6 +1,6 @@
 //! The log, also kept in memory (the last few thousand lines) so Settings →
 //! About → Save log can hand a problem report to someone without a
-//! terminal: written to a file in Riffle's cache folder and opened.
+//! terminal: written to a file in Liquify's cache folder and opened.
 use std::collections::VecDeque;
 use std::io::Write;
 use std::path::PathBuf;
@@ -64,7 +64,7 @@ fn redact(line: &str) -> String {
 }
 
 /// Writes the report (what this is running on, then the recent log) to
-/// Riffle's cache folder and returns its path.
+/// Liquify's cache folder and returns its path.
 pub fn save(app: &str, version: &str) -> std::io::Result<PathBuf> {
     let dir = crate::core::config::cache_dir().join("logs");
     std::fs::create_dir_all(&dir)?;

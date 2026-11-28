@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # sample.py <exe path> <out file> [start delay s] [duration s]
-# Poor man's profiler for the bench: finds the running Riffle whose /proc exe is
-# <exe path> (run it with RIFFLE_ALLOW_PTRACE=1) and snapshots its main thread
+# Poor man's profiler for the bench: finds the running Liquify whose /proc exe is
+# <exe path> (run it with LIQUIFY_ALLOW_PTRACE=1) and snapshots its main thread
 # with eu-stack as fast as it can. Aggregate with: sample.py --report <out file>.
 import os, sys, time, subprocess, collections, re
 

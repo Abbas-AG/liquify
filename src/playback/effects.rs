@@ -1,8 +1,8 @@
 //! Sound effects: bass boost, a 7-band equaliser, stereo width and reverb.
 //!
-//! They run in PipeWire, not in Riffle: a filter chain (PipeWire's own
+//! They run in PipeWire, not in Liquify: a filter chain (PipeWire's own
 //! biquad, mixer and convolver filters) hosted by a `pipewire -c <conf>`
-//! child process, exposed as a virtual output named [`SINK`]. Riffle points
+//! child process, exposed as a virtual output named [`SINK`]. Liquify points
 //! its audio at it — local files, Spotify's web player (Free) and librespot
 //! (Premium) — so every source gets the same effects, and the filter's
 //! output goes on to the chosen output device.
@@ -21,8 +21,8 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// The virtual output Riffle's audio is sent to while effects are on.
-pub const SINK: &str = "riffle_effects";
+/// The virtual output Liquify's audio is sent to while effects are on.
+pub const SINK: &str = "liquify_effects";
 
 /// Equaliser band centres (Hz). The first is a low shelf, the last a high
 /// shelf, the rest peaking filters.
@@ -166,8 +166,8 @@ context.modules = [
   {{ name = libpipewire-module-adapter }}
   {{ name = libpipewire-module-filter-chain
     args = {{
-      node.description = "Riffle Effects"
-      media.name = "Riffle Effects"
+      node.description = "Liquify Effects"
+      media.name = "Liquify Effects"
       filter.graph = {{
         nodes = [
 {nodes}        ]
@@ -282,7 +282,7 @@ impl Effects {
     pub fn new() -> Self {
         let (tx, rx) = mpsc::channel::<(u32, Vec<(String, f32)>)>();
         std::thread::Builder::new()
-            .name("riffle-effects".into())
+            .name("liquify-effects".into())
             .spawn(move || {
                 while let Ok(mut job) = rx.recv() {
                     // Only the newest of a burst matters.
@@ -333,11 +333,11 @@ impl Effects {
             } else {
                 None
             };
-            let conf: PathBuf = dir.join("riffle-effects.conf");
+            let conf: PathBuf = dir.join("liquify-effects.conf");
             std::fs::write(&conf, config(&s, output, ir.as_deref()))?;
             let mut cmd = crate::system::sandbox::command("pipewire");
             // Local playback picks its device through PIPEWIRE_NODE in
-            // Riffle's own environment; inherited, it would override the
+            // Liquify's own environment; inherited, it would override the
             // chain's target with the chain itself (PipeWire then falls back
             // to the default device).
             cmd.arg("-c").arg(&conf).env_remove("PIPEWIRE_NODE").env_remove("PULSE_SINK").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
@@ -432,7 +432,7 @@ mod tests {
     fn config_is_wired_and_quoted() {
         let s = EffectsSettings { enabled: true, reverb: 1, ..Default::default() };
         let c = config(&s, "alsa\"out", Some(std::path::Path::new("/tmp/ir.wav")));
-        assert!(c.contains("node.name = \"riffle_effects\""));
+        assert!(c.contains("node.name = \"liquify_effects\""));
         assert!(c.contains("target.object = \"alsaout\""));
         assert!(c.contains("outputs = [ \"out_L:Out\" \"out_R:Out\" ]"));
         assert!(c.contains("{ output = \"eq6_R:Out\" input = \"w_L:In 2\" }"));

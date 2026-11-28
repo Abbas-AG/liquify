@@ -409,7 +409,7 @@ pub enum PaintFlavor {
         angle: f32,
         tint: Color,
         transfer: Option<Transfer>,
-        /// RIFFLE-PATCH: the image's alpha alone, times `tint` (see
+        /// LIQUIFY-PATCH: the image's alpha alone, times `tint` (see
         /// [`Paint::image_colorized`]).
         alpha_mask: bool,
     },
@@ -789,7 +789,7 @@ impl Paint {
         })
     }
 
-    /// RIFFLE-PATCH: an image pattern painted `color` wherever the image is
+    /// LIQUIFY-PATCH: an image pattern painted `color` wherever the image is
     /// opaque: the image's alpha times the color, as compositing the color
     /// SourceIn over the image would give, without rendering that into an
     /// image of its own first. Used for tinted icons.

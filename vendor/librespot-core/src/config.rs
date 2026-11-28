@@ -29,9 +29,9 @@ pub struct SessionConfig {
     pub ap_port: Option<u16>,
     pub tmp_dir: PathBuf,
     pub autoplay: Option<bool>,
-    /// Riffle patch: a browse-only session. It stays connected for any
+    /// Liquify patch: a browse-only session. It stays connected for any
     /// account type (metadata, library, search), and it never requests audio
-    /// keys, audio storage or audio files. Riffle uses it for Spotify Free,
+    /// keys, audio storage or audio files. Liquify uses it for Spotify Free,
     /// whose audio Spotify serves only to its own ad-supported apps.
     pub metadata_only: bool,
 }

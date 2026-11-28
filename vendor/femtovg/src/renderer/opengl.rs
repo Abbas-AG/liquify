@@ -72,21 +72,21 @@ pub struct OpenGl {
     screen_copy: Option<GlTexture>,
     // Blurs run every frame, so a skipped one logs once, not per frame.
     warned_blur_skipped: bool,
-    // RIFFLE-PATCH: the screen copy a glass draw samples in the image slot.
+    // LIQUIFY-PATCH: the screen copy a glass draw samples in the image slot.
     glass_screen: Option<<glow::Context as glow::HasContext>::Texture>,
-    // RIFFLE-PATCH: one copy of the screen serves every read of it whose
+    // LIQUIFY-PATCH: one copy of the screen serves every read of it whose
     // region nothing has drawn over since the copy was taken (see
     // copy_screen): whether the copy holds this flush's screen, and the
     // device-pixel bounds drawn on the screen since.
     screen_copy_fresh: bool,
     screen_dirty: Vec<[f32; 4]>,
-    // RIFFLE-PATCH: (screen size, (multisampled, alphaless)), see copy_screen.
+    // LIQUIFY-PATCH: (screen size, (multisampled, alphaless)), see copy_screen.
     screen_traits: Option<([u32; 2], (bool, bool))>,
 }
 
 /// The texture parameters a blur's first draw reads an image target
 /// with.
-/// RIFFLE-PATCH: the vertex ranges a command draws with on its target, for
+/// LIQUIFY-PATCH: the vertex ranges a command draws with on its target, for
 /// the screen copy's staleness (see `copy_screen`).
 struct DrawExtent {
     ranges: Vec<(usize, usize)>,
@@ -350,7 +350,7 @@ impl OpenGl {
                 } else {
                     Some(MainProgram::new(&context, antialias, ShaderType::FillBlur, false)?)
                 },
-                // RIFFLE-PATCH: Liquid Glass reads its blurs through the
+                // LIQUIFY-PATCH: Liquid Glass reads its blurs through the
                 // glyph slot and unit 3 itself, in the plain variant.
                 if with_glyph_texture {
                     None
@@ -840,7 +840,7 @@ impl OpenGl {
         self.check_error("set_uniforms uniforms");
 
         let tex = image_tex.and_then(|id| images.get(id)).map(GlTexture::id);
-        // RIFFLE-PATCH: glass reading the screen samples its copy instead.
+        // LIQUIFY-PATCH: glass reading the screen samples its copy instead.
         let tex = if paint.shader_type == ShaderType::FillGlass && paint.tex_type == super::GLASS_SCREEN_SOURCE {
             self.glass_screen
         } else {
@@ -892,7 +892,7 @@ impl OpenGl {
     /// Copies `src` of the screen into `screen_copy` at the same place and
     /// returns the copy's texture.
     fn copy_screen(&mut self, [x, y, width, height]: [u32; 4]) -> Option<<glow::Context as glow::HasContext>::Texture> {
-        // RIFFLE-PATCH: the screen's sample buffers and alpha bits are
+        // LIQUIFY-PATCH: the screen's sample buffers and alpha bits are
         // queried once, not on every copy or every new size: a glGet makes
         // NVIDIA's threaded driver wait for its worker thread, Liquid Glass
         // copies the screen once per surface per frame, and a live resize
@@ -940,7 +940,7 @@ impl OpenGl {
             }
         }
         let texture = self.screen_copy.as_ref()?.id();
-        // RIFFLE-PATCH: reading the screen makes the GPU finish what it
+        // LIQUIFY-PATCH: reading the screen makes the GPU finish what it
         // drew first, and Liquid Glass reads it once per surface. The whole
         // screen is copied once (a few microseconds of bandwidth) and serves
         // every later read whose region nothing has drawn over since.
@@ -1047,11 +1047,11 @@ impl OpenGl {
                         .framebuffers
                         .entry(id)
                         .or_insert_with(|| {
-                            // RIFFLE-PATCH: RIFFLE_FBO_LOG=1 logs every framebuffer
+                            // LIQUIFY-PATCH: LIQUIFY_FBO_LOG=1 logs every framebuffer
                             // created (each costs NVIDIA a busy-wait), to find
                             // offscreen images that aren't reused.
                             static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-                            if *LOG.get_or_init(|| std::env::var_os("RIFFLE_FBO_LOG").is_some()) {
+                            if *LOG.get_or_init(|| std::env::var_os("LIQUIFY_FBO_LOG").is_some()) {
                                 log::info!("new framebuffer {}x{} flags {:?}", texture.info().width(), texture.info().height(), texture.info().flags());
                             }
                             Framebuffer::new(&context, texture)
@@ -1528,7 +1528,7 @@ impl Renderer for OpenGl {
         self.current_program = 0;
         self.current_program_clips = (false, false);
         self.main_program().bind();
-        // RIFFLE-PATCH: a new flush draws a new screen (see copy_screen).
+        // LIQUIFY-PATCH: a new flush draws a new screen (see copy_screen).
         self.screen_copy_fresh = false;
         self.screen_dirty.clear();
 
@@ -1666,7 +1666,7 @@ impl Renderer for OpenGl {
                     self.clip_reset(images, &cmd, &stencil_params, visible);
                 }
             }
-            // RIFFLE-PATCH: what this command drew on the screen makes the
+            // LIQUIFY-PATCH: what this command drew on the screen makes the
             // screen copy stale there (see copy_screen).
             if self.screen_copy_fresh && self.current_render_target == RenderTarget::Screen {
                 if let Some(bounds) = screen_draw_bounds(&cmd_for_bounds, verts) {

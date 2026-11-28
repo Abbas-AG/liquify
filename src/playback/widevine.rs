@@ -1,7 +1,7 @@
 //! Google Widevine CDM management for the built-in Spotify web player.
 //!
 //! Spotify's web player streams DRM-protected audio, so the browser engine
-//! needs Google's Widevine module. Riffle obtains it the same way Firefox
+//! needs Google's Widevine module. Liquify obtains it the same way Firefox
 //! does: it asks Mozilla's GMP update service which version is current, then
 //! downloads Google's signed component package from Google's servers and
 //! checks it against the SHA-512 hash from that update service. Nothing
@@ -219,11 +219,11 @@ mod tests {
 #[cfg(test)]
 mod live {
     /// Real download + hash check + unpack (network). Run with:
-    ///   RIFFLE_WV_TEST_DIR=/tmp/x cargo test -- --ignored downloads_and_verifies_real_widevine
+    ///   LIQUIFY_WV_TEST_DIR=/tmp/x cargo test -- --ignored downloads_and_verifies_real_widevine
     #[tokio::test]
     #[ignore]
     async fn downloads_and_verifies_real_widevine() {
-        let dir = std::env::var("RIFFLE_WV_TEST_DIR").expect("set RIFFLE_WV_TEST_DIR");
+        let dir = std::env::var("LIQUIFY_WV_TEST_DIR").expect("set LIQUIFY_WV_TEST_DIR");
         // SAFETY: test-only, before other threads use XDG paths.
         unsafe { std::env::set_var("XDG_DATA_HOME", &dir) };
         crate::install_crypto_provider();

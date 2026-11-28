@@ -17,7 +17,7 @@ slint::slint! {
         for i in 9: Text {
             x: 20px;
             y: 40px + i * 76px;
-            text: "Liquid Glass · Riffle 5.1 · The quick brown fox";
+            text: "Liquid Glass · Liquify 5.1 · The quick brown fox";
             font-size: 44px;
             font-weight: 800;
             color: dark ? #ffffff : #111111;

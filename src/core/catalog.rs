@@ -84,17 +84,17 @@ pub async fn recently_played(sp: &Spotify) -> Result<Vec<Track>> {
 }
 
 /// Home's track shelf: Spotify's short-term top tracks ("On repeat"), or
-/// the native stand-in, which names itself in `riffle_title`.
+/// the native stand-in, which names itself in `liquify_title`.
 pub async fn top_tracks(sp: &Spotify) -> Result<(String, Vec<Track>)> {
     let v = sp.request("GET", "/me/top/tracks", q(&[("limit", "20"), ("time_range", "short_term")]), None).await?;
-    let title = v["riffle_title"].as_str().unwrap_or("On repeat").to_string();
+    let title = v["liquify_title"].as_str().unwrap_or("On repeat").to_string();
     Ok((title, v["items"].as_array().map(|a| a.iter().filter_map(|t| model::track(t, None)).collect()).unwrap_or_default()))
 }
 
 /// Home's artist shelf, titled like [`top_tracks`].
 pub async fn top_artists(sp: &Spotify) -> Result<(String, Vec<Card>)> {
     let v = sp.request("GET", "/me/top/artists", q(&[("limit", "12"), ("time_range", "medium_term")]), None).await?;
-    let title = v["riffle_title"].as_str().unwrap_or("Your top artists").to_string();
+    let title = v["liquify_title"].as_str().unwrap_or("Your top artists").to_string();
     Ok((title, v["items"].as_array().map(|a| a.iter().filter_map(model::artist_card).collect()).unwrap_or_default()))
 }
 
@@ -139,7 +139,7 @@ pub async fn liked_page(sp: &Spotify, offset: usize) -> Result<(Vec<Track>, u64,
     Ok((tracks, v["total"].as_u64().unwrap_or(0), v["next"].is_string()))
 }
 
-/// Instant search over what Riffle already has on disk, no network:
+/// Instant search over what Liquify already has on disk, no network:
 /// `library` = matches in Liked Songs, saved albums and followed artists;
 /// `browsed` = other songs seen while browsing (shown when Spotify's own
 /// search can't answer).

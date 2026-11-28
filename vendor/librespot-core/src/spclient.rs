@@ -467,7 +467,7 @@ impl SpClient {
             // `vodafone-uk` but we've yet to discover how we can find that value.
             // For the sake of documentation you could also do "product=free" but
             // we only support premium anyway.
-            // Riffle patch: a browse-only session reports no plan in metrics.
+            // Liquify patch: a browse-only session reports no plan in metrics.
             if options.metrics && !self.session().is_metadata_only() && !url.contains("product=0") {
                 let _ = write!(
                     url,

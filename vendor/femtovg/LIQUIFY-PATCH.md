@@ -1,8 +1,8 @@
-# femtovg 0.28.0, patched for Riffle
+# femtovg 0.28.0, patched for Liquify
 
 Unmodified femtovg 0.28.0 (MIT/Apache-2.0) except for `src/transient.rs` and
 new tests at the end of `src/layers.rs` (pooled transient images, below), and
-Riffle 5.1's Liquid Glass (the last section). `Cargo.toml` at the Riffle root
+Liquify 5.1's Liquid Glass (the last section). `Cargo.toml` at the Liquify root
 points `[patch.crates-io] femtovg` here.
 
 ## Why
@@ -40,7 +40,7 @@ thread CPU went from 70 % to 43 % of a core, and the frame rate held 144 fps
 crates.io package. Copy that directory from the femtovg repository (tag v0.28.0)
 before running the whole suite.
 
-## Liquid Glass (Riffle 5.1)
+## Liquid Glass (Liquify 5.1)
 
 `src/glass.rs` adds `Canvas::glass_rect`, which draws Liquid Glass over what is
 already drawn. It is a port of the material of Glass-HQ's liquid-glass (MIT,
@@ -89,7 +89,7 @@ Tests: `glass::tests` (outline shape and area, corner exponent, capsules,
 scratch quantization). The crate's text tests `include_bytes!` fonts from
 upstream's `examples/assets` (see Tests above).
 
-## Riffle 5.4
+## Liquify 5.4
 
 - **Tinted images without a texture of their own**: `Paint::image_colorized`
   paints a color wherever an image is opaque (the image's alpha times the
@@ -108,14 +108,14 @@ upstream's `examples/assets` (see Tests above).
   redrawing its progress bar flushed past `RETAIN_FLUSHES` between two
   animations and recreated every scratch at the next one's first frame.
   `TransientPool::set_retain_secs(0.0)` keeps the flush-only rule (tests).
-- `RIFFLE_FBO_LOG=1` logs every framebuffer and transient image created, and
+- `LIQUIFY_FBO_LOG=1` logs every framebuffer and transient image created, and
   `femtovg=debug` logs the time spent compiling shader programs.
 
 Tests: `recently_used_transients_outlive_idle_flushes`,
 `recycled_images_are_reused_by_exact_size` and `recycled_images_expire` in
 `layers.rs` (337 tests pass with upstream's `examples/assets`).
 
-## Riffle 5.5
+## Liquify 5.5
 
 - **Dithered glass**: `renderGlass` adds interleaved gradient noise of
   ±0.75 of an 8-bit level (scaled by the glass's alpha) to its result. The

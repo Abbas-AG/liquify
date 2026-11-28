@@ -1,4 +1,4 @@
-//! Riffle — native Rust music player for Linux.
+//! Liquify — native Rust music player for Linux.
 //!
 //! Layers (see README "Architecture"):
 //! * `core`     — settings, SQLite library, Spotify Web API, artwork, lyrics
@@ -19,8 +19,8 @@ use slint::ComponentHandle;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-/// A test resize (RIFFLE_TEST_RESIZE) is under way: its frames count as an
-/// animation burst for RIFFLE_FRAME_STATS.
+/// A test resize (LIQUIFY_TEST_RESIZE) is under way: its frames count as an
+/// animation burst for LIQUIFY_FRAME_STATS.
 pub static RESIZING: AtomicBool = AtomicBool::new(false);
 
 /// Hand a URL to the desktop (xdg-open): the Spotify login page, and
@@ -76,7 +76,7 @@ fn prefer_nvidia_egl() {
     }
 }
 
-/// Frame-timing diagnostics (`RIFFLE_FRAME_STATS=1`). Every frame rendered
+/// Frame-timing diagnostics (`LIQUIFY_FRAME_STATS=1`). Every frame rendered
 /// while Slint reports an active animation belongs to an animation burst;
 /// when animations stop, the burst is reported with its frame-interval
 /// distribution, the refreshes it missed on the display it ran on, and the
@@ -101,7 +101,7 @@ struct FrameStats {
     render_started: Option<std::time::Instant>,
     /// The display during the current burst, and the last one logged.
     display: Option<system::display::Display>,
-    /// RIFFLE_FRAME_STATS=verbose: every frame drawn (animating or not) and
+    /// LIQUIFY_FRAME_STATS=verbose: every frame drawn (animating or not) and
     /// their render time, logged every 5 s.
     all_frames: u32,
     all_render_ms: f64,
@@ -118,7 +118,7 @@ impl FrameStats {
     fn frame(&mut self, animating: bool, window: &slint::Window) {
         let now = std::time::Instant::now();
         let render_ms = self.render_started.take().map(|t| (now - t).as_secs_f64() * 1000.0);
-        if std::env::var("RIFFLE_FRAME_STATS").is_ok_and(|v| v == "verbose") {
+        if std::env::var("LIQUIFY_FRAME_STATS").is_ok_and(|v| v == "verbose") {
             self.all_frames += 1;
             self.all_render_ms += render_ms.unwrap_or(0.0);
             let since = *self.all_since.get_or_insert(now);
@@ -142,8 +142,8 @@ impl FrameStats {
                         self.display = system::display::current(window);
                     }
                     let ms = (now - prev).as_secs_f64() * 1000.0;
-                    // RIFFLE_FRAME_STATS=verbose: every long gap, as it happens.
-                    if ms > 40.0 && std::env::var("RIFFLE_FRAME_STATS").is_ok_and(|v| v == "verbose") {
+                    // LIQUIFY_FRAME_STATS=verbose: every long gap, as it happens.
+                    if ms > 40.0 && std::env::var("LIQUIFY_FRAME_STATS").is_ok_and(|v| v == "verbose") {
                         log::info!("frame gap {ms:.1} ms before frame {} (rendered in {:.2} ms)", self.intervals.len() + 1, render_ms.unwrap_or(0.0));
                     }
                     self.intervals.push(ms)
@@ -204,7 +204,7 @@ impl FrameStats {
             pct(0.95),
             pct(0.99),
             gap,
-            if std::env::var("RIFFLE_FRAME_STATS").is_ok_and(|v| v == "gpu") { "frame cost ms (CPU+GPU)" } else { "frame CPU ms" },
+            if std::env::var("LIQUIFY_FRAME_STATS").is_ok_and(|v| v == "gpu") { "frame cost ms (CPU+GPU)" } else { "frame CPU ms" },
             rp(0.5),
             rp(0.95),
             rp(1.0),
@@ -220,16 +220,21 @@ fn main() -> anyhow::Result<()> {
     // freed memory stayed mapped: 15 MB more PSS at idle, measured.
     unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
     // Profiling (dev only): lets a sampler such as eu-stack attach although
-    // it isn't Riffle's parent (Yama ptrace_scope 1).
-    if std::env::var_os("RIFFLE_ALLOW_PTRACE").is_some() {
+    // it isn't Liquify's parent (Yama ptrace_scope 1).
+    if std::env::var_os("LIQUIFY_ALLOW_PTRACE").is_some() {
         unsafe { libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY) };
     }
     prefer_nvidia_egl();
     install_crypto_provider();
-    system::logbuf::init("warn,riffle=info");
+    // Riffle's folders become Liquify's (first start after the rename).
+    let moved = core::migrate::from_riffle();
+    system::logbuf::init("warn,liquify=info");
+    for m in moved {
+        log::info!("{m}");
+    }
 
     if std::env::args().any(|a| a == "--version") {
-        println!("Riffle {}", env!("CARGO_PKG_VERSION"));
+        println!("Liquify {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     // Files passed on the command line / by "Open with" (file paths or file:// URIs).
@@ -243,7 +248,7 @@ fn main() -> anyhow::Result<()> {
         .collect();
     let spotify_uri = std::env::args().skip(1).find_map(|a| crate::core::model::parse_spotify_link(&a));
     if system::instance::signal_existing(&files, spotify_uri.as_deref()) {
-        log::info!("Riffle is already running; asked it to show its window");
+        log::info!("Liquify is already running; asked it to show its window");
         return Ok(());
     }
 
@@ -253,7 +258,7 @@ fn main() -> anyhow::Result<()> {
         .worker_threads(2)
         .max_blocking_threads(8)
         .thread_keep_alive(std::time::Duration::from_secs(10))
-        .thread_name("riffle-rt")
+        .thread_name("liquify-rt")
         .enable_all()
         .build()?;
     let _guard = rt.enter();
@@ -280,8 +285,8 @@ fn main() -> anyhow::Result<()> {
         .with_winit_window_attributes_hook(move |attrs| {
             use winit::platform::wayland::WindowAttributesExtWayland;
             use winit::platform::x11::WindowAttributesExtX11;
-            let attrs = WindowAttributesExtWayland::with_name(attrs, system::sandbox::app_id(), "riffle");
-            let attrs = WindowAttributesExtX11::with_name(attrs, system::sandbox::app_id(), "Riffle");
+            let attrs = WindowAttributesExtWayland::with_name(attrs, system::sandbox::app_id(), "liquify");
+            let attrs = WindowAttributesExtX11::with_name(attrs, system::sandbox::app_id(), "Liquify");
             let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(w as f64, h as f64));
             if blur { attrs.with_transparent(true).with_blur(true) } else { attrs }
         })
@@ -346,7 +351,7 @@ fn main() -> anyhow::Result<()> {
     }
     // Frame-timing diagnostics only run when asked for; the closing timer is
     // the only periodic wake-up and it doesn't exist in normal use.
-    let stats = std::env::var_os("RIFFLE_FRAME_STATS").map(|_| std::rc::Rc::new(std::cell::RefCell::new(FrameStats::default())));
+    let stats = std::env::var_os("LIQUIFY_FRAME_STATS").map(|_| std::rc::Rc::new(std::cell::RefCell::new(FrameStats::default())));
     let _stats_timer = stats.as_ref().map(|st| {
         let st = st.clone();
         let t = slint::Timer::default();
@@ -359,10 +364,10 @@ fn main() -> anyhow::Result<()> {
         let weak = window.as_weak();
         let weak_rec = window.as_weak();
         let mut display_known = false;
-        // RIFFLE_FRAME_STATS=gpu: each frame also waits for the GPU
+        // LIQUIFY_FRAME_STATS=gpu: each frame also waits for the GPU
         // (glFinish), so its cost includes GPU time (pacing then suffers:
         // use =1 to measure frame rates). The GL renderer is logged once.
-        let wait_for_gpu = std::env::var("RIFFLE_FRAME_STATS").is_ok_and(|v| v == "gpu");
+        let wait_for_gpu = std::env::var("LIQUIFY_FRAME_STATS").is_ok_and(|v| v == "gpu");
         let mut gl_finish: Option<unsafe extern "C" fn()> = None;
         let mut gl_logged = false;
         let mut recorder = record::Recorder::from_env();

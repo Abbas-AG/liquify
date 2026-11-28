@@ -89,7 +89,7 @@ fn on_notice(c: &mut Ctx, n: Notice) {
                     "Spotify's player starts when you play a Spotify song".into()
                 }
             } else if st.connected {
-                format!("Playing in Riffle as “{}”", st.device_name)
+                format!("Playing in Liquify as “{}”", st.device_name)
             } else {
                 "Not connected".into()
             };
@@ -301,7 +301,7 @@ pub(crate) fn set_position(s: &State, ms: u64) {
     s.set_np_position_s((ms / 1000).min(i32::MAX as u64) as i32);
 }
 
-/// Position ticks so far (RIFFLE_FRAME_STATS=verbose compares them with frames).
+/// Position ticks so far (LIQUIFY_FRAME_STATS=verbose compares them with frames).
 pub(crate) static TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 fn tick() {

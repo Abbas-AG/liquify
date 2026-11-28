@@ -128,7 +128,7 @@ impl LocalAudio {
         let state = Arc::new(Mutex::new(LocalState { volume, ..Default::default() }));
         let st = state.clone();
         std::thread::Builder::new()
-            .name("riffle-audio".into())
+            .name("liquify-audio".into())
             .spawn(move || Engine::new(listener, st, volume, device, match_rate).run(rx))
             .expect("spawn audio thread");
         Self { tx, state }
@@ -488,7 +488,7 @@ mod tests {
 }
 
 /// Real-audio test through a silent PipeWire sink:
-/// `RIFFLE_TEST_SINK=<null sink name> cargo test -- --ignored gapless`
+/// `LIQUIFY_TEST_SINK=<null sink name> cargo test -- --ignored gapless`
 #[cfg(test)]
 mod live {
     use super::*;
@@ -497,7 +497,7 @@ mod live {
     #[test]
     #[ignore]
     fn gapless_handover_then_end() {
-        let sink = std::env::var("RIFFLE_TEST_SINK").expect("set RIFFLE_TEST_SINK");
+        let sink = std::env::var("LIQUIFY_TEST_SINK").expect("set LIQUIFY_TEST_SINK");
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("a.wav");
         let b = dir.path().join("b.wav");

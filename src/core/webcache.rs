@@ -1,6 +1,6 @@
 //! Persistent Web API response cache.
 //!
-//! Riffle signs in with Spotify's desktop client ID, which every
+//! Liquify signs in with Spotify's desktop client ID, which every
 //! librespot-based app shares, and Spotify rate-limits the Web API per
 //! client ID — so every request avoided helps. GET responses are kept in
 //! SQLite with per-endpoint freshness; expired copies are still served

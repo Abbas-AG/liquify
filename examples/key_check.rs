@@ -1,7 +1,7 @@
 //! Live check: does Spotify hand this account's librespot session the
 //! decryption keys (normal Premium playback), per access point and format?
-//! Uses Riffle's stored librespot login. Prints only OK/ERR counts.
-//! RIFFLE_AP=host:port pins the access point; TRACKS=uri,uri.
+//! Uses Liquify's stored librespot login. Prints only OK/ERR counts.
+//! LIQUIFY_AP=host:port pins the access point; TRACKS=uri,uri.
 use librespot_core::{authentication::Credentials, cache::Cache, config::SessionConfig, session::Session, SpotifyId, SpotifyUri};
 use librespot_metadata::{Metadata, Track};
 use std::time::Duration;
@@ -10,13 +10,13 @@ use std::time::Duration;
 async fn main() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let dir = dirs::data_dir().unwrap().join("riffle/librespot");
+    let dir = dirs::data_dir().unwrap().join("liquify/librespot");
     let cache = Cache::new(Some(&dir), None, None, None).expect("cache");
     let creds: Credentials = cache.credentials().expect("stored librespot login");
     let session = Session::new(SessionConfig::default(), None);
     session.connect(creds, false).await.expect("connect");
     tokio::time::sleep(Duration::from_millis(800)).await;
-    println!("AP={} product={:?} country={}", std::env::var("RIFFLE_AP").unwrap_or_else(|_| "default".into()), session.get_user_attribute("type"), session.country());
+    println!("AP={} product={:?} country={}", std::env::var("LIQUIFY_AP").unwrap_or_else(|_| "default".into()), session.get_user_attribute("type"), session.country());
     let tracks = std::env::var("TRACKS").unwrap_or_default();
     let (mut ok, mut err) = (0, 0);
     let mut by_fmt = std::collections::BTreeMap::new();

@@ -30,7 +30,7 @@ fn from_lrclib(v: &Value) -> Lyrics {
 }
 
 pub async fn fetch_lyrics(http: &reqwest::Client, title: &str, artist: &str, album: &str, duration_s: u64) -> Result<Lyrics> {
-    let ua = concat!("Riffle/", env!("CARGO_PKG_VERSION"), " (desktop music player)");
+    let ua = concat!("Liquify/", env!("CARGO_PKG_VERSION"), " (desktop music player)");
     let mut q = vec![("track_name", title.to_string()), ("artist_name", artist.to_string())];
     if !album.is_empty() {
         q.push(("album_name", album.to_string()));
