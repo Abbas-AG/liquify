@@ -113,6 +113,11 @@ impl NowPlaying {
 #[derive(Debug, Clone)]
 pub enum Notice {
     Error(String),
+    /// Something to tell the listener that isn't an error.
+    Info(String),
+    /// Spotify's web player took over from librespot (with why, to say):
+    /// if it isn't signed in, its sign-in comes next.
+    PlayerTakesOver(Option<String>),
     Engine(EngineStatus),
     ShowWindow,
     /// The queue changed (refresh an open queue view).
@@ -408,6 +413,16 @@ impl Player {
     fn on_engine_json(&self, v: &Value) {
         let kind = v["type"].as_str().unwrap_or("");
         log::debug!("engine event {kind} status={} source={:?}", v["status"], self.inner.lock().np.source);
+        if kind == "takeover" {
+            self.notice(Notice::PlayerTakesOver(v["message"].as_str().map(str::to_string)));
+            return;
+        }
+        if kind == "notice" {
+            if let Some(m) = v["message"].as_str() {
+                self.notice(Notice::Info(m.to_string()));
+            }
+            return;
+        }
         if kind == "error" {
             if let Some(m) = v["message"].as_str() {
                 let mut g = self.inner.lock();
@@ -881,6 +896,7 @@ impl Player {
         self.inner.lock().np.volume = v;
         self.publish();
         self.local.volume(v);
+        self.engine.set_volume_hint(v);
         if persist {
             let mut s = config::load_settings();
             if s.local_volume != v {

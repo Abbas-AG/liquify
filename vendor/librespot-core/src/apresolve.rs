@@ -128,6 +128,14 @@ impl ApResolver {
             self.apresolve().await;
         }
 
+        // RIFFLE-PATCH: RIFFLE_AP=host:port pins the access point (diagnostics).
+        if endpoint == "accesspoint"
+            && let Ok(v) = std::env::var("RIFFLE_AP")
+            && let Some((host, port)) = v.rsplit_once(':')
+            && let Ok(port) = port.parse::<u16>()
+        {
+            return Ok((host.to_string(), port));
+        }
         self.lock(|inner| {
             let access_point = match endpoint {
                 // take the first position instead of the last with `pop`, because Spotify returns

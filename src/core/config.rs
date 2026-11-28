@@ -51,6 +51,9 @@ pub struct Settings {
     pub local_volume: u8,
     /// Last Spotify plan seen ("premium", "free", …; "" = unknown).
     pub last_tier: String,
+    /// When librespot last failed to play for this (Premium) account (unix
+    /// seconds, 0 = never): Spotify's web player plays for a few days.
+    pub librespot_failed_at: u64,
     /// Desktop notification on track change while Riffle isn't focused.
     pub notifications: bool,
     /// Translucent window with KDE (KWin) background blur. Applied at startup.
@@ -107,6 +110,7 @@ impl Default for Settings {
             match_sample_rate: true,
             local_volume: 70,
             last_tier: String::new(),
+            librespot_failed_at: 0,
             notifications: true,
             window_blur: false,
             webplayer_idle_minutes: 10,

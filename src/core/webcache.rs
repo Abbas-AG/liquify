@@ -121,6 +121,13 @@ impl WebCache {
         }
     }
 
+    /// Drops one answer (exactly `key`).
+    pub fn forget(&self, key: &str) {
+        if let Some(c) = self.conn.lock().as_ref() {
+            let _ = c.execute("DELETE FROM responses WHERE key = ?1", [key]);
+        }
+    }
+
     pub fn invalidate(&self, prefixes: &[String]) {
         if let Some(c) = self.conn.lock().as_ref() {
             for p in prefixes {

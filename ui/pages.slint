@@ -1080,7 +1080,13 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingRow { title: "Liquid Glass"; detail: "Material ported from Glass-HQ's liquid-glass (MIT): refraction, frost, tone, rim light and specular, drawn by Riffle's renderer."; }
                     SettingRow { title: "Spotify requests this session"; detail: State.net-stats; }
-                    SettingRow { title: "Display"; detail: State.display-text; last: true; }
+                    SettingRow { title: "Display"; detail: State.display-text; }
+                    SettingRow {
+                        title: "Problem report";
+                        detail: "Saves what Riffle did recently (its log, without your password or username) to a file and opens it, to send along with a bug report.";
+                        last: true;
+                        ActionButton { y: (parent.height - self.height) / 2; text: "Save log"; clicked => { State.save-log(); } }
+                    }
                 }
                 // Slint's attribution (its Royalty-free license).
                 HorizontalLayout { padding: 6px; alignment: start; AboutSlint { height: 90px; } }

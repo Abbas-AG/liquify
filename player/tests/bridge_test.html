@@ -91,7 +91,7 @@ for (let k = 0; k < 10; k++) {
 }
 const pos = () => navigator.mediaSession.setPositionState({duration: secs, position: a.currentTime, playbackRate: 1});
 const ms = navigator.mediaSession;
-ms.setActionHandler("play", () => { if (!stuck) a.play(); });
+ms.setActionHandler("play", () => { if (window.adMissed) { window.adMissed("ad-kick"); return; } if (!stuck) a.play(); });
 ms.setActionHandler("pause", () => a.pause());
 ms.setActionHandler("nexttrack", () => { track++; title = "Bridge Test " + track; meta(); a.currentTime = 0; pos(); });
 ms.setActionHandler("previoustrack", () => { track = Math.max(1, track-1); title = "Bridge Test " + track; meta(); a.currentTime = 0; pos(); });
@@ -113,6 +113,22 @@ window.playAd = () => {
   ad.preload = "none";
   ad.src = "https://adstudio-assets.scdn.co/mp3/" + "0".repeat(40) + ".mp3";
   ad.onended = () => { note("ad-ended"); track = 4; meta(); a.currentTime = 0; a.play(); };
+  ad.play().catch(() => {});
+  return 1;
+};
+// An ad whose end the player misses (seen live, Nov 2026: the silent clip
+// ended, the player stayed "playing" on the ad until the listener pressed
+// play). It moves on at a second end of its media (unless endsIgnored), or
+// at a press of play.
+window.playAdMissed = (endsIgnored) => {
+  a.pause(); track = 3; meta();
+  document.getElementById("pp").setAttribute("aria-label", "Pause");   // Spotify shows the ad as playing
+  const ad = window.adEl = document.createElement("video");
+  ad.preload = "none";
+  ad.src = "https://adstudio-assets.scdn.co/mp3/" + "1".repeat(40) + ".mp3";
+  let ends = 0;
+  window.adMissed = (how) => { if (track !== 3) return; window.adMissed = null; note(how); track = 4; meta(); a.currentTime = 0; a.play(); };
+  ad.onended = () => { if (ends++ === 0 || endsIgnored) { note("ad-end-missed"); return; } if (window.adMissed) window.adMissed("ad-ended-again"); };
   ad.play().catch(() => {});
   return 1;
 };

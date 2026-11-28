@@ -211,6 +211,15 @@ try:
     ev("playAd()"); pump(3)
     seen = (count("ad_swapped"), "ad-ended" in "".join(json.loads(log() or "[]")[-3:]), ev("adEl.src").startswith("https://adstudio"), ev("adEl.currentSrc").startswith("blob:"), (state.get("meta") or {}).get("title"), state.get("ad"))
     check("an ad's audio is swapped for silence and ends at once" + ("" if seen == (1, True, True, True, "Bridge Test 4", False) else f" (saw {seen})"), seen == (1, True, True, True, "Bridge Test 4", False))
+    # An ad whose end the player misses (live: its silence ended, the player
+    # stayed "playing" on the ad): the silence is played again, so the end is heard.
+    ev("playAdMissed(false)"); pump(4)
+    seen = (count("ad_replay"), (state.get("meta") or {}).get("title"), state.get("ad"), "ad-ended-again" in "".join(json.loads(log() or "[]")[-4:]))
+    check("an ad whose end the player missed ends again" + ("" if seen == (1, "Bridge Test 4", False, True) else f" (saw {seen} {json.loads(log() or '[]')[-8:]} {[e['type'] for e in events if e.get('type','').startswith('ad_')][-8:]})"), seen == (1, "Bridge Test 4", False, True))
+    # ...and when the player ignores that too: pause and play on its own controls.
+    ev("playAdMissed(true)"); pump(8)
+    seen = (count("ad_kick"), (state.get("meta") or {}).get("title"), state.get("ad"), "ad-kick" in "".join(json.loads(log() or "[]")[-4:]))
+    check("an ad still stuck gets pause and play" + ("" if seen[0] >= 1 and seen[1:] == ("Bridge Test 4", False, True) else f" (saw {seen} {json.loads(log() or '[]')[-8:]} {[e['type'] for e in events if e.get('type','').startswith('ad_')][-8:]})"), seen[0] >= 1 and seen[1:] == ("Bridge Test 4", False, True))
     # No false alarms: a title with "Sponsored" in it, and a song whose
     # links are missing for a moment while it loads (seen live: a new song
     # counted as an ad and was muted), are songs.

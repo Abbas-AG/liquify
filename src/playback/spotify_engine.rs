@@ -148,6 +148,74 @@ struct Inner {
     web_last_active: Option<Instant>,
     /// Riffle's sign-in (the component in sign-in mode), while it runs.
     signin: Option<WebPlayer>,
+    /// The last start librespot was asked for ("play" with a song, or
+    /// "load"), to start again on the web player if librespot can't play.
+    last_start: Option<Value>,
+    /// Songs librespot couldn't load, recently (see [`UnavailableStreak`]).
+    unavailable: UnavailableStreak,
+}
+
+/// Songs librespot couldn't load in a row. One is a song (not available in
+/// the country, say); two within 90 s means librespot can't play for this
+/// account at all, and every song would fail the same way (reported: "not
+/// available" on all tracks).
+#[derive(Default)]
+struct UnavailableStreak(Vec<(Instant, String)>);
+
+impl UnavailableStreak {
+    const WINDOW: Duration = Duration::from_secs(90);
+    /// Counts a song (one that failed twice, preloaded and then loaded,
+    /// is one); true when librespot should be given up on.
+    fn hit(&mut self, now: Instant, song: &str) -> bool {
+        self.0.retain(|(t, s)| now.duration_since(*t) < Self::WINDOW && s != song);
+        self.0.push((now, song.to_string()));
+        self.0.len() >= 2
+    }
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+}
+
+/// How long Premium plays through Spotify's web player after librespot
+/// failed for it, before librespot is tried again. Spotify stopped giving
+/// decryption keys to third-party players (librespot included) for newer
+/// accounts in 2025–26, for good ("audio key error 0 1"); accounts that
+/// still get them keep librespot.
+const LIBRESPOT_RETRY_SECS: u64 = 30 * 24 * 3600;
+
+/// Songs to ask one decryption key for, as playback would (the first one
+/// Spotify has a file of).
+const KEY_PROBE: [&str; 3] = ["spotify:track:4cOdK2wGLETKBW3PvgPWqT", "spotify:track:3qhlB30KknSejmIvZZLjOD", "spotify:track:4Dvkj6JhhA12EX05fT7y2e"];
+
+/// Whether Spotify gives this session decryption keys: Some(false) when it
+/// refuses (see [`LIBRESPOT_RETRY_SECS`]), None when it can't tell.
+async fn keys_given(session: &Session) -> Option<bool> {
+    use librespot_metadata::{Metadata, Track};
+    for uri in KEY_PROBE {
+        let Ok(su) = SpotifyUri::from_uri(uri) else { continue };
+        let Ok(id) = librespot_core::SpotifyId::try_from(&su) else { continue };
+        let Ok(t) = Track::get(session, &su).await else { continue };
+        let Some(file) = t.files.0.values().next().copied() else { continue };
+        return match session.audio_key().request(id, file).await {
+            Ok(_) => Some(true),
+            Err(e) if e.to_string().contains("audio key error") => Some(false),
+            Err(e) => {
+                log::info!("decryption key check inconclusive: {e}");
+                None
+            }
+        };
+    }
+    None
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// Whether librespot plays for this account: Premium, unless it failed
+/// recently (`failed_at`, unix seconds).
+fn librespot_usable(tier: &str, failed_at: u64) -> bool {
+    tier_uses_librespot(Some(tier)) && unix_now().saturating_sub(failed_at) >= LIBRESPOT_RETRY_SECS
 }
 
 /// Where Riffle's sign-in is (see [`Engine::open_signin`]).
@@ -258,9 +326,15 @@ impl Engine {
             i.status.tier = Some(s.last_tier.clone()).filter(|t| !t.is_empty());
             i.status.backend = "none".into();
             i.status.widevine = widevine::installed().map(|(v, _)| v);
-            i.state.volume = 70;
+            i.state.volume = s.local_volume.clamp(1, 100);
         }
         e
+    }
+
+    /// The listener's volume (the slider), so whichever player starts next
+    /// starts at it rather than at a default.
+    pub fn set_volume_hint(&self, pct: u8) {
+        self.inner.lock().state.volume = pct.min(100);
     }
 
     fn emit(&self, v: Value) {
@@ -337,6 +411,7 @@ impl Engine {
             Mode::SignIn { url: url.to_string(), show, hidden: silent },
             false,
             None,
+            100,
             Arc::new(move |v| {
                 if v["type"] != "signin" {
                     return;
@@ -434,6 +509,42 @@ impl Engine {
         self.emit_status();
     }
 
+    /// librespot can't play for this account (`plan`: not Premium; None: it
+    /// failed song after song): Spotify's own web player takes over, which
+    /// plays every plan, and starts again what librespot was asked for.
+    /// For Premium, librespot is tried again after a few days.
+    async fn switch_to_webplayer(&self, plan: Option<String>) {
+        if self.inner.lock().status.backend == "webplayer" {
+            return;
+        }
+        // The web player may still need its own sign-in (Premium never
+        // needed it before): "takeover" lets the UI open it at once.
+        match plan.as_deref() {
+            Some(t) if !tier_uses_librespot(Some(t)) => {
+                self.remember_tier(t);
+                self.emit(json!({"type": "takeover"}));
+            }
+            _ => {
+                log::warn!("librespot can't play for this account; using Spotify's web player");
+                let mut s = config::load_settings();
+                s.librespot_failed_at = unix_now();
+                let _ = config::save_settings(&s);
+                self.emit(json!({"type": "takeover", "message": "Spotify only lets this account play through its own player, so Riffle uses Spotify's web player (still Premium, no ads)."}));
+            }
+        }
+        let again = {
+            let mut i = self.inner.lock();
+            i.unavailable.clear();
+            i.last_start.take()
+        };
+        self.select_webplayer();
+        if let Some(cmd) = again
+            && let Err(e) = self.send(cmd).await
+        {
+            self.emit(json!({"type": "error", "message": e.to_string()}));
+        }
+    }
+
     /// Free plans: run Spotify's own web player inside Riffle, headless.
     pub async fn use_webplayer(&self) -> Result<()> {
         self.stop_librespot();
@@ -469,6 +580,7 @@ impl Engine {
                 Mode::Headless,
                 st.block_ads,
                 st.effects.enabled.then(|| super::effects::SINK.to_string()),
+                self.inner.lock().state.volume,
                 Arc::new(move |v| {
                     if v["type"] == "show_riffle" {
                         (me.listener)(EngineEvent::ShowRiffle);
@@ -550,7 +662,7 @@ impl Engine {
             self.remember_tier(t);
         }
         let settings = config::load_settings();
-        if !tier_uses_librespot(Some(settings.last_tier.as_str())) {
+        if !librespot_usable(&settings.last_tier, settings.librespot_failed_at) {
             self.select_webplayer();
             return Ok(());
         }
@@ -643,9 +755,40 @@ impl Engine {
                 if let Some(t) = sess.get_user_attribute("type") {
                     me.remember_tier(&t);
                     me.emit_status();
+                    // Not Premium (the plan wasn't known at sign-in, e.g.
+                    // Spotify was busy): librespot can't play for it, so
+                    // Spotify's player takes over now, not after a restart.
+                    if !tier_uses_librespot(Some(&t)) && me.inner.lock().generation == generation {
+                        me.switch_to_webplayer(Some(t)).await;
+                    }
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+
+        // Premium: does Spotify give this account's librespot decryption keys?
+        // Asked once, before anything plays, so a refusal never shows as
+        // songs failing: Spotify's own web player plays instead.
+        let me = self.clone();
+        let sess = session.clone();
+        tokio::spawn(async move {
+            for _ in 0..50 {
+                if sess.get_user_attribute("type").is_some() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+            if sess.get_user_attribute("type").as_deref() != Some("premium") {
+                return;
+            }
+            match keys_given(&sess).await {
+                Some(false) if me.inner.lock().generation == generation => {
+                    log::warn!("Spotify refuses decryption keys to librespot for this account");
+                    me.switch_to_webplayer(None).await;
+                }
+                Some(true) => log::info!("librespot gets decryption keys for this account"),
+                _ => {}
             }
         });
 
@@ -726,7 +869,10 @@ impl Engine {
                 }
             }
             PlayerEvent::Loading { position_ms, .. } => self.set_status("buffering", position_ms),
-            PlayerEvent::Playing { position_ms, .. } => self.set_status("playing", position_ms),
+            PlayerEvent::Playing { position_ms, .. } => {
+                self.inner.lock().unavailable.clear();
+                self.set_status("playing", position_ms)
+            }
             PlayerEvent::Paused { position_ms, .. } => self.set_status("paused", position_ms),
             PlayerEvent::Stopped { .. } => self.set_status("idle", 0),
             PlayerEvent::Seeked { position_ms, .. } | PlayerEvent::PositionCorrection { position_ms, .. } | PlayerEvent::PositionChanged { position_ms, .. } => {
@@ -761,7 +907,19 @@ impl Engine {
                 self.emit(json!({"type": "options_changed", "options": o}));
             }
             PlayerEvent::Unavailable { track_id, .. } => {
-                self.emit(json!({"type": "error", "message": format!("{} is not available", track_id.to_uri())}));
+                let (give_up, plan) = {
+                    let mut i = self.inner.lock();
+                    let plan = i.session.as_ref().and_then(|s| s.get_user_attribute("type"));
+                    let streak = i.unavailable.hit(Instant::now(), &track_id.to_uri());
+                    (streak || plan.as_deref().is_some_and(|t| !tier_uses_librespot(Some(t))), plan)
+                };
+                log::warn!("librespot couldn't load {} (plan {plan:?})", track_id.to_uri());
+                if give_up {
+                    let me = self.clone();
+                    tokio::spawn(async move { me.switch_to_webplayer(plan).await });
+                } else {
+                    self.emit(json!({"type": "error", "message": "That song isn't available on Spotify here; skipping it."}));
+                }
             }
             _ => {}
         }
@@ -827,6 +985,9 @@ impl Engine {
             return Ok(());
         }
         let spirc = self.spirc()?;
+        if (name == "play" && cmd["uri"].is_string()) || name == "load" {
+            self.inner.lock().last_start = Some(cmd.clone());
+        }
         let enabled = || cmd["enabled"].as_bool().unwrap_or(false);
         let r = match name {
             "play" => match cmd["uri"].as_str() {
@@ -973,6 +1134,18 @@ mod tests {
 
     #[test]
     fn plan_routing() {
+        assert!(librespot_usable("premium", 0));
+        assert!(!librespot_usable("premium", unix_now() - 3600), "failed an hour ago: web player");
+        assert!(librespot_usable("premium", unix_now() - LIBRESPOT_RETRY_SECS - 1), "tried again after a month");
+        assert!(!librespot_usable("free", 0));
+        let mut s = UnavailableStreak::default();
+        let t0 = Instant::now();
+        assert!(!s.hit(t0, "a"), "one song: just that song");
+        assert!(!s.hit(t0 + Duration::from_secs(3), "a"), "the same song preloaded then loaded: still one");
+        assert!(s.hit(t0 + Duration::from_secs(5), "b"), "two songs in a row: librespot can't play");
+        s.clear();
+        assert!(!s.hit(t0 + Duration::from_secs(10), "c"));
+        assert!(!s.hit(t0 + Duration::from_secs(200), "d"), "far apart: two songs");
         assert!(tier_uses_librespot(None));
         assert!(tier_uses_librespot(Some("")));
         assert!(tier_uses_librespot(Some("premium")));

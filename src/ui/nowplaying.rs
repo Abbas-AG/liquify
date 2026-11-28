@@ -41,6 +41,13 @@ pub(crate) fn start(ui: &AppWindow, mut np_rx: tokio::sync::watch::Receiver<NowP
 fn on_notice(c: &mut Ctx, n: Notice) {
     match n {
         Notice::Error(e) => c.error(e),
+        Notice::Info(m) => c.toast(m, false),
+        Notice::PlayerTakesOver(why) => {
+            super::actions::arm_player_signin();
+            if let Some(m) = why {
+                c.toast(m, false);
+            }
+        }
         Notice::ShowWindow => super::actions::raise(c),
         Notice::QueueChanged => {
             if let Some(ui) = c.ui()

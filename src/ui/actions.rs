@@ -240,6 +240,15 @@ pub(crate) fn wire(ui: &AppWindow) {
 
     // ---- account
     s.on_login(|| on(login));
+    s.on_save_log(|| {
+        on(|c| match crate::system::logbuf::save("Riffle", env!("CARGO_PKG_VERSION")) {
+            Ok(path) => {
+                log::info!("problem report saved to {}", path.display());
+                c.toast_link("Problem report saved", "Open", format!("file://{}", path.display()));
+            }
+            Err(e) => c.error(anyhow::anyhow!("Couldn't save the log: {e}")),
+        })
+    });
     s.on_login_player(|| on(|c| sign_in(c, SignInVia::Window)));
     s.on_logout(|| on(logout));
     // The plan as Spotify reports it for the account. (This used to forget
@@ -250,12 +259,9 @@ pub(crate) fn wire(ui: &AppWindow) {
             let (sp, e) = (c.svc.spotify.clone(), c.svc.player.engine.clone());
             c.spawn(
                 async move {
-                    let me = catalog::me(&sp).await?;
-                    if me.product.is_empty() {
-                        anyhow::bail!("Spotify didn't say which plan this account has");
-                    }
-                    e.start(None, Some(me.product.clone())).await?;
-                    Ok::<_, anyhow::Error>(me.product)
+                    let plan = sp.plan_now().await?;
+                    e.start(None, Some(plan.clone())).await?;
+                    Ok::<_, anyhow::Error>(plan)
                 },
                 |c, r| match r {
                     Ok(p) => {
@@ -1229,6 +1235,12 @@ pub(crate) enum SignInVia {
 /// a toast offering it.
 static PLAYER_SIGNIN_NEXT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
 
+/// The player's sign-in opens by itself if Spotify's player turns out
+/// signed out in the next two minutes (it just took over playback).
+pub(crate) fn arm_player_signin() {
+    *PLAYER_SIGNIN_NEXT.lock().unwrap() = Some(Instant::now() + std::time::Duration::from_secs(120));
+}
+
 /// Whether the player's sign-in should open now, as the second step of a
 /// browser sign-in (true once). `logged_in`: the player is signed in, so
 /// there's no second step.
@@ -1388,7 +1400,7 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
             // player has its own sign-in still to do: its window comes next.
             if engine.is_webplayer() {
                 if in_browser {
-                    *PLAYER_SIGNIN_NEXT.lock().unwrap() = Some(Instant::now() + std::time::Duration::from_secs(120));
+                    arm_player_signin();
                 }
                 let e = engine.clone();
                 tokio::spawn(async move {

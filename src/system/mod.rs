@@ -5,6 +5,7 @@
 
 pub mod display;
 pub mod instance;
+pub mod logbuf;
 pub mod mpris;
 pub mod notify;
 pub mod portal;

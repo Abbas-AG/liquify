@@ -26,6 +26,11 @@ pub fn socket_path() -> PathBuf {
 pub fn signal_existing(files: &[String], uri: Option<&str>) -> bool {
     match UnixStream::connect(socket_path()) {
         Ok(mut s) => {
+            // A playback control from the launcher's menu (`--play-pause`…)
+            // acts without bringing the window up.
+            if let Some(c) = control_arg() {
+                return s.write_all(format!("control {c}\n").as_bytes()).is_ok();
+            }
             let mut msg = String::from("raise\n");
             for f in files {
                 msg.push_str(&format!("open {f}\n"));
@@ -39,8 +44,28 @@ pub fn signal_existing(files: &[String], uri: Option<&str>) -> bool {
     }
 }
 
+/// The playback control asked for on the command line, if any: the
+/// desktop file's actions (Play/Pause, Next, Previous in a launcher's or
+/// taskbar's menu).
+pub fn control_arg() -> Option<&'static str> {
+    std::env::args().skip(1).find_map(|a| match a.as_str() {
+        "--play-pause" => Some("play-pause"),
+        "--next" => Some("next"),
+        "--previous" => Some("previous"),
+        _ => None,
+    })
+}
+
 /// Parse the activation message from a second launch.
 pub fn parse_message(msg: &str) -> Vec<SysCmd> {
+    if let Some(c) = msg.lines().find_map(|l| l.strip_prefix("control ")) {
+        return match c.trim() {
+            "play-pause" => vec![SysCmd::Toggle],
+            "next" => vec![SysCmd::Next],
+            "previous" => vec![SysCmd::Prev],
+            _ => vec![],
+        };
+    }
     let mut out = vec![SysCmd::Raise];
     let files: Vec<String> = msg.lines().filter_map(|l| l.strip_prefix("open ")).map(str::to_string).collect();
     if !files.is_empty() {
@@ -88,5 +113,10 @@ mod tests {
         assert_eq!(parse_message("raise\n"), vec![SysCmd::Raise]);
         assert_eq!(parse_message("raise\nuri spotify:album:4aawyAB9vmqN3uQ7FjRGTy\nuri evil\n"), vec![SysCmd::Raise, SysCmd::OpenUri("spotify:album:4aawyAB9vmqN3uQ7FjRGTy".into())]);
         assert_eq!(parse_message("raise\nopen /a b.flac\nopen /c.mp3\n"), vec![SysCmd::Raise, SysCmd::Open(vec!["/a b.flac".into(), "/c.mp3".into()])]);
+        // The launcher menu's controls don't raise the window.
+        assert_eq!(parse_message("control play-pause\n"), vec![SysCmd::Toggle]);
+        assert_eq!(parse_message("control next\n"), vec![SysCmd::Next]);
+        assert_eq!(parse_message("control previous\n"), vec![SysCmd::Prev]);
+        assert_eq!(parse_message("control nonsense\n"), vec![]);
     }
 }

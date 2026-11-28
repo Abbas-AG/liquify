@@ -6,6 +6,7 @@
 //! * `system`   — MPRIS, tray, notifications, sleep, portal, single instance
 //! * `ui`       — Slint UI (GPU-rendered, no browser engine)
 
+mod record;
 mod core;
 mod playback;
 mod system;
@@ -225,7 +226,7 @@ fn main() -> anyhow::Result<()> {
     }
     prefer_nvidia_egl();
     install_crypto_provider();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn,riffle=info")).init();
+    system::logbuf::init("warn,riffle=info");
 
     if std::env::args().any(|a| a == "--version") {
         println!("Riffle {}", env!("CARGO_PKG_VERSION"));
@@ -356,6 +357,7 @@ fn main() -> anyhow::Result<()> {
         let mut first = true;
         let stats = stats.clone();
         let weak = window.as_weak();
+        let weak_rec = window.as_weak();
         let mut display_known = false;
         // RIFFLE_FRAME_STATS=gpu: each frame also waits for the GPU
         // (glFinish), so its cost includes GPU time (pacing then suffers:
@@ -363,7 +365,15 @@ fn main() -> anyhow::Result<()> {
         let wait_for_gpu = std::env::var("RIFFLE_FRAME_STATS").is_ok_and(|v| v == "gpu");
         let mut gl_finish: Option<unsafe extern "C" fn()> = None;
         let mut gl_logged = false;
+        let mut recorder = record::Recorder::from_env();
         let _ = window.window().set_rendering_notifier(move |state, api| {
+            if matches!(state, slint::RenderingState::AfterRendering)
+                && let Some(r) = recorder.as_mut()
+                && let Some(w) = weak_rec.upgrade()
+            {
+                let sz = w.window().size();
+                r.after_rendering(api, sz.width, sz.height);
+            }
             if stats.is_some()
                 && !gl_logged
                 && let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api
@@ -423,6 +433,7 @@ fn main() -> anyhow::Result<()> {
     slint::run_event_loop_until_quit()?;
 
     // ---- shutdown
+    record::finish();
     let _ = window.hide();
     ui::shutdown();
     player.shutdown();

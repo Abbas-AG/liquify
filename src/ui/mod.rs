@@ -805,6 +805,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
 /// RIFFLE_TEST_QUIT=1 to quit after it. RIFFLE_TEST_APPEARANCE is read by
 /// apply_appearance.
 fn test_hooks(c: &mut Ctx) {
+    crate::record::set_epoch();
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if let Some((w, h)) = var("RIFFLE_TEST_SIZE").and_then(|v| {
         let (w, h) = v.split_once('x')?;
@@ -962,6 +963,34 @@ fn test_hooks(c: &mut Ctx) {
                                 c.navigate(Page::LocalAlbum(format!("{artist}\u{1f}{album}")), true);
                             }
                         }
+                        Some(("click", at)) | Some(("press", at)) | Some(("release", at)) | Some(("move", at)) => {
+                            use slint::platform::{PointerEventButton, WindowEvent};
+                            let Some((x, y)) = at.split_once(':').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) else { return };
+                            let position = slint::LogicalPosition::new(x, y);
+                            let w = ui.window();
+                            w.dispatch_event(WindowEvent::PointerMoved { position });
+                            let kind = what.split(':').next().unwrap_or("");
+                            if kind == "click" || kind == "press" {
+                                w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+                            }
+                            if kind == "click" || kind == "release" {
+                                w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+                            }
+                        }
+                        Some(("drag", spec)) | Some(("path", spec)) => {
+                            // x1:y1:x2:y2:ms — eased; drag presses at the start
+                            // and releases at the end, path only moves.
+                            let n: Vec<f32> = spec.split(':').filter_map(|v| v.parse().ok()).collect();
+                            if n.len() == 5 {
+                                test_pointer_path(what.starts_with("drag"), [n[0], n[1], n[2], n[3]], n[4] as u64);
+                            }
+                        }
+                        Some(("wheel", spec)) => {
+                            let n: Vec<f32> = spec.split(':').filter_map(|v| v.parse().ok()).collect();
+                            if n.len() == 3 {
+                                ui.window().dispatch_event(slint::platform::WindowEvent::PointerScrolled { position: slint::LogicalPosition::new(n[0], n[1]), delta_x: 0.0, delta_y: n[2] });
+                            }
+                        }
                         Some(("hover", at)) => {
                             if let Some((x, y)) = at.split_once(':').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) {
                                 ui.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
@@ -980,7 +1009,12 @@ fn test_hooks(c: &mut Ctx) {
                             "repeat" => s.invoke_cycle_repeat(),
                             "next" => s.invoke_next(),
                             "login" => s.invoke_login(),
+                            "recheck" => s.invoke_recheck_plan(),
                             "logout" => s.invoke_logout(),
+                            "prev" => s.invoke_prev(),
+                            "expand" => s.set_np_expanded(true),
+                            "collapse" => s.set_np_expanded(false),
+                            "quit" => actions::quit(),
                             _ => {}
                         },
                     }
@@ -1082,6 +1116,34 @@ fn test_hooks(c: &mut Ctx) {
             })
         });
     }
+}
+
+/// A pointer moving from one point to another over `ms` (ease in-out, one
+/// step per 16 ms), pressed on the way when `press` (a drag).
+fn test_pointer_path(press: bool, p: [f32; 4], ms: u64) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let steps = (ms / 16).max(1) as u32;
+    fn step(i: u32, steps: u32, press: bool, p: [f32; 4]) {
+        on(move |c| {
+            let Some(ui) = c.ui() else { return };
+            let w = ui.window();
+            let t = i as f32 / steps as f32;
+            let e = if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 };
+            let position = slint::LogicalPosition::new(p[0] + (p[2] - p[0]) * e, p[1] + (p[3] - p[1]) * e);
+            w.dispatch_event(WindowEvent::PointerMoved { position });
+            if i == 0 && press {
+                w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+            }
+            if i >= steps {
+                if press {
+                    w.dispatch_event(WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+                }
+                return;
+            }
+            slint::Timer::single_shot(std::time::Duration::from_millis(16), move || step(i + 1, steps, press, p));
+        });
+    }
+    step(0, steps, press, p);
 }
 
 fn test_drag(step: u32, c4: Vec<f32>, shot: Option<String>) {

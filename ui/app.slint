@@ -973,8 +973,9 @@ export component AppWindow inherits Window {
                 x: root.bar-class == 0 ? 12px : content.x + 14px;
                 width: root.bar-class == 0 ? parent.width - 24px : content.width - 30px;
                 height: 76px;
-                // rises into place the first time something plays
-                y: State.np-active || root.bar-class == 0 ? parent.height - self.height - 14px : parent.height - self.height + 6px;
+                // Always fully in the window (it used to wait below the edge
+                // until the first song, and looked cut off).
+                y: parent.height - self.height - 14px;
                 animate y { duration: Motion.sheet; easing: spring(0.2); }
                 size-class: root.bar-class;
             }

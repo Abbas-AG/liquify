@@ -137,6 +137,38 @@ pub(crate) fn refresh_me(c: &mut Ctx) {
             c.me = Some(me);
         }
     });
+    follow_plan(c);
+}
+
+/// A plan that changed since Riffle last saw it (an upgrade to Premium, a
+/// lapsed subscription): Spotify's player and the plan shown follow it
+/// without a Re-check plan.
+fn follow_plan(c: &mut Ctx) {
+    let (sp, engine) = (c.svc.spotify.clone(), c.svc.player.engine.clone());
+    c.spawn(
+        async move {
+            let plan = sp.plan_now().await?;
+            let known = crate::core::config::load_settings().last_tier;
+            if plan == known {
+                return Ok(None);
+            }
+            log::info!("Spotify plan changed: {known:?} → {plan:?}");
+            engine.start(None, Some(plan.clone())).await?;
+            Ok::<_, anyhow::Error>(Some((plan, !known.is_empty())))
+        },
+        |c, r| match r {
+            Ok(Some((plan, changed))) => {
+                if let Some(ui) = c.ui() {
+                    ui.global::<State>().set_plan(ss(super::plan_label(&plan)));
+                }
+                if changed {
+                    c.toast(format!("Your plan is now Spotify {}", super::plan_label(&plan)), false);
+                }
+            }
+            Ok(None) => {}
+            Err(e) => log::info!("couldn't check the Spotify plan: {e:#}"),
+        },
+    );
 }
 
 // ------------------------------------------------------------------ home

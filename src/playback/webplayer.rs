@@ -239,7 +239,12 @@ struct Inner {
     stdin: ChildStdin,
     pid: u32,
     last_state: Value,
+    /// Riffle's volume for the player's audio (the slider's).
     volume: u8,
+    /// Was playing at the last report (a new start sets the stream's volume).
+    playing: bool,
+    /// Audio streams already set to `volume` (PipeWire's sink-input ids).
+    volume_set: std::collections::HashSet<u64>,
     /// The page's bridge has reported in (commands that run page script work).
     page_ready: bool,
     /// Page commands sent before the page was ready; flushed on first state.
@@ -310,7 +315,7 @@ impl WebPlayer {
     /// setting. `sink`: the PipeWire output to play to (the effects chain
     /// while effects are on).
     #[allow(clippy::too_many_arguments)]
-    pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, sink: Option<String>, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
+    pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, sink: Option<String>, volume: u8, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
         let headless = mode == Mode::Headless;
         let bin = player_binary().ok_or_else(|| anyhow!("Riffle's web-player component (riffle-player) is missing; reinstall Riffle"))?;
         std::fs::create_dir_all(&data)?;
@@ -352,7 +357,7 @@ impl WebPlayer {
         let stdout = child.stdout.take().unwrap();
         let pid = child.id();
         let wp = Self {
-            inner: Arc::new(Mutex::new(Some(Inner { child, stdin, pid, last_state: Value::Null, volume: 100, page_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, searches: Default::default(), next_search: 1 }))),
+            inner: Arc::new(Mutex::new(Some(Inner { child, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, searches: Default::default(), next_search: 1 }))),
             status: Arc::new(Mutex::new(WebStatus { running: true, headless, ..Default::default() })),
             emit: emit.clone(),
         };
@@ -381,6 +386,16 @@ impl WebPlayer {
     fn on_message(&self, v: &Value, emit: &Emit, on_status: &Arc<dyn Fn(WebStatus) + Send + Sync>) {
         match v["type"].as_str() {
             Some("state") => {
+                // A start: its audio stream gets Riffle's volume. (PipeWire
+                // gives a new stream the level it last remembered for the
+                // app, so the slider could say 100 % over a quiet stream
+                // until it was moved.)
+                let now_playing = v["playback"] == "playing";
+                let started = self.inner.lock().as_mut().is_some_and(|i| !std::mem::replace(&mut i.playing, now_playing) && now_playing);
+                if started {
+                    let me = self.clone();
+                    std::thread::spawn(move || me.volume_to_new_streams());
+                }
                 // First report from the page: run what was waiting for it.
                 {
                     let mut g = self.inner.lock();
@@ -443,7 +458,9 @@ impl WebPlayer {
             }
             // The ad blocker's steps (bridge.js), for diagnosing ads that misbehave.
             Some("ad_start") => log::info!("ad started (blocker {}): {}", if v["blocker"] == true { "on, muting it" } else { "off" }, compact(v)),
-            Some("ad_end") => log::info!("ad break over after {} s ({} ads, {} swapped for silence, {} run to their end, {} play presses)", v["secs"], v["ads"], v["swapped"], v["skipped"], v["presses"]),
+            Some("ad_end") => log::info!("ad break over after {} s ({} ads, {} swapped for silence, {} run to their end, {} play presses, {} replays, {} pause/play kicks)", v["secs"], v["ads"], v["swapped"], v["skipped"], v["presses"], v["replays"], v["kicks"]),
+            Some("ad_replay") => log::info!("an ad's silence ended but the player stayed on the ad; playing it again"),
+            Some("ad_kick") => log::warn!("an ad stayed after its silence ended; pressing pause and play"),
             Some("ad_swapped") => log::debug!("ad audio from {} swapped for silence", v["host"].as_str().unwrap_or("?")),
             Some("stall") => log::warn!("the song stopped moving for {} s; nudged it: {}", v["secs"], compact(v)),
             Some("stall_reload") => log::warn!("the song stayed stuck for 30 s; reloading the Spotify page: {}", compact(v)),
@@ -628,24 +645,52 @@ impl WebPlayer {
         }
     }
 
+    /// The player's audio streams that aren't at Riffle's volume yet get it
+    /// (checked a few times as the stream appears just after a start).
+    fn volume_to_new_streams(&self) {
+        for _ in 0..8 {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let Some((root, pct, done)) = self.inner.lock().as_ref().map(|i| (i.pid, i.volume, i.volume_set.clone())) else { return };
+            let fresh: Vec<u64> = self.streams(root).into_iter().filter(|s| !done.contains(s)).collect();
+            for idx in &fresh {
+                let _ = crate::system::sandbox::command("pactl").args(["set-sink-input-volume", &idx.to_string(), &format!("{pct}%")]).status();
+            }
+            if !fresh.is_empty() {
+                log::debug!("web player audio set to {pct} % ({} new stream(s))", fresh.len());
+                if let Some(i) = self.inner.lock().as_mut() {
+                    i.volume_set.extend(fresh);
+                }
+                return;
+            }
+        }
+    }
+
+    /// PipeWire's sink inputs (audio streams) of the player's process tree.
+    fn streams(&self, root: u32) -> Vec<u64> {
+        let Ok(out) = crate::system::sandbox::command("pactl").args(["-f", "json", "list", "sink-inputs"]).output() else { return vec![] };
+        let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|si| si["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok()).is_some_and(|p| descends_from(p, root)))
+            .filter_map(|si| si["index"].as_u64())
+            .collect()
+    }
+
     /// Per-stream volume through PipeWire/PulseAudio, for the player's audio only.
     fn set_volume(&self, pct: u8) -> Result<()> {
         let root = self.inner.lock().as_ref().map(|i| i.pid).ok_or_else(|| anyhow!("The Spotify web player isn't running"))?;
         if let Some(i) = self.inner.lock().as_mut() {
             i.volume = pct;
         }
-        let out = crate::system::sandbox::command("pactl").args(["-f", "json", "list", "sink-inputs"]).output().map_err(|e| anyhow!("pactl: {e}"))?;
-        let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
-        let mut n = 0;
-        for si in list.as_array().into_iter().flatten() {
-            let pid = si["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
-            if pid.is_some_and(|p| descends_from(p, root)) {
-                let idx = si["index"].as_u64().unwrap_or(0).to_string();
-                let _ = crate::system::sandbox::command("pactl").args(["set-sink-input-volume", &idx, &format!("{pct}%")]).status();
-                n += 1;
-            }
+        let streams = self.streams(root);
+        for idx in &streams {
+            let _ = crate::system::sandbox::command("pactl").args(["set-sink-input-volume", &idx.to_string(), &format!("{pct}%")]).status();
         }
-        if n == 0 {
+        if let Some(i) = self.inner.lock().as_mut() {
+            i.volume_set.extend(streams.iter().copied());
+        }
+        if streams.is_empty() {
             log::debug!("no web player audio stream yet; volume applies when playback starts");
         }
         Ok(())

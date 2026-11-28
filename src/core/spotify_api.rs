@@ -424,6 +424,21 @@ impl Spotify {
     /// from an expired copy (refreshed in the background), from a request
     /// already in flight for the same URL, or from the network through the
     /// global gate.
+    /// The account's plan as Spotify says it now ("premium", "free", …):
+    /// the native session's (live, and no Web API request, so no rate
+    /// limit), else /me from Spotify itself, never the cache (a cached /me
+    /// kept saying Free for a while after an upgrade to Premium).
+    pub async fn plan_now(&self) -> Result<String> {
+        if let Some(b) = self.browse().await
+            && let Some(p) = b.product().filter(|p| !p.is_empty())
+        {
+            return Ok(p);
+        }
+        self.cache.forget(&webcache::cache_key("/me", None));
+        let v = self.request("GET", "/me", None, None).await?;
+        v["product"].as_str().filter(|p| !p.is_empty()).map(str::to_string).ok_or_else(|| anyhow!("Spotify didn't say which plan this account has"))
+    }
+
     pub async fn request(&self, method: &str, path: &str, query: Option<Vec<(String, String)>>, body: Option<Value>) -> Result<Value> {
         let rel = if let Some(rest) = path.strip_prefix(self.base.as_str()).or_else(|| path.strip_prefix(API_BASE)) {
             rest.to_string()

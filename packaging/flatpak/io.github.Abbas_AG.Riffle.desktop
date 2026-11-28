@@ -11,3 +11,16 @@ MimeType=audio/flac;audio/x-flac;audio/mpeg;audio/ogg;audio/x-vorbis+ogg;audio/w
 Keywords=spotify;music;player;flac;
 StartupWMClass=io.github.Abbas_AG.Riffle
 StartupNotify=true
+Actions=PlayPause;Next;Previous;
+
+[Desktop Action PlayPause]
+Name=Play/Pause
+Exec=riffle --play-pause
+
+[Desktop Action Next]
+Name=Next
+Exec=riffle --next
+
+[Desktop Action Previous]
+Name=Previous
+Exec=riffle --previous

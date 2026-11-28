@@ -42,7 +42,11 @@
   R.swaps = 0;
   const swapAd = (el, url) => {
     if (!R.adblock || typeof url !== "string" || !AD_MEDIA.test(url)) { if (el) el.__riffleAdSrc = null; return url; }
-    if (el) el.__riffleAdSrc = url;
+    if (el) {
+      el.__riffleAdSrc = url;
+      // When its silence ended (the ad guard replays only the current ad's).
+      if (!el.__riffleEndWatch) { el.__riffleEndWatch = true; el.addEventListener("ended", () => { el.__riffleEndedAt = Date.now(); }); }
+    }
     R.swaps++;
     R.swappedAt = Date.now();
     send({ type: "ad_swapped", host: (url.match(/^https?:\/\/([^/]+)/) || [])[1] || "" });
@@ -568,6 +572,11 @@
   // An ad that still plays (another host, say) is muted and run to its end
   // once all of it has arrived (a seek past what's downloaded would leave
   // the player waiting). Play reporting is never touched.
+  // An ad whose silence ended but the player didn't move on (seen live,
+  // Nov 2026: the clip ended, the player stayed "playing" on the ad until
+  // the listener pressed play) gets its silence played again 1.5 s later,
+  // so the player hears an end; still there 4 s after the end, a press of
+  // pause and play, as the listener would (twice at most).
   // Safety net: an ad that doesn't move on for 6 s is left alone (muted, at
   // normal speed); one the player leaves paused, which the listener didn't
   // pause, gets a press of the player's play button; an ad still stuck
@@ -584,13 +593,25 @@
     t: round(el.currentTime), d: round(el.duration), buf: round(bufferedEnd(el)), rs: el.readyState, err: el.error ? el.error.code : null,
   }));
   const AD = (R.adState = { on: false });
+  // Pause and play (or just play, if paused) with the player's own
+  // controls: its media-session handlers when it has them, else its button.
+  const press = (what) => {
+    const h = R.handlers[what];
+    if (h) { try { h({ action: what }); return; } catch (e) {} }
+    const b = playButton();
+    if (b && !b.disabled) b.click();
+  };
+  const kickAd = (pb) => {
+    if (pb === "playing") { press("pause"); setTimeout(() => { if (!R.userPaused) press("play"); }, 400); }
+    else press("play");
+  };
   const adGuard = (isAd, pb, np) => {
     const t = Date.now();
     if (!isAd) {
       if (AD.on) {
         AD.on = false;
         unmuteAll();
-        send({ type: "ad_end", secs: Math.round((t - AD.since) / 1000), ads: AD.items, swapped: R.swaps - AD.swaps0, skipped: AD.skips, presses: AD.presses });
+        send({ type: "ad_end", secs: Math.round((t - AD.since) / 1000), ads: AD.items, swapped: R.swaps - AD.swaps0, skipped: AD.skips, presses: AD.presses, replays: AD.replays, kicks: AD.kicks });
       }
       return;
     }
@@ -602,7 +623,7 @@
     if (!AD.on) {
       // (Swaps just before the ad shows belong to it.)
       const swaps0 = R.swappedAt && t - R.swappedAt < 3000 ? R.swaps - 1 : R.swaps;
-      Object.assign(AD, { on: true, since: t, label, item: t, items: 1, skips: 0, swaps0, noSkip: false, lastPos: pos, clocks, movedAt: t, stuck: false, presses: 0, pressedAt: 0, reloaded: false });
+      Object.assign(AD, { on: true, since: t, label, item: t, items: 1, skips: 0, swaps0, noSkip: false, lastPos: pos, clocks, movedAt: t, stuck: false, presses: 0, pressedAt: 0, reloaded: false, endedAt: 0, replays: 0, kicks: 0, kickedAt: 0 });
       send({ type: "ad_start", label: label.slice(0, 80), blocker: R.adblock, playback: pb, media: mediaInfo() });
     } else if (label !== AD.label) {
       Object.assign(AD, { label, item: t, items: AD.items + 1, lastPos: pos, movedAt: t });
@@ -611,6 +632,20 @@
     if (clocks && clocks !== AD.clocks) AD.movedAt = t;
     AD.clocks = clocks;
     if (!R.adblock) return;   // the listener hears ads as Spotify plays them
+    // Its silence over, the player still on the ad (above).
+    const done = [...R.media].reverse().find((el) => el.__riffleAdSrc && el.ended && (el.__riffleEndedAt || 0) >= AD.since - 2000);
+    if (!done || R.userPaused) AD.endedAt = 0;
+    else if (!AD.endedAt) AD.endedAt = t;
+    else if (t - AD.endedAt > 1500 && AD.replays < 1) {
+      AD.replays++;
+      try { done.currentTime = 0; const p = done.play(); if (p && p.catch) p.catch(() => {}); } catch (e) {}
+      send({ type: "ad_replay", playback: pb });
+    } else if (t - AD.endedAt > 4000 && AD.kicks < 2 && t - AD.kickedAt > 4000) {
+      AD.kicks++;
+      AD.kickedAt = t;
+      kickAd(pb);
+      send({ type: "ad_kick", playback: pb });
+    }
     for (const el of R.media) {
       if (el.paused || el.ended) continue;
       if (!el.muted) { el.muted = true; el.__riffleMuted = true; }
