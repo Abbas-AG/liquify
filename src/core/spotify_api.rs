@@ -875,9 +875,21 @@ impl Inner {
                     continue;
                 };
                 let get = |k: &str| q.iter().find(|(a, _)| a == k).map(|(_, v)| v.clone());
-                let (msg, result) = if get("state").as_deref() != Some(state.as_str()) {
-                    ("Login failed: state mismatch", Err(anyhow!("OAuth state mismatch")))
-                } else if let Some(err) = get("error") {
+                if get("state").as_deref() != Some(state.as_str()) {
+                    // Another sign-in's answer (a second tab, an earlier
+                    // attempt): never this one's, and not the end of it
+                    // either. Say so and keep waiting.
+                    let body = DONE_PAGE.replace("MSG", "This Spotify page belonged to an earlier sign-in");
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    log::info!("ignored a sign-in answer for another sign-in");
+                    continue;
+                }
+                let (msg, result) = if let Some(err) = get("error") {
                     ("Login was cancelled or denied", Err(anyhow!("Spotify returned: {err}")))
                 } else if let Some(code) = get("code") {
                     ("Signed in to Riffle", Ok(code))
@@ -1289,6 +1301,45 @@ mod tests {
     fn rfc7636_appendix_b_vector() {
         let v = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
         assert_eq!(b64url(&Sha256::digest(v.as_bytes())), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_waits_past_answers_meant_for_another_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join("secrets.json");
+        // A token endpoint that grants any code.
+        let tl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = tl.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = tl.accept().await else { return };
+                let mut buf = vec![0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let body = r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt"}"#;
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+        let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), format!("http://127.0.0.1:{port}/api/token"), secrets.clone());
+        let pending = s.begin_login().await.unwrap();
+        let state = url::Url::parse(pending.url()).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.to_string();
+        // The browser: first a tab left from another sign-in, then this one's.
+        let answer = |st: String| async move {
+            let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", REDIRECT_PORT)).await.unwrap();
+            sock.write_all(format!("GET /login?code=c&state={st} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+            let mut out = String::new();
+            sock.read_to_string(&mut out).await.unwrap();
+            out
+        };
+        let browser = async {
+            let stale = answer("another-sign-in".into()).await;
+            (stale, answer(state.clone()).await)
+        };
+        let (tok, (stale, right)) = tokio::join!(s.finish_login(pending, std::future::pending()), browser);
+        assert_eq!(tok.unwrap(), "at");
+        assert!(stale.contains("earlier sign-in"), "{stale}");
+        assert!(right.contains("Signed in to Riffle"), "{right}");
+        assert_eq!(config::load_secrets_at(&secrets).refresh_token.as_deref(), Some("rt"));
     }
 
     #[test]

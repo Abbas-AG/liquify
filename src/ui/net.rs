@@ -99,7 +99,7 @@ fn apply(c: &mut Ctx, st: NetState) {
         if let Some(ui) = c.ui() {
             ui.global::<State>().set_logged_in(false);
         }
-        super::actions::sign_in(c, true);
+        super::actions::sign_in(c, super::actions::SignInVia::Silent);
     }
 }
 

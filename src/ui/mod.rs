@@ -296,7 +296,7 @@ impl Ctx {
     pub fn player_error(&mut self, e: anyhow::Error) {
         let msg = e.to_string();
         if msg.contains(crate::playback::webplayer::SIGN_IN_AGAIN) {
-            self.toast_link(msg, "Sign in", SPOTIFY_SIGNIN.to_string());
+            self.toast_link(msg, "Sign in", SPOTIFY_PLAYER_SIGNIN.to_string());
         } else {
             self.error(e);
         }
@@ -641,6 +641,8 @@ impl Ctx {
 
 /// Toast action that opens Spotify's sign-in for Free playback.
 pub(crate) const SPOTIFY_SIGNIN: &str = "riffle:spotify-signin";
+/// Toast link: sign in Spotify's player (Free) in Riffle's sign-in window.
+pub(crate) const SPOTIFY_PLAYER_SIGNIN: &str = "riffle:spotify-player-signin";
 
 /// Gradient cover for "Liked Songs".
 fn liked_cover() -> slint::Image {
@@ -733,7 +735,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         // the saved session), e.g. while Riffle was closed: sign in again
         // quietly. Never in tests, which run on their own profiles.
         if !c.svc.spotify.has_refresh_token() && std::env::var_os("RIFFLE_TEST_NO_SIGNIN").is_none() {
-            actions::sign_in(c, true);
+            actions::sign_in(c, actions::SignInVia::Silent);
         }
         // Incremental: only files whose mtime changed are re-read.
         actions::rescan(c);

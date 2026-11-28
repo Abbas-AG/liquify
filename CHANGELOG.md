@@ -2,6 +2,12 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## 5.7.1 — Sign in from your browser
+
+- **Sign in with Spotify opens your own browser.** In Riffle's sign-in window, Spotify's reCAPTCHA wouldn't let some people through. Your browser passes it, and is often signed in to Spotify already. Riffle picks up the sign-in by itself when you're done.
+- **Spotify Free**: the player Free plays through keeps its own Spotify login, so right after the browser it asks you to sign in once more in Riffle's window. That window now presents itself as the Chromium it is (with WebGL and the usual plugins), which reCAPTCHA accepts more readily. Settings → Account → *Sign in to the player* opens it any time.
+- A Spotify page left open from an earlier sign-in can no longer break the current one.
+
 ## 5.7 — Everywhere
 
 - **Runs on every Linux distribution** as a Flatpak, installed with one command (`install.sh`).

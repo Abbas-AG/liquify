@@ -128,9 +128,11 @@ export component HomePage inherits Rectangle {
                         spacing: 6px;
                         Text { text: "Connect your Spotify account"; font-size: 18px; font-weight: 700; color: Theme.text; }
                         Text {
-                            text: State.login-stage == "window"
-                                ? "Sign in on Spotify's page in the small window that opened. That's all: your library, Premium and Free playback all come with it."
-                                : "One sign-in with your normal Spotify account, on Spotify's own page. Premium and Free both play inside Riffle. Local music works without an account.";
+                            text: State.login-stage == "browser"
+                                ? "Sign in on Spotify's page in your browser. Riffle carries on by itself when you're done (the button opens the page again)."
+                                : State.login-stage == "window"
+                                ? "Sign in on Spotify's page in the small window that opened."
+                                : "Sign in with your normal Spotify account, on Spotify's page in your browser. Premium and Free both play inside Riffle. Local music works without an account.";
                             font-size: 13.5px; color: Theme.text-2; wrap: word-wrap;
                         }
                     }
@@ -140,8 +142,8 @@ export component HomePage inherits Rectangle {
                         text: State.login-label;
                         tint: Theme.accent;
                         foreground: Theme.on-accent;
-                        // While signing in it brings Spotify's window forward.
-                        enabled: !State.logging-in || State.login-stage == "window";
+                        // While signing in it brings Spotify's page forward.
+                        enabled: !State.logging-in || State.login-stage == "window" || State.login-stage == "browser";
                         clicked => { State.login(); }
                     }
                 }
@@ -845,7 +847,7 @@ export component SettingsPage inherits Rectangle {
                         title: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in") : "Not signed in";
                         detail: State.logged-in
                             ? (State.plan != "" ? "Spotify " + State.plan + " · " + State.engine-state : State.engine-state)
-                            : "One sign-in with your normal Spotify account, on Spotify's own page. No developer account or setup.";
+                            : "One sign-in with your normal Spotify account, on Spotify's page in your browser. No developer account or setup.";
                         last: !State.free-plan;
                         if State.logged-in: ActionButton { y: (parent.height - self.height) / 2; text: "Re-check plan"; clicked => { State.recheck-plan(); } }
                         ActionButton {
@@ -861,7 +863,7 @@ export component SettingsPage inherits Rectangle {
                     if State.free-plan: SettingRow {
                         title: "Spotify Free playback";
                         detail: "Built in: Spotify's own player runs hidden inside Riffle while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle.";
-                        ActionButton { y: (parent.height - self.height) / 2; text: State.logging-in ? State.login-label : "Sign in again"; clicked => { State.login(); } }
+                        ActionButton { y: (parent.height - self.height) / 2; text: State.logging-in ? State.login-label : "Sign in to the player"; clicked => { State.login-player(); } }
                     }
                     if State.free-plan: SettingRow {
                         title: "Block ads";

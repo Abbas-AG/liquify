@@ -240,6 +240,7 @@ pub(crate) fn wire(ui: &AppWindow) {
 
     // ---- account
     s.on_login(|| on(login));
+    s.on_login_player(|| on(|c| sign_in(c, SignInVia::Window)));
     s.on_logout(|| on(logout));
     // The plan as Spotify reports it for the account. (This used to forget
     // the plan and log in a playback session to find it again: for a Free
@@ -492,6 +493,8 @@ pub(crate) fn wire(ui: &AppWindow) {
             if let Some(link) = c.toast_link_shown.take() {
                 if link == super::SPOTIFY_SIGNIN {
                     login(c);
+                } else if link == super::SPOTIFY_PLAYER_SIGNIN {
+                    sign_in(c, SignInVia::Window);
                 } else if link == super::updates::INSTALL {
                     super::updates::install(c);
                 } else if link == super::updates::RESTART {
@@ -1199,7 +1202,69 @@ fn prompt_accept(c: &mut Ctx, name: String) {
 // ------------------------------------------------------------------ account
 
 fn login(c: &mut Ctx) {
-    sign_in(c, false);
+    sign_in(c, SignInVia::Browser);
+}
+
+/// Where a Spotify sign-in happens.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum SignInVia {
+    /// Signing in to Riffle: Spotify's page in the person's own browser,
+    /// which passes Spotify's reCAPTCHA and often has Spotify's login
+    /// already. (In Riffle's window the captcha never let some people
+    /// through, reported Nov 2026.) The authorisation comes back through
+    /// Riffle's loopback address. Library, browsing and Premium playback
+    /// need nothing more.
+    Browser,
+    /// Spotify Free's player: Spotify's page in Riffle's sign-in window,
+    /// which signs in the player's own profile (the web player Free plays
+    /// through) and authorises Riffle as well.
+    Window,
+    /// A quiet check of the player profile's saved session: no window,
+    /// and nothing said if it needs the person.
+    Silent,
+}
+
+/// Until when a Free player that turns out signed out gets its sign-in
+/// window at once (the next step of a sign-in in the browser) instead of
+/// a toast offering it.
+static PLAYER_SIGNIN_NEXT: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+
+/// Whether the player's sign-in should open now, as the second step of a
+/// browser sign-in (true once). `logged_in`: the player is signed in, so
+/// there's no second step.
+pub(crate) fn player_signin_next(logged_in: bool) -> bool {
+    let mut next = PLAYER_SIGNIN_NEXT.lock().unwrap();
+    let due = !logged_in && next.is_some_and(|t| Instant::now() < t);
+    if due || logged_in {
+        *next = None;
+    }
+    due
+}
+
+/// The Spotify page a browser sign-in waits on, to open again from the
+/// Sign in button (a closed tab, a browser on another workspace).
+static BROWSER_SIGNIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Opens `url` in the person's browser. False when nothing could open it
+/// (no xdg-open, or no browser set up for web links).
+async fn open_in_browser(url: &str) -> bool {
+    let child = tokio::process::Command::new("xdg-open").arg(url).stdin(std::process::Stdio::null()).spawn();
+    let mut child = match child {
+        Ok(ch) => ch,
+        Err(e) => {
+            log::warn!("couldn't run xdg-open: {e}");
+            return false;
+        }
+    };
+    // xdg-open returns once the browser has the page; one that keeps
+    // running (some open the browser in the foreground) is a browser.
+    match tokio::time::timeout(std::time::Duration::from_secs(8), child.wait()).await {
+        Ok(Ok(status)) if !status.success() => {
+            log::warn!("xdg-open couldn't open the sign-in page ({status})");
+            false
+        }
+        _ => true,
+    }
 }
 
 /// The sign-in's progress, for the Sign in buttons.
@@ -1225,20 +1290,24 @@ enum SignInEnd {
     Failed(anyhow::Error),
 }
 
-/// Riffle's one sign-in. Spotify's own sign-in page opens in a small window
-/// of Riffle's Spotify component (or nothing opens at all, when the
-/// session saved there is still live): that one sign-in authorises Riffle
-/// (library, browsing, Premium playback) and signs in the web player that
-/// plays Spotify Free. `silent`: only use a saved session, never show a
-/// window, and say nothing if it doesn't work (session recovery).
-pub(crate) fn sign_in(c: &mut Ctx, silent: bool) {
+/// Signs in to Spotify (see [`SignInVia`]). The account sign-in happens in
+/// the person's browser; Spotify's own page in a small window of Riffle's
+/// Spotify component signs in the web player Free plays through (and
+/// opens nothing at all when the session saved there is still live).
+pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
+    let silent = via == SignInVia::Silent;
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     let engine = c.svc.player.engine.clone();
     if s.get_logging_in() {
-        // A second click: the window is somewhere; bring it forward.
-        if !silent && !engine.show_signin() {
-            c.toast("Signing in to Spotify…", false);
+        // A second click: Spotify's page is somewhere; bring it forward.
+        if !silent {
+            let reopen = (s.get_login_stage() == "browser").then(|| BROWSER_SIGNIN.lock().unwrap().clone()).flatten();
+            if let Some(url) = reopen {
+                crate::open_url(&url);
+            } else if !engine.show_signin() {
+                c.toast("Signing in to Spotify…", false);
+            }
         }
         return;
     }
@@ -1251,16 +1320,27 @@ pub(crate) fn sign_in(c: &mut Ctx, silent: bool) {
     c.spawn(
         async move {
             let pending = sp.begin_login().await.map_err(SignInEnd::Failed)?;
-            let window = match engine.open_signin(pending.url(), silent).await {
-                Ok(rx) => Some(rx),
-                // No Spotify component (a broken install): the browser.
-                Err(e) if !silent => {
-                    log::warn!("sign-in window unavailable ({e:#}); signing in in the browser");
-                    crate::open_url(pending.url());
-                    set_login_stage("browser");
-                    None
+            let in_browser = via == SignInVia::Browser && open_in_browser(pending.url()).await;
+            let window = if in_browser {
+                *BROWSER_SIGNIN.lock().unwrap() = Some(pending.url().to_string());
+                set_login_stage("browser");
+                None
+            } else {
+                if via == SignInVia::Browser {
+                    log::warn!("no browser to sign in with; using Spotify's window");
                 }
-                Err(e) => return Err(SignInEnd::Failed(e)),
+                match engine.open_signin(pending.url(), silent).await {
+                    Ok(rx) => Some(rx),
+                    // No Spotify component (a broken install): the browser.
+                    Err(e) if !silent && via != SignInVia::Browser => {
+                        log::warn!("sign-in window unavailable ({e:#}); signing in in the browser");
+                        crate::open_url(pending.url());
+                        *BROWSER_SIGNIN.lock().unwrap() = Some(pending.url().to_string());
+                        set_login_stage("browser");
+                        None
+                    }
+                    Err(e) => return Err(SignInEnd::Failed(e)),
+                }
             };
             let mut why = None;
             let ended = {
@@ -1304,8 +1384,12 @@ pub(crate) fn sign_in(c: &mut Ctx, silent: bool) {
             let hint = me.as_ref().map(|m| m.product.clone()).filter(|p| !p.is_empty());
             engine.start(Some(token), hint).await.map_err(SignInEnd::Failed)?;
             // Spotify Free: start its player now, already signed in, so the
-            // first song starts at once.
+            // first song starts at once. Signed in in the browser, the
+            // player has its own sign-in still to do: its window comes next.
             if engine.is_webplayer() {
+                if in_browser {
+                    *PLAYER_SIGNIN_NEXT.lock().unwrap() = Some(Instant::now() + std::time::Duration::from_secs(120));
+                }
                 let e = engine.clone();
                 tokio::spawn(async move {
                     if let Err(err) = e.use_webplayer().await {
@@ -1316,6 +1400,7 @@ pub(crate) fn sign_in(c: &mut Ctx, silent: bool) {
             Ok(me.map(|m| m.name).unwrap_or_default())
         },
         move |c, r: Result<String, SignInEnd>| {
+            *BROWSER_SIGNIN.lock().unwrap() = None;
             if let Some(ui) = c.ui() {
                 let s = ui.global::<State>();
                 s.set_logging_in(false);

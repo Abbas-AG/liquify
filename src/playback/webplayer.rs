@@ -30,8 +30,9 @@ use std::sync::Arc;
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 
 /// The error a play gets while Spotify's player is signed out (the UI
-/// offers Sign in with it).
-pub const SIGN_IN_AGAIN: &str = "Spotify needs you to sign in again before it plays.";
+/// offers Sign in with it, in Riffle's sign-in window). Spotify Free plays
+/// through this player, which keeps its own login.
+pub const SIGN_IN_AGAIN: &str = "Spotify's player needs you to sign in before it plays.";
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct WebStatus {

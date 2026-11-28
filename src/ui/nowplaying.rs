@@ -91,10 +91,17 @@ fn on_notice(c: &mut Ctx, n: Notice) {
             // sign-in once.
             static PROMPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if st.web.needs_login && st.web.headless {
-                if !PROMPTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    c.toast_link(crate::playback::webplayer::SIGN_IN_AGAIN, "Sign in", super::SPOTIFY_SIGNIN.to_string());
+                if super::actions::player_signin_next(false) {
+                    // Just signed in in the browser: the player's own
+                    // sign-in is the next step, so it opens by itself.
+                    PROMPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    c.toast("One more step for Spotify Free: sign in to Spotify's player in the window.", false);
+                    super::actions::sign_in(c, super::actions::SignInVia::Window);
+                } else if !PROMPTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    c.toast_link(crate::playback::webplayer::SIGN_IN_AGAIN, "Sign in", super::SPOTIFY_PLAYER_SIGNIN.to_string());
                 }
             } else if st.web.logged_in == Some(true) {
+                super::actions::player_signin_next(true);
                 PROMPTED.store(false, std::sync::atomic::Ordering::Relaxed);
             }
             if st.has_credentials || st.connected {

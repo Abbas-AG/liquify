@@ -25,6 +25,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="5.7.1" date="2026-11-28">
+      <description><p>Sign in with Spotify in your own browser, so Spotify's reCAPTCHA no longer blocks the sign-in.</p></description>
+    </release>
     <release version="5.7.0" date="2026-11-28">
       <description><p>Runs on every Linux distribution as a Flatpak, offers updates in one click, and the sliders turned to jelly.</p></description>
     </release>

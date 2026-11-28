@@ -5162,7 +5162,7 @@ dependencies = [
 
 [[package]]
 name = "riffle"
-version = "5.7.0"
+version = "5.7.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

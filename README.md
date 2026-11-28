@@ -101,7 +101,7 @@ Spotify Free has ads. Riffle has an optional ad blocker (Settings → Account, o
 They aren't available in your country. Riffle shows them like Spotify does and skips them.
 
 **Is my login safe?**<br>
-You sign in on Spotify's own page, and none of Riffle's code runs on it, so Riffle never reads your password. It keeps Spotify's tokens in your home folder, readable only by you.
+You sign in on Spotify's own page in your own browser, and none of Riffle's code runs on it, so Riffle never reads your password. It keeps Spotify's tokens in your home folder, readable only by you.
 
 **Where is my music?**<br>
 Riffle reads `~/Music` by default. Add other folders in Settings → Library.

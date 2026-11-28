@@ -89,8 +89,9 @@ export global State {
     // ------------------------------------------------------------ account
     in property <bool> logged-in;
     in property <bool> logging-in;
-    // "" | opening | window (Spotify's sign-in window waits for you) |
-    // browser (fallback) | finishing | silent (recovering a saved session)
+    // "" | opening | browser (Spotify's page in the person's browser waits
+    // for them) | window (Spotify's sign-in window: Free's player, or no
+    // browser) | finishing | silent (recovering a saved session)
     in property <string> login-stage;
     // What every Sign in button says, following the sign-in.
     out property <string> login-label: !logging-in ? "Sign in with Spotify"
@@ -341,6 +342,8 @@ export global State {
     callback show-spotify-window();
 
     callback login();
+    // Spotify Free's player: its own sign-in, in Riffle's sign-in window.
+    callback login-player();
     callback logout();
     callback recheck-plan();
     callback prompt-accept(string);

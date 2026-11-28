@@ -333,6 +333,12 @@ int main(int argc, char **argv) {
   profile->setHttpCacheMaximumSize(256 * 1024 * 1024);
   // English UI: the bridge reads the player's (English) control labels.
   profile->setHttpAcceptLanguage("en-US,en;q=0.9");
+  // The Chromium this is, without Qt's "QtWebEngine/x" token: sites see
+  // the same browser its client hints already describe (Chromium N). With
+  // the token, Spotify's sign-in reCAPTCHA treated the window as an
+  // embedded browser and some people could never get past it (Nov 2026).
+  // Both modes use it, so the player's session is the sign-in's browser.
+  profile->setHttpUserAgent(profile->httpUserAgent().remove(QRegularExpression(" QtWebEngine/\\S+")));
   profile->setSpellCheckEnabled(false);
 
   g_adblock = new AdBlock();
@@ -367,11 +373,17 @@ int main(int argc, char **argv) {
   auto *page = new Page(profile, view);
   view->setPage(page);
   page->settings()->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
-  // A music player needs none of these; each costs memory or work.
-  for (auto a : {QWebEngineSettings::WebGLEnabled, QWebEngineSettings::Accelerated2dCanvasEnabled, QWebEngineSettings::PluginsEnabled,
-                 QWebEngineSettings::PdfViewerEnabled, QWebEngineSettings::ScrollAnimatorEnabled, QWebEngineSettings::DnsPrefetchEnabled,
-                 QWebEngineSettings::TouchIconsEnabled, QWebEngineSettings::AutoLoadIconsForPage, QWebEngineSettings::NavigateOnDropEnabled})
-    page->settings()->setAttribute(a, false);
+  // A music player needs none of these; each costs memory or work. The
+  // sign-in window keeps a normal browser's (WebGL, canvas, the PDF viewer
+  // and its plugin list): a browser without them looks automated to
+  // reCAPTCHA, which then never lets the person through.
+  if (!signinMode())
+    for (auto a : {QWebEngineSettings::WebGLEnabled, QWebEngineSettings::Accelerated2dCanvasEnabled, QWebEngineSettings::PluginsEnabled,
+                   QWebEngineSettings::PdfViewerEnabled, QWebEngineSettings::ScrollAnimatorEnabled, QWebEngineSettings::DnsPrefetchEnabled,
+                   QWebEngineSettings::TouchIconsEnabled, QWebEngineSettings::AutoLoadIconsForPage, QWebEngineSettings::NavigateOnDropEnabled})
+      page->settings()->setAttribute(a, false);
+  else   // Qt starts with plugins off (an empty navigator.plugins); Chrome lists its PDF viewer
+    for (auto a : {QWebEngineSettings::PluginsEnabled, QWebEngineSettings::PdfViewerEnabled}) page->settings()->setAttribute(a, true);
   page->settings()->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, true);
   QObject::connect(page, &QWebEnginePage::fullScreenRequested, [](QWebEngineFullScreenRequest r) { r.accept(); });
   // Protected-media (Widevine) permission: Spotify needs it to play anything.

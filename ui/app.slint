@@ -343,7 +343,7 @@ component Sidebar inherits Rectangle {
                 animate opacity { duration: Motion.fade; }
                 visible: self.opacity > 0;
                 Text { text: State.logged-in ? (State.user-name != "" ? State.user-name : "Spotify") : State.logging-in ? "Signing in…" : "Sign in"; color: Theme.text; font-size: 13.5px; font-weight: 600; overflow: elide; }
-                Text { text: State.logged-in ? (State.plan != "" ? "Spotify " + State.plan : "Connecting…") : State.logging-in ? (State.login-stage == "window" ? "In the Spotify window" : "One moment") : "Connect Spotify"; color: Theme.text-3; font-size: 12px; overflow: elide; }
+                Text { text: State.logged-in ? (State.plan != "" ? "Spotify " + State.plan : "Connecting…") : State.logging-in ? (State.login-stage == "window" ? "In the Spotify window" : State.login-stage == "browser" ? "In your browser" : "One moment") : "Connect Spotify"; color: Theme.text-3; font-size: 12px; overflow: elide; }
             }
         }
     }

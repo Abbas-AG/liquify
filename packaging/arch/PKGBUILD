@@ -2,7 +2,7 @@
 # Build the binary first:  cargo build --release
 # Then:                    cd packaging/arch && makepkg -f && sudo pacman -U riffle-*.pkg.tar.zst
 pkgname=riffle
-pkgver=5.7.0
+pkgver=5.7.1
 pkgrel=1
 pkgdesc="Native Rust music player: local files; Spotify browsing for every plan; Premium playback via librespot; Free playback via Spotify's own player, built in and headless"
 arch=('x86_64')
