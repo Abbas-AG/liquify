@@ -1,0 +1,910 @@
+// Riffle bridge, injected into Spotify's web player (open.spotify.com).
+//
+// It observes the player (the standard Media Session API that the web
+// player publishes for OS media keys, and the player's own controls) and
+// operates it the way a person would: media-key handlers, a click on the
+// play button of a row or list, the player's own shuffle and repeat
+// controls. It never changes skip limits or entitlements; when Spotify
+// disables a control (during an ad, for example) Riffle's matching control
+// is disabled too. Ads are left alone unless the listener switched on the
+// ad blocker (see "ad blocker" below).
+(() => {
+  if (window.__riffle) return;
+  const R = (window.__riffle = { handlers: {}, pos: null, adblock: !!window.__riffleAdblock, media: new Set() });
+  // The player's media elements (not in the document): playing ones are
+  // remembered so an ad that gets through the ad blocker can be muted and
+  // ended. Nothing is changed unless the listener turned the blocker on.
+  // The most recent few are kept (Spotify may use a new element per track);
+  // one the blocker muted is unmuted before it's let go.
+  // An audio ad is swapped for silence before it loads (the way uBlock
+  // Origin handles Spotify's web player). Seen live (Nov 2026): Spotify's
+  // player plays an ad as a plain MP3 in a media element of its own
+  // (src = https://adstudio-assets.scdn.co/mp3/<id>.mp3), while songs
+  // always arrive as encrypted chunks through a Media Source (blob: URL).
+  // With the blocker on, that ad source becomes a half-second silent clip:
+  // the ad ends at once and Spotify's player moves on by itself. Other ad
+  // hosts uBlock Origin has seen are matched too; a song is never an MP3
+  // set as a media element's source, so this can't touch music.
+  const AD_MEDIA = /^https?:\/\/(?:adstudio-assets\.(?:scdn\.co|spotifycdn\.com)\/|[^/?#]*\.(?:scdn\.co|spotifycdn\.com)\/(?:mp3|mp3-ad)\/)/i;
+  let silent = null;
+  const silentUrl = () => {
+    if (silent) return silent;
+    // 0.5 s of 8 kHz 8-bit mono PCM silence (WAV), made here: no file.
+    const rate = 8000, n = rate / 2, b = new ArrayBuffer(44 + n), v = new DataView(b);
+    const s = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+    s(0, "RIFF"); v.setUint32(4, 36 + n, true); s(8, "WAVE"); s(12, "fmt ");
+    v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+    s(36, "data"); v.setUint32(40, n, true); new Uint8Array(b, 44).fill(128);
+    silent = URL.createObjectURL(new Blob([b], { type: "audio/wav" }));
+    return silent;
+  };
+  R.swaps = 0;
+  const swapAd = (el, url) => {
+    if (!R.adblock || typeof url !== "string" || !AD_MEDIA.test(url)) { if (el) el.__riffleAdSrc = null; return url; }
+    if (el) el.__riffleAdSrc = url;
+    R.swaps++;
+    R.swappedAt = Date.now();
+    send({ type: "ad_swapped", host: (url.match(/^https?:\/\/([^/]+)/) || [])[1] || "" });
+    return silentUrl();
+  };
+  try {
+    const d = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "src");
+    Object.defineProperty(HTMLMediaElement.prototype, "src", {
+      configurable: true, enumerable: d.enumerable,
+      // The page reads back what it set (it may compare before setting again).
+      get() { const v = d.get.call(this); return this.__riffleAdSrc && v === silent ? this.__riffleAdSrc : v; },
+      set(v) { d.set.call(this, swapAd(this, v)); },
+    });
+    const setAttr = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name, value) {
+      if (this instanceof HTMLMediaElement && String(name).toLowerCase() === "src") value = swapAd(this, String(value));
+      return setAttr.call(this, name, value);
+    };
+    const A = window.Audio;
+    if (A) {
+      window.Audio = function (src) { const a = arguments.length ? new A(swapAd(null, src)) : new A(); return a; };
+      window.Audio.prototype = A.prototype;
+    }
+  } catch (e) {}
+  try {
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      R.media.delete(this);
+      R.media.add(this);
+      for (const el of R.media) {
+        if (R.media.size <= 4) break;
+        if (el === this || !(el.paused || el.ended)) continue;
+        if (el.__riffleMuted) { el.muted = false; el.__riffleMuted = false; }
+        R.media.delete(el);
+      }
+      return play.apply(this, arguments);
+    };
+  } catch (e) {}
+  const ms = navigator.mediaSession;
+  if (ms) {
+    const setAction = ms.setActionHandler.bind(ms);
+    ms.setActionHandler = (action, handler) => {
+      R.handlers[action] = handler;
+      try { return setAction(action, handler); } catch (e) { /* unsupported action */ }
+    };
+    if (ms.setPositionState) {
+      const setPos = ms.setPositionState.bind(ms);
+      ms.setPositionState = (s) => {
+        R.pos = s ? { duration: s.duration, position: s.position, rate: s.playbackRate ?? 1, at: Date.now() } : null;
+        try { return setPos(s); } catch (e) { /* invalid state */ }
+      };
+    }
+  }
+  const send = (o) => console.log("RIFFLE:" + JSON.stringify(o));
+  const $ = (sel, root) => (root || document).querySelector(sel);
+  const idOf = (href, kind) => {
+    const m = (href || "").match(new RegExp("/" + kind + "/([A-Za-z0-9]{22})"));
+    return m ? "spotify:" + kind + ":" + m[1] : null;
+  };
+
+  // ---------------------------------------------------------------- state
+  // The player's own play/pause button is the ground truth: Spotify plays
+  // through a media element that isn't in the document, and doesn't keep
+  // mediaSession.playbackState current. (Riffle loads the page in English.)
+  const playButton = () => $('[data-testid="control-button-playpause"]');
+  const playback = () => {
+    const b = playButton();
+    if (!b) return ms ? ms.playbackState || "none" : "none";
+    return /^pause/i.test(b.getAttribute("aria-label") || "") ? "playing" : "paused";
+  };
+  const enabled = (testid) => {
+    const b = $('[data-testid="' + testid + '"]');
+    return !!b && !b.disabled && b.getAttribute("aria-disabled") !== "true";
+  };
+  const nowPlaying = () => {
+    const w = $('[data-testid="now-playing-widget-v2"]') || $('[data-testid="now-playing-widget"]');
+    if (!w) return null;
+    const label = w.getAttribute("aria-label") || "";
+    const album = idOf(($('[data-testid="context-item-link"]', w) || {}).getAttribute?.("href"), "album");
+    const artists = [...w.querySelectorAll('a[href*="/artist/"]')].map((a) => idOf(a.getAttribute("href"), "artist")).filter(Boolean);
+    // An ad: Spotify's own ad title/subtitle or countdown, or a widget
+    // labelled "Advertisement" (Spotify's word for an ad without an
+    // advertiser name) that has no album/artist links of its own. A song
+    // that is still loading has no links for a moment either, and a title
+    // may say "Ad" or "Sponsored": seen live, a new song briefly counted as
+    // an ad and was muted.
+    const podcast = !!w.querySelector('a[href*="/show/"], a[href*="/episode/"]');
+    const bare = !album && artists.length === 0 && !podcast && !!label;
+    // Seen live (Nov 2026): an ad's widget holds "ad-link" and
+    // "context-item-info-ad-subtitle", and the bar "button-like-ad".
+    const marked = !!$('[data-testid="context-item-info-ad-title"], [data-testid="context-item-info-ad-subtitle"], [data-testid="ad-countdown-timer"], [data-testid="ad-link"], [data-testid="button-like-ad"], [data-testid="button-dislike-ad"], a[data-context-item-type="ad"]');
+    const ad = marked || (bare && /\badvertisement\b/i.test(label));
+    return { label, album, artists, ad, bare };
+  };
+  // An unlabelled one counts once it has had no links, with Spotify's skip
+  // disabled, for 1.5 s (no song looks like that for so long).
+  let bareSince = 0;
+  const adNow = (np) => {
+    if (!np) { bareSince = 0; return false; }
+    if (np.ad) return true;
+    if (!np.bare || enabled("control-button-skip-forward")) { bareSince = 0; return false; }
+    if (!bareSince) bareSince = Date.now();
+    return Date.now() - bareSince >= 1500;
+  };
+  // The track playing, when the page shows it in a track list (its row's
+  // button reads "Pause").
+  const playingRowUri = () => {
+    for (const row of trackRows()) {
+      const b = row.querySelector('[aria-colindex="1"] button');
+      if (b && /^pause/i.test(b.getAttribute("aria-label") || "")) {
+        return idOf(($('[data-testid="internal-track-link"]', row) || {}).getAttribute?.("href"), "track");
+      }
+    }
+    return null;
+  };
+
+  const clock = (t) => {
+    const parts = (t || "").trim().split(":").map(Number);
+    if (parts.length < 2 || parts.some(isNaN)) return null;
+    return parts.reduce((a, b) => a * 60 + b, 0);
+  };
+  // Position = the elapsed-time label refined to sub-second by noting when
+  // it last ticked; duration = the progress slider's max (ms), else the label.
+  let tick = { label: null, at: 0 };
+  const barPosition = () => {
+    const label = clock(($('[data-testid="playback-position"]') || {}).textContent);
+    if (label == null) return null;
+    const now = Date.now();
+    if (label !== tick.label) tick = { label, at: now };
+    const frac = playback() === "playing" ? Math.min(0.99, (now - tick.at) / 1000) : 0;
+    const bar = $('[data-testid="playback-progressbar"] input[type="range"]');
+    const max = bar ? Number(bar.max) : 0;
+    const dur = max > 1000 ? max / 1000 : clock(($('[data-testid="playback-duration"]') || {}).textContent);
+    return dur ? { position: label + frac, duration: dur } : null;
+  };
+
+  // ---------------------------------------------------------------- actions
+  // Seek with the player's own accessible slider (value in ms), the same
+  // control a user drags, when the page offers no "seekto" handler.
+  R.seekViaSlider = (sec) => {
+    const bar = $('[data-testid="playback-progressbar"] input[type="range"]');
+    if (!bar || !(Number(bar.max) > 0)) return false;
+    const v = Math.max(0, Math.min(Number(bar.max), Math.round(sec * (Number(bar.max) > 1000 ? 1000 : 1))));
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setValue.call(bar, String(v));
+    bar.dispatchEvent(new Event("input", { bubbles: true }));
+    bar.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  };
+
+  // A start that hasn't happened yet (openAndPlay waiting for its page or
+  // row). Returns whether there was one.
+  const cancelPending = () => {
+    let had = !!(R.pending && R.pending.play);
+    try {
+      const s = JSON.parse(sessionStorage.getItem("riffle.pending") || "null");
+      had = had || !!(s && s.play);
+      sessionStorage.removeItem("riffle.pending");
+    } catch (e) {}
+    R.pending = null;
+    return had;
+  };
+
+  R.act = (action, extra) => {
+    if (action === "seekto" && !R.handlers.seekto && extra && typeof extra.seekTime === "number") {
+      if (R.seekViaSlider(extra.seekTime)) return true;
+    }
+    // Pause also cancels a start still on its way (the listener chose
+    // something else before Spotify got to it), and with nothing playing
+    // there is nothing to pause: not an error.
+    if (action === "pause") {
+      cancelPending();
+      R.verify = null;   // a pause asked for is never undone
+      R.userPaused = true;   // nor resumed by the ad blocker's recovery
+      if (!R.handlers.pause) return true;
+    }
+    if (action === "play" || action === "nexttrack" || action === "previoustrack") R.userPaused = false;
+    const h = R.handlers[action];
+    if (!h) { send({ type: "error", message: `Spotify doesn't allow "${action}" right now.` }); return false; }
+    try { h(Object.assign({ action }, extra || {})); return true; }
+    catch (e) { send({ type: "error", message: `${action} failed: ${e}` }); return false; }
+  };
+
+  // Open a page inside the single-page app (no reload; playback continues),
+  // then start it: at row `index` (0-based) when given, else with the
+  // page's play button. Survives a full reload via sessionStorage.
+  R.openAndPlay = (path, play, index, uri, linked) => {
+    // A page opened ahead of time (Riffle shows that list, so a click in
+    // it starts at once) never replaces a start or a search under way.
+    if (!play && ((R.pending && R.pending.play) || R.searching)) return;
+    if (play) R.userPaused = false;
+    // What the page shows now, to tell the new page from the old one: the
+    // router changes the address at once, the page a moment later.
+    // `linked`: the IDs Spotify shows the song under where it's relinked
+    // (not available here, another version is): the same song.
+    const pending = { path, play, index: Number.isInteger(index) ? index : null, uri: uri || null, linked: Array.isArray(linked) ? linked : [], t: Date.now(), snap: location.pathname === path ? null : pageSnap() };
+    try { sessionStorage.setItem("riffle.pending", JSON.stringify(pending)); } catch (e) {}
+    R.pending = pending;
+    go(path);
+    kick();
+  };
+  // Only the newest navigation may fall back to a full page load: a stale
+  // fallback (e.g. the rest after a start, overtaken by the next start)
+  // reloaded Spotify's whole player onto the old path, cutting playback.
+  let navSeq = 0;
+  const go = (path) => {
+    if (location.pathname === path) return;
+    const seq = ++navSeq;
+    history.pushState({}, "", path);
+    window.dispatchEvent(new PopStateEvent("popstate", { state: {} }));
+    setTimeout(() => {   // router didn't pick it up: do a normal navigation
+      if (seq === navSeq && location.pathname !== path) location.assign("https://open.spotify.com" + path);
+    }, 2500);
+  };
+
+  // While music plays nothing needs to be on the (hidden) page: leave the
+  // album/playlist view for a page without artwork or long lists, so
+  // Chromium can release that memory. Playback is unaffected.
+  R.rest = () => { if (!R.pending && !R.searching) go("/preferences"); };
+
+  // While a start waits for its page or row, look every 60 ms rather than
+  // at the next 500 ms report: the click lands as soon as the row exists,
+  // and a far row is scrolled to in a few frames instead of seconds.
+  let fast = null;
+  const kick = () => {
+    if (fast) return;
+    fast = setInterval(() => {
+      tryPending();
+      let stored = null;
+      try { stored = sessionStorage.getItem("riffle.pending"); } catch (e) {}
+      if (!R.pending && !stored) { clearInterval(fast); fast = null; }
+    }, 60);
+  };
+
+  // Bring row `index` into the virtual list (it renders ~a screenful of
+  // rows around the scroll position) and press its play button.
+  // The page's own track list: not the sidebar's library list (a grid
+  // too), and not the "Recommended based on what's in this playlist" list
+  // under a playlist (a grid of track rows numbered from 1 again).
+  const listGrid = () => $('main [data-testid="playlist-tracklist"]')
+    || [...document.querySelectorAll('main [role="grid"]')].find((g) => !/^recommended/i.test(g.getAttribute("aria-label") || "")) || null;
+  const trackRows = () => { const g = listGrid(); return g ? [...g.querySelectorAll('[data-testid="tracklist-row"]')] : []; };
+  const rowIndex = (row) => Number((row.closest("[aria-rowindex]") || {}).getAttribute?.("aria-rowindex"));
+  const rowFor = (index) => trackRows().find((r) => rowIndex(r) === index + 2) || null;
+  const rowUri = (row) => idOf(($('[data-testid="internal-track-link"]', row) || {}).getAttribute?.("href"), "track");
+  const scroller = (el) => {
+    for (let e = el; e; e = e.parentElement) {
+      if (e.scrollHeight > e.clientHeight + 50 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e;
+    }
+    return null;
+  };
+  // The list page's own play button (never one on a card further down).
+  const headerPlay = () => {
+    const bar = $('main [data-testid="action-bar-row"]');
+    const b = bar && bar.querySelector('[data-testid="play-button"]');
+    return b || [...document.querySelectorAll('main [data-testid="play-button"]')].find((x) => !x.closest('[data-encore-id="card"]')) || null;
+  };
+  // What identifies the page shown: its title and its list's name. The
+  // address changes at once, the page a few frames later: until then the
+  // old page's rows and play button are still there (seen live: a click
+  // in that moment started or paused the previous list).
+  const pageSnap = () => ({
+    title: ((($('main [data-testid="entityTitle"]') || $("main h1")) || {}).textContent || "").trim(),
+    grid: ((listGrid() || { getAttribute: () => "" }).getAttribute("aria-label") || "").trim(),
+  });
+  const pageFresh = (p) => {
+    if (!p.snap || performance.timeOrigin > p.t) return true;   // no old page, or loaded since
+    const n = pageSnap();
+    if ((n.title || n.grid) && (n.title !== p.snap.title || n.grid !== p.snap.grid)) return true;
+    // Nothing named on either page, or two lists of the same name: after a
+    // moment (long enough for a slow page to have replaced a named one).
+    return Date.now() - p.t > (p.snap.title || p.snap.grid ? 5000 : 600);
+  };
+  const playRow = (p) => {
+    const row = rowFor(p.index);
+    if (row) {
+      const at = rowUri(row);
+      const same = (u) => u === p.uri || (p.linked || []).includes(u);
+      if (p.uri && at && !same(at)) {
+        // Spotify's list differs from Riffle's copy (changed in another
+        // app, say): the clicked song where it is now, else after a
+        // moment the song at that position, said once.
+        const match = trackRows().find((r) => same(rowUri(r)));
+        if (!match && Date.now() - (p.mismatchAt || (p.mismatchAt = Date.now())) < 3000) return false;
+        const r = clickPlay(match || row);
+        if (r) send({ type: "notice", message: match ? "The playlist changed in Spotify; playing that song where it is now." : "The playlist changed in Spotify; playing the song at that position." });
+        return r;
+      }
+      return clickPlay(row);
+    }
+    // Not rendered yet: scroll the list towards it (Spotify renders the
+    // rows around the scroll position and loads more as it scrolls).
+    const rows = trackRows();
+    if (!rows.length) return false;
+    const sc = scroller(rows[0]);
+    if (!sc) return false;
+    const first = Math.min(...rows.map(rowIndex).filter((n) => n >= 2));
+    // The fast loop runs faster than the list renders: one scroll per
+    // render (or 250 ms), else each look would add the same distance again.
+    if (p.scrolled && p.scrolled.first === first && Date.now() - p.scrolled.at < 250) return false;
+    const h = rows[0].getBoundingClientRect().height || 56;
+    sc.scrollTop = Math.max(0, sc.scrollTop + (p.index + 2 - first) * h - sc.clientHeight / 3);
+    p.scrolled = { first, at: Date.now() };
+    return false;
+  };
+  // true = pressed; "already" = that row is the one playing (a press
+  // would pause it); false = no button yet.
+  const clickPlay = (row) => {
+    const b = row.querySelector('[aria-colindex="1"] button');
+    if (!b) return false;
+    if (/^pause/i.test(b.getAttribute("aria-label") || "")) return "already";
+    R.clickedTitle = (($('[data-testid="internal-track-link"]', row) || {}).textContent || "").trim();
+    b.click();
+    return true;
+  };
+
+  const tryPending = () => {
+    let p = R.pending;
+    if (!p) {
+      // A start that survived a full page load (kept, so its scroll state lasts).
+      try { p = JSON.parse(sessionStorage.getItem("riffle.pending") || "null"); } catch (e) {}
+      if (p) R.pending = p;
+    }
+    if (!p) return;
+    const done = () => { R.pending = null; try { sessionStorage.removeItem("riffle.pending"); } catch (e) {} };
+    if (Date.now() - p.t > 25000) {
+      done();
+      if (p.play) send({ type: "error", message: "Spotify didn't start that in time. Try again." });
+      return;
+    }
+    if (location.pathname !== p.path) return;
+    if (!p.play) { done(); return; }
+    if (!pageFresh(p)) return;
+    // What was loaded before the click (a click can change it at once).
+    const before = now();
+    if (p.index != null) {
+      const r = playRow(p);
+      if (r) {
+        done();
+        if (r === true) watchStart(before, { p, title: R.clickedTitle });
+        send({ type: "started", index: p.index, already: r === "already" });
+      }
+      return;
+    }
+    const btn = headerPlay();
+    if (!btn || btn.disabled) return;
+    done();
+    // This list is the one playing: its button would pause it.
+    if (/^pause/i.test(btn.getAttribute("aria-label") || "")) { send({ type: "started", already: true }); return; }
+    btn.click();
+    watchStart(before);
+    send({ type: "started" });
+  };
+
+  // Spotify's player can undo a start while it settles it with Spotify's
+  // servers: seen live after a track page's play button, playing at 0:00,
+  // then paused at 0:00 half a second later (sometimes it then restarts,
+  // sometimes it stays paused). Within 6 s of a start, once the *new*
+  // track is in (another title, or the position back near 0:00), a pause
+  // of it in its first seconds that Riffle didn't ask for (R.act("pause")
+  // clears the watch) gets one press of the player's own play handler,
+  // which only ever plays the loaded song. Before the new track shows,
+  // nothing is pressed: a slow start would otherwise resume the old song.
+  const position = () => { const b = barPosition(); return b ? b.position : R.pos ? R.pos.position : null; };
+  const now = () => ({ title: ms && ms.metadata ? ms.metadata.title : null, pos: position() });
+  const watchStart = (before, again) => { R.verify = { at: Date.now(), before, started: null, retried: false, again: again || null, pressedAgain: false }; };
+  const norm = (t) => (t || "").toLowerCase().replace(/\s+/g, " ").trim();
+  const checkStart = (pb) => {
+    const v = R.verify;
+    if (!v) return;
+    if (Date.now() - v.at > 6000) { R.verify = null; return; }
+    const n = now();
+    if (!v.started) {
+      // Not in the click's own report: the page hasn't acted on it yet.
+      if (Date.now() - v.at < 400) return;
+      // The new song is in (playing or not): another title, or the
+      // position back near 0:00. From then on, play can only mean it;
+      // what it does next is judged from the following report.
+      const fresh = n.title !== v.before.title || (v.before.pos != null && v.before.pos > 2 && n.pos != null && n.pos < 2);
+      if (n.title && fresh) { v.started = n.title; return; }
+      // Nothing happened at all: Spotify ignored the press (seen live now
+      // and then, just after it restored its last session). One more press
+      // of that row after 4.5 s, and only when the song asked for isn't the
+      // one loaded: a loaded song resumes slowly then (4-5 s), and a second
+      // press of its row could pause it.
+      const a = v.again;
+      if (a && !v.pressedAgain && Date.now() - v.at > 4500 && pb !== "playing" && a.title && n.title && norm(n.title) !== norm(a.title)) {
+        v.pressedAgain = true;
+        send({ type: "pressed_again", index: a.p.index });   // (riffle-player shows the page meanwhile)
+        R.openAndPlay(a.p.path, true, a.p.index, a.p.uri, a.p.linked);
+      }
+      return;
+    }
+    if (pb !== "paused" || v.retried || n.title !== v.started || (n.pos != null && n.pos >= 3)) return;
+    v.retried = true;
+    if (R.handlers.play) { try { R.handlers.play({ action: "play" }); } catch (e) {} }
+    else {
+      const b = playButton();
+      if (b && !/^pause/i.test(b.getAttribute("aria-label") || "")) b.click();
+    }
+    send({ type: "resumed" });
+  };
+
+  // ------------------------------------------------------- shuffle, repeat
+  // Read from and set with the player's own buttons, the way a listener
+  // presses them. Shuffle may cycle through Smart Shuffle (counted as on).
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const control = (id) => $('[data-testid="' + id + '"]');
+  // Logged in, the shuffle button has no test id and names the list
+  // ("Enable Shuffle for Liked Songs"). Its label says what the next press
+  // does: "Enable Shuffle" = off, "Enable Smart Shuffle" = shuffle on,
+  // "Disable Shuffle" = (smart) shuffle on.
+  const shuffleButton = () => control("control-button-shuffle")
+    || [...document.querySelectorAll('[data-testid="player-controls"] button, footer button')].find((b) => /shuffle/i.test(b.getAttribute("aria-label") || ""));
+  const shuffleState = () => {
+    const b = shuffleButton();
+    if (!b) return null;
+    const l = (b.getAttribute("aria-label") || "").toLowerCase();
+    if (/^enable smart shuffle/.test(l)) return "on";
+    if (/^disable/.test(l)) return /smart/.test(l) ? "smart" : "on";
+    if (/^enable shuffle/.test(l)) return "off";
+    return b.getAttribute("aria-checked") === "true" ? "on" : "off";
+  };
+  const repeatState = () => {
+    const b = control("control-button-repeat");
+    if (!b) return null;
+    const l = (b.getAttribute("aria-label") || "").toLowerCase();
+    const c = b.getAttribute("aria-checked");
+    if (/^disable repeat/.test(l) || c === "mixed") return "one";
+    if (/repeat one/.test(l) || c === "true") return "all";
+    return "off";
+  };
+  // One worker applies the latest request for each: a click is followed
+  // by waiting for the button's label to change (Spotify updates it once
+  // its player has the new mode, often later than a fixed pause: a second
+  // click in that gap went one mode too far, e.g. shuffle → Smart Shuffle
+  // → off). Shuffle is kept per list by Spotify, so a change asked for
+  // while a start is on its way waits for the new list to be in.
+  const want = {};
+  let applying = false;
+  // Shuffle by its keyboard shortcut (Alt+S in the web player): it goes
+  // straight between off and shuffle, and from Smart Shuffle to off. The
+  // button instead cycles through Smart Shuffle, and Spotify sends a press
+  // made while Smart Shuffle is still being set up back to plain shuffle
+  // rather than off (seen live: presses bounced between the two and
+  // never got to off). The button is kept for when the shortcut does nothing.
+  const shortcut = (key, code, keyCode) => () => {
+    const a = document.activeElement;
+    if (a && a !== document.body && a.blur) a.blur();   // shortcuts don't work while typing
+    for (const t of ["keydown", "keyup"]) {
+      document.body.dispatchEvent(new KeyboardEvent(t, { key, code, keyCode, which: keyCode, altKey: true, bubbles: true, cancelable: true, composed: true }));
+    }
+  };
+  const CONTROLS = {
+    shuffle: { key: shortcut("s", "KeyS", 83), find: () => shuffleButton(), read: () => shuffleState(), done: (st, w) => (st !== "off") === w },
+    repeat: { find: () => control("control-button-repeat"), read: () => repeatState(), done: (st, w) => st === w },
+  };
+  const applyControls = async () => {
+    if (applying) return;
+    applying = true;
+    try {
+      for (let i = 0; i < 160 && (R.pending || (R.verify && !R.verify.started)); i++) await sleep(60);
+      for (const what of ["shuffle", "repeat"]) {
+        const c = CONTROLS[what];
+        let presses = 0;
+        while (what in want && presses < 6) {
+          const st = c.read();
+          if (st == null) { send({ type: "error", message: `Spotify's ${what} button isn't there right now.` }); delete want[what]; break; }
+          if (c.done(st, want[what])) {
+            // Spotify can still undo the last press a moment later (its
+            // player state lags the label; seen live with Smart Shuffle):
+            // watched for a while, pressed again if it does.
+            const w = want[what];
+            const undone = presses > 0 && await waitFor(() => want[what] !== w || !c.done(c.read(), w), 2500);
+            if (!undone) { if (want[what] === w) delete want[what]; break; }
+            continue;
+          }
+          const b = c.find();
+          if (!b || b.disabled || b.getAttribute("aria-disabled") === "true") { send({ type: "error", message: `Spotify doesn't allow ${what} right now.` }); delete want[what]; break; }
+          // (The label, not the mode read from it: shuffle on and Smart
+          // Shuffle can read alike.)
+          const label = () => { const x = c.find(); return x ? (x.getAttribute("aria-label") || "") + "|" + (x.getAttribute("aria-checked") || "") : ""; };
+          const before = label();
+          presses++;
+          let moved = false;
+          if (c.key && !c.keyFailed) {
+            c.key();
+            moved = !!(await waitFor(() => label() !== before, 1500));
+            if (!moved) c.keyFailed = true;   // the button from now on
+          }
+          if (!moved) {
+            b.click();
+            await waitFor(() => label() !== before, 2500);
+          }
+          // Then until Spotify has confirmed it: the label flips at once,
+          // the player's state follows ~0.7 s later (seen live: a second
+          // press in between, on the way from shuffle through Smart Shuffle
+          // to off, was undone by the late confirmations and it ended in
+          // Smart Shuffle). Settled = unchanged for a second.
+          let seen = label(), since = Date.now();
+          const flips = [seen];
+          await waitFor(() => { const l = label(); if (l !== seen) { seen = l; since = Date.now(); flips.push(l); } return Date.now() - since >= 1000; }, 4000);
+          send({ type: "control", what, from: st, want: want[what], labels: flips });
+        }
+        if (what in want) { delete want[what]; send({ type: "error", message: `Spotify didn't change ${what}.` }); }
+      }
+    } finally {
+      applying = false;
+      last = "";   // report the result at once
+      if (Object.keys(want).length) applyControls();
+    }
+  };
+  R.setShuffle = (on) => { want.shuffle = !!on; applyControls(); };
+  R.setRepeat = (mode) => { want.repeat = mode; applyControls(); };
+
+  // ------------------------------------------------------------ ad blocker
+  // On only when the listener switched it on in Riffle. Spotify puts audio
+  // ads into the play queue on its servers, and an ad has to end before
+  // the next song comes: blocking what the player needs for it (Spotify's
+  // /ads/ and /ad-logic/ services) froze playback on the ad for good (seen
+  // live, the 5.2 blocker). So the ad is let through, and its audio is
+  // swapped for half a second of silence as it loads (top of this file).
+  // An ad that still plays (another host, say) is muted and run to its end
+  // once all of it has arrived (a seek past what's downloaded would leave
+  // the player waiting). Play reporting is never touched.
+  // Safety net: an ad that doesn't move on for 6 s is left alone (muted, at
+  // normal speed); one the player leaves paused, which the listener didn't
+  // pause, gets a press of the player's play button; an ad still stuck
+  // after 30 s reloads the page, which then plays on.
+  R.setAdblock = (on) => { R.adblock = !!on; if (!on) unmuteAll(); };
+  const unmuteAll = () => {
+    for (const el of R.media) if (el.__riffleMuted) { el.muted = false; el.__riffleMuted = false; }
+  };
+  const round = (x) => (isFinite(x) ? Math.round(x * 10) / 10 : null);
+  const bufferedEnd = (el) => { try { const b = el.buffered; return b.length ? b.end(b.length - 1) : 0; } catch (e) { return 0; } };
+  // For Riffle's log: what the player's media elements are doing.
+  const mediaInfo = () => [...R.media].map((el) => ({
+    tag: el.tagName.toLowerCase(), paused: el.paused, ended: el.ended, muted: el.muted,
+    t: round(el.currentTime), d: round(el.duration), buf: round(bufferedEnd(el)), rs: el.readyState, err: el.error ? el.error.code : null,
+  }));
+  const AD = (R.adState = { on: false });
+  const adGuard = (isAd, pb, np) => {
+    const t = Date.now();
+    if (!isAd) {
+      if (AD.on) {
+        AD.on = false;
+        unmuteAll();
+        send({ type: "ad_end", secs: Math.round((t - AD.since) / 1000), ads: AD.items, swapped: R.swaps - AD.swaps0, skipped: AD.skips, presses: AD.presses });
+      }
+      return;
+    }
+    const label = (np && np.label) || "";
+    const pos = position();
+    // Moving: the progress bar, or a media element's own clock (the bar
+    // may not show an ad's position).
+    const clocks = [...R.media].filter((el) => !el.paused).map((el) => el.currentTime).join(",");
+    if (!AD.on) {
+      // (Swaps just before the ad shows belong to it.)
+      const swaps0 = R.swappedAt && t - R.swappedAt < 3000 ? R.swaps - 1 : R.swaps;
+      Object.assign(AD, { on: true, since: t, label, item: t, items: 1, skips: 0, swaps0, noSkip: false, lastPos: pos, clocks, movedAt: t, stuck: false, presses: 0, pressedAt: 0, reloaded: false });
+      send({ type: "ad_start", label: label.slice(0, 80), blocker: R.adblock, playback: pb, media: mediaInfo() });
+    } else if (label !== AD.label) {
+      Object.assign(AD, { label, item: t, items: AD.items + 1, lastPos: pos, movedAt: t });
+    }
+    if (pos != null && (AD.lastPos == null || Math.abs(pos - AD.lastPos) > 0.2)) { AD.lastPos = pos; AD.movedAt = t; }
+    if (clocks && clocks !== AD.clocks) AD.movedAt = t;
+    AD.clocks = clocks;
+    if (!R.adblock) return;   // the listener hears ads as Spotify plays them
+    for (const el of R.media) {
+      if (el.paused || el.ended) continue;
+      if (!el.muted) { el.muted = true; el.__riffleMuted = true; }
+      // Run to its end: one seek per ad, once it has really started and
+      // all of it is downloaded.
+      const d = el.duration;
+      if (el.__riffleAdSrc || AD.noSkip || !(isFinite(d) && d > 1 && d <= 65)) continue;
+      const key = AD.item + ":" + Math.round(d * 10);
+      if (el.__riffleSkipped === key || el.readyState < 3 || el.currentTime < 0.5 || el.currentTime >= d - 1 || bufferedEnd(el) < d - 0.3) continue;
+      el.__riffleSkipped = key;
+      try { el.currentTime = Math.min(d, bufferedEnd(el)) - 0.25; AD.skips++; } catch (e) {}
+    }
+    // Safety net (above). Paused by the listener is not stuck.
+    if (R.userPaused) AD.movedAt = t;
+    const still = t - AD.movedAt;
+    if (still < 6000) return;
+    if (!AD.stuck) {
+      AD.stuck = true;
+      AD.noSkip = true;
+      send({ type: "ad_stuck", label: label.slice(0, 80), playback: pb, pos: round(pos), skipped: AD.skips, media: mediaInfo() });
+    }
+    if (pb === "paused" && !R.userPaused && AD.presses < 3 && t - AD.pressedAt > 5000) {
+      AD.presses++;
+      AD.pressedAt = t;
+      const b = playButton();
+      if (R.handlers.play) { try { R.handlers.play({ action: "play" }); } catch (e) {} }
+      else if (b && !b.disabled) b.click();
+      send({ type: "ad_press_play", playback: pb });
+    }
+    // At most one reload in 5 minutes (it survives the reload itself).
+    let lastReload = 0;
+    try { lastReload = Number(sessionStorage.getItem("riffle.adReloadAt") || 0); } catch (e) {}
+    if (still > 30000 && !AD.reloaded && !R.pending && !R.searching && t - lastReload > 300000) {
+      AD.reloaded = true;
+      send({ type: "ad_reload", playback: pb, media: mediaInfo() });
+      try { sessionStorage.setItem("riffle.adReloadAt", String(t)); sessionStorage.setItem("riffle.resume", String(t)); } catch (e) {}
+      location.reload();
+    }
+  };
+
+  // ---------------------------------------------------------- stall guard
+  // A song that stops moving while it should be playing (seen with web
+  // players after a network hiccup: the element plays, its clock stands
+  // still): after 12 s it is nudged (a seek to where it is, which makes the
+  // player fetch again); still stuck at 30 s, the page reloads and plays
+  // on (at most once in 5 minutes). Never while paused, seeking, starting
+  // something, in an ad (the ad guard has its own) or offline.
+  const SG = { el: null, t: 0, since: 0, nudged: false };
+  const stallGuard = (pb, isAd) => {
+    const t = Date.now();
+    const el = [...R.media].reverse().find((e) => !e.paused && !e.ended);
+    if (pb !== "playing" || isAd || R.userPaused || R.pending || R.searching || !el || el.seeking || !navigator.onLine) { SG.el = null; return; }
+    if (el !== SG.el || Math.abs(el.currentTime - SG.t) > 0.05) { Object.assign(SG, { el, t: el.currentTime, since: t, nudged: false }); return; }
+    const still = t - SG.since;
+    if (still > 12000 && !SG.nudged) {
+      SG.nudged = true;
+      send({ type: "stall", secs: Math.round(still / 1000), media: mediaInfo() });
+      try { el.currentTime = el.currentTime; } catch (e) {}
+    }
+    let lastReload = 0;
+    try { lastReload = Number(sessionStorage.getItem("riffle.adReloadAt") || 0); } catch (e) {}
+    if (still > 30000 && t - lastReload > 300000) {
+      SG.el = null;
+      send({ type: "stall_reload", media: mediaInfo() });
+      try { sessionStorage.setItem("riffle.adReloadAt", String(t)); sessionStorage.setItem("riffle.resume", String(t)); } catch (e) {}
+      location.reload();
+    }
+  };
+
+  // ---------------------------------------------------------------- search
+  // Spotify's own search page, read the way it's shown: the top result,
+  // songs and the artist, album and playlist shelves, then the full songs
+  // tab. A newer search makes an older one stop.
+  const waitFor = async (test, ms) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { try { const v = test(); if (v) return v; } catch (e) {} await sleep(60); }
+    return null;
+  };
+  const text = (el) => (el ? (el.getAttribute("title") || el.textContent || "").trim() : "");
+  const leafTimes = (root) => [...root.querySelectorAll("div, span")].filter((e) => e.childElementCount === 0).map((e) => e.textContent.trim()).find((t) => /^\d{1,2}:\d{2}(:\d{2})?$/.test(t));
+  const rowsOf = (root) => !root ? [] : [...root.querySelectorAll('[data-testid="tracklist-row"]')].map((r) => {
+    const tl = r.querySelector('a[href*="/track/"]');
+    const uri = idOf(tl && tl.getAttribute("href"), "track");
+    if (!uri) return null;
+    const al = r.querySelector('a[href*="/album/"]');
+    const img = r.querySelector("img");
+    return {
+      uri,
+      title: text(tl),
+      artists: [...r.querySelectorAll('a[href*="/artist/"]')].map((a) => ({ uri: idOf(a.getAttribute("href"), "artist"), name: a.textContent.trim() })).filter((a) => a.uri),
+      album: al ? { uri: idOf(al.getAttribute("href"), "album"), name: al.textContent.trim() } : null,
+      image: img ? img.getAttribute("src") : null,
+      duration: clock(leafTimes(r)),
+      explicit: !!r.querySelector('[aria-label="Explicit"], [title="Explicit"]'),
+    };
+  }).filter(Boolean);
+  const cardsOf = (shelf, kind) => {
+    const s = $('[data-testid="' + shelf + '"]');
+    if (!s) return [];
+    return [...s.querySelectorAll('[data-encore-id="card"]')].map((c) => {
+      const a = c.querySelector('a[href*="/' + kind + '/"]');
+      const uri = idOf(a && a.getAttribute("href"), kind);
+      if (!uri) return null;
+      const img = c.querySelector('img[data-testid="card-image"]');
+      return { uri, title: text(c.querySelector('[data-encore-id="cardTitle"]')), subtitle: (c.querySelector('[data-encore-id="cardSubtitle"]') || {}).textContent?.trim() || "", image: img ? img.getAttribute("src") : null };
+    }).filter(Boolean);
+  };
+  const topResult = () => {
+    const c = $('[data-testid="top-result-card"]');
+    if (!c) return null;
+    const a = c.querySelector('a[href^="/"]');
+    const href = a ? a.getAttribute("href") : "";
+    const m = href.match(/^\/(track|album|artist|playlist|show|episode)\/([A-Za-z0-9]{22})/);
+    if (!m) return null;
+    const img = c.querySelector('img[data-testid="card-image"]');
+    return { uri: "spotify:" + m[1] + ":" + m[2], kind: m[1], title: text(a), image: img ? img.getAttribute("src") : null };
+  };
+  // Logged in, the overview is one list of rows, Spotify's order: the top
+  // result first, then songs, artists, albums and playlists mixed.
+  const listRows = () => [...document.querySelectorAll('main [data-encore-id="listRow"]')];
+  const fromListRows = () => {
+    const out = { top: null, tracks: [], artists: [], albums: [], playlists: [] };
+    for (const r of listRows()) {
+      // The title link names the item (only the top row's aria-labelledby
+      // carries its URI; the rest carry React ids).
+      const link = r.querySelector('[data-testid="title"] a[href]');
+      const m = ((link && link.getAttribute("href")) || "").match(/^\/(track|album|artist|playlist|show|episode)\/([A-Za-z0-9]{22})/)
+        || (r.getAttribute("aria-labelledby") || "").match(/spotify:(track|album|artist|playlist|show|episode):([A-Za-z0-9]{22})/);
+      if (!m) continue;
+      const uri = "spotify:" + m[1] + ":" + m[2];
+      const title = link ? (link.getAttribute("aria-label") || link.textContent || "").trim() : "";
+      const img = r.querySelector('img[data-testid="entity-image"]') || r.querySelector("img");
+      const image = img ? img.getAttribute("src") : null;
+      const artists = [...r.querySelectorAll('[data-testid="subtitle"] a[href*="/artist/"]')].map((a) => ({ uri: idOf(a.getAttribute("href"), "artist"), name: a.textContent.trim() })).filter((a) => a.uri);
+      const owner = (r.querySelector('[data-testid="subtitle"] a[href*="/user/"]') || {}).textContent;
+      if (!out.top) out.top = { uri, kind: m[1], title, image };
+      if (m[1] === "track") {
+        out.tracks.push({ uri, title, artists, album: null, image, duration: clock(leafTimes(r)), explicit: !!r.querySelector('[aria-label="Explicit"], [title="Explicit"]') });
+      } else if (m[1] === "artist") {
+        out.artists.push({ uri, title, subtitle: "Artist", image });
+      } else if (m[1] === "album") {
+        out.albums.push({ uri, title, subtitle: artists.map((a) => a.name).join(", ") || "Album", image });
+      } else if (m[1] === "playlist") {
+        out.playlists.push({ uri, title, subtitle: owner ? "By " + owner.trim() : "Playlist", image });
+      }
+    }
+    return out;
+  };
+  const noResults = () => { const m = $("main"); return !!m && /no results found/i.test(m.textContent || ""); };
+  const onPath = (p) => { try { return decodeURIComponent(location.pathname) === p; } catch (e) { return false; } };
+  // What the page shows right now: the previous search's results stay on
+  // screen until the new ones replace them, so "changed" is the signal.
+  const resultSig = () => [...document.querySelectorAll('main [data-encore-id="listRow"] [data-testid="title"] a[href], main [data-testid="top-result-card"] a[href], main [data-testid="search-tracks-result"] a[href*="/track/"], main [data-encore-id="card"] a[href]')].slice(0, 6).map((a) => a.getAttribute("href")).join(" ");
+  const songsGridFor = (q) => {
+    const g = $('main [role="grid"][aria-label]');
+    return !!g && g.getAttribute("aria-label").toLowerCase().includes(q.toLowerCase());
+  };
+  R.searchSeq = 0;
+  R.search = async (q, id) => {
+    const my = ++R.searchSeq;
+    const stale = () => my !== R.searchSeq;
+    R.searching = true;
+    try {
+      // A start under way goes first: navigating now would cancel it.
+      for (let i = 0; i < 100 && R.pending; i++) await sleep(80);
+      if (stale()) return;
+      const base = "/search/" + q;
+      // The page may first re-show the last search's overview from its
+      // cache: results count as new only once they differ from both.
+      const before = onPath(base) ? null : [resultSig(), R.lastSig || ""].filter(Boolean);
+      go("/search/" + encodeURIComponent(q));
+      const fresh = () => before === null || !before.includes(resultSig());
+      await waitFor(() => onPath(base) && ((fresh() && ($('main [data-encore-id="listRow"]') || $('[data-testid="search-tracks-result"] [data-testid="tracklist-row"]') || $('[data-testid="top-result-card"]'))) || noResults()), 9000);
+      if (stale()) return;
+      const list = listRows().length > 0;
+      // The logged-out page's shelves fill in just after its songs; the
+      // logged-in list renders over a few frames: read it once it holds still.
+      if (!list) await waitFor(() => $('[data-testid="albums-search-entity-shelf"] [data-encore-id="card"]') || $('[data-testid="artists-search-entity-shelf"] [data-encore-id="card"]') || noResults(), 1500);
+      else {
+        let seen = -1, still = 0;
+        await waitFor(() => { const n = listRows().length; still = n === seen ? still + 1 : 0; seen = n; return still >= 3; }, 1500);
+      }
+      if (stale()) return;
+      const empty = noResults();
+      R.lastSig = resultSig();
+      send({
+        type: "search", id, phase: 1, empty,
+        results: list ? fromListRows() : {
+          top: topResult(),
+          tracks: rowsOf($('[data-testid="search-tracks-result"]')),
+          artists: cardsOf("artists-search-entity-shelf", "artist"),
+          albums: cardsOf("albums-search-entity-shelf", "album"),
+          playlists: cardsOf("playlists-search-entity-shelf", "playlist"),
+        },
+      });
+      if (empty) return;
+      go("/search/" + encodeURIComponent(q) + "/tracks");
+      // The grid can be reused from the last search's songs tab: its rows
+      // count only once they're no longer that search's.
+      const firstSong = () => ($('main [data-testid="tracklist-row"] a[href*="/track/"]') || { getAttribute: () => "" }).getAttribute("href");
+      const lastSongs = R.lastSongsQ === q ? null : R.lastSongs;
+      await waitFor(() => onPath(base + "/tracks") && songsGridFor(q) && document.querySelectorAll('main [data-testid="tracklist-row"]').length >= 6 && (!lastSongs || firstSong() !== lastSongs), 6000);
+      await sleep(120);
+      if (stale()) return;
+      R.lastSongs = firstSong();
+      R.lastSongsQ = q;
+      send({ type: "search", id, phase: 2, results: { tracks: rowsOf($("main")) } });
+    } catch (e) {
+      if (!stale()) send({ type: "search", id, error: String(e) });
+    } finally {
+      if (!stale()) { R.searching = false; send({ type: "search_done", id }); }
+    }
+  };
+
+  // ---------------------------------------------------------------- report
+  let last = "";
+  let lastSent = 0;
+  let drm = false;
+  let drmAt = 0;
+  const report = () => {
+    tryPending();
+    const m = ms && ms.metadata;
+    const np = nowPlaying();
+    const loggedOut = !!$('[data-testid="login-button"]');
+    const userLink = $('[data-testid="user-widget-link"]');
+    const pb = playback();
+    // Spotify's "enable protected content" notice: the page's text is read
+    // (a full layout) only while nothing plays, and at most every 10 s.
+    if (pb !== "playing" && Date.now() - drmAt > 10000) {
+      drmAt = Date.now();
+      drm = document.body ? /protected content is not enabled|enable the Widevine/i.test(document.body.innerText.slice(0, 4000)) : false;
+    } else if (pb === "playing") drm = false;
+    checkStart(pb);
+    const p = barPosition() || (R.pos ? { position: R.pos.position + (Date.now() - R.pos.at) / 1000, duration: R.pos.duration } : null);
+    const state = {
+      type: "state",
+      path: location.pathname,
+      logged_in: userLink ? true : loggedOut ? false : null,
+      account: userLink ? (userLink.getAttribute("aria-label") || "").trim() : null,
+      playback: pb,
+      meta: m ? { title: m.title, artist: m.artist, album: m.album, artwork: (m.artwork || []).map((a) => ({ src: a.src, sizes: a.sizes })) } : null,
+      ad: adNow(np),
+      album_uri: np && np.album,
+      artist_uris: np ? np.artists : [],
+      track_uri: playingRowUri(),
+      controls: { next: enabled("control-button-skip-forward"), prev: enabled("control-button-skip-back"), seek: !!$('[data-testid="playback-progressbar"] input[type="range"]:not([disabled])') },
+      pos: null,
+      actions: Object.keys(R.handlers).filter((k) => R.handlers[k]),
+      drm_error: drm,
+      // While a change asked for is on its way (Smart Shuffle can lie in
+      // between), what was asked for; else what the buttons say.
+      shuffle: "shuffle" in want ? want.shuffle : (shuffleState() || "off") !== "off",
+      repeat: "repeat" in want ? want.repeat : repeatState() || "off",
+    };
+    adGuard(state.ad, pb, np);
+    stallGuard(pb, state.ad);
+    // Only a change in the implied start time (seek, pause, track change)
+    // or a 5 s heartbeat sends a message; Riffle interpolates in between.
+    let posKey = null;
+    if (p && p.duration) {
+      state.pos = { duration: p.duration, position: p.position, rate: 1, at: Date.now() };
+      posKey = pb === "playing" ? Math.round((Date.now() - p.position * 1000) / 1500) : Math.round(p.position * 2);
+    }
+    const key = JSON.stringify(Object.assign({}, state, { pos: posKey }));
+    if (key !== last || Date.now() - lastSent > 5000) {
+      last = key;
+      lastSent = Date.now();
+      console.log("RIFFLE:" + JSON.stringify(state));
+    }
+  };
+  // A report that throws (Spotify changed something the bridge reads) is
+  // logged once, not silently repeated: Riffle would just stop hearing.
+  setInterval(() => {
+    try { report(); } catch (e) {
+      if (!R.reportFailed) { R.reportFailed = true; send({ type: "bridge_error", message: String((e && e.stack) || e).slice(0, 400) }); }
+    }
+  }, 500);
+  // A start that survived a full page load continues at once.
+  try { if (sessionStorage.getItem("riffle.pending")) kick(); } catch (e) {}
+  // After the ad blocker's last-resort reload, play on once the player is
+  // back (its own play button, as a listener would), unless paused since.
+  try {
+    const at = Number(sessionStorage.getItem("riffle.resume") || 0);
+    sessionStorage.removeItem("riffle.resume");
+    if (at && Date.now() - at < 60000) {
+      const end = Date.now() + 25000;
+      const resume = setInterval(() => {
+        const b = playButton();
+        if (Date.now() > end || R.userPaused || R.pending || playback() === "playing") { clearInterval(resume); return; }
+        if (!b || b.disabled) return;
+        clearInterval(resume);
+        if (R.handlers.play) { try { R.handlers.play({ action: "play" }); } catch (e) { b.click(); } } else b.click();
+        send({ type: "ad_resumed" });
+      }, 500);
+    }
+  } catch (e) {}
+})();

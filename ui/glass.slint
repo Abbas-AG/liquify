@@ -1,0 +1,935 @@
+// ===================================================================== Glass
+// Riffle's native port of Glass-HQ's Liquid Glass components
+// (https://github.com/Glass-HQ/liquid-glass, MIT). The material itself is
+// drawn by the renderer (vendor/femtovg/src/glass.rs) through the `glass-*`
+// properties of a Rectangle; these components give it the library's
+// structure and behaviour:
+//   GlassMaterial         the raw material (Clear or Regular, light or dark)
+//   GlassSurface          a container of glass, with optional press/hover light
+//   GlassButton           an interactive capsule/circle (press grow, rubber band, glow)
+//   GlassToolbar, ToolbarButton
+//   GlassTabs             tab bar with a Clear lens moving between items
+//   GlassSlider           thumb lifts into a Clear lens while dragged
+//   GlassSwitch           thumb lifts into a lens and springs across
+//   GlassProgressiveBlur, GlassScrollEdges
+//   GlassField            search field
+//   Tap                   the hit area every pressable thing uses
+//
+// Input rule (the double-click fix): a hit area is never inside an element
+// that scales or moves while pressed. A TouchArea grabs the press and checks
+// the release against its own geometry, through every transform above it, so
+// a button that shrank under the pointer used to drop clicks near its edge.
+// Here the TouchArea is the untransformed parent and only the visual body
+// inside it moves.
+
+import { State } from "state.slint";
+import { Theme, Motion } from "theme.slint";
+
+export global GlassMath {
+    // iOS rubber band (core/spring.ts rubberBand): follows a short drag,
+    // then resists without a hard stop.
+    public pure function rubber(offset: length, limit: length) -> length {
+        if limit <= 0px {
+            return 0px;
+        }
+        return (offset < 0px ? -1 : 1) * limit * (1 - 1 / (abs(offset) * 0.55 / limit + 1));
+    }
+    // The axis of the specular highlights for glass centred at (x, y) in the
+    // window: toward the pointer, else top left / bottom right at rest
+    // (dom/specular.ts lightAngle). Reduce Motion keeps them at rest.
+    public pure function light(x: length, y: length) -> angle {
+        if !State.pointer-in || !Motion.full {
+            return -135deg;
+        }
+        let dx = State.pointer-x - x;
+        let dy = State.pointer-y - y;
+        if abs(dx) < 1px && abs(dy) < 1px {
+            return -135deg;
+        }
+        return atan2(dy / 1px, dx / 1px);
+    }
+}
+
+// The material alone: refracts, frosts and lights whatever is drawn beneath
+// it inside its continuous corners. Its opacity must be set on it, not on an
+// ancestor (an ancestor's opacity layer would hide the backdrop from it).
+export component GlassMaterial inherits Rectangle {
+    in property <int> material: 2;          // 1 Clear · 2 Regular
+    in property <length> radius: 8px;
+    in property <length> refraction: 60px;
+    in property <color> tint: transparent;
+    in property <bool> specular;
+    in property <angle> light: -135deg;
+    in property <float> glow;
+    in property <length> glow-x;
+    in property <length> glow-y;
+    border-radius: radius;
+    glass-material: State.reduce-transparency ? 0 : material;
+    glass-dark: Theme.dark;
+    glass-refraction: refraction;
+    glass-tint: tint;
+    // The light glides to where it's asked (a direction, so it turns the
+    // short way round) with a soft settle instead of snapping to the
+    // pointer; the glow trails the finger like liquid; the specular rim
+    // brightens as the pointer comes near, and rests a little dimmer.
+    property <float> lx: cos(root.light);
+    property <float> ly: sin(root.light);
+    animate lx, ly { duration: Motion.full ? 420ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    property <length> gx: root.glow-x;
+    property <length> gy: root.glow-y;
+    animate gx, gy { duration: Motion.full ? 160ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    property <length> near-d: !State.pointer-in ? 1000px : sqrt(
+        pow(max(0px, abs(State.pointer-x - self.absolute-position.x - self.width / 2) - self.width / 2) / 1px, 2)
+        + pow(max(0px, abs(State.pointer-y - self.absolute-position.y - self.height / 2) - self.height / 2) / 1px, 2)) * 1px;
+    property <float> near: Motion.full ? clamp(1 - root.near-d / 260px, 0, 1) : 0;
+    animate near { duration: 320ms; easing: ease-out; }
+    glass-specular: specular ? 0.86 + 0.14 * root.near : 0.0;
+    glass-light-angle: atan2(root.ly, root.lx);
+    glass-glow: glow;
+    glass-glow-x: gx;
+    glass-glow-y: gy;
+    // Reduce Transparency: an opaque body with a hairline instead.
+    background: !State.reduce-transparency ? transparent : tint.to-hsv().alpha > 0 ? tint : material == 1 ? Theme.solid-2 : Theme.solid;
+    border-width: State.reduce-transparency ? 1px : 0px;
+    border-color: Theme.separator;
+    // Invisible glass draws nothing (its pass would still run otherwise).
+    visible: self.opacity > 0.001;
+}
+
+// A container of glass: material, optional ambient shadow, then children.
+// `fade` fades glass and content together (see GlassMaterial on opacity).
+export component GlassSurface inherits Rectangle {
+    in property <int> material: 2;
+    in property <length> radius: 8px;
+    in property <length> refraction: 60px;
+    in property <color> tint: transparent;
+    in property <bool> specular: true;
+    in property <bool> elevated;
+    in property <float> fade: 1.0;
+    // Hover light under the pointer (press light comes with GlassButton).
+    in property <bool> interactive;
+    // Glass floating over content takes the clicks on its empty parts, so
+    // they never fall through to whatever scrolls beneath it.
+    in property <bool> blocks: true;
+    out property <bool> hovered: hover.has-hover;
+    property <angle> light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+    property <float> glow: interactive && hover.has-hover ? 0.35 : 0;
+    animate glow { duration: Motion.glow; easing: spring(0.0); }
+    visible: fade > 0.001;
+    if root.elevated: Rectangle {
+        border-radius: root.radius;
+        // A constant caster: Slint keys shadow textures by size and colour.
+        background: #00000001;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.dark ? #00000059 : #1b1e2a24;
+        opacity: root.fade;
+    }
+    GlassMaterial {
+        material: root.material;
+        radius: root.radius;
+        refraction: root.refraction;
+        tint: root.tint;
+        specular: root.specular;
+        light: root.light;
+        glow: root.glow;
+        glow-x: hover.mouse-x;
+        glow-y: hover.mouse-y;
+        opacity: root.fade;
+    }
+    // An ancestor of the children: it follows the pointer over them
+    // without taking their input (TouchArea hovers before its children).
+    hover := TouchArea {
+        enabled: root.interactive || root.blocks;
+        Rectangle {
+            opacity: root.fade;
+            @children
+        }
+    }
+}
+
+// The hit area of every pressable thing. Visuals that react to the press
+// go inside it (they may scale and move); the TouchArea itself never does.
+export component Tap inherits TouchArea {
+    in property <bool> active: true;
+    enabled: active;
+    mouse-cursor: active ? pointer : default;
+    accessible-role: button;
+    accessible-enabled: active;
+}
+
+// A small ring of dots turning: "on its way", in place of a button's icon
+// while what it started is starting. Draws only while shown.
+export component BusyRing inherits Rectangle {
+    in property <color> ink: Theme.text;
+    width: 16px;
+    height: 16px;
+    for i in 8: Rectangle {
+        property <float> phase: mod(animation-tick() / 760ms - i / 8, 1);
+        width: max(2px, root.width * 0.17);
+        height: self.width;
+        x: root.width / 2 + root.width * 0.38 * cos(i * 45deg) - self.width / 2;
+        y: root.height / 2 + root.height * 0.38 * sin(i * 45deg) - self.height / 2;
+        border-radius: self.width / 2;
+        background: root.ink.with-alpha(0.18 + 0.82 * (1 - phase));
+    }
+}
+
+// Interactive glass: grows under a press, follows a drag with a rubber band
+// and stretches with constant volume, lights from within beneath the
+// pointer, and settles with a gel-like overshoot (dom/interaction.ts).
+export component GlassButton inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <int> material: 1;
+    in property <length> radius: min(self.width, self.height) / 2;
+    in property <length> refraction: min(60px, min(self.width, self.height) * 0.45);
+    in property <color> tint: transparent;
+    in property <bool> specular: true;
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <length> icon-size: 18px;
+    in property <length> font-size: 14px;
+    in property <int> font-weight: 600;
+    in property <color> foreground: root.tint.to-hsv().alpha > 0 ? #ffffff : Theme.text;
+    in property <bool> elevated;
+    in property <float> fade: 1.0;
+    // What it started is on its way: a turning ring replaces the icon.
+    in property <bool> spinning;
+    // What it started has started (bumped): a pop and a ring of its light.
+    in property <int> success;
+    property <bool> ok-pop;
+    property <bool> ok-prime;
+    property <bool> ok-go;
+    changed success => {
+        if Motion.full {
+            root.ok-pop = true;
+            ok-pop-timer.running = true;
+            root.ok-prime = true;
+            root.ok-go = false;
+            ok-start.running = true;
+        }
+    }
+    ok-pop-timer := Timer { interval: 150ms; running: false; triggered => { root.ok-pop = false; self.running = false; } }
+    ok-start := Timer { interval: 16ms; running: false; triggered => { root.ok-go = true; self.running = false; ok-end.running = true; } }
+    ok-end := Timer { interval: 620ms; running: false; triggered => { root.ok-prime = false; root.ok-go = false; self.running = false; } }
+    property <float> ok-scale: root.ok-pop ? 1.07 : 1.0;
+    animate ok-scale { duration: root.ok-pop ? 130ms : Motion.release; easing: spring(0.3); }
+    // Accessible name of an icon-only button.
+    in property <string> label;
+    out property <bool> hovered: ta.has-hover;
+    out property <bool> pressed: ta.pressed;
+    callback clicked();
+    min-width: label.preferred-width + (root.text != "" ? 32px : 0px);
+    preferred-width: self.min-width;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    min-height: 36px;
+    visible: fade > 0.001;
+
+    property <bool> down: ta.pressed && root.enabled;
+    property <float> press: down ? 1 : 0;
+    animate press { duration: root.down ? Motion.press : Motion.release; easing: spring(0.3); }
+    property <float> glow: !root.enabled ? 0 : root.down ? 1 : ta.has-hover ? 0.35 : 0;
+    animate glow { duration: root.down ? Motion.press : Motion.glow; easing: spring(0.0); }
+    property <length> big: max(self.width, self.height);
+    property <bool> small: big <= 72px;
+    property <length> ox: !root.down || !Motion.full ? 0px
+        : small ? ta.mouse-x - ta.pressed-x : ta.mouse-x - clamp(ta.mouse-x, 0px, self.width);
+    property <length> oy: !root.down || !Motion.full ? 0px
+        : small ? ta.mouse-y - ta.pressed-y : ta.mouse-y - clamp(ta.mouse-y, 0px, self.height);
+    property <length> limit: small ? 4px + 0.15 * big : min(10px, 3px + 0.04 * big);
+    property <length> tx: GlassMath.rubber(ox, limit);
+    property <length> ty: GlassMath.rubber(oy, limit);
+    animate tx, ty { duration: root.down ? Motion.track : Motion.release; easing: spring(0.2); }
+    property <float> grow: Motion.full ? min(0.16, 8px / big) * press : 0;
+    property <float> cap: small ? 0.2 : 0.12;
+    property <float> ex: min(cap, 0.5 * abs(tx) / max(1px, self.width));
+    property <float> ey: min(cap, 0.5 * abs(ty) / max(1px, self.height));
+    property <angle> light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+
+    if root.ok-prime: Rectangle {
+        property <length> grow: root.ok-go ? 18px : 0px;
+        animate grow { duration: root.ok-go ? 580ms : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+        x: -self.grow;
+        y: -self.grow;
+        width: root.width + 2 * self.grow;
+        height: root.height + 2 * self.grow;
+        border-radius: root.radius + self.grow;
+        border-width: 2px;
+        border-color: root.tint.to-hsv().alpha > 0 ? root.tint.with-alpha(1) : Theme.accent;
+        opacity: root.ok-go ? 0 : 0.8;
+        animate opacity { duration: root.ok-go ? 580ms : 0ms; easing: ease-out; }
+    }
+    if root.elevated: Rectangle {
+        border-radius: root.radius;
+        background: #00000001;
+        drop-shadow-blur: 22px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.dark ? #00000059 : #1b1e2a24;
+        opacity: root.fade;
+    }
+    ta := Tap {
+        active: root.enabled && root.fade > 0.5;
+        accessible-label: root.text != "" ? root.text : root.label;
+        clicked => { root.clicked(); }
+        body := Rectangle {
+            x: root.tx;
+            y: root.ty;
+            transform-scale-x: root.ok-scale * (1 + root.grow) * (1 + root.ex) / sqrt(1 + root.ey);
+            transform-scale-y: root.ok-scale * (1 + root.grow) * (1 + root.ey) / sqrt(1 + root.ex);
+            GlassMaterial {
+                material: root.material;
+                radius: root.radius;
+                refraction: root.refraction;
+                tint: root.tint;
+                specular: root.specular;
+                light: root.light;
+                glow: root.glow;
+                glow-x: ta.mouse-x - root.tx;
+                glow-y: ta.mouse-y - root.ty;
+                opacity: root.fade;
+            }
+            Rectangle {
+                opacity: root.fade * (root.enabled ? 1 : 0.4);
+                label := HorizontalLayout {
+                    alignment: center;
+                    spacing: 7px;
+                    padding-left: root.text != "" ? 16px : 0px;
+                    padding-right: root.text != "" ? 16px : 0px;
+                    if root.has-icon && !root.spinning: Image {
+                        y: (parent.height - self.height) / 2;
+                        source: root.icon;
+                        width: root.icon-size;
+                        height: root.icon-size;
+                        colorize: root.foreground;
+                    }
+                    if root.spinning: BusyRing {
+                        y: (parent.height - self.height) / 2;
+                        width: root.icon-size;
+                        height: root.icon-size;
+                        ink: root.foreground;
+                    }
+                    if root.text != "": Text {
+                        text: root.text;
+                        font-size: root.font-size;
+                        font-weight: root.font-weight;
+                        color: root.foreground;
+                        vertical-alignment: center;
+                    }
+                }
+                @children
+            }
+        }
+    }
+}
+
+// A plain button for inside glass (toolbars, the player bar, panels): a
+// highlight of the foreground colour on hover and press, a small press
+// scale inside an unscaled hit area, and an optional "on" dot.
+export component ToolbarButton inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <image> icon;
+    in property <string> text;
+    in property <length> size: 36px;
+    in property <length> icon-size: 18px;
+    in property <bool> active;
+    in property <bool> dot;                 // a toggle that is on
+    in property <bool> burst;               // turning on also throws sparks (like)
+    in property <bool> spinning;            // what it started is on its way
+    in property <int> success;              // ... has started: pop + ring (bumped)
+    in property <color> tint: active ? Theme.accent : Theme.text;
+    in property <length> radius: self.height / 2;
+    // Accessible name of an icon-only button.
+    in property <string> label;
+    out property <bool> hovered: ta.has-hover;
+    out property <bool> pressed: ta.pressed;
+    callback clicked();
+    width: root.text == "" ? root.size : max(root.size, row.preferred-width + 28px);
+    height: root.size;
+    // A toggle the listener just clicked pops (a quick overshoot) and, when
+    // it turns on, sends out a ring of accent light. Only after a click of
+    // this button: state restored or changed elsewhere stays quiet.
+    property <bool> armed;
+    property <bool> pop;
+    property <bool> ring-prime;
+    property <bool> ring-go;
+    changed active => {
+        if root.armed && Motion.full {
+            root.pop = true;
+            pop-timer.running = true;
+            if root.active {
+                root.ring-prime = true;
+                root.ring-go = false;
+                ring-start.running = true;
+            }
+        }
+    }
+    changed success => {
+        if Motion.full {
+            root.pop = true;
+            pop-timer.running = true;
+            root.ring-prime = true;
+            root.ring-go = false;
+            ring-start.running = true;
+        }
+    }
+    arm-timer := Timer { interval: 1500ms; running: false; triggered => { root.armed = false; self.running = false; } }
+    pop-timer := Timer { interval: 130ms; running: false; triggered => { root.pop = false; self.running = false; } }
+    ring-start := Timer { interval: 16ms; running: false; triggered => { root.ring-go = true; self.running = false; ring-end.running = true; } }
+    ring-end := Timer { interval: 560ms; running: false; triggered => { root.ring-prime = false; root.ring-go = false; self.running = false; } }
+    if root.ring-prime: Rectangle {
+        // A circle round an icon; a capsule round a button with a label.
+        property <length> d: root.ring-go ? root.size * 1.75 : root.size * 0.5;
+        animate d { duration: root.ring-go ? 540ms : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+        width: root.width - root.height + self.d;
+        height: self.d;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.d) / 2;
+        border-radius: self.d / 2;
+        border-width: 2px;
+        border-color: Theme.accent;
+        opacity: root.ring-go ? 0 : 0.75;
+        animate opacity { duration: root.ring-go ? 540ms : 0ms; easing: ease-out; }
+    }
+    // A like: six sparks fly out with the ring, alternating accent shades,
+    // and shrink as they go.
+    if root.ring-prime && root.burst: Rectangle {
+        for i in 6: Rectangle {
+            property <angle> a: i * 60deg - 90deg;
+            property <length> r: root.ring-go ? root.size * (mod(i, 2) == 0 ? 1.0 : 0.82) : root.size * 0.28;
+            property <length> d: root.ring-go ? 2px : 6px;
+            animate r { duration: root.ring-go ? 520ms : 0ms; easing: cubic-bezier(0.16, 1, 0.3, 1); }
+            animate d { duration: root.ring-go ? 520ms : 0ms; easing: ease-in; }
+            width: self.d;
+            height: self.d;
+            x: root.width / 2 + self.r * cos(self.a) - self.d / 2;
+            y: root.height / 2 + self.r * sin(self.a) - self.d / 2;
+            border-radius: self.d / 2;
+            background: mod(i, 2) == 0 ? Theme.accent : Theme.accent.brighter(0.5);
+            opacity: root.ring-go ? 0 : 1;
+            animate opacity { duration: root.ring-go ? 520ms : 0ms; easing: ease-in; }
+        }
+    }
+    ta := Tap {
+        active: root.enabled;
+        accessible-label: root.text != "" ? root.text : root.label;
+        clicked => {
+            root.armed = true;
+            arm-timer.running = false;
+            arm-timer.running = true;
+            root.clicked();
+        }
+        Rectangle {
+            transform-scale: ta.pressed ? 0.9 : root.pop ? 1.22 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : root.pop ? 120ms : Motion.release; easing: spring(0.36); }
+            Rectangle {
+                border-radius: root.radius;
+                background: Theme.text;
+                opacity: !root.enabled ? 0 : ta.pressed ? 0.14 : ta.has-hover ? 0.08 : 0;
+                animate opacity { duration: Motion.fade; }
+            }
+            row := HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                if root.spinning: BusyRing {
+                    y: (parent.height - self.height) / 2;
+                    width: root.icon-size;
+                    height: root.icon-size;
+                    ink: root.tint.with-alpha(1);
+                }
+                if root.icon.width > 0 && !root.spinning: Image {
+                    y: (parent.height - self.height) / 2;
+                    source: root.icon;
+                    width: root.icon-size;
+                    height: root.icon-size;
+                    // Hue switches, alpha fades: re-colouring an icon makes a
+                    // new texture, so only its opacity animates.
+                    colorize: root.tint.with-alpha(1);
+                    opacity: !root.enabled ? 0.35 : root.tint.to-hsv().alpha;
+                    animate opacity { duration: Motion.fade; }
+                }
+                if root.text != "": Text {
+                    text: root.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    color: root.tint;
+                    vertical-alignment: center;
+                }
+            }
+            Rectangle {
+                y: parent.height - 4px;
+                width: root.dot ? 4px : 0px;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.accent;
+                animate width { duration: Motion.press; easing: spring(0.3); }
+            }
+        }
+    }
+}
+
+// A capsule of glass holding toolbar buttons, 3 px in from its edge.
+export component GlassToolbar inherits GlassSurface {
+    in property <length> inset: 3px;
+    material: 2;
+    radius: self.height / 2;
+    interactive: true;
+    min-height: 42px;
+    HorizontalLayout {
+        padding: root.inset;
+        spacing: 2px;
+        @children
+    }
+}
+
+// Tab bar: a Regular capsule with a Clear lens on the selected tab. The
+// lens's edges move on different springs, so it stretches the way it
+// travels and settles back into a pill (layout spring).
+export component GlassTabs inherits Rectangle {
+    in property <[string]> labels;
+    in property <[string]> values;
+    in property <string> current;
+    in property <length> item-min: 76px;
+    callback picked(string);
+    height: 40px;
+    min-width: max(1, root.labels.length) * root.item-min + 8px;
+    property <int> idx: root.index-of(root.current);
+    pure function index-of(v: string) -> int {
+        if root.values.length > 0 && root.values[0] == v { return 0; }
+        if root.values.length > 1 && root.values[1] == v { return 1; }
+        if root.values.length > 2 && root.values[2] == v { return 2; }
+        if root.values.length > 3 && root.values[3] == v { return 3; }
+        if root.values.length > 4 && root.values[4] == v { return 4; }
+        if root.values.length > 5 && root.values[5] == v { return 5; }
+        if root.values.length > 6 && root.values[6] == v { return 6; }
+        return 0;
+    }
+    property <length> seg: (self.width - 8px) / max(1, root.labels.length);
+    property <length> left-target: 4px + root.seg * root.idx;
+    property <length> lens-left: left-target;
+    property <length> lens-right: left-target + root.seg;
+    property <bool> forward;
+    property <length> last: left-target;
+    changed left-target => {
+        self.forward = root.left-target > root.last;
+        self.last = root.left-target;
+    }
+    animate lens-left { duration: root.forward ? Motion.release : Motion.layout * 0.85; easing: spring(0.3); }
+    animate lens-right { duration: root.forward ? Motion.layout * 0.85 : Motion.release; easing: spring(0.3); }
+    // Stretched between two tabs it thins, like a drop pulled long.
+    property <float> stretch: max(0, (root.lens-right - root.lens-left - root.seg) / max(1px, root.seg));
+    GlassSurface {
+        material: 2;
+        radius: root.height / 2;
+        interactive: true;
+        blocks: false;
+    }
+    GlassMaterial {
+        x: root.lens-left;
+        width: max(24px, root.lens-right - root.lens-left);
+        height: (root.height - 8px) * (1 - 0.18 * min(1, root.stretch));
+        y: (root.height - self.height) / 2;
+        material: 1;
+        radius: self.height / 2;
+        refraction: 10px;
+        specular: true;
+        light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+    }
+    for label[i] in root.labels: Tap {
+        accessible-role: tab;
+        accessible-label: label;
+        x: 4px + root.seg * i;
+        y: 4px;
+        width: root.seg;
+        height: root.height - 8px;
+        clicked => { if root.values[i] != root.current { root.picked(root.values[i]); } }
+        Text {
+            text: label;
+            font-size: 13.5px;
+            font-weight: i == root.idx ? 650 : 520;
+            color: i == root.idx ? Theme.text : Theme.text-2;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+            animate color { duration: Motion.fade; }
+        }
+    }
+}
+
+// Slider: a track with an accent fill and a white thumb that lifts into a
+// Clear lens (refraction 5 px) while pressed, growing 2.5 x 2 px; the face
+// and the lens cross-fade over the native 200 ms ease-in-out
+// (dom/control-motion.ts). Wheel nudges it.
+export component GlassSlider inherits Rectangle {
+    in property <float> value;              // 0..1
+    in property <bool> interactive: true;
+    in property <color> fill: Theme.accent;
+    in property <length> track-height: 6px;
+    in property <string> bubble-text;
+    in property <bool> thumb-always: true;
+    in property <string> label;
+    out property <bool> dragging: ta.pressed;
+    property <float> drag-pos;
+    out property <float> preview: ta.pressed ? drag-pos : value;
+    // A playback position bar reports its width (1 player bar, 2 Now
+    // Playing, 3 mini player) so the position ticks once per pixel.
+    in property <int> progress-slot;
+    function report-width() {
+        if root.progress-slot == 1 { State.bar-progress-width = root.width; }
+        if root.progress-slot == 2 { State.sheet-progress-width = root.width; }
+        if root.progress-slot == 3 { State.mini-progress-width = root.width; }
+    }
+    init => { root.report-width(); }
+    changed width => { root.report-width(); }
+    callback changed(float);                // on release / wheel
+    callback moved(float);                  // while dragging
+    height: 28px;
+    property <bool> show-thumb: root.interactive && (root.thumb-always || ta.has-hover || ta.pressed);
+
+    // Where a value lies along the bar. The thumb's centre travels from
+    // `pad` to `width - pad`, and those ends are 0 and 100 %: the thumb
+    // stopped 10 px short of the end while the value needed the pointer at
+    // the very edge, so the volume topped out at about 93 %. A bar showing
+    // no thumb (a progress bar at rest) fills its whole width; `k` blends
+    // the two as the thumb comes and goes, so nothing jumps.
+    property <length> pad: 10px;
+    property <length> travel: max(1px, root.width - 2 * root.pad);
+    property <float> k: root.show-thumb ? 1 : 0;
+    animate k { duration: Motion.fade; }
+    pure function at(v: float) -> length { return (1 - root.k) * v * root.width + root.k * (root.pad + v * root.travel); }
+    pure function value-at(x: length) -> float { return clamp((x - root.pad) / root.travel, 0, 1); }
+
+    // Liquid: a press lifts the thumb into a glass lens that overshoots and
+    // settles; it stretches like jelly with the speed it's dragged at and
+    // wobbles back when it stops; a click on the track glides it there; the
+    // track swells under the finger. All of it only while touched.
+    property <float> lift: ta.pressed ? 1 : 0;
+    animate lift { duration: Motion.full ? 420ms : 0ms; easing: spring(0.42); }
+    // The bar swells under the finger with a bounce and wobbles back.
+    property <float> swell: ta.pressed ? 1 : ta.has-hover && root.interactive ? 0.5 : 0;
+    animate swell { duration: Motion.full ? 440ms : 0ms; easing: spring(0.5); }
+    // Rubber band: dragged past either end, the whole bar stretches after
+    // the finger (with less and less give, 16 px at most) and thins like a
+    // pulled band, then snaps back with a wobble on release.
+    property <length> over;
+    property <bool> held;                   // set before `over` changes, so the release springs
+    animate over { duration: root.held || !Motion.full ? 0ms : 560ms; easing: spring(0.45); }
+    property <float> pull: min(1, abs(root.over) / 16px);
+    property <float> stretch;
+    animate stretch { duration: Motion.full ? 460ms : 0ms; easing: spring(0.38); }
+    property <length> grab;                 // pointer's offset from the thumb's centre
+    property <bool> glide;
+    property <float> shown: root.preview;
+    animate shown { duration: root.glide && Motion.full ? 300ms : 0ms; easing: spring(0.22); }
+    calm := Timer { interval: 70ms; running: false; triggered => { root.stretch = 0; self.running = false; } }
+    glide-end := Timer { interval: 280ms; running: false; triggered => { root.glide = false; self.running = false; } }
+    function follow(x: length) {
+        let v = root.value-at(x + root.grab);
+        if Motion.full {
+            let past = x + root.grab < root.pad ? x + root.grab - root.pad
+                : x + root.grab > root.width - root.pad ? x + root.grab - (root.width - root.pad) : 0px;
+            root.over = GlassMath.rubber(past, 16px);
+            root.stretch = min(1, abs(v - root.drag-pos) * root.travel / 16px);
+            calm.running = false;
+            calm.running = true;
+        }
+        root.drag-pos = v;
+        root.moved(v);
+    }
+
+    // Track: a capsule, filled to the value. It thins while stretched (by
+    // the rubber band or a fast drag), and its fill chases the thumb on a
+    // quick spring: a hair behind while dragged, a little past when it stops.
+    property <length> th: root.track-height * (1 + 0.38 * root.swell) * (1 - 0.32 * root.pull) * (1 - 0.14 * root.stretch);
+    property <length> fill-end: root.at(root.shown);
+    animate fill-end { duration: (ta.pressed || root.glide) && Motion.full ? 240ms : 0ms; easing: spring(0.42); }
+    property <length> track-left: min(0px, root.over);
+    Rectangle {
+        x: root.track-left;
+        width: root.width + abs(root.over);
+        y: (parent.height - root.th) / 2;
+        height: root.th;
+        border-radius: root.th / 2;
+        background: Theme.dark ? #80808059 : #8080804d;
+        clip: true;
+        Rectangle {
+            x: 0px;
+            width: max(0px, root.fill-end + root.over - root.track-left);
+            border-radius: root.th / 2;
+            background: root.fill;
+        }
+    }
+    thumb := Rectangle {
+        property <length> gx: 3px * root.lift;
+        property <length> gy: 2.5px * root.lift;
+        width: (20px + 2 * gx) * (1 + 0.42 * root.stretch);
+        height: (16px + 2 * gy) * (1 - 0.16 * root.stretch);
+        x: root.at(root.shown) + root.over - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        opacity: root.show-thumb ? 1 : 0;
+        animate opacity { duration: Motion.fade; }
+        visible: self.opacity > 0;
+        // the face: white with a soft shadow, fading out as the lens lifts
+        Rectangle {
+            border-radius: self.height / 2;
+            background: white;
+            drop-shadow-blur: 8px;
+            drop-shadow-offset-y: 2px;
+            drop-shadow-color: #0000002e;
+            opacity: 1 - root.lift;
+            visible: self.opacity > 0.001;
+        }
+        GlassMaterial {
+            material: 1;
+            radius: self.height / 2;
+            refraction: 5px;
+            specular: true;
+            opacity: root.lift;
+        }
+    }
+    if root.bubble-text != "": GlassSurface {
+        property <bool> show: ta.pressed;
+        width: 60px;
+        height: 30px;
+        // At the finger (drag-pos), not the value: hidden, it would follow
+        // the playing position, and its glass light (which depends on where
+        // it is) would restart an animation and cost a frame on every tick.
+        x: clamp(root.at(root.drag-pos) - self.width / 2, -10px, parent.width - self.width + 10px);
+        y: show ? -38px : -26px;
+        animate y { duration: show ? Motion.press : Motion.release; easing: spring(0.3); }
+        fade: show ? 1 : 0;
+        animate fade { duration: Motion.fade; }
+        material: 2;
+        radius: 15px;
+        elevated: true;
+        Text { text: root.bubble-text; color: Theme.text; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+    }
+    ta := Tap {
+        active: root.interactive;
+        accessible-role: slider;
+        accessible-label: root.label;
+        accessible-value: round(root.value * 100) + "%";
+        moved => {
+            if self.pressed { root.follow(self.mouse-x); }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                root.held = true;
+                // On the thumb: it's held where it was grabbed (no jump).
+                // On the track: it glides there.
+                let c = root.at(root.value);
+                if abs(self.mouse-x - c) <= 14px {
+                    root.grab = c - self.mouse-x;
+                    root.glide = false;
+                } else {
+                    root.grab = 0px;
+                    root.glide = true;
+                    glide-end.running = false;
+                    glide-end.running = true;
+                }
+                root.drag-pos = root.value-at(self.mouse-x + root.grab);
+                root.moved(root.drag-pos);
+            }
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                root.held = false;
+                root.over = 0px;
+                root.changed(root.drag-pos);
+            }
+        }
+        scroll-event(e) => {
+            if !root.interactive { return reject; }
+            root.glide = true;
+            glide-end.running = false;
+            glide-end.running = true;
+            root.changed(clamp(root.value + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
+            accept
+        }
+    }
+}
+
+// Switch: 54 x 24 track, a 32 x 20 thumb that springs 18 px across
+// (response 0.47, damping 0.7) and lifts into a Clear lens (refraction
+// 7.75 px, growing 9 x 5.5 px) while pressed.
+export component GlassSwitch inherits Rectangle {
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    in property <string> label;
+    callback toggled(bool);
+    width: 54px;
+    height: 24px;
+    // A press lifts the thumb into a glass lens (with a little overshoot).
+    property <float> lift: ta.pressed ? 1 : 0;
+    animate lift { duration: Motion.full ? 380ms : 0ms; easing: spring(0.4); }
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.checked ? Theme.accent : (Theme.dark ? #80808066 : #80808059);
+        animate background { duration: 200ms; easing: ease-in-out; }
+    }
+    // Liquid travel: the thumb's leading edge goes on a quick spring and its
+    // trailing edge on a slower one, so it stretches toward where it's
+    // going, thins a little while stretched, and snaps back into shape.
+    property <length> left-edge: root.checked ? 20px : 2px;
+    property <length> right-edge: root.checked ? 52px : 34px;
+    animate left-edge { duration: root.checked ? Motion.release : Motion.layout * 0.8; easing: spring(0.34); }
+    animate right-edge { duration: root.checked ? Motion.layout * 0.8 : Motion.release; easing: spring(0.34); }
+    property <float> stretch: max(0, (root.right-edge - root.left-edge - 32px) / 32px);
+    Rectangle {
+        property <length> gx: 9px * root.lift;
+        property <length> gy: 5.5px * root.lift;
+        width: root.right-edge - root.left-edge + 2 * gx;
+        height: (20px + 2 * gy) * (1 - 0.22 * root.stretch);
+        x: root.left-edge - gx;
+        y: (parent.height - self.height) / 2;
+        Rectangle {
+            border-radius: self.height / 2;
+            background: white;
+            drop-shadow-blur: 8px;
+            drop-shadow-offset-y: 2px;
+            drop-shadow-color: #0000002e;
+            opacity: 1 - root.lift;
+            visible: self.opacity > 0.001;
+        }
+        GlassMaterial {
+            material: 1;
+            radius: self.height / 2;
+            refraction: 7.75px;
+            specular: true;
+            opacity: root.lift;
+        }
+    }
+    ta := Tap {
+        active: root.enabled;
+        accessible-role: switch;
+        accessible-checked: root.checked;
+        accessible-label: root.label;
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+// Progressive blur over what's beneath: strongest at one edge, clear at
+// the other (`edge`: top or bottom).
+export component GlassProgressiveBlur inherits Rectangle {
+    in property <string> edge: "bottom";
+    in property <length> blur: 20px;
+    in property <float> strength: 1.0;
+    glass-material: State.reduce-transparency ? 0 : (root.edge == "top" ? 3 : 4);
+    backdrop-blur: root.blur;
+    opacity: root.strength;
+    visible: self.opacity > 0.001 && !State.reduce-transparency;
+}
+
+// Scroll edges: a progressive blur where content scrolls under the edge of
+// its viewport, fading in over the first 32 px of scroll (core/progressive.ts
+// scrollEdgeStrength) and clearing at the end it reached.
+export component GlassScrollEdges inherits Rectangle {
+    // Pinned to its viewport's top-left. (Slint centres an element that has
+    // a size but no position: with only `height:` set by its callers, the
+    // top edge's blur was drawn as a band across the middle of every page.)
+    x: 0px;
+    y: 0px;
+    in property <length> scrolled;          // distance from the top edge
+    in property <length> remaining;         // distance to the bottom edge
+    in property <length> size: 64px;
+    in property <length> blur: 16px;
+    in property <bool> top: true;
+    in property <bool> bottom;
+    property <float> top-t: clamp(root.scrolled / min(root.size, 32px), 0, 1);
+    property <float> bottom-t: clamp(root.remaining / min(root.size, 32px), 0, 1);
+    if root.top: GlassProgressiveBlur {
+        y: 0px;
+        height: root.size;
+        edge: "top";
+        blur: root.blur;
+        strength: root.top-t * root.top-t * (3 - 2 * root.top-t);
+    }
+    if root.bottom: GlassProgressiveBlur {
+        y: parent.height - root.size;
+        height: root.size;
+        edge: "bottom";
+        blur: root.blur;
+        strength: root.bottom-t * root.bottom-t * (3 - 2 * root.bottom-t);
+    }
+}
+
+// Search field: a Regular capsule that lifts and lights its rim in the
+// accent colour when focused.
+export component GlassField inherits Rectangle {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    in property <image> icon;
+    out property <bool> focused: input.has-focus;
+    callback edited(string);
+    callback accepted(string);
+    callback cleared();
+    public function focus-input() { input.focus(); }
+    public function select-all() { input.select-all(); }
+    forward-focus: input;
+    height: 48px;
+    property <float> focus-t: input.has-focus ? 1 : 0;
+    animate focus-t { duration: input.has-focus ? Motion.press : Motion.release; easing: spring(0.3); }
+    GlassSurface {
+        material: 2;
+        radius: root.height / 2;
+        elevated: input.has-focus;
+        interactive: true;
+        blocks: false;
+    }
+    // Focus ring on its own element (Slint keys shadow textures by colour).
+    Rectangle {
+        border-radius: root.height / 2;
+        border-width: 1.5px;
+        border-color: Theme.accent.with-alpha(0.75 * root.focus-t);
+    }
+    Image {
+        x: 17px;
+        y: (parent.height - self.height) / 2;
+        source: root.icon;
+        width: 18px;
+        height: 18px;
+        colorize: input.has-focus ? Theme.accent : Theme.text;
+        opacity: input.has-focus ? 1 : 0.65;
+        animate opacity { duration: Motion.fade; }
+    }
+    input := TextInput {
+        x: 46px;
+        width: parent.width - 46px - (root.text != "" ? 44px : 18px);
+        height: parent.height;
+        vertical-alignment: center;
+        color: Theme.text;
+        font-size: 15px;
+        selection-background-color: Theme.accent.with-alpha(0.45);
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(self.text); }
+        key-pressed(e) => {
+            if e.text == Key.Escape && self.text != "" {
+                self.text = "";
+                root.cleared();
+                return accept;
+            }
+            reject
+        }
+    }
+    if root.text == "": Text {
+        x: 46px;
+        width: parent.width - 64px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.placeholder;
+        color: Theme.text-3;
+        font-size: 15px;
+        overflow: elide;
+    }
+    if root.text != "": ToolbarButton {
+        x: parent.width - self.width - 7px;
+        y: (parent.height - self.height) / 2;
+        size: 34px;
+        icon-size: 13px;
+        icon: @image-url("icons/close.svg");
+        tint: Theme.text-2;
+        clicked => {
+            input.text = "";
+            root.cleared();
+            input.focus();
+        }
+    }
+}

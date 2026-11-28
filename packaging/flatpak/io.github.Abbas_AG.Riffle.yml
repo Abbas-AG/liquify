@@ -1,0 +1,107 @@
+# Riffle as a Flatpak: one build that runs on every Linux distribution.
+#
+#   flatpak run org.flatpak.Builder --user --install-deps-from=flathub --force-clean \
+#       --repo=repo build io.github.Abbas_AG.Riffle.yml
+#   flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo \
+#       repo riffle.flatpak io.github.Abbas_AG.Riffle
+#
+# The KDE runtime brings Qt; the QtWebEngine base app brings the web engine
+# Spotify's player runs in (most distributions ship an older one than Riffle
+# needs, which is why this is a Flatpak). Riffle is built from this checkout.
+id: io.github.Abbas_AG.Riffle
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+base: io.qt.qtwebengine.BaseApp
+base-version: '6.11'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: riffle
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Sound: PulseAudio (Spotify's player, librespot) and PipeWire (devices, effects)
+  - --socket=pulseaudio
+  - --filesystem=xdg-run/pipewire-0
+  # Your music (other folders: pick them in Settings, through the file chooser)
+  - --filesystem=xdg-music
+  # Desktop integration: notifications, tray, media keys/controls, sleep
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.mpris.MediaPlayer2.riffle
+  - --system-talk-name=org.freedesktop.login1
+  # The sound effects' filter (PipeWire's `pipewire -c`, which the runtime
+  # doesn't have) runs on the host, and so does installing an update.
+  - --talk-name=org.freedesktop.Flatpak
+cleanup:
+  - /include
+  - /lib/cmake
+  - /lib/pkgconfig
+modules:
+  - name: inter-font
+    buildsystem: simple
+    sources:
+      - type: archive
+        url: https://github.com/rsms/inter/releases/download/v4.1/Inter-4.1.zip
+        sha256: 9883fdd4a49d4fb66bd8177ba6625ef9a64aa45899767dde3d36aa425756b11e
+        strip-components: 0
+    build-commands:
+      - install -Dm644 Inter.ttc /app/share/fonts/inter/Inter.ttc
+      - install -Dm644 LICENSE.txt /app/share/licenses/inter-font/LICENSE.txt
+
+  - name: riffle-player
+    buildsystem: cmake-ninja
+    subdir: player
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+    # Next to Riffle in /app/bin: Qt WebEngine finds its renderer process
+    # (/app/bin/QtWebEngineProcess) and its resources (/app/resources)
+    # relative to the program's own directory.
+    post-install:
+      - mv /app/lib/riffle/riffle-player /app/bin/riffle-player
+      - rmdir /app/lib/riffle
+    sources:
+      - &riffle-source
+        type: dir
+        path: ../..
+        skip:
+          - target
+          - player/build
+          - packaging/arch
+          - packaging/flatpak/build
+          - packaging/flatpak/repo
+          - packaging/flatpak/.flatpak-builder
+          - dev
+          - .git
+
+  - name: riffle
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/riffle/cargo-home
+      # Cargo fetches the crates while building (local and CI builds).
+      build-args:
+        - --share=network
+    build-commands:
+      - cargo build --release --locked
+      - install -Dm755 target/release/riffle /app/bin/riffle
+      - install -Dm644 packaging/flatpak/io.github.Abbas_AG.Riffle.desktop /app/share/applications/io.github.Abbas_AG.Riffle.desktop
+      - install -Dm644 packaging/flatpak/io.github.Abbas_AG.Riffle.metainfo.xml /app/share/metainfo/io.github.Abbas_AG.Riffle.metainfo.xml
+      - install -Dm644 assets/icon.svg /app/share/icons/hicolor/scalable/apps/io.github.Abbas_AG.Riffle.svg
+      - install -Dm644 assets/32x32.png /app/share/icons/hicolor/32x32/apps/io.github.Abbas_AG.Riffle.png
+      - install -Dm644 assets/128x128.png /app/share/icons/hicolor/128x128/apps/io.github.Abbas_AG.Riffle.png
+      - install -Dm644 assets/128x128@2x.png /app/share/icons/hicolor/256x256/apps/io.github.Abbas_AG.Riffle.png
+      - install -Dm644 LICENSE /app/share/licenses/riffle/LICENSE
+      - install -Dm644 assets/LICENSE-liquid-glass /app/share/licenses/riffle/LICENSE-liquid-glass
+    sources:
+      - *riffle-source
+
+  # The QtWebEngine base app's own trim (headers, build files, tools).
+  - name: cleanup-baseapp
+    buildsystem: simple
+    build-commands:
+      - /app/cleanup-BaseApp.sh

@@ -1,0 +1,202 @@
+//! Settings and secrets persistence.
+//!
+//! Settings live in `~/.config/riffle/settings.json` (plain, non-secret).
+//! Secrets (the Spotify refresh token) live in
+//! `~/.config/riffle/secrets.json`, created with mode 0600 and never sent
+//! to the frontend or written to logs.
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+pub fn config_dir() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("riffle")
+}
+pub fn data_dir() -> PathBuf {
+    dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("riffle")
+}
+/// librespot's stored reusable credentials (shared by playback and browsing).
+pub fn librespot_dir() -> PathBuf {
+    data_dir().join("librespot")
+}
+pub fn cache_dir() -> PathBuf {
+    dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("riffle")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Spotify Connect device name shown in other Spotify apps.
+    pub device_name: String,
+    /// Spotify stream bitrate in kbps: 96, 160 or 320 (Ogg Vorbis).
+    pub bitrate: u16,
+    /// ReplayGain-style volume normalisation for Spotify tracks.
+    pub normalisation: bool,
+    /// PipeWire node name for audio output ("" = system default).
+    pub output_device: String,
+    /// Spotify audio cache size in MB (0 = disabled).
+    pub cache_size_mb: u32,
+    /// Hide to tray instead of quitting when the window is closed.
+    pub close_to_tray: bool,
+    /// Folders scanned into the local library.
+    pub music_dirs: Vec<String>,
+    /// Destination for "import & organize".
+    pub import_dir: String,
+    /// Reopen the local output at the file's native sample rate.
+    pub match_sample_rate: bool,
+    /// Last volume (0-100) for the local engine.
+    pub local_volume: u8,
+    /// Last Spotify plan seen ("premium", "free", …; "" = unknown).
+    pub last_tier: String,
+    /// Desktop notification on track change while Riffle isn't focused.
+    pub notifications: bool,
+    /// Translucent window with KDE (KWin) background blur. Applied at startup.
+    pub window_blur: bool,
+    /// Free plan: close Spotify's web-player window after this many minutes
+    /// without playback (0 = never).
+    pub webplayer_idle_minutes: u32,
+    /// Free plan: allow Spotify's own web player (a separate Chromium-based
+    /// process) for Free playback. Off by default: Riffle then never starts a
+    /// browser engine, and Free playback is handed to Spotify's own apps.
+    pub free_web_player: bool,
+    /// Pause playback when the system goes to sleep.
+    pub pause_on_sleep: bool,
+    /// Accessibility: no backdrop blur, more opaque glass (also lighter on the GPU).
+    pub reduce_transparency: bool,
+    /// Accessibility: no springs or slides; changes happen instantly.
+    pub reduce_motion: bool,
+    /// Appearance: 0 dark (the default), 1 light, 2 follow the system.
+    pub appearance: u8,
+    /// Last window size (logical px).
+    pub window_width: u32,
+    pub window_height: u32,
+    /// Recent searches, newest first (at most 8).
+    pub recent_searches: Vec<String>,
+    /// Free plan: block ads in Spotify's web player (ad requests are
+    /// blocked; one that gets through is muted and run to its end).
+    pub block_ads: bool,
+    /// Bass boost, equaliser, stereo width and reverb (PipeWire filter chain).
+    pub effects: crate::playback::effects::EffectsSettings,
+    /// Look for a newer Riffle on GitHub (about once a day) and offer it.
+    pub update_checks: bool,
+    /// When that last happened (Unix seconds).
+    pub update_checked_at: u64,
+    /// The version last offered, and when: offered again after 3 days.
+    pub update_offered: String,
+    pub update_offered_at: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        let host = fs::read_to_string("/etc/hostname")
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "Linux".into());
+        let music = dirs::audio_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Music"));
+        Self {
+            device_name: format!("Riffle ({host})"),
+            bitrate: 320,
+            normalisation: false,
+            output_device: String::new(),
+            cache_size_mb: 1024,
+            close_to_tray: true,
+            music_dirs: vec![music.to_string_lossy().into_owned()],
+            import_dir: music.to_string_lossy().into_owned(),
+            match_sample_rate: true,
+            local_volume: 70,
+            last_tier: String::new(),
+            notifications: true,
+            window_blur: false,
+            webplayer_idle_minutes: 10,
+            free_web_player: false,
+            pause_on_sleep: true,
+            reduce_transparency: false,
+            reduce_motion: false,
+            appearance: 0,
+            window_width: 1280,
+            window_height: 820,
+            recent_searches: vec![],
+            block_ads: true,
+            effects: Default::default(),
+            update_checks: true,
+            update_checked_at: 0,
+            update_offered: String::new(),
+            update_offered_at: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Secrets {
+    /// OAuth refresh token for the Web API (library, search, metadata).
+    pub refresh_token: Option<String>,
+}
+
+fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
+    match fs::read_to_string(path) {
+        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
+            log::warn!("could not parse {}: {e}; using defaults", path.display());
+            T::default()
+        }),
+        Err(_) => T::default(),
+    }
+}
+
+fn write_private(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
+    fs::create_dir_all(path.parent().unwrap())?;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .mode(mode)
+            .open(&tmp)
+            .with_context(|| format!("open {}", tmp.display()))?;
+        f.write_all(contents)?;
+        f.sync_all()?;
+    }
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+pub fn load_settings() -> Settings {
+    read_json(&config_dir().join("settings.json"))
+}
+pub fn save_settings(s: &Settings) -> Result<()> {
+    write_private(&config_dir().join("settings.json"), &serde_json::to_vec_pretty(s)?, 0o644)
+}
+pub fn secrets_path() -> PathBuf {
+    config_dir().join("secrets.json")
+}
+pub fn load_secrets_at(p: &Path) -> Secrets {
+    read_json(p)
+}
+pub fn save_secrets_at(p: &Path, s: &Secrets) -> Result<()> {
+    write_private(p, &serde_json::to_vec_pretty(s)?, 0o600)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn secrets_file_is_private() {
+        let dir = std::env::temp_dir().join(format!("riffle-test-{}", std::process::id()));
+        let p = dir.join("s.json");
+        write_private(&p, b"{}", 0o600).unwrap();
+        let mode = fs::metadata(&p).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        fs::remove_dir_all(dir).ok();
+    }
+    #[test]
+    fn settings_roundtrip_defaults() {
+        // unknown/legacy keys are ignored, missing ones defaulted
+        let s: Settings = serde_json::from_str(r#"{"client_id":"abc","bitrate":160}"#).unwrap();
+        assert_eq!(s.bitrate, 160);
+        assert_eq!(s.cache_size_mb, 1024);
+    }
+}

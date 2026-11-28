@@ -1,0 +1,278 @@
+//! Interaction rules that keep every control answering the first click.
+//!
+//! * **Intents** — what the user last asked for (play/pause, seek, volume,
+//!   shuffle, repeat) is shown at once and held until the playback engine
+//!   reports it, so a late report from before the click can't flip the
+//!   control back (which made people click twice). A report that never
+//!   comes gives way to the engine after a few seconds.
+//! * **Menus without a blocking overlay** — a context menu used to sit on a
+//!   full-window click catcher: the first click elsewhere only closed the
+//!   menu. Now the window's input hook closes it on a press outside it and
+//!   lets that same press through to what's under the pointer.
+//! * **The pointer** — followed for the glass's specular highlights.
+//! * **System preferences** — light/dark and "no animations" from the
+//!   desktop portal (KDE writes its animation speed there too).
+
+use crate::playback::Repeat;
+use std::time::{Duration, Instant};
+
+/// How long a requested state is held without confirmation.
+const HOLD: Duration = Duration::from_millis(3000);
+const HOLD_VOLUME: Duration = Duration::from_millis(1500);
+const HOLD_SEEK: Duration = Duration::from_millis(2500);
+/// A reported position within this of the expected one confirms a seek.
+const SEEK_TOLERANCE_MS: u64 = 1500;
+
+#[derive(Clone, Copy, Debug)]
+struct Held<T> {
+    value: T,
+    since: Instant,
+}
+
+/// What the user asked for and the engine hasn't confirmed yet.
+#[derive(Default, Debug)]
+pub(crate) struct Intents {
+    playing: Option<Held<bool>>,
+    volume: Option<Held<u8>>,
+    seek: Option<Held<u64>>,
+    shuffle: Option<Held<bool>>,
+    repeat: Option<Held<Repeat>>,
+}
+
+/// The rule every field follows: a report matching the request confirms
+/// it; a different one is ignored while the request is fresh; after that
+/// the engine wins.
+fn resolve<T: Copy + PartialEq>(held: &mut Option<Held<T>>, reported: T, now: Instant, hold: Duration, same: impl Fn(T, T) -> bool) -> T {
+    match *held {
+        Some(h) if same(h.value, reported) => {
+            *held = None;
+            reported
+        }
+        Some(h) if now.duration_since(h.since) < hold => h.value,
+        Some(_) => {
+            *held = None;
+            reported
+        }
+        None => reported,
+    }
+}
+
+impl Intents {
+    pub fn want_playing(&mut self, v: bool, now: Instant) {
+        self.playing = Some(Held { value: v, since: now });
+    }
+    pub fn want_volume(&mut self, v: u8, now: Instant) {
+        self.volume = Some(Held { value: v, since: now });
+    }
+    pub fn want_seek(&mut self, ms: u64, now: Instant) {
+        self.seek = Some(Held { value: ms, since: now });
+    }
+    pub fn want_shuffle(&mut self, v: bool, now: Instant) {
+        self.shuffle = Some(Held { value: v, since: now });
+    }
+    pub fn want_repeat(&mut self, v: Repeat, now: Instant) {
+        self.repeat = Some(Held { value: v, since: now });
+    }
+    /// A new track resets what was asked of the old one.
+    pub fn track_changed(&mut self) {
+        self.seek = None;
+        self.playing = None;
+    }
+
+    pub fn playing(&mut self, reported: bool, now: Instant) -> bool {
+        resolve(&mut self.playing, reported, now, HOLD, |a, b| a == b)
+    }
+    pub fn volume(&mut self, reported: u8, now: Instant) -> u8 {
+        resolve(&mut self.volume, reported, now, HOLD_VOLUME, |a, b| a.abs_diff(b) <= 1)
+    }
+    pub fn shuffle(&mut self, reported: bool, now: Instant) -> bool {
+        resolve(&mut self.shuffle, reported, now, HOLD, |a, b| a == b)
+    }
+    pub fn repeat(&mut self, reported: Repeat, now: Instant) -> Repeat {
+        resolve(&mut self.repeat, reported, now, HOLD, |a, b| a == b)
+    }
+    /// The position to show: the engine's, unless a seek it hasn't caught
+    /// up with is pending, in which case where that seek has got to.
+    pub fn position(&mut self, reported: u64, playing: bool, now: Instant) -> u64 {
+        let Some(h) = self.seek else { return reported };
+        let elapsed = now.duration_since(h.since);
+        let expected = h.value + if playing { elapsed.as_millis() as u64 } else { 0 };
+        if reported.abs_diff(expected) <= SEEK_TOLERANCE_MS {
+            self.seek = None;
+            reported
+        } else if elapsed < HOLD_SEEK {
+            expected
+        } else {
+            self.seek = None;
+            reported
+        }
+    }
+    #[cfg(test)]
+    pub fn seeking(&self) -> bool {
+        self.seek.is_some()
+    }
+}
+
+/// A rect in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+impl Rect {
+    pub fn contains(&self, px: f32, py: f32) -> bool {
+        px >= self.x && px < self.x + self.w && py >= self.y && py < self.y + self.h
+    }
+}
+
+pub(crate) const MENU_W: f32 = 250.0;
+pub(crate) const MENU_ITEM_H: f32 = 38.0;
+const MENU_PAD: f32 = 12.0;
+const MENU_MARGIN: f32 = 10.0;
+
+/// Where a menu of `entries` asked for at (`x`, `y`) goes in a window of
+/// `win_w` x `win_h`: inside the window, flipped above the point when it
+/// would run off the bottom. Must match `ContextMenu` in app.slint.
+pub(crate) fn menu_rect(x: f32, y: f32, entries: usize, win_w: f32, win_h: f32) -> Rect {
+    let w = MENU_W;
+    let h = entries as f32 * MENU_ITEM_H + MENU_PAD;
+    let mx = x.min(win_w - w - MENU_MARGIN).max(MENU_MARGIN);
+    let my = if y + h > win_h - MENU_MARGIN { (y - h).max(MENU_MARGIN) } else { y };
+    Rect { x: mx, y: my, w, h }
+}
+
+/// Whether a press at (`px`, `py`) closes an open menu at `menu`: any
+/// press outside it. The press itself still goes on to what's beneath.
+pub(crate) fn press_dismisses_menu(menu: Rect, px: f32, py: f32) -> bool {
+    !menu.contains(px, py)
+}
+
+/// Pointer moves below this (logical px) don't move the specular light:
+/// slow drifts would otherwise redraw the window every frame for a change
+/// nobody can see.
+pub(crate) const POINTER_STEP: f32 = 3.0;
+
+/// KDE's "Animation speed" slider at its far end writes 0 here.
+pub(crate) fn kde_animations_off(kdeglobals: &str) -> bool {
+    let mut in_kde = false;
+    for line in kdeglobals.lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_kde = line == "[KDE]";
+        } else if in_kde
+            && let Some(v) = line.strip_prefix("AnimationDurationFactor=")
+        {
+            return v.trim().parse::<f64>().is_ok_and(|f| f <= 0.0);
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t0() -> Instant {
+        Instant::now()
+    }
+
+    #[test]
+    fn play_pause_intent_survives_a_stale_report() {
+        // The bug: pause clicked, the engine's next report still says
+        // playing (sent before it saw the click), the button flipped back
+        // and the user had to click again.
+        let now = t0();
+        let mut i = Intents::default();
+        i.want_playing(false, now);
+        assert!(!i.playing(true, now + Duration::from_millis(120)), "stale 'playing' report must not flip the button back");
+        assert!(!i.playing(false, now + Duration::from_millis(400)), "confirmation");
+        // Once confirmed, the engine is the truth again.
+        assert!(i.playing(true, now + Duration::from_millis(900)));
+    }
+
+    #[test]
+    fn unconfirmed_intent_gives_way_to_the_engine() {
+        let now = t0();
+        let mut i = Intents::default();
+        i.want_playing(true, now);
+        assert!(i.playing(false, now + Duration::from_millis(500)));
+        assert!(!i.playing(false, now + HOLD + Duration::from_millis(1)), "engine wins after the hold");
+    }
+
+    #[test]
+    fn seek_holds_until_the_engine_arrives() {
+        let now = t0();
+        let mut i = Intents::default();
+        i.want_seek(90_000, now);
+        // A report from before the seek (position 12 s) is ignored.
+        assert_eq!(i.position(12_000, true, now + Duration::from_millis(200)), 90_200);
+        // The engine catches up: confirmed.
+        assert_eq!(i.position(90_500, true, now + Duration::from_millis(400)), 90_500);
+        assert!(!i.seeking());
+        assert_eq!(i.position(91_000, true, now + Duration::from_millis(900)), 91_000);
+    }
+
+    #[test]
+    fn paused_seek_does_not_advance() {
+        let now = t0();
+        let mut i = Intents::default();
+        i.want_seek(30_000, now);
+        assert_eq!(i.position(5_000, false, now + Duration::from_millis(800)), 30_000);
+    }
+
+    #[test]
+    fn volume_and_toggles_hold() {
+        let now = t0();
+        let mut i = Intents::default();
+        i.want_volume(40, now);
+        assert_eq!(i.volume(70, now + Duration::from_millis(100)), 40);
+        assert_eq!(i.volume(41, now + Duration::from_millis(200)), 41, "within one step confirms");
+        i.want_shuffle(true, now);
+        assert!(i.shuffle(false, now + Duration::from_millis(100)));
+        i.want_repeat(Repeat::One, now);
+        assert_eq!(i.repeat(Repeat::All, now + Duration::from_millis(100)), Repeat::One);
+        assert_eq!(i.repeat(Repeat::One, now + Duration::from_millis(200)), Repeat::One);
+        assert_eq!(i.repeat(Repeat::Off, now + Duration::from_millis(300)), Repeat::Off);
+    }
+
+    #[test]
+    fn track_change_drops_pending_seek() {
+        let now = t0();
+        let mut i = Intents::default();
+        i.want_seek(100_000, now);
+        i.track_changed();
+        assert_eq!(i.position(0, true, now), 0);
+    }
+
+    #[test]
+    fn menu_stays_inside_the_window_and_flips_up() {
+        let r = menu_rect(1200.0, 100.0, 5, 1280.0, 800.0);
+        assert_eq!(r.x, 1280.0 - 250.0 - 10.0);
+        assert_eq!(r.y, 100.0);
+        assert_eq!(r.h, 5.0 * 38.0 + 12.0);
+        let r = menu_rect(100.0, 760.0, 5, 1280.0, 800.0);
+        assert_eq!(r.y, 760.0 - r.h);
+        let r = menu_rect(-50.0, 10.0, 30, 1280.0, 400.0);
+        assert_eq!(r.x, 10.0);
+        assert_eq!(r.y, 10.0);
+    }
+
+    #[test]
+    fn press_outside_closes_and_inside_keeps_the_menu() {
+        let r = menu_rect(100.0, 100.0, 4, 1280.0, 800.0);
+        assert!(!press_dismisses_menu(r, 120.0, 120.0));
+        assert!(press_dismisses_menu(r, 90.0, 120.0));
+        assert!(press_dismisses_menu(r, 120.0, 100.0 + r.h + 1.0));
+    }
+
+    #[test]
+    fn kde_animation_factor() {
+        assert!(kde_animations_off("[General]\nfoo=1\n[KDE]\nAnimationDurationFactor=0\n"));
+        assert!(!kde_animations_off("[KDE]\nAnimationDurationFactor=0.5\n"));
+        assert!(!kde_animations_off("[Other]\nAnimationDurationFactor=0\n"));
+        assert!(!kde_animations_off(""));
+    }
+}

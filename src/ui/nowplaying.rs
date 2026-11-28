@@ -1,0 +1,615 @@
+//! Keeps the UI in sync with the playback controller: track info, artwork
+//! and the artwork-derived backdrop, interpolated position (a UI timer that
+//! only runs while playing), lyrics and queue panels, notifications.
+
+use super::slint_ui::State;
+use super::{AppWindow, Ctx, on, ss, with};
+use crate::core::catalog;
+use crate::core::lyrics;
+use crate::core::model::Art;
+use crate::playback::{Notice, NowPlaying, Repeat, Source};
+use slint::{ComponentHandle, Timer, TimerMode};
+use std::time::Duration;
+
+thread_local! {
+    static POS_TIMER: Timer = Timer::default();
+}
+
+pub(crate) fn start(ui: &AppWindow, mut np_rx: tokio::sync::watch::Receiver<NowPlaying>, mut notices: tokio::sync::mpsc::UnboundedReceiver<Notice>) {
+    let rt = with(|c| c.svc.rt.clone()).expect("ctx");
+    let _ = ui;
+    rt.spawn(async move {
+        loop {
+            if np_rx.changed().await.is_err() {
+                break;
+            }
+            let np = np_rx.borrow_and_update().clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                on(move |c| apply(c, np));
+            });
+        }
+    });
+    rt.spawn(async move {
+        while let Some(n) = notices.recv().await {
+            let _ = slint::invoke_from_event_loop(move || {
+                on(move |c| on_notice(c, n));
+            });
+        }
+    });
+}
+
+fn on_notice(c: &mut Ctx, n: Notice) {
+    match n {
+        Notice::Error(e) => c.error(e),
+        Notice::ShowWindow => super::actions::raise(c),
+        Notice::QueueChanged => {
+            if let Some(ui) = c.ui()
+                && ui.global::<State>().get_np_panel() == "queue"
+            {
+                load_queue(c);
+            }
+        }
+        Notice::TrackStarted(np) => {
+            notify(c, *np);
+            if let Some(ui) = c.ui()
+                && ui.global::<State>().get_np_panel() == "lyrics"
+            {
+                load_lyrics(c, false);
+            }
+        }
+        Notice::Engine(st) => {
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            if let Some(t) = &st.tier {
+                s.set_plan(ss(super::plan_label(t)));
+            }
+            let free = st.backend == "webplayer";
+            s.set_free_plan(free);
+            s.set_webplayer_running(st.web.running);
+            let state = if let Some(e) = &st.error {
+                e.clone()
+            } else if st.connecting {
+                "Connecting…".into()
+            } else if free {
+                if st.web.needs_login || (st.web.running && st.web.logged_in == Some(false)) {
+                    "Spotify needs you to sign in again".into()
+                } else if st.web.running {
+                    match &st.web.account {
+                        Some(a) => format!("Playing through Spotify's player · signed in as {a}"),
+                        None => "Playing through Spotify's player".into(),
+                    }
+                } else {
+                    "Spotify's player starts when you play a Spotify song".into()
+                }
+            } else if st.connected {
+                format!("Playing in Riffle as “{}”", st.device_name)
+            } else {
+                "Not connected".into()
+            };
+            s.set_engine_state(ss(state));
+            // Spotify signed its player out (its session ended): offer the
+            // sign-in once.
+            static PROMPTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if st.web.needs_login && st.web.headless {
+                if !PROMPTED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    c.toast_link(crate::playback::webplayer::SIGN_IN_AGAIN, "Sign in", super::SPOTIFY_SIGNIN.to_string());
+                }
+            } else if st.web.logged_in == Some(true) {
+                PROMPTED.store(false, std::sync::atomic::Ordering::Relaxed);
+            }
+            if st.has_credentials || st.connected {
+                s.set_logged_in(s.get_logged_in() || c.svc.spotify.has_refresh_token());
+            }
+            super::actions::update_tray(c, Some(free));
+        }
+    }
+}
+
+/// A Play/Shuffle start is over once music plays: the button that started
+/// it answers (pops), and its turning ring goes. The report of the song
+/// from before the press doesn't count (a start sets buffering at once,
+/// and the first 250 ms are skipped); a start that's already playing by
+/// then is looked at again when they're up.
+fn settle_starting(c: &mut Ctx) {
+    let Some((key, kind, at)) = c.starting.clone() else { return };
+    if !c.np.playing || c.np.buffering {
+        return;
+    }
+    let min = std::time::Duration::from_millis(250);
+    if at.elapsed() < min {
+        Timer::single_shot(min - at.elapsed() + std::time::Duration::from_millis(5), || {
+            with(|c| settle_starting(c));
+        });
+        return;
+    }
+    if let Some(ui) = c.ui()
+        && key == super::actions::detail_key(c)
+    {
+        let s = ui.global::<State>();
+        match kind {
+            "play" => s.set_d_play_ok(s.get_d_play_ok() + 1),
+            _ => s.set_d_shuffle_ok(s.get_d_shuffle_ok() + 1),
+        }
+    }
+    c.starting = None;
+    super::show_starting(c);
+}
+
+fn apply(c: &mut Ctx, np: NowPlaying) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let track_changed = np.target != c.np.target || np.title != c.np.title;
+    let art_changed = np.art != c.np.art;
+    let now = std::time::Instant::now();
+    if track_changed {
+        c.intents.track_changed();
+        // The titles roll to the new song (ui/components.slint TickerText),
+        // the way the user went: back for Previous, onward otherwise.
+        if np.active() && c.np.active() {
+            s.set_np_title_prev(ss(&c.np.title));
+            s.set_np_artist_prev(ss(&c.np.artist));
+            s.set_np_dir(change_dir(c, now));
+            entering(&s, |s, v| s.set_np_text_entering(v));
+        }
+    }
+    // What the user asked for and the engine hasn't reported yet wins over
+    // the report (interaction.rs): no control flips back under the pointer.
+    let playing = c.intents.playing(np.playing, now);
+    // A Play/Shuffle start is over once music plays (not the report of the
+    // song from before the press: a start sets buffering at once).
+    s.set_np_active(np.active());
+    s.set_np_playing(playing);
+    s.set_np_buffering(np.buffering);
+    s.set_np_title(ss(&np.title));
+    s.set_np_artist(ss(&np.artist));
+    s.set_np_album(ss(&np.album));
+    s.set_np_quality(ss(&np.quality));
+    s.set_np_duration_ms(np.duration_ms.min(i32::MAX as u64) as i32);
+    set_position(&s, c.intents.position(np.position_now(), playing, now));
+    s.set_volume(c.intents.volume(np.volume, now) as i32);
+    s.set_shuffle(c.intents.shuffle(np.shuffle, now));
+    s.set_repeat(ss(match c.intents.repeat(np.repeat, now) {
+        Repeat::Off => "off",
+        Repeat::All => "all",
+        Repeat::One => "one",
+    }));
+    s.set_np_full_control(np.full_control);
+    s.set_np_ad(np.ad);
+    s.set_np_can_next(np.can_next);
+    s.set_np_can_prev(np.can_prev);
+    s.set_np_can_seek(np.can_seek);
+    let spotify_track = np.source == Source::Spotify && np.target.starts_with("spotify:track:");
+    s.set_np_can_like(spotify_track && c.svc.spotify.has_refresh_token());
+    s.set_np_has_album(!np.album_uri.is_empty());
+    s.set_np_has_artist(np.artist_uri.starts_with("spotify:artist:"));
+    if spotify_track {
+        s.set_np_liked(c.liked_cache.get(&np.target).copied().unwrap_or(false));
+    }
+    let was_target = c.np.target.clone();
+    c.np = np.clone();
+
+    if art_changed {
+        load_np_art(c, np.art.clone());
+    }
+    if track_changed {
+        c.refresh_rows();
+        if spotify_track && !c.liked_cache.contains_key(&np.target) && c.svc.spotify.has_refresh_token() {
+            let sp = c.svc.spotify.clone();
+            let uri = np.target.clone();
+            c.spawn(async move { (catalog::library_contains(&sp, std::slice::from_ref(&uri)).await, uri) }, |c, (r, uri)| {
+                if let Ok(v) = r {
+                    // The user's own like/unlike since this check started wins.
+                    if c.liked_touched.contains(&uri) {
+                        return;
+                    }
+                    let liked = v.first().copied().unwrap_or(false);
+                    c.liked_cache.insert(uri.clone(), liked);
+                    if c.np.target == uri
+                        && let Some(ui) = c.ui()
+                    {
+                        ui.global::<State>().set_np_liked(liked);
+                    }
+                }
+            });
+        }
+        if was_target != np.target {
+            c.lyrics.clear();
+            c.lyrics_for.clear();
+            s.set_lyrics(super::lyric_lines(&[]));
+            s.set_lyric_index(-1);
+            s.set_lyrics_status(ss(""));
+        }
+    }
+    super::actions::update_tray(c, None);
+    restart_ticker(playing && ui.window().is_visible(), current_interval(c, &ui));
+    tick();
+    settle_starting(c);
+}
+
+/// Position ticker: runs only while playing and the window is shown (no
+/// idle or tray wake-ups), and only as often as the progress bar in view
+/// moves a pixel: duration / its width in device pixels (the bars report
+/// their widths), 50–500 ms, so a 3-minute song on a 450 px bar ticks every
+/// 400 ms. Every tick redraws the window, so a fixed high rate would spend
+/// GPU/CPU on sub-pixel changes. Synced lyrics change lines on time, so they
+/// tighten it to at most 100 ms.
+fn ticker_interval(duration_ms: u64, synced_lyrics: bool, bar_px: f32) -> Duration {
+    let px = if bar_px.is_finite() { bar_px.max(100.0) } else { 1000.0 };
+    let mut ms = ((duration_ms as f32 / px) as u64).clamp(50, 500);
+    if synced_lyrics {
+        ms = ms.min(100);
+    }
+    Duration::from_millis(ms)
+}
+
+/// Starts ticking (if it isn't) or stops. The ticks re-arm themselves
+/// (`tick`): each one waits the interval, or less to land just after the
+/// next whole second, so the time labels count evenly.
+fn restart_ticker(playing: bool, interval: Duration) {
+    POS_TIMER.with(|t| {
+        if playing {
+            if !t.running() {
+                t.start(TimerMode::SingleShot, interval, tick);
+            }
+        } else if t.running() {
+            t.stop();
+        }
+    });
+}
+
+/// The next tick: after `interval`, or just after the next whole second of
+/// `pos_ms` if that comes first.
+fn schedule_next_tick(pos_ms: u64, interval: Duration) {
+    let to_second = Duration::from_millis(1000 - pos_ms % 1000 + 3);
+    let delay = interval.min(to_second).max(Duration::from_millis(20));
+    POS_TIMER.with(|t| t.start(TimerMode::SingleShot, delay, tick));
+}
+
+/// The interval for what the window shows now.
+fn current_interval(c: &Ctx, ui: &AppWindow) -> Duration {
+    let s = ui.global::<State>();
+    let synced = !c.lyrics.is_empty() && s.get_lyrics_synced();
+    ticker_interval(c.np.duration_ms, synced, s.get_progress_width() * ui.window().scale_factor())
+}
+
+/// Restarts the position ticker for the play state the UI shows (an
+/// optimistic pause stops the bar at once).
+pub(crate) fn retick(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let playing = ui.global::<State>().get_np_playing() && ui.window().is_visible();
+    restart_ticker(playing, current_interval(c, &ui));
+}
+
+/// The shown position: the bar's milliseconds, and the labels' seconds
+/// (which change, and redraw, once a second).
+pub(crate) fn set_position(s: &State, ms: u64) {
+    s.set_np_position_ms(ms.min(i32::MAX as u64) as i32);
+    s.set_np_position_s((ms / 1000).min(i32::MAX as u64) as i32);
+}
+
+/// Position ticks so far (RIFFLE_FRAME_STATS=verbose compares them with frames).
+pub(crate) static TICKS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+fn tick() {
+    TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    with(|c| {
+        let Some(ui) = c.ui() else { return };
+        if !ui.window().is_visible() {
+            // Hidden in the tray: nothing to draw, so no more ticks until
+            // the window is shown again (raise() reticks).
+            restart_ticker(false, Duration::ZERO);
+            return;
+        }
+        let s = ui.global::<State>();
+        let shown_playing = s.get_np_playing();
+        let pos = c.intents.position(c.np.position_now(), shown_playing, std::time::Instant::now());
+        set_position(&s, pos);
+        if !c.lyrics.is_empty() && s.get_lyrics_synced() {
+            let idx = lyrics::current_line(&c.lyrics, pos + 250).map(|i| i as i32).unwrap_or(-1);
+            if s.get_lyric_index() != idx {
+                s.set_lyric_index(idx);
+            }
+        }
+        // Follows the bar in view (a resize, Now Playing opened).
+        if shown_playing {
+            schedule_next_tick(pos, current_interval(c, &ui));
+        } else {
+            restart_ticker(false, Duration::ZERO);
+        }
+    });
+}
+
+/// The direction of a song change: the user's Next / Previous / pick from
+/// the last few seconds, else onward (a song ending).
+fn change_dir(c: &Ctx, now: std::time::Instant) -> i32 {
+    match c.np_dir {
+        (d, Some(at)) if now.duration_since(at) < Duration::from_secs(5) => d,
+        _ => 1,
+    }
+}
+
+/// Puts a change animation in its first pose for one frame, then lets it
+/// run: `set(true)` now, `set(false)` 16 ms later.
+fn entering(s: &State, set: fn(&State, bool)) {
+    set(s, true);
+    Timer::single_shot(Duration::from_millis(16), move || {
+        with(|c| {
+            if let Some(ui) = c.ui() {
+                set(&ui.global::<State>(), false);
+            }
+        });
+    });
+}
+
+fn load_np_art(c: &mut Ctx, art: Art) {
+    let Some(ui) = c.ui() else { return };
+    if art.is_none() {
+        let s = ui.global::<State>();
+        s.set_np_has_art(false);
+        s.set_bg_has_art(false);
+        return;
+    }
+    let cache = c.svc.art.clone();
+    // The largest Now Playing cover (560 px), so it's never upscaled, from
+    // a rendition at least that large.
+    let size = super::px(&ui, 560.0);
+    // The player bar's and mini player's covers (52 and 104 px) get a copy
+    // of their own size: the 560 px one, shrunk by the GPU, looked rough.
+    let small = super::px(&ui, 112.0);
+    let a2 = art.for_px(size);
+    c.spawn(
+        async move {
+            let img = cache.load(&a2, size).await;
+            let thumb = match &img {
+                Ok(p) => {
+                    let p = p.clone();
+                    tokio::task::spawn_blocking(move || crate::core::art::shrink(&p, small)).await.ok()
+                }
+                Err(_) => None,
+            };
+            let bd = cache.backdrop(&a2).await;
+            (img, thumb, bd)
+        },
+        move |c, (img, thumb, bd)| {
+            if c.np.art != art {
+                return; // superseded
+            }
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            match img {
+                Ok(p) => {
+                    let img = super::to_image(&p);
+                    // Now Playing cross-fade: fill the hidden slot, then flip.
+                    if c.np_slot_a {
+                        s.set_np_art_b(img.clone());
+                    } else {
+                        s.set_np_art_a(img.clone());
+                    }
+                    c.np_slot_a = !c.np_slot_a;
+                    s.set_np_art_show_a(c.np_slot_a);
+                    // The new cover slides in the way the song changed.
+                    s.set_np_dir(change_dir(c, std::time::Instant::now()));
+                    entering(&s, |s, v| s.set_np_art_entering(v));
+                    s.set_np_art(thumb.as_ref().map(super::to_image).unwrap_or(img));
+                    s.set_np_has_art(true);
+                }
+                Err(_) => s.set_np_has_art(false),
+            }
+            c.art_serial += 1;
+            s.set_np_art_serial(c.art_serial);
+            if let Ok((px, pal)) = bd {
+                let img = super::to_image(&px);
+                // cross-fade: fill the hidden slot, then flip
+                if c.bg_slot_a {
+                    s.set_bg_b(img);
+                } else {
+                    s.set_bg_a(img);
+                }
+                c.bg_slot_a = !c.bg_slot_a;
+                s.set_bg_show_a(c.bg_slot_a);
+                s.set_bg_has_art(true);
+                let [r, g, b] = pal.accent;
+                s.set_accent(slint::Color::from_rgb_u8(r, g, b));
+                let [r, g, b] = pal.base;
+                s.set_base(slint::Color::from_rgb_u8(r, g, b));
+            }
+        },
+    );
+}
+
+// ------------------------------------------------------------------ lyrics
+
+pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
+    let np = c.np.clone();
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    if !np.active() {
+        s.set_lyrics_status(ss("Play something to see its lyrics."));
+        return;
+    }
+    if !force && c.lyrics_for == np.target && (!c.lyrics.is_empty() || !s.get_lyrics_status().is_empty()) {
+        return;
+    }
+    c.lyrics_for = np.target.clone();
+    s.set_lyrics_status(ss("Looking for lyrics…"));
+    s.set_lyrics(super::lyric_lines(&[]));
+    let lib = c.svc.library.clone();
+    let http = c.svc.spotify.http().clone();
+    let (title, artist, album, dur) = (np.title.clone(), np.artist.split(", ").next().unwrap_or("").to_string(), np.album.clone(), np.duration_ms);
+    let target = np.target.clone();
+    c.spawn(
+        async move {
+            let secs = (dur + 500) / 1000;
+            let key = lyrics::lyrics_key(&title, &artist, &album, secs);
+            let k2 = key.clone();
+            let l2 = lib.clone();
+            let cached = tokio::task::spawn_blocking(move || l2.lock().lyrics_get(&k2).ok().flatten()).await.ok().flatten();
+            if let Some(json) = cached
+                && let Ok(l) = serde_json::from_str::<lyrics::Lyrics>(&json)
+            {
+                return Ok(l);
+            }
+            let l = lyrics::fetch_lyrics(&http, &title, &artist, &album, secs).await?;
+            if let Ok(json) = serde_json::to_string(&l) {
+                let _ = tokio::task::spawn_blocking(move || lib.lock().lyrics_put(&key, &json)).await;
+            }
+            anyhow::Ok(l)
+        },
+        move |c, r| {
+            if c.np.target != target {
+                return;
+            }
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            match r {
+                Ok(l) if l.instrumental => {
+                    c.lyrics.clear();
+                    s.set_lyrics_status(ss("Instrumental — no lyrics"));
+                }
+                Ok(l) if l.synced.is_some() => {
+                    c.lyrics = lyrics::parse_lrc(l.synced.as_deref().unwrap_or(""));
+                    s.set_lyrics_synced(true);
+                    s.set_lyrics(super::lyric_lines(&c.lyrics));
+                    s.set_lyrics_status(ss(""));
+                    retick(c);
+                    tick();
+                }
+                Ok(l) if l.plain.is_some() => {
+                    c.lyrics = l.plain.unwrap_or_default().lines().map(|t| lyrics::Line { ms: 0, text: t.to_string() }).collect();
+                    s.set_lyrics_synced(false);
+                    s.set_lyrics(super::lyric_lines(&c.lyrics));
+                    s.set_lyrics_status(ss(""));
+                }
+                Ok(_) => {
+                    c.lyrics.clear();
+                    s.set_lyrics_status(ss("No lyrics found for this song on LRCLIB."));
+                }
+                Err(e) => {
+                    log::info!("lyrics: {e:#}");
+                    c.lyrics.clear();
+                    c.lyrics_for.clear();
+                    s.set_lyrics_status(ss("Can't reach the lyrics service right now. Retrying…"));
+                    // Retry while the panel stays open on the same song.
+                    let target = c.np.target.clone();
+                    slint::Timer::single_shot(Duration::from_secs(15), move || {
+                        super::on(move |c| {
+                            let open = c.ui().is_some_and(|ui| ui.global::<State>().get_np_panel() == "lyrics");
+                            if open && c.np.target == target && c.lyrics.is_empty() {
+                                load_lyrics(c, false);
+                            }
+                        });
+                    });
+                }
+            }
+        },
+    );
+}
+
+// ------------------------------------------------------------------ queue
+
+pub(crate) fn load_queue(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    match c.np.source {
+        Source::Local | Source::None => {
+            let up = c.svc.player.local_upcoming(200);
+            s.set_queue_note(ss(if up.is_empty() { "Nothing queued. Use “Add to queue” from a song's ⋯ menu." } else { "" }));
+            let m = c.set_rows("queue", up, None);
+            s.set_queue_rows(m);
+        }
+        Source::Spotify => {
+            if c.svc.player.engine.is_webplayer() {
+                // What Spotify's player plays next: the rest of the list it was
+                // started from (ads and Spotify's own picks can come in between).
+                let up = c.svc.player.web_upcoming(200);
+                s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else { "Next from the list you started" }));
+                let m = c.set_rows("queue", up, None);
+                s.set_queue_rows(m);
+                return;
+            }
+            s.set_queue_note(ss("Loading…"));
+            let sp = c.svc.spotify.clone();
+            c.spawn(async move { catalog::queue(&sp).await }, |c, r| {
+                let Some(ui) = c.ui() else { return };
+                let s = ui.global::<State>();
+                match r {
+                    Ok(q) => {
+                        s.set_queue_note(ss(if q.is_empty() { "Nothing queued." } else { "" }));
+                        let m = c.set_rows("queue", q, None);
+                        s.set_queue_rows(m);
+                    }
+                    Err(e) => s.set_queue_note(ss(e.to_string())),
+                }
+            });
+        }
+    }
+}
+
+// ------------------------------------------------------------------ notifications
+
+/// The song that just started (`np`, carried by the notice itself: the
+/// UI's own copy may still be the song before). Not for ads.
+fn notify(c: &mut Ctx, np: NowPlaying) {
+    if !np.active() || np.ad || np.title.is_empty() || !crate::core::config::load_settings().notifications {
+        return;
+    }
+    let Some(ui) = c.ui() else { return };
+    let focused = ui.window().is_visible() && super::actions::window_focused(&ui);
+    if focused {
+        return;
+    }
+    let bus = c.svc.session_bus.clone();
+    let art = c.svc.art.clone();
+    c.svc.rt.spawn(async move {
+        let Ok(conn) = bus.get_or_try_init(zbus::Connection::session).await else { return };
+        // A file path the notification daemon can read for the cover.
+        let icon = match &np.art {
+            Art::Url(_) => {
+                let _ = art.bytes(&np.art).await;
+                art.disk_file(&np.art).map(|p| p.to_string_lossy().into_owned())
+            }
+            // This song's own cover, in a file of its own: the media
+            // controls' cover file may still hold the song before.
+            Art::File(path) => match art.bytes(&np.art).await {
+                Ok(bytes) => tokio::task::spawn_blocking({
+                    let path = path.clone();
+                    move || notify_cover(&path, &bytes)
+                })
+                .await
+                .ok()
+                .flatten(),
+                Err(_) => None,
+            },
+            Art::None => None,
+        };
+        let body = if np.album.is_empty() { np.artist.clone() } else { format!("{} — {}", np.artist, np.album) };
+        crate::system::notify::track(conn, &np.title, &body, icon.as_deref()).await;
+    });
+}
+
+/// A local song's cover for its notification: one small file per song in
+/// the cache (the 8 newest kept).
+fn notify_cover(path: &str, bytes: &[u8]) -> Option<String> {
+    use std::hash::{Hash, Hasher};
+    let dir = crate::core::config::cache_dir().join("notify");
+    std::fs::create_dir_all(&dir).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    let file = dir.join(format!("{:016x}", h.finish()));
+    if !file.exists() {
+        std::fs::write(&file, bytes).ok()?;
+    }
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        let mut all: Vec<(std::time::SystemTime, std::path::PathBuf)> =
+            rd.filter_map(|e| e.ok()).filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+        if all.len() > 8 {
+            all.sort();
+            for (_, p) in all.iter().take(all.len() - 8) {
+                if *p != file {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+        }
+    }
+    Some(file.to_string_lossy().into_owned())
+}

@@ -1,0 +1,116 @@
+import { State } from "state.slint";
+
+// ================================================================== Theme
+// One set of tokens for both appearances. Dark is the default; `State.dark`
+// switches every colour, and the glass material's appearance with it.
+export global Theme {
+    out property <bool> dark: State.dark;
+    out property <string> font: "Inter";
+    out property <string> display-font: "Inter Display";
+
+    // Text and icons
+    out property <color> text: dark ? #ffffff : #0d0e12;
+    out property <color> text-2: dark ? #ffffffb8 : #0d0e12b3;
+    out property <color> text-3: dark ? #ffffff80 : #0d0e1280;
+    out property <color> text-4: dark ? #ffffff4d : #0d0e124d;
+    // The artwork's colour, kept legible: lighter in dark, deeper in light.
+    out property <color> accent: dark ? State.accent : State.accent.darker(0.35);
+    out property <color> on-accent: dark ? #0b0c12 : #ffffff;
+    out property <color> danger: dark ? #ff6b7a : #d92d45;
+
+    // Fills over the backdrop: hover, selection, pressed; hairlines.
+    out property <color> fill-1: dark ? #ffffff0d : #0d0e120a;
+    out property <color> fill-2: dark ? #ffffff17 : #0d0e1212;
+    out property <color> fill-3: dark ? #ffffff24 : #0d0e121c;
+    out property <color> separator: dark ? #ffffff14 : #0d0e1214;
+    out property <color> rim: dark ? #ffffff1f : #ffffff99;
+    out property <color> shadow: dark ? #00000070 : #1b1e2a2e;
+    out property <color> scrim: dark ? #00000080 : #0d0e1240;
+
+    // Solid stand-ins for glass under Reduce Transparency.
+    out property <color> solid: dark ? State.base.mix(#ffffff, 0.92) : #f4f5f8;
+    out property <color> solid-2: dark ? State.base.mix(#ffffff, 0.86) : #ffffff;
+
+    // Surfaces the backdrop is made of.
+    out property <color> base: dark ? State.base : State.base.mix(#f3f4f8, 0.12);
+
+    out property <length> r-xl: 30px;
+    out property <length> r-lg: 22px;
+    out property <length> r-md: 14px;
+    out property <length> r-sm: 10px;
+}
+
+// ================================================================== Motion
+// Glass-HQ's named springs (core/spring.ts), so every interaction moves as
+// one material. Slint's `spring(bounce)` with these durations is the same
+// oscillator: ω = 2π / duration, ζ = 1 − bounce.
+//   press   0.24 s, bounce 0.20   the material catching a pointer
+//   release 0.50 s, bounce 0.42   letting go: gel-like overshoot back
+//   glow    0.42 s, bounce 0      light settling into the material
+//   layout  0.40 s, bounce 0.16   a selection flowing to a new place
+//   track   0.18 s, bounce 0      a lens following a drag
+// plus Riffle's sheet (panels sliding in) and fades. Reduce Motion (the
+// app's setting or the system's) removes springs and travel: durations are
+// zero and only short fades remain.
+export global Motion {
+    out property <bool> full: !State.reduce-motion;
+    out property <duration> press: full ? 240ms : 0ms;
+    out property <duration> release: full ? 500ms : 0ms;
+    out property <duration> glow: full ? 420ms : 0ms;
+    out property <duration> layout: full ? 400ms : 0ms;
+    out property <duration> track: full ? 180ms : 0ms;
+    out property <duration> sheet: full ? 560ms : 0ms;
+    out property <duration> fade: full ? 200ms : 120ms;
+    out property <duration> slow-fade: full ? 900ms : 200ms;
+    out property <duration> stagger: full ? 30ms : 0ms;
+}
+
+export global Icons {
+    out property <image> home: @image-url("icons/home.svg");
+    out property <image> search: @image-url("icons/search.svg");
+    out property <image> library: @image-url("icons/library.svg");
+    out property <image> playlist: @image-url("icons/playlist.svg");
+    out property <image> album: @image-url("icons/album.svg");
+    out property <image> artist: @image-url("icons/artist.svg");
+    out property <image> settings: @image-url("icons/settings.svg");
+    out property <image> local: @image-url("icons/local.svg");
+    out property <image> play: @image-url("icons/play.svg");
+    out property <image> pause: @image-url("icons/pause.svg");
+    out property <image> next: @image-url("icons/next.svg");
+    out property <image> prev: @image-url("icons/prev.svg");
+    out property <image> shuffle: @image-url("icons/shuffle.svg");
+    out property <image> repeat: @image-url("icons/repeat.svg");
+    out property <image> repeat-one: @image-url("icons/repeat-one.svg");
+    out property <image> volume: @image-url("icons/volume.svg");
+    out property <image> volume-low: @image-url("icons/volume-low.svg");
+    out property <image> mute: @image-url("icons/mute.svg");
+    out property <image> queue: @image-url("icons/queue.svg");
+    out property <image> lyrics: @image-url("icons/lyrics.svg");
+    out property <image> heart: @image-url("icons/heart.svg");
+    out property <image> heart-fill: @image-url("icons/heart-fill.svg");
+    out property <image> back: @image-url("icons/back.svg");
+    out property <image> forward: @image-url("icons/forward.svg");
+    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
+    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
+    out property <image> more: @image-url("icons/more.svg");
+    out property <image> note: @image-url("icons/note.svg");
+    out property <image> folder: @image-url("icons/folder.svg");
+    out property <image> plus: @image-url("icons/plus.svg");
+    out property <image> close: @image-url("icons/close.svg");
+    out property <image> refresh: @image-url("icons/refresh.svg");
+    out property <image> mini: @image-url("icons/mini.svg");
+    out property <image> expand: @image-url("icons/expand.svg");
+    out property <image> globe: @image-url("icons/globe.svg");
+    out property <image> clock: @image-url("icons/clock.svg");
+    out property <image> logout: @image-url("icons/logout.svg");
+    out property <image> import: @image-url("icons/import.svg");
+    out property <image> speaker: @image-url("icons/speaker.svg");
+    out property <image> check: @image-url("icons/check.svg");
+    out property <image> sparkle: @image-url("icons/sparkle.svg");
+    out property <image> bars: @image-url("icons/bars.svg");
+    out property <image> sidebar: @image-url("icons/sidebar.svg");
+    out property <image> cloud-off: @image-url("icons/cloud-off.svg");
+    out property <image> hourglass: @image-url("icons/hourglass.svg");
+    out property <image> sun: @image-url("icons/sun.svg");
+    out property <image> moon: @image-url("icons/moon.svg");
+}

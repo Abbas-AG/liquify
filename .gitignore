@@ -1,0 +1,24 @@
+# build output
+/target
+/player/build
+/packaging/arch/pkg
+/packaging/arch/src
+/packaging/arch/*.pkg.tar.*
+/packaging/flatpak/build
+/packaging/flatpak/repo
+/packaging/flatpak/.flatpak-builder
+*.flatpak
+
+# local benchmark profile, logs and generated test music
+/dev/bench/profile
+/dev/bench/logs
+/dev/bench/music
+
+# editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# private notes
+/docs/REPORT-5.1.md

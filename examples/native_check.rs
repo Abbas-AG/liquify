@@ -1,0 +1,160 @@
+#![allow(dead_code)]
+//! Live check of the native browse layer against the logged-in account.
+//! Prints only counts, timings and shapes (no names).
+#[path = "../src/core/metastore.rs"]
+mod metastore;
+#[path = "../src/core/native.rs"]
+mod native;
+use serde_json::Value;
+use std::time::Instant;
+
+#[tokio::main]
+async fn main() {
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    let dir = dirs::data_dir().unwrap().join("riffle/librespot");
+    let t = Instant::now();
+    let b = native::Browse::connect(&dir, None, std::env::var("STORE").ok().map(|p| std::sync::Arc::new(metastore::Store::open(std::path::Path::new(&p))))).await.expect("connect");
+    println!("connect {:?} product={:?}", t.elapsed(), b.product());
+    // AVAIL=<playlist ids>: how many songs Spotify's availability rules
+    // keep from this account here (counts only).
+    if let Ok(ids) = std::env::var("AVAIL") {
+        let m = b.market().expect("market");
+        println!("market: catalogue={} country known={}", m.catalogue, m.country.len() == 2);
+        for id in ids.split(',') {
+            let snap = b.playlist_snapshot(id).await.expect("snapshot");
+            let uris: Vec<String> = snap.uris.iter().filter(|u| u.starts_with("spotify:track:")).cloned().collect();
+            let ts = b.raw_tracks(&uris).await.expect("tracks");
+            let (mut restr, mut ours, mut out, mut relinked, mut nofile, mut alts, mut avail) = (0, 0, 0, 0, 0, 0, 0);
+            let mut cats = std::collections::BTreeMap::new();
+            for t in &ts {
+                if !t.restriction.is_empty() { restr += 1; }
+                for r in &t.restriction { for c in &r.catalogue_str { *cats.entry(c.clone()).or_insert(0) += 1; } }
+                if t.restriction.iter().any(|r| r.catalogue_str.iter().any(|c| *c == m.catalogue)) { ours += 1; }
+                if !t.availability.is_empty() { avail += 1; }
+                if !t.alternative.is_empty() { alts += 1; }
+                if t.file.is_empty() { nofile += 1; }
+                let own = native::unavailable(&pb_strip_alts(t), &m).is_some();
+                let fin = native::unavailable(t, &m).is_some();
+                if fin { out += 1; }
+                if own && !fin { relinked += 1; }
+            }
+            let mut kinds = std::collections::BTreeMap::new();
+            for t in &ts {
+                for r in &t.restriction {
+                    let cat: Vec<String> = r.catalogue.iter().map(|c| format!("{:?}", c.enum_value_or_default())).collect();
+                    let here = if r.has_countries_allowed() { if r.countries_allowed().as_bytes().chunks(2).any(|c| c == m.country.as_bytes()) { "allowed-incl" } else { "allowed-excl" } }
+                        else if r.has_countries_forbidden() { if r.countries_forbidden().as_bytes().chunks(2).any(|c| c == m.country.as_bytes()) { "forbidden-incl" } else { "forbidden-excl" } } else { "no-countries" };
+                    *kinds.entry(format!("{}:{here}:files={}", cat.join("+"), !t.file.is_empty())).or_insert(0) += 1;
+                }
+                for a in &t.alternative {
+                    let ok = a.restriction.iter().all(|r| if r.has_countries_allowed() { r.countries_allowed().as_bytes().chunks(2).any(|c| c == m.country.as_bytes()) } else if r.has_countries_forbidden() { !r.countries_forbidden().as_bytes().chunks(2).any(|c| c == m.country.as_bytes()) } else { true });
+                    *kinds.entry(format!("alt:restr={}:here-ok={ok}:files={}", a.restriction.len(), !a.file.is_empty())).or_insert(0) += 1;
+                }
+            }
+            println!("   kinds {kinds:?}");
+            println!("{id}: {} songs ({} with metadata) | restrictions {restr} (for this catalogue {ours}) catalogues {:?} | availability dates {avail} | alternatives {alts} | no audio files {nofile} | unavailable here {out} | playable via relink {relinked}",
+                uris.len(), ts.len(), cats);
+        }
+        b.shutdown();
+        return;
+    }
+    if let Ok(ids) = std::env::var("TIMING") {
+        let store = metastore::Store::open(std::path::Path::new(&std::env::var("STORE").expect("STORE")));
+        for id in ids.split(',') {
+            let t = Instant::now();
+            let snap = b.playlist_snapshot(id).await.expect("snapshot");
+            let t_snap = t.elapsed();
+            let rows = b.playlist_rows(&snap, 0, snap.uris.len()).await.expect("rows");
+            let t_all = t.elapsed();
+            let order_ok = rows.iter().enumerate().all(|(i, r)| r["position"] == i && r["item"]["uri"] == snap.uris[i].as_str());
+            // What the next visit (or the next launch) shows at once: disk only.
+            let t = Instant::now();
+            let s2 = store.playlist(id).expect("stored");
+            let songs: Vec<String> = s2.uris.iter().filter(|u| u.starts_with("spotify:track:")).cloned().collect();
+            let known = store.entities(&songs);
+            let cached = native::rows_from(&s2.uris, 0, s2.uris.len(), |u| known.get(u));
+            let t_cached = t.elapsed();
+            println!("{id}: {} rows | cold: snapshot {:?}, all rows {:?} | from disk: {:?} ({} known) | order exact: {} | cached == fresh: {}",
+                rows.len(), t_snap, t_all, t_cached, known.len(), order_ok, cached == rows);
+        }
+        b.shutdown();
+        return;
+    }
+    if std::env::var("LIKED").is_ok() {
+        if std::env::var("SORTED").is_ok() {
+            let v = b.get("/me/tracks?offset=0&limit=200", None).await.unwrap().unwrap();
+            let raw = b.raw_collection("collection").await.unwrap();
+            let at: std::collections::HashMap<String, i64> = raw.into_iter().collect();
+            let ts: Vec<i64> = v["items"].as_array().unwrap().iter().map(|e| at[e["track"]["uri"].as_str().unwrap()]).collect();
+            println!("liked page: {} songs, total {}, newest first: {}, first added {} last {}", ts.len(), v["total"], ts.windows(2).all(|w| w[0] >= w[1]), ts[0], ts[ts.len() - 1]);
+            b.shutdown();
+            return;
+        }
+        let v = b.raw_collection("collection").await.expect("collection");
+        let ts: Vec<i64> = v.iter().map(|(_, t)| *t).collect();
+        let desc = ts.windows(2).filter(|w| w[0] >= w[1]).count();
+        let asc = ts.windows(2).filter(|w| w[0] <= w[1]).count();
+        let d: Vec<String> = ts.iter().take(24).map(|t| ((t - ts[0]) / 86400).to_string()).collect();
+        println!("first 24 (days vs first): {}", d.join(" "));
+        let mut sorted = ts.clone(); sorted.sort_unstable_by(|a, b| b.cmp(a));
+        let runs = ts.windows(2).filter(|w| w[0] < w[1]).count();
+        println!("ascending steps={runs}; sorted desc equals raw: {}", sorted == ts);
+        println!("collection items={} first_added={} last_added={} pairs_desc={desc} pairs_asc={asc} zero_ts={}", v.len(), ts.first().unwrap_or(&0), ts.last().unwrap_or(&0), ts.iter().filter(|t| **t == 0).count());
+        b.shutdown();
+        return;
+    }
+    if let Ok(ids) = std::env::var("ORDER") {
+        // Spotify's own item order, one URI per line, for comparison.
+        for id in ids.split(',') {
+            let v = b.raw_playlist_uris(id).await.expect("playlist");
+            std::fs::write(format!("{}/order-{id}.txt", std::env::var("OUT").unwrap()), v.join("\n")).unwrap();
+            println!("{id}: {} items", v.len());
+        }
+        b.shutdown();
+        return;
+    }
+    let show = |name: &str, v: &Value, ms: u128| {
+        let arr = |x: &Value| x.as_array().map(|a| a.len());
+        let items = arr(&v["items"]).or(arr(&v["tracks"]["items"])).or(arr(&v["tracks"])).or(arr(&v["artists"]["items"])).or(arr(v));
+        let first = v["items"].get(0).or(v["tracks"]["items"].get(0)).or(v["tracks"].get(0)).or(v["artists"]["items"].get(0)).cloned().unwrap_or(Value::Null);
+        let inner = if first["track"].is_object() { &first["track"] } else if first["item"].is_object() { &first["item"] } else if first["album"].is_object() && first["name"].is_null() { &first["album"] } else { &first };
+        let keys: Vec<&str> = inner.as_object().map(|o| o.keys().map(|k| k.as_str()).collect()).unwrap_or_default();
+        let img = inner["images"].get(0).or(inner["album"]["images"].get(0)).and_then(|i| i["url"].as_str()).map(|u| u.split('/').take(3).collect::<Vec<_>>().join("/"));
+        println!("{name:<28} {ms:>5} ms  items={items:?} total={} next={} title={:?} keys={keys:?} img={img:?}", v["total"], !v["next"].is_null(), v["riffle_title"].as_str());
+    };
+    let mut ids: Vec<(String, String)> = vec![];
+    for path in ["/me", "/me/playlists?limit=50", "/me/player/recently-played?limit=30", "/me/top/tracks?limit=20", "/me/top/artists?limit=12",
+                 "/me/albums?limit=50", "/me/following?type=artist&limit=50", "/me/tracks?limit=50&offset=0", "/me/tracks?limit=50&offset=50"] {
+        let t = Instant::now();
+        match b.get(path, None).await { Some(Ok(v)) => {
+                show(path.split('?').next().unwrap(), &v, t.elapsed().as_millis());
+                if path == "/me" { println!("   me: product={} country={} has_name={} images={}", v["product"], v["country"], v["display_name"].as_str().is_some_and(|s| !s.is_empty()), v["images"].as_array().map_or(0, |a| a.len())); }
+                if path.starts_with("/me/playlists") { if let Some(p) = v["items"].as_array().and_then(|a| a.iter().find(|p| p["items"]["total"].as_i64().unwrap_or(0) > 60)) { ids.push(("playlist".into(), p["id"].as_str().unwrap().into())); }
+                    let no_img = v["items"].as_array().map_or(0, |a| a.iter().filter(|p| p["images"].as_array().is_none_or(|i| i.is_empty())).count()); println!("   playlists without image: {no_img}"); }
+                if path.starts_with("/me/tracks?limit=50&offset=0") { let t = &v["items"][0]["track"]; ids.push(("album".into(), t["album"]["id"].as_str().unwrap().into())); ids.push(("artist".into(), t["artists"][0]["id"].as_str().unwrap().into()));
+                    ids.push(("contains".into(), format!("{},{},spotify:track:4uLU6hMCjMI75M1A2tKUQC", t["uri"].as_str().unwrap(), t["album"]["uri"].as_str().unwrap()))); }
+            }
+            Some(Err(e)) => println!("{path}: ERROR {e:#}"), None => println!("{path}: not native"),
+        }
+    }
+    for (kind, id) in ids {
+        let paths: Vec<String> = match kind.as_str() {
+            "playlist" => vec![format!("/playlists/{id}?fields=x"), format!("/playlists/{id}/items?limit=50")],
+            "album" => vec![format!("/albums/{id}")],
+            "artist" => vec![format!("/artists/{id}"), format!("/artists/{id}/top-tracks?market=from_token"), format!("/artists/{id}/albums?limit=50")],
+            _ => vec![format!("/me/library/contains?uris={id}")],
+        };
+        for p in paths { let t = Instant::now(); match b.get(&p, None).await {
+            Some(Ok(v)) => { show(&p.split('?').next().unwrap().replace(&id, "<id>"), &v, t.elapsed().as_millis()); if kind == "contains" { println!("   contains → {v}"); } }
+            Some(Err(e)) => println!("{p}: ERROR {e:#}"), None => println!("{p}: not native") } }
+    }
+    println!("search native? {}", b.get("/search?q=x", None).await.is_some());
+    b.shutdown();
+}
+
+fn pb_strip_alts(t: &librespot_protocol::metadata::Track) -> librespot_protocol::metadata::Track {
+    let mut c = t.clone();
+    c.alternative.clear();
+    c
+}

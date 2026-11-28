@@ -1,0 +1,806 @@
+import { State, Card, Row } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, Tap, GlassMath } from "glass.slint";
+
+// A line of text that rolls to its new value when the song changes: the old
+// line slides out and the new one in, the way the song went (State.np-dir:
+// up for Next, down for Previous, a cross-fade for a song picked), set off
+// by the one frame of State.np-text-entering. Clipped to its line; elides
+// like a Text. Idle, it's a Text and nothing more (no frames).
+export component TickerText inherits Rectangle {
+    in property <string> text;
+    in property <string> previous;
+    in property <bool> entering;
+    in property <int> dir: 1;
+    in property <color> fg: Theme.text;
+    in property <length> font-size: 14px;
+    in property <int> font-weight: 400;
+    in property <string> font-family;
+    in property <length> letter-spacing;
+    min-height: now.preferred-height;
+    preferred-height: now.preferred-height;
+    max-height: now.preferred-height;
+    clip: true;
+    property <length> travel: Motion.full ? root.height * 0.9 * root.dir : 0;
+    old := Text {
+        width: parent.width;
+        text: root.previous;
+        color: root.fg;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        font-family: root.font-family;
+        letter-spacing: root.letter-spacing;
+        overflow: elide;
+        y: root.entering ? 0 : -root.travel;
+        opacity: root.entering ? 1 : 0;
+        animate y { duration: root.entering ? 0ms : Motion.layout; easing: cubic-bezier(0.55, 0, 0.75, 0.4); }
+        animate opacity { duration: root.entering ? 0ms : Motion.fade; easing: ease-in; }
+        visible: self.opacity > 0.01;
+    }
+    now := Text {
+        width: parent.width;
+        text: root.text;
+        color: root.fg;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        font-family: root.font-family;
+        letter-spacing: root.letter-spacing;
+        overflow: elide;
+        y: root.entering ? root.travel : 0;
+        opacity: root.entering ? 0 : 1;
+        animate y { duration: root.entering ? 0ms : Motion.sheet; easing: spring(0.22); }
+        animate opacity { duration: root.entering ? 0ms : Motion.layout; easing: ease-out; }
+    }
+}
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.text;
+    colorize: tint;
+    image-fit: contain;
+    width: 20px;
+    height: 20px;
+}
+
+// ================================================================== Action button
+// A solid pill for actions inside content (settings rows, notices): glass
+// is kept for the controls that float above content.
+export component ActionButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> has-icon;
+    in property <bool> primary;
+    in property <bool> danger;
+    in property <bool> enabled: true;
+    callback clicked();
+    height: 36px;
+    min-width: row.preferred-width + 30px;
+    preferred-width: self.min-width;
+    horizontal-stretch: 0;
+    ta := Tap {
+        active: root.enabled;
+        accessible-label: root.text;
+        clicked => { root.clicked(); }
+        Rectangle {
+            transform-scale: ta.pressed ? 0.96 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
+            Rectangle {
+                border-radius: self.height / 2;
+                background: root.primary ? Theme.accent : (ta.pressed ? Theme.fill-3 : ta.has-hover ? Theme.fill-2 : Theme.fill-1);
+                border-width: root.primary ? 0px : 1px;
+                border-color: Theme.separator;
+                opacity: root.enabled ? 1 : 0.5;
+                animate background { duration: Motion.fade; }
+            }
+            row := HorizontalLayout {
+                alignment: center;
+                spacing: 7px;
+                if root.has-icon: Image {
+                    y: (parent.height - self.height) / 2;
+                    source: root.icon;
+                    width: 16px;
+                    height: 16px;
+                    colorize: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;
+                }
+                Text {
+                    text: root.text;
+                    font-size: 13.5px;
+                    font-weight: 600;
+                    color: root.primary ? Theme.on-accent : root.danger ? Theme.danger : Theme.text;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// ================================================================== Loading
+// Shimmer pauses while Spotify is rate-limited (a long wait would otherwise
+// redraw the window for minutes for a purely decorative effect).
+export component Shimmer inherits Rectangle {
+    in property <length> radius: Theme.r-md;
+    in property <bool> active: !State.net-visible && Motion.full;
+    border-radius: radius;
+    clip: true;
+    background: Theme.fill-2;
+    if root.active: Rectangle {
+        width: parent.width * 0.7;
+        x: -self.width + mod(animation-tick(), 1500ms) / 1500ms * (parent.width + self.width * 2);
+        background: @linear-gradient(100deg, #ffffff00 0%, Theme.dark ? #ffffff14 : #ffffff80 50%, #ffffff00 100%);
+    }
+}
+
+export component SkeletonRow inherits Rectangle {
+    in property <length> art-size: 164px;
+    in property <bool> round;
+    height: art-size + 62px;
+    clip: true;
+    min-width: 0px;
+    HorizontalLayout {
+        x: 0;
+        width: self.preferred-width;
+        spacing: 22px;
+        alignment: start;
+        for i in 7: VerticalLayout {
+            spacing: 8px;
+            width: root.art-size;
+            alignment: start;
+            Shimmer { height: root.art-size; radius: root.round ? root.art-size / 2 : 16px; }
+            Shimmer { height: 12px; width: root.art-size * 0.8; radius: 6px; }
+            Shimmer { height: 10px; width: root.art-size * 0.5; radius: 5px; }
+        }
+    }
+}
+
+export component SkeletonRows inherits VerticalLayout {
+    in property <int> count: 6;
+    spacing: 2px;
+    for i in root.count: HorizontalLayout {
+        height: 56px;
+        padding-left: 14px;
+        spacing: 14px;
+        Shimmer { width: 44px; height: 44px; y: 6px; radius: 9px; }
+        VerticalLayout {
+            alignment: center;
+            spacing: 7px;
+            Shimmer { height: 12px; width: 240px - mod(i * 37, 90) * 1px; radius: 6px; }
+            Shimmer { height: 10px; width: 130px; radius: 5px; }
+        }
+    }
+}
+
+export component Spinner inherits Rectangle {
+    width: 34px;
+    height: 34px;
+    for i in 8: Rectangle {
+        property <float> phase: mod(animation-tick() / 900ms + i / 8, 1);
+        x: parent.width / 2 + 12px * cos(i * 45deg) - 3px;
+        y: parent.height / 2 + 12px * sin(i * 45deg) - 3px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: Theme.text.with-alpha(0.15 + 0.85 * (1 - phase));
+    }
+}
+
+// ================================================================== Artwork
+// A cover: rounded, a placeholder while it loads, a fade-in, and a hairline
+// rim so dark covers keep their edge on a dark backdrop.
+export component Artwork inherits Rectangle {
+    in property <image> source;
+    in property <bool> has-image;
+    in property <length> radius: Theme.r-md;
+    in property <bool> round;
+    in property <image> fallback-icon: Icons.note;
+    in property <bool> shimmer: true;
+    border-radius: round ? min(self.width, self.height) / 2 : radius;
+    clip: true;
+    background: Theme.dark ? #ffffff12 : #0d0e120d;
+    if !root.has-image: Icon {
+        source: root.fallback-icon;
+        width: min(parent.width, parent.height) * 0.34;
+        height: self.width;
+        tint: Theme.text-4;
+    }
+    if !root.has-image && root.shimmer: Shimmer {
+        radius: parent.border-radius;
+        active: State.loading && !State.net-visible && Motion.full;
+    }
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.source;
+        image-fit: cover;
+        opacity: root.has-image ? 1 : 0;
+        animate opacity { duration: 320ms; easing: ease-out; }
+    }
+    Rectangle {
+        border-radius: parent.border-radius;
+        border-width: 1px;
+        border-color: Theme.dark ? #ffffff17 : #0000000f;
+    }
+}
+
+// ================================================================== Play button
+// Prominent glass: the accent-tinted Clear material, play and pause glyphs
+// turning into each other.
+export component PlayButton inherits GlassButton {
+    in property <bool> playing;
+    in property <bool> busy;
+    in property <length> size: 52px;
+    label: root.playing ? "Pause" : "Play";
+    width: size;
+    height: size;
+    material: 1;
+    tint: Theme.accent;
+    refraction: size * 0.3;
+    elevated: true;
+    Image {
+        source: Icons.play;
+        width: root.size * 0.4;
+        height: self.width;
+        // Optically centred: the glyph (play.svg) already sits 2.1/24 to the
+        // right in its box, which puts the triangle's balance point near the
+        // middle. A hair to the left of that (its outline then ~10 % of its
+        // width right of centre) reads as centred; the old extra 3 % put it
+        // visibly right (measured: balance point +17 % of its width).
+        x: (parent.width - self.width) / 2 - root.size * 0.012;
+        y: (parent.height - self.height) / 2;
+        colorize: Theme.on-accent;
+        opacity: root.playing ? 0 : 1;
+        transform-scale: root.playing ? 0.4 : 1.0;
+        transform-rotation: root.playing ? 90deg : 0deg;
+        animate opacity { duration: Motion.fade; }
+        animate transform-scale, transform-rotation { duration: Motion.release; easing: spring(0.3); }
+    }
+    Image {
+        source: Icons.pause;
+        width: root.size * 0.4;
+        height: self.width;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        colorize: Theme.on-accent;
+        opacity: root.playing ? 1 : 0;
+        transform-scale: root.playing ? 1.0 : 0.4;
+        transform-rotation: root.playing ? 0deg : -90deg;
+        animate opacity { duration: Motion.fade; }
+        animate transform-scale, transform-rotation { duration: Motion.release; easing: spring(0.3); }
+    }
+    // buffering ring (animates only while buffering)
+    if root.busy: Rectangle {
+        width: parent.width + 6px;
+        height: self.width;
+        x: -3px;
+        y: -3px;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.accent.with-alpha(0.25 + 0.35 * abs(sin(animation-tick() / 900ms * 180deg)));
+    }
+}
+
+// ================================================================== Card tile
+// Hover lifts the cover on a spring (cached resting and lifted shadows
+// cross-fade), the cover brightens slightly, and a glass play button rises
+// into place. Only the hovered card's button exists as glass.
+export component CardTile inherits Rectangle {
+    in property <Card> card;
+    in property <length> art-size: 168px;
+    in property <int> appear-index: 0;
+    width: art-size;
+    height: art-size + 60px;
+    property <bool> shown;
+    init => {
+        if !card.has-image && card.title != "" { State.card-art(card.list, card.index, root.art-size); }
+        shown = true;
+    }
+    changed card => { if !card.has-image && card.title != "" { State.card-art(card.list, card.index, root.art-size); } }
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 320ms; delay: min(root.appear-index, 10) * Motion.stagger; easing: ease-out; }
+    property <bool> hot: ta.has-hover;
+    property <bool> sheen-prime;
+    property <bool> sheen-go;
+    changed hot => {
+        if root.hot && Motion.full {
+            root.sheen-prime = true;
+            root.sheen-go = false;
+            sheen-start.running = true;
+        }
+    }
+    sheen-start := Timer { interval: 16ms; running: false; triggered => { root.sheen-go = true; self.running = false; sheen-end.running = true; } }
+    sheen-end := Timer { interval: 680ms; running: false; triggered => { root.sheen-prime = false; root.sheen-go = false; self.running = false; } }
+    ta := Tap {
+        accessible-label: root.card.title;
+        clicked => { State.open-card(root.card); }
+        art := Rectangle {
+            width: root.art-size;
+            height: root.art-size;
+            y: root.hot && !ta.pressed ? -5px : 0px;
+            animate y { duration: root.hot ? Motion.press : Motion.release; easing: spring(0.3); }
+            transform-scale: ta.pressed ? 0.97 : root.hot ? 1.02 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.35); }
+            property <length> r: root.card.round ? self.width / 2 : 16px;
+            Rectangle {
+                border-radius: parent.r;
+                background: Theme.base;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-color: Theme.dark ? #00000066 : #1b1e2a2e;
+            }
+            Rectangle {
+                border-radius: parent.r;
+                background: Theme.base;
+                drop-shadow-blur: 34px;
+                drop-shadow-offset-y: 18px;
+                drop-shadow-color: Theme.dark ? #0000008c : #1b1e2a40;
+                opacity: root.hot ? 1 : 0;
+                animate opacity { duration: Motion.glow; }
+            }
+            Artwork {
+                source: root.card.image;
+                has-image: root.card.has-image;
+                round: root.card.round;
+                radius: parent.r;
+                fallback-icon: root.card.kind == "artist" ? Icons.artist : root.card.kind == "playlist" || root.card.kind == "local-playlist" ? Icons.playlist : Icons.album;
+            }
+            // a soft light across the cover on hover
+            Rectangle {
+                border-radius: parent.r;
+                background: @linear-gradient(160deg, #ffffff26 0%, #ffffff00 55%);
+                opacity: root.hot ? 1 : 0;
+                animate opacity { duration: Motion.glow; }
+            }
+            // and a sheen that sweeps across it once as the pointer arrives
+            if root.sheen-prime: Rectangle {
+                border-radius: parent.r;
+                clip: true;
+                Rectangle {
+                    width: parent.width * 0.6;
+                    x: root.sheen-go ? parent.width : -self.width;
+                    animate x { duration: root.sheen-go ? 640ms : 0ms; easing: cubic-bezier(0.33, 0, 0.2, 1); }
+                    background: @linear-gradient(100deg, #ffffff00 0%, #ffffff2e 50%, #ffffff00 100%);
+                }
+            }
+            if root.card.kind != "artist": PlayButton {
+                size: 46px;
+                x: parent.width - self.width - 10px;
+                y: parent.height - self.height - (root.hot ? 10px : 0px);
+                animate y { duration: Motion.release; easing: spring(0.35); }
+                fade: root.hot ? 1 : 0;
+                animate fade { duration: Motion.fade; }
+                clicked => { State.play-card(root.card); }
+            }
+        }
+        VerticalLayout {
+            y: root.art-size + 12px;
+            height: 44px;
+            alignment: start;
+            spacing: 3px;
+            Text {
+                text: root.card.title;
+                font-size: 14px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+                horizontal-alignment: root.card.round ? center : left;
+            }
+            Text {
+                text: root.card.subtitle;
+                font-size: 12.5px;
+                color: Theme.text-3;
+                overflow: elide;
+                horizontal-alignment: root.card.round ? center : left;
+            }
+        }
+    }
+}
+
+// Compact tile for "Jump back in": cover, title, play on hover.
+export component QuickTile inherits Rectangle {
+    in property <Card> card;
+    height: 64px;
+    border-radius: 16px;
+    init => { if !card.has-image && card.title != "" { State.card-art(card.list, card.index, 64px); } }
+    ta := Tap {
+        clicked => { State.open-card(root.card); }
+        Rectangle {
+            transform-scale: ta.pressed ? 0.98 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
+            Rectangle {
+                border-radius: 16px;
+                background: ta.pressed ? Theme.fill-3 : ta.has-hover ? Theme.fill-2 : Theme.fill-1;
+                animate background { duration: Motion.fade; }
+                border-width: 1px;
+                border-color: Theme.separator;
+            }
+            HorizontalLayout {
+                padding: 8px;
+                padding-right: 10px;
+                spacing: 12px;
+                Artwork {
+                    width: 48px;
+                    height: 48px;
+                    radius: 10px;
+                    source: root.card.image;
+                    has-image: root.card.has-image;
+                    round: root.card.round;
+                    shimmer: false;
+                }
+                Text {
+                    text: root.card.title;
+                    font-size: 14px;
+                    font-weight: 620;
+                    color: Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                }
+                if root.card.kind != "artist": ToolbarButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 34px;
+                    icon-size: 15px;
+                    icon: Icons.play;
+                    tint: Theme.accent;
+                    opacity: ta.has-hover ? 1 : 0;
+                    animate opacity { duration: Motion.fade; }
+                    visible: self.opacity > 0;
+                    clicked => { State.play-card(root.card); }
+                }
+            }
+        }
+    }
+}
+
+// ================================================================== Track row
+// One click selects (the selection settles in with a small spring), a
+// double click plays, the hover play button plays at once, right click
+// opens the menu. Hover reveals like and more without creating elements.
+export component TrackRow inherits Rectangle {
+    in property <Row> data;
+    in property <bool> show-art: true;
+    in property <bool> show-album: true;
+    property <bool> selected: State.sel-list == root.data.list && State.sel-index == root.data.index;
+    property <bool> hot: ta.has-hover;
+    height: 56px;
+    init => { if root.show-art && !data.has-image { State.row-art(data.list, data.index); } }
+    changed data => { if root.show-art && !data.has-image { State.row-art(data.list, data.index); } }
+
+    ta := Tap {
+        accessible-role: list-item;
+        accessible-label: root.data.title;
+        clicked => {
+            State.sel-list = root.data.list;
+            State.sel-index = root.data.index;
+        }
+        double-clicked => { State.play-row(root.data.list, root.data.index); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+                State.sel-list = root.data.list;
+                State.sel-index = root.data.index;
+                State.row-menu(root.data.list, root.data.index, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        // hover and selection
+        Rectangle {
+            border-radius: 12px;
+            background: ta.pressed ? Theme.fill-3 : Theme.fill-1;
+            opacity: ta.pressed || root.hot ? 1 : 0;
+            animate opacity { duration: Motion.fade; }
+        }
+        Rectangle {
+            border-radius: 12px;
+            background: Theme.accent.with-alpha(Theme.dark ? 0.2 : 0.14);
+            opacity: root.selected ? 1 : 0;
+            transform-scale: root.selected ? 1.0 : 0.985;
+            animate opacity { duration: Motion.fade; }
+            animate transform-scale { duration: Motion.layout; easing: spring(0.16); }
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 6px;
+            spacing: 12px;
+            // a press gives a little, and springs back
+            transform-scale: ta.pressed && Motion.full ? 0.985 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.4); }
+            // number · now-playing bars · play on hover
+            Rectangle {
+                width: 30px;
+                Text {
+                    text: root.data.number;
+                    color: Theme.text-3;
+                    font-size: 13.5px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    opacity: !root.hot && !root.data.active ? 1 : 0;
+                }
+                Icon {
+                    source: Icons.bars;
+                    width: 15px;
+                    height: 15px;
+                    tint: Theme.accent;
+                    opacity: !root.hot && root.data.active ? (State.np-playing ? 1 : 0.5) : 0;
+                }
+                ToolbarButton {
+                    label: "Play " + root.data.title;
+                    size: 30px;
+                    icon-size: 13px;
+                    icon: root.data.active && State.np-playing ? Icons.pause : Icons.play;
+                    tint: root.data.active ? Theme.accent : Theme.text;
+                    opacity: root.hot ? 1 : 0;
+                    visible: root.hot && root.data.playable;
+                    clicked => {
+                        if root.data.active && State.np-playing { State.toggle-play(); }
+                        else { State.play-row(root.data.list, root.data.index); }
+                    }
+                }
+            }
+            if root.show-art: Artwork {
+                y: (parent.height - self.height) / 2;
+                width: 42px;
+                height: 42px;
+                radius: 8px;
+                source: root.data.image;
+                has-image: root.data.has-image;
+                shimmer: false;
+                // Not playable here: dimmed by a veil (no opacity layer).
+                if !root.data.playable: Rectangle {
+                    border-radius: 8px;
+                    background: Theme.base.with-alpha(0.6);
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                horizontal-stretch: 3;
+                preferred-width: 0px;
+                min-width: 0px;
+                Text {
+                    text: root.data.title;
+                    color: root.data.active ? Theme.accent : root.data.playable ? Theme.text : Theme.text-3;
+                    font-size: 14.5px;
+                    font-weight: 560;
+                    overflow: elide;
+                }
+                HorizontalLayout {
+                    spacing: 6px;
+                    if root.data.explicit: Rectangle {
+                        width: 15px;
+                        height: 15px;
+                        y: 1px;
+                        border-radius: 4px;
+                        background: Theme.text-3;
+                        Text { text: "E"; font-size: 9.5px; font-weight: 800; color: Theme.dark ? #0b0c12 : #ffffff; }
+                    }
+                    Text {
+                        text: root.data.subtitle;
+                        color: Theme.text-3;
+                        font-size: 12.5px;
+                        overflow: elide;
+                    }
+                }
+            }
+            if root.show-album && State.width-class >= 2: Text {
+                horizontal-stretch: 2;
+                preferred-width: 0px;
+                min-width: 0px;
+                text: root.data.album;
+                color: Theme.text-3;
+                font-size: 13px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if !root.data.local: ToolbarButton {
+                label: (root.data.liked ? "Unlike " : "Like ") + root.data.title;
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                icon-size: 16px;
+                icon: root.data.liked ? Icons.heart-fill : Icons.heart;
+                tint: root.data.liked ? Theme.accent : Theme.text-2;
+                opacity: root.data.liked || root.hot ? 1 : 0;
+                animate opacity { duration: Motion.fade; }
+                visible: self.opacity > 0;
+                clicked => { State.like-row(root.data.list, root.data.index); }
+            }
+            Text {
+                width: 44px;
+                text: root.data.duration;
+                color: Theme.text-3;
+                font-size: 13px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            ToolbarButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                icon-size: 16px;
+                icon: Icons.more;
+                label: "More for " + root.data.title;
+                tint: Theme.text-2;
+                opacity: root.hot ? 1 : 0;
+                animate opacity { duration: Motion.fade; }
+                visible: self.opacity > 0;
+                clicked => {
+                    State.sel-list = root.data.list;
+                    State.sel-index = root.data.index;
+                    State.row-menu(root.data.list, root.data.index, self.absolute-position.x, self.absolute-position.y + self.height);
+                }
+            }
+        }
+    }
+    opacity: root.data.playable ? 1.0 : 0.45;
+}
+
+// ================================================================== Sections
+export component SectionTitle inherits Text {
+    font-size: 21px;
+    font-weight: 700;
+    color: Theme.text;
+    font-family: Theme.display-font;
+    letter-spacing: -0.2px;
+}
+
+// A carousel of cards. Hovering it shows glass page buttons that glide the
+// row by a page on a spring; wheel and drag scroll it too.
+export component CardRow inherits Rectangle {
+    in property <[Card]> cards;
+    in property <length> art-size: 164px;
+    property <length> step: root.art-size + 22px;
+    property <length> content-w: root.cards.length * root.step - 22px;
+    height: art-size + 66px;
+    property <length> anim-x;
+    property <bool> gliding;
+    animate anim-x { duration: root.gliding ? Motion.sheet : 0ms; easing: spring(0.12); }
+    changed anim-x => {
+        if root.gliding { fl.content-x = root.anim-x; }
+    }
+    function glide(by: length) {
+        root.gliding = false;
+        root.anim-x = fl.content-x;
+        root.gliding = true;
+        root.anim-x = clamp(fl.content-x + by, min(0px, fl.width - fl.content-width), 0px);
+    }
+    hover := TouchArea {
+        fl := Flickable {
+            y: -6px;
+            height: parent.height + 6px;
+            content-width: max(self.width, root.content-w);
+            flicked => { root.gliding = false; }
+            HorizontalLayout {
+                y: 6px;
+                spacing: 22px;
+                alignment: start;
+                for c[i] in root.cards: CardTile {
+                    card: c;
+                    art-size: root.art-size;
+                    appear-index: i;
+                }
+            }
+        }
+        if root.content-w > root.width: GlassButton {
+            x: 6px;
+            y: root.art-size / 2 - self.height / 2;
+            width: 40px;
+            height: 40px;
+            material: 2;
+            has-icon: true;
+            icon: Icons.back;
+            icon-size: 17px;
+            elevated: true;
+            fade: hover.has-hover && fl.content-x < -1px ? 1 : 0;
+            animate fade { duration: Motion.fade; }
+            clicked => { root.glide(fl.width * 0.8); }
+        }
+        if root.content-w > root.width: GlassButton {
+            x: root.width - self.width - 6px;
+            y: root.art-size / 2 - self.height / 2;
+            width: 40px;
+            height: 40px;
+            material: 2;
+            has-icon: true;
+            icon: Icons.forward;
+            icon-size: 17px;
+            elevated: true;
+            fade: hover.has-hover && fl.content-x > fl.width - fl.content-width + 1px ? 1 : 0;
+            animate fade { duration: Motion.fade; }
+            clicked => { root.glide(-fl.width * 0.8); }
+        }
+    }
+}
+
+// Designed empty / error state: icon on a glass disc, title, text, actions.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon: Icons.sparkle;
+    in property <string> title;
+    in property <string> text;
+    in property <string> action;
+    in property <string> action2;
+    callback act();
+    callback act2();
+    property <bool> shown;
+    init => { shown = true; }
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 360ms; easing: ease-out; }
+    alignment: center;
+    spacing: 12px;
+    padding: 30px;
+    HorizontalLayout {
+        alignment: center;
+        GlassSurface {
+            width: 76px;
+            height: 76px;
+            radius: 38px;
+            material: 1;
+            refraction: 20px;
+            transform-scale: root.shown ? 1.0 : 0.7;
+            animate transform-scale { duration: Motion.release; easing: spring(0.35); }
+            Icon { source: root.icon; width: 32px; height: 32px; tint: Theme.accent; }
+        }
+    }
+    Text { text: root.title; color: Theme.text; font-size: 19px; font-weight: 700; horizontal-alignment: center; font-family: Theme.display-font; }
+    Text { text: root.text; color: Theme.text-2; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
+    if root.action != "" || root.action2 != "": HorizontalLayout {
+        alignment: center;
+        spacing: 10px;
+        padding-top: 6px;
+        if root.action != "": GlassButton { text: root.action; tint: Theme.accent; foreground: Theme.on-accent; height: 40px; clicked => { root.act(); } }
+        if root.action2 != "": ActionButton { text: root.action2; height: 40px; clicked => { root.act2(); } }
+    }
+}
+
+// Inline notice (small messages inside pages).
+export component Notice inherits Rectangle {
+    in property <string> text;
+    in property <string> action;
+    callback act();
+    height: lay.preferred-height;
+    border-radius: 16px;
+    background: Theme.fill-1;
+    border-width: 1px;
+    border-color: Theme.separator;
+    lay := HorizontalLayout {
+        padding: 14px;
+        padding-left: 16px;
+        spacing: 14px;
+        Text {
+            text: root.text;
+            color: Theme.text-2;
+            font-size: 13.5px;
+            wrap: word-wrap;
+            vertical-alignment: center;
+        }
+        if root.action != "": ActionButton {
+            text: root.action;
+            clicked => { root.act(); }
+        }
+    }
+}
+
+// Subtle network status: "Spotify is busy · retrying in 42 s".
+export component StatusPill inherits GlassSurface {
+    in property <bool> show: State.net-visible;
+    material: 2;
+    radius: 18px;
+    elevated: true;
+    height: 36px;
+    width: lay.preferred-width;
+    fade: show ? 1 : 0;
+    transform-scale: show ? 1.0 : 0.85;
+    animate fade { duration: Motion.fade; }
+    animate transform-scale { duration: Motion.release; easing: spring(0.3); }
+    lay := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 14px;
+        spacing: 8px;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            source: State.net-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
+            width: 15px;
+            height: 15px;
+            tint: State.net-kind == "offline" ? Theme.danger : Theme.accent;
+        }
+        Text {
+            text: State.net-text + (State.net-countdown > 0 ? " · retrying in " + State.net-countdown + " s" : "");
+            color: Theme.text-2;
+            font-size: 12.5px;
+            vertical-alignment: center;
+        }
+    }
+}

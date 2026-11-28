@@ -1,0 +1,372 @@
+// Shared data model between Rust and the UI. Rust fills these properties
+// and handles the callbacks (see src/ui/).
+
+export struct Card {
+    list: string,      // owning list id (for art requests)
+    index: int,
+    kind: string,      // album | playlist | artist | local-album | local-playlist | liked
+    id: string,
+    uri: string,
+    title: string,
+    subtitle: string,
+    image: image,
+    has-image: bool,
+    round: bool,
+}
+
+export struct Row {
+    list: string,
+    index: int,
+    title: string,
+    subtitle: string,  // artists
+    album: string,
+    duration: string,
+    number: string,
+    image: image,
+    has-image: bool,
+    explicit: bool,
+    playable: bool,
+    active: bool,      // this row is the playing track
+    liked: bool,
+    local: bool,
+}
+
+export struct Section {
+    title: string,
+    list: string,
+    style: string,     // "cards" | "quick" | "rows"
+    cards: [Card],
+    rows: [Row],
+}
+
+export struct LyricLine { text: string, ms: int }
+
+export struct MenuEntry { id: string, label: string, icon: image, danger: bool, checked: bool }
+
+export struct Choice { value: string, label: string }
+
+export global State {
+    // ------------------------------------------------------------ appearance & input
+    // Dark is the default; Settings → Desktop → Appearance switches it.
+    in-out property <bool> dark: true;
+    in property <int> s-appearance;         // 0 dark · 1 light · 2 follow the system
+    in property <bool> s-reduce-motion-system;  // the desktop asked for no animations
+    // The pointer in window coordinates (Rust follows it): the glass's
+    // specular highlights turn toward it.
+    in property <length> pointer-x: -10000px;
+    in property <length> pointer-y: -10000px;
+    in property <bool> pointer-in;
+    // Track selection: a single click selects a row, a double click plays it.
+    in-out property <string> sel-list;
+    in-out property <int> sel-index: -1;
+
+    // ------------------------------------------------------------ navigation
+    in-out property <string> page: "home";  // home|search|library|local|settings|detail|login
+    in property <string> page-title;
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <bool> entering;            // drives page enter transition
+    in property <int> nav-dir: 1;           // +1 forward, -1 back (slide direction)
+    in property <string> date-text;
+    in-out property <string> settings-section: "account";
+    in-out property <bool> sidebar-pinned-compact;
+    in property <bool> loading;
+    in property <bool> spotify-loading;     // home: Spotify sections still on their way
+    in property <string> error;
+    in property <string> error-kind;        // "" | limited | offline | other
+
+    // ------------------------------------------------------------ network status (Spotify)
+    in property <bool> net-visible;
+    in property <string> net-kind;          // limited | offline
+    in property <string> net-text;
+    in property <int> net-countdown;        // seconds until automatic retry
+    in property <string> net-stats;
+    in property <string> display-text;
+    in-out property <string> library-tab: "playlists"; // playlists|albums|artists
+    in-out property <string> local-tab: "albums";      // albums|tracks|playlists
+    in-out property <int> width-class: 2;   // 0 compact, 1 medium, 2 wide (set by window)
+
+    // ------------------------------------------------------------ account
+    in property <bool> logged-in;
+    in property <bool> logging-in;
+    // "" | opening | window (Spotify's sign-in window waits for you) |
+    // browser (fallback) | finishing | silent (recovering a saved session)
+    in property <string> login-stage;
+    // What every Sign in button says, following the sign-in.
+    out property <string> login-label: !logging-in ? "Sign in with Spotify"
+        : login-stage == "window" ? "Continue in the Spotify window"
+        : login-stage == "browser" ? "Continue in your browser"
+        : login-stage == "opening" ? "Opening Spotify…"
+        : "Signing in…";
+    in property <string> user-name;
+    in property <string> plan;              // "Premium" | "Free" | ""
+    in property <bool> free-plan;
+    in property <string> engine-state;      // short human status
+    in property <bool> webplayer-running;
+
+    // ------------------------------------------------------------ home
+    in property <string> greeting;
+    in property <[Section]> home-sections;
+
+    // ------------------------------------------------------------ search
+    in-out property <string> search-text;
+    in property <bool> search-busy;
+    in property <[Row]> search-tracks;
+    in property <[Card]> search-artists;
+    in property <[Card]> search-albums;
+    in property <[Card]> search-playlists;
+    in property <[Card]> search-local;
+    in property <[Row]> search-local-tracks;
+    // Instant results from what's already stored (no network).
+    in property <[Row]> search-library-tracks;
+    in property <[Card]> search-library-albums;
+    in property <[Card]> search-library-artists;
+    in property <[Row]> search-browsed;
+    // Calm note when Spotify's own search can't answer right now.
+    in property <string> search-note;
+    in property <[string]> recent-searches;
+    in-out property <string> search-filter: "all";   // all|songs|artists|albums|playlists|local
+    callback search-recent(string);
+    callback search-forget(string);
+    callback search-clear-recent();
+
+    // ------------------------------------------------------------ grids (library / local)
+    in property <[Card]> grid-cards;
+    in property <[Row]> grid-rows;
+    in property <string> grid-empty;
+
+    // ------------------------------------------------------------ detail page
+    in property <string> d-kind;            // Album | Playlist | Artist | Liked Songs | …
+    in property <string> d-title;
+    in property <string> d-subtitle;
+    in property <string> d-meta;
+    in property <image> d-image;
+    in property <bool> d-has-image;
+    in property <bool> d-round;
+    in property <bool> d-can-save;
+    in property <bool> d-saved;
+    in property <bool> d-can-shuffle: true;
+    in property <bool> d-editable;          // own playlist: rows can be removed
+    in property <bool> d-can-rename;
+    in property <bool> d-can-delete;
+    in property <[Row]> d-rows;
+    in property <string> d-rows-title;
+    in property <[Card]> d-cards;
+    in property <string> d-cards-title;
+    in property <color> d-tint: #3a3f6a;
+    // Light from the page's artwork: a glow behind the cover.
+    in property <color> d-glow: #5b64c8;
+
+    // ------------------------------------------------------------ now playing
+    in property <bool> np-active;
+    in property <bool> np-playing;
+    in property <bool> np-buffering;
+    in property <string> np-title;
+    in property <string> np-artist;
+    in property <string> np-album;
+    in property <string> np-quality;
+    in property <image> np-art;
+    in property <bool> np-has-art;
+    in property <int> np-art-serial;        // bumps on artwork change (animations)
+    // Song change motion: which way it went (1 next, -1 previous, 0 picked),
+    // the titles it left, and one frame of "entering" when titles / cover
+    // change (the first pose of their animations; nowplaying::entering).
+    in property <int> np-dir: 1;
+    in property <string> np-title-prev;
+    in property <string> np-artist-prev;
+    in property <bool> np-text-entering;
+    in property <bool> np-art-entering;
+    in property <image> np-art-a;           // Now Playing cross-fade slots
+    in property <image> np-art-b;
+    in property <bool> np-art-show-a: true;
+    in property <int> np-duration-ms;
+    in-out property <int> np-position-ms;
+    // The position in whole seconds, for the time labels: it changes once a
+    // second, where np-position-ms changes on every tick (a Text bound to
+    // the latter cost Slint a second frame per tick).
+    in-out property <int> np-position-s;
+    in property <bool> np-liked;
+    in property <bool> np-can-like;
+    in property <bool> np-full-control: true;
+    // Spotify Free: an ad is playing; and the controls Spotify allows now.
+    in property <bool> np-ad;
+    in property <bool> np-can-next: true;
+    in property <bool> np-can-prev: true;
+    in property <bool> np-can-seek: true;
+    in property <bool> np-has-album;
+    in property <bool> np-has-artist;
+    in-out property <int> volume: 70;
+    in property <bool> shuffle;
+    in property <string> repeat: "off";     // off|all|one
+
+    // ------------------------------------------------------------ dynamic backdrop
+    in property <image> bg-a;
+    in property <image> bg-b;
+    in property <bool> bg-show-a: true;
+    in property <bool> bg-has-art;
+    in property <color> accent: #8b9cff;
+    in property <color> base: #161826;
+    in property <bool> translucent;
+    // Faint grain tiled over the backdrop (dithers its gradients; art.rs).
+    in property <image> grain;
+    // How far the open detail page has scrolled: its light (app.slint
+    // DetailLight) lies under the whole window and follows the header.
+    in-out property <length> d-scrolled;
+    // The open list's Play or Shuffle is starting it ("play" | "shuffle").
+    in property <string> d-starting;
+    // Bumped when a Play / Shuffle start has started (the button answers).
+    in property <int> d-play-ok;
+    in property <int> d-shuffle-ok;
+    in property <bool> reduce-transparency;
+    in property <bool> reduce-motion;
+
+    // ------------------------------------------------------------ overlays
+    in-out property <bool> np-expanded;
+    // The progress bars' track widths, reported by them: the position ticks
+    // about once per pixel of the bar in view (nowplaying::restart_ticker).
+    in-out property <length> bar-progress-width: 1000px;
+    in-out property <length> sheet-progress-width: 1000px;
+    in-out property <length> mini-progress-width: 1000px;
+    out property <length> progress-width: mini-mode ? mini-progress-width : np-expanded ? sheet-progress-width : bar-progress-width;
+    in-out property <string> np-panel;      // "" | queue | lyrics
+    in property <[Row]> queue-rows;
+    in property <string> queue-note;
+    in property <[LyricLine]> lyrics;
+    in property <int> lyric-index: -1;
+    in property <string> lyrics-status;
+    in property <bool> lyrics-synced;
+    in-out property <bool> mini-mode;
+
+    in property <[MenuEntry]> menu-entries;
+    in-out property <bool> menu-open;
+    // Where the menu sits, already kept inside the window by Rust (which
+    // also closes it on a press outside it, letting that press through).
+    in property <length> menu-x;
+    in property <length> menu-y;
+    out property <length> menu-w: 250px;
+    out property <length> menu-item-h: 38px;
+
+    in property <string> toast;
+    in property <bool> toast-visible;
+    in property <bool> toast-error;
+    in property <string> toast-action;
+    in property <bool> s-free-web-player;
+    in property <bool> s-block-ads;
+    in property <bool> s-update-checks;
+    // Updates (Settings → About): "" | checking | latest | available |
+    // downloading | installing | installed
+    in property <string> update-state;
+    in property <string> update-version;
+    in property <string> update-summary;
+    in property <int> update-progress;
+    in property <bool> update-can-install;
+    callback check-updates();
+    callback install-update();
+    // Sound effects (Settings → Sound)
+    in property <bool> fx-enabled;
+    in property <string> fx-preset-label;
+    in property <[float]> fx-eq: [0, 0, 0, 0, 0, 0, 0];   // dB, −12…12
+    in property <float> fx-bass;                          // dB, 0…12
+    in property <float> fx-width: 1.0;                    // 0…2
+    in property <int> fx-reverb;                          // 0 off … 3 arena
+    in property <float> fx-reverb-mix: 0.25;              // 0…1
+    in property <string> fx-status;
+    // An equaliser band is held: the Settings page mustn't take the drag as a scroll.
+    in-out property <bool> fx-dragging;
+
+    in-out property <bool> prompt-open;
+    in property <string> prompt-title;
+    in-out property <string> prompt-text;
+    in property <string> prompt-action: "Create";
+
+    // ------------------------------------------------------------ settings
+    in property <[string]> device-labels;
+    in property <int> device-index;
+    in property <[string]> bitrate-labels;
+    in property <int> bitrate-index;
+    in property <bool> s-normalisation;
+    in property <bool> s-close-to-tray;
+    in property <bool> s-notifications;
+    in property <bool> s-match-rate;
+    in property <bool> s-blur;
+    in property <bool> s-pause-on-sleep;
+    in property <string> s-device-name;
+    in property <int> s-cache-mb;
+    in property <int> s-idle-minutes;
+    in property <[string]> s-music-dirs;
+    in property <string> s-import-dir;
+    in property <string> s-scan-status;
+    in property <string> version;
+    in property <string> memory-usage;
+
+    // ------------------------------------------------------------ callbacks
+    callback navigate(string);              // page id
+    callback back();
+    callback forward();
+    callback open-card(Card);
+    callback play-card(Card);
+    callback card-art(string, int, length); // list, index, drawn size (lazy artwork)
+    callback row-art(string, int);
+    callback play-row(string, int);
+    callback row-menu(string, int, length, length);
+    callback like-row(string, int);
+    callback menu-pick(string);
+    callback search(string);
+    callback detail-play();
+    callback detail-shuffle();
+    callback detail-save();
+    callback detail-rename();
+    callback detail-delete();
+    callback set-library-tab(string);
+    callback set-local-tab(string);
+
+    callback toggle-play();
+    callback next();
+    callback prev();
+    callback seek(int);                     // ms
+    callback seek-by(int);
+    callback set-volume(int);
+    callback toggle-mute();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback like-current();
+    callback open-np-album();
+    callback open-np-artist();
+    callback set-panel(string);
+    callback lyric-seek(int);
+    callback queue-play(int);
+    callback queue-remove(int);
+    callback queue-clear();
+    callback toggle-mini();
+    callback show-spotify-window();
+
+    callback login();
+    callback logout();
+    callback recheck-plan();
+    callback prompt-accept(string);
+    callback prompt-cancel();
+    callback new-playlist();
+
+    callback set-device(int);
+    callback set-bitrate(int);
+    callback pick-device(length, length);   // opens the device picker menu at x, y
+    callback pick-bitrate(length, length);
+    callback set-appearance(int);
+    callback set-toggle(string, bool);
+    callback fx-band(int, float, bool);   // band, dB, final (false while dragging)
+    callback fx-value(string, float, bool); // "bass" | "width" | "reverb-mix" | "reverb", value, final
+    callback pick-fx-preset(length, length);
+    callback fx-reset();
+    callback set-number(string, int);
+    callback set-text(string, string);
+    callback add-music-dir();
+    callback remove-music-dir(int);
+    callback rescan();
+    callback import-files(bool);            // move?
+    callback choose-import-dir();
+    callback dismiss-toast();
+    callback toast-act();
+    callback quit();
+    callback open-in-spotify(string);       // Free fallback: show this section in Spotify's window
+    callback key(string, bool, bool, bool) -> bool; // text, ctrl, shift, alt
+}

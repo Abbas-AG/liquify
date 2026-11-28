@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Riffle
+GenericName=Music Player
+Comment=Native music player for local files and Spotify
+Exec=riffle %U
+Icon=riffle
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+MimeType=audio/flac;audio/x-flac;audio/mpeg;audio/ogg;audio/x-vorbis+ogg;audio/opus;audio/wav;audio/x-wav;audio/mp4;audio/x-m4a;audio/aac;audio/x-aiff;x-scheme-handler/spotify;
+Keywords=spotify;music;player;flac;
+StartupWMClass=riffle
+StartupNotify=true

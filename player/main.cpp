@@ -1,0 +1,587 @@
+// riffle-player: Riffle's playback engine for Spotify Free. It hosts
+// Spotify's own web player (Qt WebEngine + Google's Widevine module, whose
+// path Riffle passes as a Chromium switch), with Spotify's Free rules
+// untouched (ads: see the ad blocker below and in bridge.js). Riffle talks to it over stdin/stdout, one JSON object
+// per line, and shows everything in its own interface.
+//
+// Normally it runs headless (Qt's offscreen platform): no window ever
+// appears. Sign-in mode (RIFFLE_WEB_SIGNIN_URL) is Riffle's one sign-in:
+// Spotify's own sign-in page, which signs in this profile (so the web
+// player is signed in) and hands Riffle its account authorisation through
+// the loopback redirect. Its window appears only when Spotify needs the
+// person (a password, a consent); with a live session it completes unseen.
+#include <QApplication>
+#include <QGuiApplication>
+#include <QTimer>
+#include <functional>
+#include <QCloseEvent>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QMainWindow>
+#include <QToolBar>
+#include <QAction>
+#include <QIcon>
+#include <QDialog>
+#include <QVBoxLayout>
+#include <QSocketNotifier>
+#include <QRegularExpression>
+#include <QSet>
+#include <QWebEnginePage>
+#include <QWebEngineProfile>
+#include <QWebEngineScript>
+#include <QWebEngineScriptCollection>
+#include <QWebEngineSettings>
+#include <QWebEngineView>
+#include <QWebEngineFullScreenRequest>
+#include <QWebEngineUrlRequestInterceptor>
+#include <QJsonArray>
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <cstdio>
+#include <fcntl.h>
+#include <unistd.h>
+
+// SIGTERM/SIGINT/SIGHUP (Riffle quitting sends SIGTERM through
+// PR_SET_PDEATHSIG) end the app the normal way, from the event loop: a
+// process killed outright loses the cookie changes Chromium hadn't written
+// out yet (it writes them in batches), which is how a fresh Spotify
+// sign-in could be gone after a restart. Self-pipe: the handler only writes.
+static int g_sigPipe[2] = {-1, -1};
+static void onQuitSignal(int) {
+  const char b = 1;
+  const ssize_t r = write(g_sigPipe[1], &b, 1);
+  (void)r;
+}
+
+// Headless mode: the page is made visible only while it starts something
+// (Spotify's track lists render rows only while visible) and hidden again
+// as soon as it has, so it isn't painted while music plays.
+static std::function<void(bool)> g_setActive;
+// Sign-in mode: called when Spotify redirects to Riffle's loopback address.
+static std::function<void()> g_onSigninRedirect;
+
+// Ad blocker, off unless the listener switched it on in Riffle (Settings →
+// Spotify). Spotify puts audio ads into the play queue on its own servers,
+// so they can't be filtered out on the way in: blocking what an ad needs
+// (Spotify's ad services, or the ad's audio) leaves the player waiting on
+// that ad for good. Seen live: with Spotify's /ads/ and /ad-logic/ blocked,
+// playback stopped at the first ad and never moved on. An audio ad is
+// silenced by the bridge instead (bridge.js, ad blocker).
+// What is blocked here: the ad and tracking networks' scripts, frames,
+// images and pings (the page's display ads, never shown headless anyway).
+// Nothing of Spotify's own, and no media or XHR/fetch, which is how an
+// in-stream ad's audio and data arrive. Playback reporting (how artists are
+// credited and paid for plays) passes untouched.
+class AdBlock : public QWebEngineUrlRequestInterceptor {
+public:
+  std::atomic<bool> on{false};
+  // Sign-in mode: nothing is blocked (a captcha or a sign-in provider may
+  // load from any of these hosts).
+  std::atomic<bool> passAll{false};
+  std::atomic<int> blocked{0};
+  // Third-party analytics and tracking the page loads (seen live): blocked
+  // whether or not the ad blocker is on. A hidden music player needs none
+  // of it, and each script costs memory and CPU. Spotify's own services,
+  // including play reporting (gabo-receiver-service), are not on it.
+  static bool isTracker(const QUrl &u) {
+    static const QStringList hosts = {
+        "google-analytics.com", "analytics.google.com", "googletagmanager.com", "sentry.io", "hotjar.com", "hotjar.io",
+        "fastly-insights.com", "analytics.tiktok.com", "redditstatic.com", "ads-twitter.com", "analytics.twitter.com",
+        "pinimg.com", "sc-static.net", "contentsquare.net", "heap-api.com", "heapanalytics.com", "connect.facebook.net",
+        "bat.bing.com", "clarity.ms"};
+    const QString host = u.host().toLower();
+    for (const QString &h : hosts)
+      if (host == h || host.endsWith("." + h)) return true;
+    // Google's Cast sender library: nothing here casts.
+    if (host == "www.gstatic.com" && (u.path().startsWith("/cast/") || u.path().startsWith("/eureka/"))) return true;
+    // Google's ad-audience pings (www.google.<tld>/ads/ga-audiences).
+    if (host.startsWith("www.google.") && u.path().startsWith("/ads/")) return true;
+    return false;
+  }
+  static bool isAdNetwork(const QUrl &u) {
+    static const QStringList hosts = {
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "googletagservices.com",
+        "adnxs.com", "adsrvr.org", "moatads.com", "pubmatic.com", "rubiconproject.com",
+        "amazon-adsystem.com", "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "casalemedia.com",
+        "openx.net", "scorecardresearch.com"};
+    const QString host = u.host().toLower();
+    for (const QString &h : hosts)
+      if (host == h || host.endsWith("." + h)) return true;
+    return false;
+  }
+  static bool trackerType(QWebEngineUrlRequestInfo::ResourceType t) {
+    return t != QWebEngineUrlRequestInfo::ResourceTypeMainFrame && t != QWebEngineUrlRequestInfo::ResourceTypeMedia;
+  }
+  static bool mayBlock(QWebEngineUrlRequestInfo::ResourceType t) {
+    switch (t) {
+      case QWebEngineUrlRequestInfo::ResourceTypeScript:
+      case QWebEngineUrlRequestInfo::ResourceTypeSubFrame:
+      case QWebEngineUrlRequestInfo::ResourceTypeImage:
+      case QWebEngineUrlRequestInfo::ResourceTypeStylesheet:
+      case QWebEngineUrlRequestInfo::ResourceTypePing:
+      case QWebEngineUrlRequestInfo::ResourceTypePrefetch:
+        return true;
+      default:
+        return false;   // media, XHR/fetch, workers, …: an in-stream ad may need them
+    }
+  }
+  void interceptRequest(QWebEngineUrlRequestInfo &info) override {
+    // Development only (never set by Riffle): every request's host, first
+    // path segments and type, to see what Spotify's player fetches.
+    static const bool logReq = qEnvironmentVariableIsSet("RIFFLE_WEB_DEV") && qEnvironmentVariableIsSet("RIFFLE_WEB_LOGREQ");
+    if (logReq) {
+      const QUrl u = info.requestUrl();
+      const QString host = u.host();
+      const QString path = u.path().section('/', 0, 2);
+      const int rt = int(info.resourceType());
+      QMetaObject::invokeMethod(qApp, [host, path, rt]() {
+        QJsonObject o{{"type", "req"}, {"host", host}, {"path", path}, {"rt", rt}};
+        QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact);
+        fwrite(b.constData(), 1, b.size(), stdout);
+        fputc('\n', stdout);
+        fflush(stdout);
+      }, Qt::QueuedConnection);
+    }
+    if (passAll.load(std::memory_order_relaxed)) return;
+    const bool tracker = trackerType(info.resourceType()) && isTracker(info.requestUrl());
+    if (!tracker && (!on.load(std::memory_order_relaxed) || !mayBlock(info.resourceType()) || !isAdNetwork(info.requestUrl()))) return;
+    info.block(true);
+    blocked.fetch_add(1, std::memory_order_relaxed);
+    // Each host once per run, for Riffle's log (the host only, no path).
+    const QString host = info.requestUrl().host().toLower();
+    QMetaObject::invokeMethod(qApp, [host, type = int(info.resourceType())]() {
+      static QSet<QString> seen;
+      if (seen.contains(host)) return;
+      seen.insert(host);
+      QJsonObject o{{"type", "blocked"}, {"host", host}, {"resource", type}};
+      QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact);
+      fwrite(b.constData(), 1, b.size(), stdout);
+      fputc('\n', stdout);
+      fflush(stdout);
+    }, Qt::QueuedConnection);
+  }
+};
+static AdBlock *g_adblock = nullptr;
+// Leaves the album/playlist view for a light page a while after the last
+// start (see bridge.js `rest`). Long enough that the next click in the same
+// list finds its rows already there.
+static QTimer *g_restTimer = nullptr;
+
+// RIFFLE_WEB_REST_MS: tests shorten it.
+static int restMs() {
+  static const int ms = qEnvironmentVariableIsSet("RIFFLE_WEB_REST_MS") ? qEnvironmentVariableIntValue("RIFFLE_WEB_REST_MS") : 45000;
+  return ms;
+}
+
+static void emitLine(const QJsonObject &o) {
+  QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact);
+  fwrite(b.constData(), 1, b.size(), stdout);
+  fputc('\n', stdout);
+  fflush(stdout);
+}
+
+// Sign-in mode: Spotify's authorisation page (accounts.spotify.com) for
+// Riffle's login, given by Riffle. Anything else is refused.
+static QString signinUrl() {
+  static const QString u = [] {
+    const QString v = qEnvironmentVariable("RIFFLE_WEB_SIGNIN_URL");
+    if (v.isEmpty()) return QString();
+    if (v.startsWith("https://accounts.spotify.com/")) return v;
+    // Tests: a local stand-in for Spotify's accounts page.
+    if (qEnvironmentVariableIsSet("RIFFLE_WEB_TEST_URL") && v.startsWith("http://127.0.0.1:")) return v;
+    fprintf(stderr, "refusing sign-in URL\n");
+    return QString();
+  }();
+  return u;
+}
+static bool signinMode() { return qEnvironmentVariableIsSet("RIFFLE_WEB_SIGNIN_URL"); }
+
+// The loopback address Spotify sends the browser back to with Riffle's
+// authorisation (the redirect librespot registers: 127.0.0.1:8898/login).
+static bool isLoopbackRedirect(const QUrl &u) {
+  return u.scheme() == "http" && u.host() == "127.0.0.1" && u.port() == 8898 && u.path() == "/login";
+}
+
+static QString startUrl() {
+  if (signinMode()) return signinUrl().isEmpty() ? QString("about:blank") : signinUrl();
+  // Test hook: the bridge test loads a local page instead of Spotify.
+  const QString t = qEnvironmentVariable("RIFFLE_WEB_TEST_URL");
+  // Start on a page without artwork or long lists: nothing is shown, and
+  // Home would cost ~60 MB more for nothing. Playback works from any page.
+  return t.isEmpty() ? QString("https://open.spotify.com/preferences") : t;
+}
+
+// Hosts a link may lead to from a *user click* without leaving the window:
+// Spotify itself and the sign-in providers its login offers. Redirects and
+// form posts (how sign-in flows move between these sites) are never blocked.
+static bool keepInside(const QUrl &url) {
+  static const QRegularExpression re(
+      R"(^(.+\.)?(spotify\.com|scdn\.co|spotifycdn\.com|spotify\.link|youtube\.com|gstatic\.com|googleusercontent\.com|facebook\.com|fbcdn\.net|apple\.com|icloud\.com)$|^(.+\.)?google\.[a-z.]+$)");
+  return re.match(url.host()).hasMatch();
+}
+
+class Page : public QWebEnginePage {
+public:
+  Page(QWebEngineProfile *p, QObject *parent) : QWebEnginePage(p, parent) {}
+protected:
+  void javaScriptConsoleMessage(JavaScriptConsoleMessageLevel, const QString &msg, int, const QString &) override {
+    if (!msg.startsWith("RIFFLE:")) return;   // never forward the site's own console output
+    QJsonDocument d = QJsonDocument::fromJson(msg.mid(7).toUtf8());
+    if (!d.isObject()) return;
+    const QString t = d.object().value("type").toString();
+    if (g_setActive && (t == "started" || t == "error" || t == "search_done")) g_setActive(false);
+    // The bridge starts something again (Spotify ignored a press): the page
+    // is shown meanwhile, as for any start, and the light page waits.
+    if (t == "pressed_again") { if (g_setActive) g_setActive(true); if (g_restTimer) g_restTimer->stop(); }
+    // Once something has started, leave the album/playlist view for a light
+    // page later (see bridge.js `rest`): nothing is shown, so nothing is lost.
+    if ((t == "started" || t == "search_done") && g_restTimer) g_restTimer->start(restMs());
+    emitLine(d.object());
+  }
+  bool acceptNavigationRequest(const QUrl &url, NavigationType type, bool isMainFrame) override {
+    if (!isMainFrame) return true;
+    // Sign-in finished: Spotify sends the page back to Riffle's loopback
+    // listener with the authorisation. The listener answers it; the window
+    // goes away at once rather than show that page.
+    if (signinMode() && isLoopbackRedirect(url)) {
+      if (g_onSigninRedirect) g_onSigninRedirect();
+      return true;
+    }
+    if (qEnvironmentVariableIsSet("RIFFLE_WEB_TEST_URL") && url.host() == "127.0.0.1") return true;
+    const QString scheme = url.scheme();
+    if (scheme != "https" && scheme != "http" && scheme != "about" && scheme != "data" && scheme != "blob") {
+      emitLine({{"type", "open_external"}, {"url", url.toString()}});   // mailto:, spotify:, …
+      return false;
+    }
+    // Only a link the user clicks to an unrelated site goes to their browser.
+    if (type == NavigationTypeLinkClicked && !keepInside(url)) {
+      emitLine({{"type", "open_external"}, {"url", url.toString()}});
+      return false;
+    }
+    return true;
+  }
+  QWebEnginePage *createWindow(WebWindowType type) override;
+};
+
+// Popup windows (e.g. "Continue with Google/Apple/Facebook" when the site opens
+// one): same profile, keeps window.opener so the sign-in can report back.
+class Popup : public QDialog {
+public:
+  QWebEngineView *view;
+  Popup(QWebEngineProfile *profile, QWidget *parent) : QDialog(parent) {
+    setWindowTitle("Riffle · Spotify sign-in");
+    resize(520, 720);
+    setAttribute(Qt::WA_DeleteOnClose);
+    auto *lay = new QVBoxLayout(this);
+    lay->setContentsMargins(0, 0, 0, 0);
+    view = new QWebEngineView(this);
+    auto *page = new Page(profile, view);
+    view->setPage(page);
+    lay->addWidget(view);
+    QObject::connect(page, &QWebEnginePage::windowCloseRequested, this, &QDialog::close);
+    QObject::connect(page, &QWebEnginePage::titleChanged, this, [this](const QString &t) { if (!t.isEmpty()) setWindowTitle(t + " · Riffle"); });
+  }
+};
+
+static QWidget *g_mainWindow = nullptr;
+QWebEnginePage *Page::createWindow(WebWindowType) {
+  auto *popup = new Popup(profile(), g_mainWindow);
+  popup->show();
+  return popup->view->page();
+}
+
+class Window : public QMainWindow {
+public:
+  bool reallyQuit = false;
+protected:
+  void closeEvent(QCloseEvent *e) override {
+    if (reallyQuit) { e->accept(); return; }
+    if (signinMode()) {
+      // Closing the sign-in window cancels the sign-in.
+      emitLine({{"type", "signin"}, {"state", "closed"}});
+      e->accept();
+      reallyQuit = true;
+      QTimer::singleShot(0, qApp, &QCoreApplication::quit);
+      return;
+    }
+    hide();
+    e->ignore();
+    emitLine({{"type", "window"}, {"visible", false}});
+  }
+};
+
+int main(int argc, char **argv) {
+  QApplication::setApplicationName("riffle-player");
+  // The desktop knows Riffle as "riffle", or by the Flatpak's ID.
+  const QString appId = qEnvironmentVariableIsEmpty("FLATPAK_ID") ? QString("riffle") : qEnvironmentVariable("FLATPAK_ID");
+  QApplication::setDesktopFileName(appId);
+  QApplication app(argc, argv);
+  app.setQuitOnLastWindowClosed(false);
+
+  const QString dataDir = qEnvironmentVariable("RIFFLE_WEB_DATA");
+  const QString cacheDir = qEnvironmentVariable("RIFFLE_WEB_CACHE");
+  if (dataDir.isEmpty() || cacheDir.isEmpty()) { fprintf(stderr, "RIFFLE_WEB_DATA/RIFFLE_WEB_CACHE not set\n"); return 2; }
+
+  // Persistent, Riffle-only profile: the web player's own login cookies live here.
+  auto *profile = new QWebEngineProfile("riffle-spotify", &app);
+  profile->setPersistentStoragePath(dataDir);
+  profile->setCachePath(cacheDir);
+  profile->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
+  profile->setHttpCacheType(QWebEngineProfile::DiskHttpCache);
+  profile->setHttpCacheMaximumSize(256 * 1024 * 1024);
+  // English UI: the bridge reads the player's (English) control labels.
+  profile->setHttpAcceptLanguage("en-US,en;q=0.9");
+  profile->setSpellCheckEnabled(false);
+
+  g_adblock = new AdBlock();
+  g_adblock->on = qEnvironmentVariable("RIFFLE_ADBLOCK") == "1" && !signinMode();
+  g_adblock->passAll = signinMode();
+  profile->setUrlRequestInterceptor(g_adblock);
+
+  QFile f(":/bridge.js");
+  if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "bridge script missing\n"); return 3; }
+  const QString bridgeSource = QString::fromUtf8(f.readAll());
+  // The bridge starts with the blocker's current state: installed again on
+  // each change (`adblock`), so a page that reloads later starts with it too.
+  auto installBridge = [profile, bridgeSource](bool adblock) {
+    for (const QWebEngineScript &old : profile->scripts()->find("riffle-bridge")) profile->scripts()->remove(old);
+    QWebEngineScript s;
+    s.setName("riffle-bridge");
+    s.setSourceCode(QString("window.__riffleAdblock = %1;\n").arg(adblock ? "true" : "false") + bridgeSource);
+    s.setInjectionPoint(QWebEngineScript::DocumentCreation);
+    s.setWorldId(QWebEngineScript::MainWorld);   // needs the page's navigator.mediaSession
+    s.setRunsOnSubFrames(false);
+    profile->scripts()->insert(s);
+  };
+  // The bridge drives the player; the sign-in pages get nothing injected.
+  if (!signinMode()) installBridge(g_adblock->on);
+
+  Window win;
+  g_mainWindow = &win;
+  win.setWindowTitle(signinMode() ? "Sign in to Spotify · Riffle" : "Riffle · Spotify");
+  win.setWindowIcon(QIcon::fromTheme(appId));
+  if (signinMode()) win.resize(500, 840); else win.resize(1000, 760);
+  auto *view = new QWebEngineView(&win);
+  auto *page = new Page(profile, view);
+  view->setPage(page);
+  page->settings()->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
+  // A music player needs none of these; each costs memory or work.
+  for (auto a : {QWebEngineSettings::WebGLEnabled, QWebEngineSettings::Accelerated2dCanvasEnabled, QWebEngineSettings::PluginsEnabled,
+                 QWebEngineSettings::PdfViewerEnabled, QWebEngineSettings::ScrollAnimatorEnabled, QWebEngineSettings::DnsPrefetchEnabled,
+                 QWebEngineSettings::TouchIconsEnabled, QWebEngineSettings::AutoLoadIconsForPage, QWebEngineSettings::NavigateOnDropEnabled})
+    page->settings()->setAttribute(a, false);
+  page->settings()->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, true);
+  QObject::connect(page, &QWebEnginePage::fullScreenRequested, [](QWebEngineFullScreenRequest r) { r.accept(); });
+  // Protected-media (Widevine) permission: Spotify needs it to play anything.
+  QObject::connect(page, &QWebEnginePage::permissionRequested, [](QWebEnginePermission p) {
+    // The sign-in pages need nothing (no camera, location, notifications…).
+    if (signinMode() || p.permissionType() == QWebEnginePermission::PermissionType::Notifications) p.deny(); else p.grant();
+  });
+  win.setCentralWidget(view);
+  // Slim native toolbar: back/forward/reload for the page, and a way to Riffle's own window.
+  auto *tb = new QToolBar(&win);
+  tb->setMovable(false);
+  tb->setIconSize(QSize(18, 18));
+  tb->addAction(view->pageAction(QWebEnginePage::Back));
+  tb->addAction(view->pageAction(QWebEnginePage::Forward));
+  tb->addAction(view->pageAction(QWebEnginePage::Reload));
+  auto *spacer = new QWidget(tb);
+  spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  tb->addWidget(spacer);
+  if (!signinMode()) {
+    QAction *riffle = tb->addAction(QIcon::fromTheme(appId), "Local files && settings");
+    riffle->setToolTip("Open Riffle's window: your local music library, lyrics and settings");
+    QObject::connect(riffle, &QAction::triggered, []() { emitLine({{"type", "show_riffle"}}); });
+  }
+  win.addToolBar(Qt::TopToolBarArea, tb);
+  QObject::connect(page, &QWebEnginePage::loadFinished, [](bool ok) {
+    emitLine({{"type", "load"}, {"ok", ok}});
+  });
+  QObject::connect(page, &QWebEnginePage::renderProcessTerminated, [page](QWebEnginePage::RenderProcessTerminationStatus st, int code) {
+    emitLine({{"type", "error"}, {"message", QString("The Spotify page crashed (status %1, code %2); reloading.").arg(int(st)).arg(code)}});
+    page->triggerAction(QWebEnginePage::Reload);
+  });
+  g_restTimer = new QTimer(&app);
+  g_restTimer->setSingleShot(true);
+  QObject::connect(g_restTimer, &QTimer::timeout, [page]() { page->runJavaScript("window.__riffle && window.__riffle.rest()"); });
+  view->load(QUrl(startUrl()));
+  // Headless (Qt's offscreen platform): the window is "shown" only inside
+  // Qt, never on a screen, so the page gets a real viewport. Spotify's
+  // track lists render rows only inside a viewport, and a row has to exist
+  // before its play button can be pressed.
+  const bool headless = QGuiApplication::platformName() == "offscreen";
+  QTimer activeTimeout;
+  activeTimeout.setSingleShot(true);
+  // Every hide checks `active`, so a start that's under way is never cut
+  // short (e.g. one that arrives right after launch).
+  static bool active = false;
+  if (headless) {
+    win.setAttribute(Qt::WA_DontShowOnScreen);
+    win.show();   // once, so the page gets its size …
+    QTimer::singleShot(4000, &win, [&win]() { if (!active) win.hide(); });   // … then hidden until needed
+    g_setActive = [&win, &activeTimeout](bool on) {
+      active = on;
+      if (on) { win.show(); activeTimeout.start(30000); }
+      else { activeTimeout.stop(); QTimer::singleShot(1500, &win, [&win]() { if (!active) win.hide(); }); }
+    };
+    QObject::connect(&activeTimeout, &QTimer::timeout, &win, [&win]() { active = false; win.hide(); });
+  } else if (signinMode()) {
+    // Spotify's sign-in: shown only when it waits for the person. A page
+    // that has finished loading and stays put for a moment (the sign-in
+    // form, a consent page, an error) brings the window up; a live session
+    // goes straight on to the loopback redirect without it ever showing.
+    // RIFFLE_WEB_SIGNIN_SHOW: Riffle knows there's no session (a fresh
+    // profile), so the window comes up at once.
+    static bool redirected = false, shown = false;
+    // RIFFLE_WEB_SIGNIN_HIDDEN: a silent check of the saved session (never
+    // a window Riffle didn't ask for): it reports that the person is
+    // needed instead of showing the page.
+    static const bool hiddenOnly = qEnvironmentVariableIsSet("RIFFLE_WEB_SIGNIN_HIDDEN");
+    // Where the sign-in stopped, for Riffle's log: host and path only (the
+    // query can hold the authorisation's state).
+    auto where = [page]() { const QUrl u = page->url(); return u.host() + u.path(); };
+    auto showWin = [&win, where]() {
+      if (redirected || shown) return;
+      shown = true;
+      if (hiddenOnly) { emitLine({{"type", "signin"}, {"state", "needs_user"}, {"where", where()}}); return; }
+      win.show(); win.raise(); win.activateWindow();
+      emitLine({{"type", "signin"}, {"state", "shown"}, {"where", where()}});
+      emitLine({{"type", "window"}, {"visible", true}});
+    };
+    auto *settle = new QTimer(&app);
+    settle->setSingleShot(true);
+    settle->setInterval(qEnvironmentVariableIsSet("RIFFLE_WEB_SIGNIN_SETTLE_MS") ? qEnvironmentVariableIntValue("RIFFLE_WEB_SIGNIN_SETTLE_MS") : 1200);
+    QObject::connect(settle, &QTimer::timeout, &win, showWin);
+    g_onSigninRedirect = [&win, settle]() {
+      if (redirected) return;
+      redirected = true;
+      settle->stop();
+      win.hide();
+      emitLine({{"type", "signin"}, {"state", "redirect"}});
+    };
+    QObject::connect(page, &QWebEnginePage::loadStarted, settle, [settle]() { settle->stop(); });
+    QObject::connect(page, &QWebEnginePage::urlChanged, settle, [settle](const QUrl &u) {
+      if (isLoopbackRedirect(u)) { if (g_onSigninRedirect) g_onSigninRedirect(); return; }
+      if (settle->isActive()) settle->start();
+    });
+    QObject::connect(page, &QWebEnginePage::loadFinished, settle, [page, settle, showWin](bool ok) {
+      if (isLoopbackRedirect(page->url())) { if (g_onSigninRedirect) g_onSigninRedirect(); return; }
+      if (!ok) { showWin(); return; }   // an error page: the person should see it
+      settle->start();
+    });
+    if (signinUrl().isEmpty()) emitLine({{"type", "signin"}, {"state", "failed"}, {"message", "bad sign-in address"}});
+    else if (qEnvironmentVariableIsSet("RIFFLE_WEB_SIGNIN_SHOW")) showWin();
+  } else if (qEnvironmentVariableIsSet("RIFFLE_WEB_SHOW")) win.show();
+
+  // Commands from Riffle on stdin.
+  auto handle = [&](const QByteArray &line) {
+    QJsonObject c = QJsonDocument::fromJson(line).object();
+    const QString cmd = c.value("cmd").toString();
+    if (cmd == "show" && headless) { emitLine({{"type", "needs_window"}}); }   // Riffle restarts it on screen
+    else if (cmd == "show" && signinMode() && qEnvironmentVariableIsSet("RIFFLE_WEB_SIGNIN_HIDDEN")) {}
+    else if (cmd == "show") { win.show(); win.raise(); win.activateWindow(); emitLine({{"type", "window"}, {"visible", true}}); }
+    else if (cmd == "hide") { win.hide(); emitLine({{"type", "window"}, {"visible", false}}); }
+    else if (cmd == "toggle") { if (win.isVisible()) win.hide(); else { win.show(); win.raise(); win.activateWindow(); } emitLine({{"type", "window"}, {"visible", win.isVisible()}}); }
+    else if (cmd == "media") {
+      const QString action = c.value("action").toString();
+      const QString extra = c.contains("seekTime") ? QString("{seekTime:%1}").arg(c.value("seekTime").toDouble()) : "null";
+      static const QStringList allowed = {"play", "pause", "nexttrack", "previoustrack", "seekto", "seekforward", "seekbackward", "stop"};
+      if (allowed.contains(action))
+        page->runJavaScript(QString("window.__riffle && window.__riffle.act('%1', %2)").arg(action, extra));  // action is allow-listed
+    }
+    else if (cmd == "open") {
+      // path like /album/<id>; validated by Riffle, re-checked here.
+      const QString path = c.value("path").toString();
+      static const QRegularExpression re("^(/|/search|/collection/(tracks|albums|artists|playlists)|/(track|album|playlist|artist|episode|show)/[A-Za-z0-9]{22})$");
+      if (!re.match(path).hasMatch()) { emitLine({{"type", "error"}, {"message", "bad path"}}); return; }
+      const bool play = c.value("play").toBool(true);
+      // Optional: the row to start (0-based) and the track expected there.
+      const int index = c.contains("index") ? c.value("index").toInt(-1) : -1;
+      static const QRegularExpression track("^spotify:track:[A-Za-z0-9]{22}$");
+      const QString uri = track.match(c.value("uri").toString()).hasMatch() ? c.value("uri").toString() : QString();
+      // Relinked versions of that track (same validation), as a JS array.
+      QStringList linked;
+      for (const QJsonValue &l : c.value("linked").toArray())
+        if (track.match(l.toString()).hasMatch() && linked.size() < 8) linked << "'" + l.toString() + "'";
+      if (g_setActive && play) g_setActive(true);
+      // A list opened ahead of time (Riffle shows it) is left for the light
+      // page again later, like one that was started.
+      if (g_restTimer) { if (!play && !c.value("show").toBool()) g_restTimer->start(restMs()); else g_restTimer->stop(); }
+      page->runJavaScript(QString("window.__riffle && window.__riffle.openAndPlay('%1', %2, %3, %4, [%5])")
+                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(",")));
+      if (c.value("show").toBool()) { win.show(); win.raise(); win.activateWindow(); emitLine({{"type", "window"}, {"visible", true}}); }
+    }
+    else if (cmd == "eval" && qEnvironmentVariableIsSet("RIFFLE_WEB_DEV")) {
+      // Development only (never set by Riffle): inspect the page's DOM.
+      const QString id = c.value("id").toString();
+      page->runJavaScript(c.value("js").toString(), [id](const QVariant &v) {
+        emitLine({{"type", "eval"}, {"id", id}, {"result", QJsonValue::fromVariant(v)}});
+      });
+    }
+    else if (cmd == "nav" && qEnvironmentVariableIsSet("RIFFLE_WEB_DEV")) { if (g_setActive) g_setActive(true); view->load(QUrl(c.value("url").toString())); }
+    else if (cmd == "shuffle") {
+      page->runJavaScript(QString("window.__riffle && window.__riffle.setShuffle(%1)").arg(c.value("on").toBool() ? "true" : "false"));
+    }
+    else if (cmd == "repeat") {
+      const QString mode = c.value("mode").toString();
+      if (mode == "off" || mode == "all" || mode == "one") page->runJavaScript(QString("window.__riffle && window.__riffle.setRepeat('%1')").arg(mode));
+    }
+    else if (cmd == "search") {
+      // The query reaches the page as JSON (a JS literal), never as code.
+      const QString q = c.value("q").toString().left(200);
+      const QByteArray args = QJsonDocument(QJsonArray{q, c.value("id").toInt()}).toJson(QJsonDocument::Compact);
+      if (g_setActive) g_setActive(true);
+      if (g_restTimer) g_restTimer->stop();
+      page->runJavaScript(QString("window.__riffle && window.__riffle.search(...%1)").arg(QString::fromUtf8(args)));
+    }
+    else if (cmd == "adblock") {
+      const bool on = c.value("on").toBool();
+      g_adblock->on = on;
+      installBridge(on);
+      page->runJavaScript(QString("window.__riffle && window.__riffle.setAdblock(%1)").arg(on ? "true" : "false"));
+      emitLine({{"type", "adblock"}, {"on", on}, {"blocked", g_adblock->blocked.load()}});
+    }
+    else if (cmd == "reload") { view->load(QUrl(startUrl())); }
+    else if (cmd == "rest") { page->runJavaScript("window.__riffle && window.__riffle.rest()"); }
+    else if (cmd == "quit") { win.reallyQuit = true; app.quit(); }
+  };
+  // Every complete line each time stdin is readable. (One fgets per
+  // notification left a second command that arrived in the same write in
+  // stdio's buffer, unseen until the next command came: a pause right
+  // after a start ran seconds late.)
+  auto *notifier = new QSocketNotifier(STDIN_FILENO, QSocketNotifier::Read, &app);
+  static QByteArray inbuf;
+  QObject::connect(notifier, &QSocketNotifier::activated, [&]() {
+    char buf[65536];
+    const ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
+    if (n < 0 && (errno == EINTR || errno == EAGAIN)) return;
+    if (n <= 0) { notifier->setEnabled(false); win.reallyQuit = true; app.quit(); return; }  // Riffle went away
+    inbuf.append(buf, n);
+    for (qsizetype nl; (nl = inbuf.indexOf('\n')) >= 0;) {
+      const QByteArray line = inbuf.left(nl).trimmed();
+      inbuf.remove(0, nl + 1);
+      if (!line.isEmpty()) handle(line);
+    }
+  });
+
+  if (pipe2(g_sigPipe, O_CLOEXEC | O_NONBLOCK) == 0) {
+    auto *sigN = new QSocketNotifier(g_sigPipe[0], QSocketNotifier::Read, &app);
+    QObject::connect(sigN, &QSocketNotifier::activated, [&]() {
+      char b[16];
+      while (read(g_sigPipe[0], b, sizeof b) > 0) {}
+      if (signinMode() && !win.reallyQuit) emitLine({{"type", "signin"}, {"state", "closed"}});
+      win.reallyQuit = true;
+      app.quit();
+    });
+    struct sigaction sa {};
+    sa.sa_handler = onQuitSignal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    for (int sig : {SIGTERM, SIGINT, SIGHUP}) sigaction(sig, &sa, nullptr);
+  }
+
+  emitLine({{"type", "ready"}, {"pid", (qint64)QCoreApplication::applicationPid()}});
+  return app.exec();
+}

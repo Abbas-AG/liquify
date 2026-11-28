@@ -1,0 +1,1367 @@
+//! Glue between the Slint UI and the services. Everything in here runs on
+//! the UI thread except futures handed to [`Ctx::spawn`], whose results are
+//! delivered back to the UI thread with `slint::invoke_from_event_loop`.
+
+mod slint_ui {
+    slint::include_modules!();
+}
+mod actions;
+pub(crate) mod interaction;
+mod net;
+mod nowplaying;
+mod pages;
+mod updates;
+#[cfg(test)]
+mod ui_tests;
+
+pub use slint_ui::AppWindow;
+use slint_ui::{Card as UiCard, Icons, LyricLine, MenuEntry, Row as UiRow, Section as UiSection, State};
+
+use crate::core::art::{ArtCache, Pixels};
+use crate::core::catalog::{self, Me};
+use crate::core::library::Library;
+use crate::core::model::{self, Art, Card, CardKind, Track};
+use crate::core::spotify_api::Spotify;
+use crate::playback::{NowPlaying, Player};
+use parking_lot::Mutex;
+use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::future::Future;
+use std::rc::Rc;
+use std::sync::Arc;
+
+/// Services shared with background tasks (all `Send + Sync`).
+#[derive(Clone)]
+pub struct Services {
+    pub rt: tokio::runtime::Handle,
+    pub spotify: Arc<Spotify>,
+    pub player: Player,
+    pub library: Arc<Mutex<Library>>,
+    pub art: Arc<ArtCache>,
+    pub session_bus: Arc<tokio::sync::OnceCell<zbus::Connection>>,
+    pub tray: Arc<std::sync::OnceLock<ksni::Handle<crate::system::tray::RiffleTray>>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Page {
+    Home,
+    Search,
+    Library,
+    Local,
+    Settings,
+    Album(String),
+    Playlist(String),
+    Liked,
+    Artist(String),
+    LocalAlbum(String),
+    LocalPlaylist(i64),
+}
+
+impl Page {
+    fn slint_name(&self) -> &'static str {
+        match self {
+            Page::Home => "home",
+            Page::Search => "search",
+            Page::Library => "library",
+            Page::Local => "local",
+            Page::Settings => "settings",
+            _ => "detail",
+        }
+    }
+}
+
+/// A list shown in the UI, kept so artwork and clicks can find their data.
+enum ListData {
+    Cards { model: Rc<VecModel<UiCard>>, items: Vec<Card> },
+    Rows { model: Rc<VecModel<UiRow>>, items: Vec<Track>, context: Option<String> },
+}
+
+/// The detail page's Play/Shuffle shows that it's starting (ui
+/// `d-starting`) while the list it was pressed for is the one shown.
+pub(crate) fn show_starting(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let shown = match &c.starting {
+        Some((key, kind, _)) if !key.is_empty() && *key == actions::detail_key(c) => *kind,
+        _ => "",
+    };
+    ui.global::<State>().set_d_starting(ss(shown));
+}
+
+#[derive(Default)]
+pub(crate) struct DetailCtx {
+    /// Album page: rows show the album's own track numbers.
+    pub album_numbers: bool,
+    pub uri: String,
+    pub playlist_id: String,
+    pub snapshot: String,
+    pub editable: bool,
+    pub local_playlist: Option<i64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PromptFor {
+    SpotifyPlaylist,
+    LocalPlaylist,
+    RenameSpotify,
+    RenameLocal,
+}
+
+pub(crate) struct Ctx {
+    pub ui: slint::Weak<AppWindow>,
+    pub svc: Services,
+    pub page: Page,
+    back: Vec<Page>,
+    fwd: Vec<Page>,
+    /// Bumped on every navigation; late results for older pages are dropped.
+    pub nav_gen: u64,
+    lists: HashMap<String, ListData>,
+    art_inflight: HashSet<(String, usize)>,
+    images: ImageCache,
+    pub me: Option<Me>,
+    pub detail: DetailCtx,
+    pub menu_target: Option<(String, usize)>,
+    pub menu_mode: String,
+    pub prompt: Option<PromptFor>,
+    pub np: NowPlaying,
+    pub lyrics: Vec<crate::core::lyrics::Line>,
+    pub lyrics_for: String,
+    pub muted_from: Option<u8>,
+    pub bg_slot_a: bool,
+    pub art_serial: i32,
+    pub search_gen: Arc<std::sync::atomic::AtomicU64>,
+    /// The open page couldn't load (rate limit / offline): reload it
+    /// automatically when Spotify answers again.
+    pub page_failed: bool,
+    /// Jump back in, Recently played, Made for you, Recently liked,
+    /// Playlists, Artists, Saved albums.
+    pub home_spotify: [Option<UiSection>; 7],
+    pub home_local: Vec<UiSection>,
+    pub home_pending: usize,
+    pub home_failures: Vec<String>,
+    pub np_slot_a: bool,
+    /// Which way the last song change went (1 next, -1 previous, 0 picked)
+    /// and when it was asked for: the cover and titles move that way.
+    pub np_dir: (i32, Option<std::time::Instant>),
+    pub toast_gen: u64,
+    /// The next toast's action link, and the one on screen.
+    pub toast_link: Option<String>,
+    pub toast_link_shown: Option<String>,
+    pub saved_size: Option<slint::LogicalSize>,
+    pub my_playlists: Vec<(Card, String)>,
+    pub liked_cache: HashMap<String, bool>,
+    /// A Play/Shuffle start under way: (list, "play"|"shuffle", when).
+    pub starting: Option<(String, &'static str, std::time::Instant)>,
+    /// A newer Riffle found on GitHub.
+    pub update: Option<crate::system::update::Release>,
+    /// Songs the user liked or unliked this session: a library check
+    /// started before the click must not overwrite what they chose.
+    pub liked_touched: HashSet<String>,
+    pub devices: Vec<crate::core::devices::OutputDevice>,
+    /// What the user asked of playback and the engine hasn't confirmed.
+    pub intents: interaction::Intents,
+    /// Volume drag: the newest value not yet sent, and whether one is on
+    /// its way (sends are coalesced, one in flight at a time).
+    pub volume_pending: Option<u8>,
+    pub volume_sending: bool,
+    /// The desktop's appearance and animation preferences (portal).
+    pub system_dark: bool,
+    pub system_reduce_motion: bool,
+}
+
+/// Small UI-thread LRU of ready `slint::Image`s so the same cover shown in
+/// several places (card + now playing + queue) shares one GPU texture.
+struct ImageCache {
+    map: HashMap<(String, u32), slint::Image>,
+    order: VecDeque<(String, u32)>,
+}
+
+impl ImageCache {
+    fn get(&mut self, k: &(String, u32)) -> Option<slint::Image> {
+        self.map.get(k).cloned()
+    }
+    fn put(&mut self, k: (String, u32), img: slint::Image) {
+        if self.map.insert(k.clone(), img).is_none() {
+            self.order.push_back(k);
+        }
+        while self.order.len() > 220 {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+    }
+}
+
+thread_local! {
+    static CTX: RefCell<Option<Ctx>> = const { RefCell::new(None) };
+}
+
+/// Run `f` with the UI context (UI thread only). Returns None if the
+/// context is gone or already in use further up the stack.
+pub(crate) fn with<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
+    CTX.with(|c| match c.try_borrow_mut() {
+        Ok(mut g) => g.as_mut().map(f),
+        Err(_) => None,
+    })
+}
+
+/// Run `f` with the UI context now, or — if a UI call made further up the
+/// stack re-entered us (e.g. `show()` synchronously firing element `init`
+/// callbacks) — on the next event-loop turn.
+pub(crate) fn on(f: impl FnOnce(&mut Ctx) + 'static) {
+    CTX.with(|c| match c.try_borrow_mut() {
+        Ok(mut g) => {
+            if let Some(ctx) = g.as_mut() {
+                f(ctx)
+            }
+        }
+        Err(_) => slint::Timer::single_shot(std::time::Duration::ZERO, move || on(f)),
+    })
+}
+
+pub fn to_image(p: &Pixels) -> slint::Image {
+    slint::Image::from_rgba8(SharedPixelBuffer::clone_from_slice(&p.rgba, p.width, p.height))
+}
+
+pub(crate) fn ss(s: impl AsRef<str>) -> SharedString {
+    SharedString::from(s.as_ref())
+}
+
+/// Physical pixel size for a logical size (HiDPI / fractional scaling).
+fn px(ui: &AppWindow, logical: f32) -> u32 {
+    let scale = ui.window().scale_factor();
+    crate::core::model::set_display_scale(scale);
+    (logical * scale).ceil().clamp(32.0, 1400.0) as u32
+}
+
+impl Ctx {
+    pub fn ui(&self) -> Option<AppWindow> {
+        self.ui.upgrade()
+    }
+
+    /// Run `fut` on the runtime; deliver its result to `then` on the UI thread.
+    pub fn spawn<T: Send + 'static>(&self, fut: impl Future<Output = T> + Send + 'static, then: impl FnOnce(&mut Ctx, T) + Send + 'static) {
+        self.svc.rt.spawn(async move {
+            let r = fut.await;
+            let _ = slint::invoke_from_event_loop(move || {
+                on(move |c| then(c, r));
+            });
+        });
+    }
+
+    /// Like [`Ctx::spawn`] but drops the result if the user navigated away.
+    pub fn spawn_page<T: Send + 'static>(&self, fut: impl Future<Output = T> + Send + 'static, then: impl FnOnce(&mut Ctx, T) + Send + 'static) {
+        let gen_at = self.nav_gen;
+        self.spawn(fut, move |c, r| {
+            if c.nav_gen == gen_at {
+                then(c, r)
+            }
+        });
+    }
+
+    pub fn toast(&mut self, msg: impl Into<String>, error: bool) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<State>();
+        if self.toast_link.is_none() {
+            s.set_toast_action(ss(""));
+        }
+        s.set_toast(ss(msg.into()));
+        s.set_toast_error(error);
+        s.set_toast_visible(true);
+        self.toast_gen += 1;
+        let g = self.toast_gen;
+        let ms = if self.toast_link.is_some() { 8000 } else if error { 6000 } else { 3200 };
+        self.toast_link_shown = self.toast_link.take();
+        slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+            on(move |c| {
+                if c.toast_gen == g
+                    && let Some(ui) = c.ui()
+                {
+                    ui.global::<State>().set_toast_visible(false);
+                }
+            });
+        });
+    }
+
+    /// A toast with one action button; `link` is opened by the desktop.
+    pub fn toast_link(&mut self, msg: impl Into<String>, action: &str, link: String) {
+        self.toast_link = Some(link);
+        self.toast(msg, false);
+        if let Some(ui) = self.ui() {
+            ui.global::<State>().set_toast_action(ss(action));
+        }
+    }
+
+    /// Errors from player commands.
+    pub fn player_error(&mut self, e: anyhow::Error) {
+        let msg = e.to_string();
+        if msg.contains(crate::playback::webplayer::SIGN_IN_AGAIN) {
+            self.toast_link(msg, "Sign in", SPOTIFY_SIGNIN.to_string());
+        } else {
+            self.error(e);
+        }
+    }
+
+    pub fn error(&mut self, e: impl std::fmt::Display) {
+        self.toast(e.to_string(), true);
+    }
+
+    // ------------------------------------------------------------ lists
+
+    pub fn set_cards(&mut self, list: &str, cards: Vec<Card>) -> ModelRc<UiCard> {
+        let model = Rc::new(VecModel::from(cards.iter().enumerate().map(|(i, c)| self.ui_card(list, i, c)).collect::<Vec<_>>()));
+        self.lists.insert(list.to_string(), ListData::Cards { model: model.clone(), items: cards });
+        self.art_inflight.retain(|(l, _)| l != list);
+        ModelRc::from(model)
+    }
+
+    pub fn set_rows(&mut self, list: &str, tracks: Vec<Track>, context: Option<String>) -> ModelRc<UiRow> {
+        let model = Rc::new(VecModel::from(tracks.iter().enumerate().map(|(i, t)| self.ui_row(list, i, t)).collect::<Vec<_>>()));
+        self.lists.insert(list.to_string(), ListData::Rows { model: model.clone(), items: tracks, context });
+        self.art_inflight.retain(|(l, _)| l != list);
+        ModelRc::from(model)
+    }
+
+    /// Put `tracks` at rows `offset..` of a row list. Rows that already show
+    /// the same song stay untouched (no flicker, artwork kept, scroll
+    /// position kept); different rows are replaced in place; with `last`,
+    /// rows after the final page are removed. Order always follows
+    /// `tracks`. Returns false if the list doesn't exist.
+    pub fn patch_rows(&mut self, list: &str, offset: usize, tracks: Vec<Track>, last: bool) -> bool {
+        let Some(ListData::Rows { items, .. }) = self.lists.get(list) else { return false };
+        let len = items.len();
+        let start = offset.min(len);
+        let changed: Vec<(usize, UiRow)> = tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| items.get(start + i) != Some(*t))
+            .map(|(i, t)| (start + i, t))
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|(i, t)| (i, self.ui_row(list, i, t)))
+            .collect();
+        let end = start + tracks.len();
+        if let Some(ListData::Rows { model, items, .. }) = self.lists.get_mut(list) {
+            for (i, row) in changed {
+                if i < items.len() {
+                    items[i] = tracks[i - start].clone();
+                    model.set_row_data(i, row);
+                } else {
+                    items.push(tracks[i - start].clone());
+                    model.push(row);
+                }
+            }
+            if last {
+                while items.len() > end {
+                    items.pop();
+                    model.remove(items.len());
+                }
+            }
+        }
+        self.art_inflight.retain(|(l, i)| l != list || *i < start);
+        true
+    }
+
+    pub fn rows(&self, list: &str) -> Option<(&[Track], Option<&String>)> {
+        match self.lists.get(list)? {
+            ListData::Rows { items, context, .. } => Some((items, context.as_ref())),
+            _ => None,
+        }
+    }
+
+    pub fn card(&self, list: &str, idx: usize) -> Option<&Card> {
+        match self.lists.get(list)? {
+            ListData::Cards { items, .. } => items.get(idx),
+            _ => None,
+        }
+    }
+
+    fn ui_card(&mut self, list: &str, i: usize, c: &Card) -> UiCard {
+        let size = self.thumb_px(176.0);
+        let cached = self.images.get(&(c.art.key(), size));
+        let liked = c.kind == CardKind::Liked;
+        let img = cached.or_else(|| liked.then(liked_cover));
+        UiCard {
+            list: ss(list),
+            index: i as i32,
+            kind: ss(c.kind.as_str()),
+            id: ss(&c.id),
+            uri: ss(&c.uri),
+            title: ss(&c.title),
+            subtitle: ss(&c.subtitle),
+            has_image: img.is_some(),
+            image: img.unwrap_or_default(),
+            round: c.kind == CardKind::Artist,
+        }
+    }
+
+    fn ui_row(&mut self, list: &str, i: usize, t: &Track) -> UiRow {
+        let size = self.thumb_px(42.0);
+        let img = self.images.get(&(t.art.key(), size));
+        // A relinked song plays under its other version's ID.
+        let active = self.np.active() && !t.target().is_empty() && (self.np.target == t.target() || t.linked.contains(&self.np.target));
+        let artists = if t.is_local() && t.artists.is_empty() { "Unknown artist".to_string() } else { t.artist_names() };
+        // Spotify won't play it here (dimmed, like Spotify's own apps).
+        let unavailable = !t.playable && !t.is_local() && !t.uri.starts_with("spotify:local:");
+        UiRow {
+            list: ss(list),
+            index: i as i32,
+            title: ss(&t.title),
+            subtitle: ss(match (unavailable, artists.is_empty()) {
+                (true, true) => "Not available".to_string(),
+                (true, false) => format!("Not available here · {artists}"),
+                _ => artists,
+            }),
+            album: ss(&t.album),
+            duration: ss(model::fmt_duration(t.duration_ms)),
+            number: ss(match t.number {
+                Some(n) if list == "detail" && self.detail.album_numbers => n.to_string(),
+                _ => (i + 1).to_string(),
+            }),
+            has_image: img.is_some(),
+            image: img.unwrap_or_default(),
+            explicit: t.explicit,
+            playable: t.playable || t.is_local(),
+            active,
+            liked: self.liked_cache.get(&t.uri).copied().unwrap_or(false),
+            local: t.is_local(),
+        }
+    }
+
+    fn thumb_px(&self, logical: f32) -> u32 {
+        self.ui().map(|u| px(&u, logical)).unwrap_or(logical as u32 * 2)
+    }
+
+    /// Lazy artwork for a card/row that just became visible.
+    /// `logical`: the size it's drawn at, so it's decoded at exactly the
+    /// pixels it covers (16 px steps; a larger texture minified without
+    /// mipmaps shimmers, a smaller one is soft).
+    pub fn request_art(&mut self, list: &str, idx: usize, logical: f32) {
+        let key = (list.to_string(), idx);
+        if self.art_inflight.contains(&key) {
+            return;
+        }
+        let art = match self.lists.get(list) {
+            Some(ListData::Cards { items, .. }) => items.get(idx).map(|c| c.art.clone()),
+            Some(ListData::Rows { items, .. }) => items.get(idx).map(|t| t.art.clone()),
+            None => None,
+        };
+        let Some(art) = art.filter(|a| !a.is_none()) else { return };
+        let size = self.thumb_px(logical.max(32.0)).div_ceil(16) * 16;
+        if let Some(img) = self.images.get(&(art.key(), size)) {
+            self.apply_art(list, idx, img);
+            return;
+        }
+        self.art_inflight.insert(key);
+        let cache = self.svc.art.clone();
+        let list_s = list.to_string();
+        // Fetched at a rendition at least as large as it's drawn.
+        let a2 = art.for_px(size);
+        self.spawn(async move { cache.load(&a2, size).await }, move |c, res| {
+            match res {
+                Ok(p) => {
+                    let img = to_image(&p);
+                    c.images.put((art.key(), size), img.clone());
+                    // The list may have been replaced or patched while this
+                    // loaded: only paint the row if it still shows this art.
+                    if c.art_at(&list_s, idx).as_ref() == Some(&art) {
+                        c.apply_art(&list_s, idx, img);
+                    }
+                }
+                Err(e) => log::debug!("artwork: {e}"),
+            }
+        });
+    }
+
+    fn art_at(&self, list: &str, idx: usize) -> Option<Art> {
+        match self.lists.get(list)? {
+            ListData::Cards { items, .. } => items.get(idx).map(|c| c.art.clone()),
+            ListData::Rows { items, .. } => items.get(idx).map(|t| t.art.clone()),
+        }
+    }
+
+    fn apply_art(&mut self, list: &str, idx: usize, img: slint::Image) {
+        match self.lists.get(list) {
+            Some(ListData::Cards { model, .. }) => {
+                if let Some(mut c) = model.row_data(idx) {
+                    c.image = img;
+                    c.has_image = true;
+                    model.set_row_data(idx, c);
+                }
+            }
+            Some(ListData::Rows { model, .. }) => {
+                if let Some(mut r) = model.row_data(idx) {
+                    r.image = img;
+                    r.has_image = true;
+                    model.set_row_data(idx, r);
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// Refresh the "playing" highlight and like flags in every row list.
+    pub fn refresh_rows(&mut self) {
+        let target = if self.np.active() { self.np.target.clone() } else { String::new() };
+        for data in self.lists.values() {
+            if let ListData::Rows { model, items, .. } = data {
+                for (i, t) in items.iter().enumerate() {
+                    let Some(mut r) = model.row_data(i) else { continue };
+                    let active = !target.is_empty() && t.target() == target;
+                    let liked = self.liked_cache.get(&t.uri).copied().unwrap_or(false);
+                    if r.active != active || r.liked != liked {
+                        r.active = active;
+                        r.liked = liked;
+                        model.set_row_data(i, r);
+                    }
+                }
+            }
+        }
+    }
+
+    /// "Saved in library" flags for a list's first rows (and optionally the
+    /// page's album/playlist itself) in ONE request — the Web API accepts up
+    /// to 40 mixed URIs. Rows further down keep their cached flag.
+    pub fn load_liked_flags(&mut self, list: &str, header: Option<String>) {
+        let Some((tracks, _)) = self.rows(list) else { return };
+        let mut uris: Vec<String> = header.iter().cloned().collect();
+        uris.extend(tracks.iter().filter(|t| t.uri.starts_with("spotify:track:") && !self.liked_cache.contains_key(&t.uri)).map(|t| t.uri.clone()).take(5000));
+        if uris.is_empty() || !self.svc.spotify.has_refresh_token() {
+            self.refresh_rows();
+            return;
+        }
+        let sp = self.svc.spotify.clone();
+        self.spawn_page(
+            async move {
+                let flags = catalog::library_contains(&sp, &uris).await;
+                (uris, flags)
+            },
+            move |c, (uris, flags)| match flags {
+                Ok(flags) => {
+                    for (u, f) in uris.iter().zip(flags) {
+                        if header.as_deref() == Some(u.as_str()) {
+                            if let Some(ui) = c.ui() {
+                                ui.global::<State>().set_d_saved(f);
+                            }
+                        } else {
+                            c.liked_cache.insert(u.clone(), f);
+                        }
+                    }
+                    c.refresh_rows();
+                }
+                Err(e) => log::info!("liked flags: {e}"),
+            },
+        );
+    }
+
+    // ------------------------------------------------------------ memory
+
+    /// Hands freed heap back to the OS once the UI has been quiet for 4 s
+    /// (after startup, a page switch, closing to the tray): glibc keeps
+    /// what a page's models and decoded artwork freed until then. One
+    /// wake-up after the last call, on a blocking thread.
+    pub fn schedule_trim(&self) {
+        thread_local! {
+            static TRIM: slint::Timer = slint::Timer::default();
+        }
+        let rt = self.svc.rt.clone();
+        TRIM.with(|t| {
+            t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(4), move || {
+                rt.spawn_blocking(|| unsafe { libc::malloc_trim(0) });
+            })
+        });
+    }
+
+    // ------------------------------------------------------------ navigation
+
+    pub fn navigate(&mut self, page: Page, push: bool) {
+        self.navigate_dir(page, push, 1);
+    }
+
+    pub fn navigate_dir(&mut self, page: Page, push: bool, dir: i32) {
+        self.page_failed = false;
+        if push && self.page != page {
+            let prev = std::mem::replace(&mut self.page, page.clone());
+            self.back.push(prev);
+            if self.back.len() > 50 {
+                self.back.remove(0);
+            }
+            self.fwd.clear();
+        } else {
+            self.page = page.clone();
+        }
+        self.nav_gen += 1;
+        self.schedule_trim();
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<State>();
+        s.set_can_back(!self.back.is_empty());
+        s.set_can_forward(!self.fwd.is_empty());
+        s.set_error(ss(""));
+        s.set_error_kind(ss(""));
+        s.set_nav_dir(dir);
+        s.set_np_expanded(false);
+        // enter transition: jump to the "entering" pose, then animate in
+        s.set_entering(true);
+        s.set_page(ss(page.slint_name()));
+        slint::Timer::single_shot(std::time::Duration::from_millis(16), || {
+            on(|c| {
+                if let Some(ui) = c.ui() {
+                    ui.global::<State>().set_entering(false);
+                }
+            });
+        });
+        if page != Page::Search {
+            ui.invoke_focus_root();
+        }
+        pages::load(self, page);
+        show_starting(self);
+    }
+
+    pub fn go_back(&mut self) {
+        if let Some(p) = self.back.pop() {
+            let cur = std::mem::replace(&mut self.page, p.clone());
+            self.fwd.push(cur);
+            self.navigate_dir(p, false, -1);
+        }
+    }
+
+    pub fn go_forward(&mut self) {
+        if let Some(p) = self.fwd.pop() {
+            let cur = std::mem::replace(&mut self.page, p.clone());
+            self.back.push(cur);
+            self.navigate(p, false);
+        }
+    }
+
+    pub fn reload(&mut self) {
+        let p = self.page.clone();
+        self.navigate(p, false);
+    }
+}
+
+/// Toast action that opens Spotify's sign-in for Free playback.
+pub(crate) const SPOTIFY_SIGNIN: &str = "riffle:spotify-signin";
+
+/// Gradient cover for "Liked Songs".
+fn liked_cover() -> slint::Image {
+    let n = 96u32;
+    let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::new(n, n);
+    for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = ((i as u32 % n) as f32 / n as f32, (i as u32 / n) as f32 / n as f32);
+        let t = (x + y) / 2.0;
+        *px = slint::Rgba8Pixel { r: (90.0 + 60.0 * t) as u8, g: (70.0 + 30.0 * (1.0 - t)) as u8, b: (235.0 - 40.0 * t) as u8, a: 255 };
+    }
+    slint::Image::from_rgba8(buf)
+}
+
+/// Build the window, wire callbacks and start background sync.
+pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, notices: tokio::sync::mpsc::UnboundedReceiver<crate::playback::Notice>) -> anyhow::Result<AppWindow> {
+    let ui = AppWindow::new()?;
+    let settings = crate::core::config::load_settings();
+    {
+        let s = ui.global::<State>();
+        s.set_version(ss(env!("CARGO_PKG_VERSION")));
+        s.set_translucent(settings.window_blur);
+        s.set_grain(to_image(&crate::core::art::grain_tile()));
+        s.set_volume(settings.local_volume as i32);
+        s.set_greeting(ss(model::greeting(local_hour())));
+        s.set_logged_in(svc.spotify.has_refresh_token());
+        if !settings.last_tier.is_empty() {
+            s.set_plan(ss(plan_label(&settings.last_tier)));
+            s.set_free_plan(!crate::playback::spotify_engine::tier_uses_librespot(Some(&settings.last_tier)));
+        }
+    }
+    let ctx = Ctx {
+        ui: ui.as_weak(),
+        svc,
+        page: Page::Home,
+        back: vec![],
+        fwd: vec![],
+        nav_gen: 0,
+        lists: HashMap::new(),
+        art_inflight: HashSet::new(),
+        images: ImageCache { map: HashMap::new(), order: VecDeque::new() },
+        me: None,
+        detail: DetailCtx::default(),
+        menu_target: None,
+        menu_mode: String::new(),
+        prompt: None,
+        np: NowPlaying::default(),
+        lyrics: vec![],
+        lyrics_for: String::new(),
+        muted_from: None,
+        bg_slot_a: true,
+        art_serial: 0,
+        search_gen: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        page_failed: false,
+        home_spotify: Default::default(),
+        home_local: vec![],
+        home_pending: 0,
+        home_failures: vec![],
+        np_slot_a: true,
+        np_dir: (1, None),
+        toast_gen: 0,
+        toast_link: None,
+        toast_link_shown: None,
+        saved_size: None,
+        my_playlists: vec![],
+        liked_cache: HashMap::new(),
+        starting: None,
+        update: None,
+        liked_touched: HashSet::new(),
+        devices: vec![],
+        intents: interaction::Intents::default(),
+        volume_pending: None,
+        volume_sending: false,
+        system_dark: true,
+        system_reduce_motion: false,
+    };
+    CTX.with(|c| *c.borrow_mut() = Some(ctx));
+    actions::wire(&ui);
+    install_input_hook(&ui);
+    watch_system_preferences();
+    nowplaying::start(&ui, np_rx, notices);
+    net::start();
+    actions::load_settings_into_ui();
+    if let Some(rt) = with(|c| c.svc.rt.clone()) {
+        updates::start(&rt);
+    }
+    with(|c| {
+        c.navigate(Page::Home, false);
+        pages::refresh_me(c);
+        // Signed out by Spotify (not by the person: their sign-out clears
+        // the saved session), e.g. while Riffle was closed: sign in again
+        // quietly. Never in tests, which run on their own profiles.
+        if !c.svc.spotify.has_refresh_token() && std::env::var_os("RIFFLE_TEST_NO_SIGNIN").is_none() {
+            actions::sign_in(c, true);
+        }
+        // Incremental: only files whose mtime changed are re-read.
+        actions::rescan(c);
+        // Testing: start on Search with a query (screenshots without typing).
+        if let Some(q) = std::env::var("RIFFLE_TEST_SEARCH").ok().filter(|q| !q.is_empty()) {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_search_text(ss(&q));
+            }
+            c.navigate(Page::Search, true);
+        }
+        test_hooks(c);
+        // Testing: open a playlist and play one of its rows, exactly as a
+        // click on that row does (`spotify:playlist:<id>#<row>`).
+        if let Some((uri, row)) = std::env::var("RIFFLE_TEST_PLAY").ok().and_then(|v| {
+            let (u, r) = v.split_once('#')?;
+            Some((u.to_string(), r.parse::<usize>().ok()?))
+        }) && let Some((_, id)) = crate::core::model::split_uri(&uri)
+        {
+            c.navigate(Page::Playlist(id.to_string()), true);
+            test_play_row("detail", row, 0);
+        }
+        // Testing: `local#<row>` plays a row of Local Music's song list.
+        if let Some(row) = std::env::var("RIFFLE_TEST_PLAY").ok().and_then(|v| v.strip_prefix("local#")?.parse::<usize>().ok()) {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_local_tab(ss("tracks"));
+            }
+            c.navigate(Page::Local, true);
+            test_play_row("grid-rows", row, 0);
+        }
+        // Testing: `local#<row>@<seconds>` switches to a local song later
+        // (Spotify to local music, as a click on that row does).
+        if let Some((row, secs)) = std::env::var("RIFFLE_TEST_SWITCH").ok().and_then(|v| {
+            let (r, s) = v.strip_prefix("local#")?.split_once('@')?;
+            Some((r.parse::<usize>().ok()?, s.parse::<u64>().ok()?))
+        }) {
+            slint::Timer::single_shot(std::time::Duration::from_secs(secs), move || {
+                on(move |c| {
+                    if let Some(ui) = c.ui() {
+                        ui.global::<State>().set_local_tab(ss("tracks"));
+                    }
+                    c.navigate(Page::Local, true);
+                    test_play_row("grid-rows", row, 0);
+                })
+            });
+        }
+        // Testing: open the context menu of Local Music's song `<row>`.
+        if let Some(row) = std::env::var("RIFFLE_TEST_MENU").ok().and_then(|v| v.parse::<usize>().ok()) {
+            slint::Timer::single_shot(std::time::Duration::from_millis(1800), move || {
+                on(move |c| {
+                    if let Some(ui) = c.ui() {
+                        let s = ui.global::<State>();
+                        s.set_sel_list(ss("grid-rows"));
+                        s.set_sel_index(row as i32);
+                        s.invoke_row_menu(ss("grid-rows"), row as i32, 560.0, 260.0 + row as f32 * 56.0);
+                    }
+                })
+            });
+        }
+    });
+    Ok(ui)
+}
+
+/// Screenshot and layout hooks for testing (no effect unless set):
+/// RIFFLE_TEST_PAGE=home|search|library|local|settings[:section],
+/// RIFFLE_TEST_EXPAND=1 (Now Playing), RIFFLE_TEST_PANEL=queue|lyrics,
+/// RIFFLE_TEST_SNAPSHOT=<png> after RIFFLE_TEST_SNAPSHOT_MS (default 3000),
+/// RIFFLE_TEST_QUIT=1 to quit after it. RIFFLE_TEST_APPEARANCE is read by
+/// apply_appearance.
+fn test_hooks(c: &mut Ctx) {
+    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+    if let Some((w, h)) = var("RIFFLE_TEST_SIZE").and_then(|v| {
+        let (w, h) = v.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+            on(move |c| {
+                if let Some(ui) = c.ui() {
+                    ui.window().set_size(slint::LogicalSize::new(w, h));
+                }
+            })
+        });
+    }
+    // RIFFLE_TEST_RESIZE=<steps>[@<start ms>]: a live window resize, one new
+    // width every 8 ms (1500 → 900 → 1500 logical px), timed as one frame
+    // burst by RIFFLE_FRAME_STATS; quits after it with RIFFLE_TEST_QUIT.
+    if let Some((steps, at)) = var("RIFFLE_TEST_RESIZE").and_then(|v| {
+        let (s, a) = v.split_once('@').unwrap_or((v.as_str(), "2500"));
+        Some((s.parse::<u32>().ok()?, a.parse::<u64>().ok()?))
+    }) {
+        slint::Timer::single_shot(std::time::Duration::from_millis(at), move || {
+            let step = std::cell::Cell::new(0u32);
+            let timer = slint::Timer::default();
+            crate::RESIZING.store(true, std::sync::atomic::Ordering::Relaxed);
+            timer.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(8), move || {
+                let i = step.get();
+                step.set(i + 1);
+                on(move |c| {
+                    let Some(ui) = c.ui() else { return };
+                    if i >= steps {
+                        crate::RESIZING.store(false, std::sync::atomic::Ordering::Relaxed);
+                        if std::env::var_os("RIFFLE_TEST_QUIT").is_some() {
+                            slint::Timer::single_shot(std::time::Duration::from_millis(700), || {
+                                let _ = slint::quit_event_loop();
+                            });
+                        }
+                        return;
+                    }
+                    let phase = (i as f32 / steps as f32 * std::f32::consts::TAU).cos();
+                    let w = 1200.0 + 300.0 * phase;
+                    ui.window().set_size(slint::LogicalSize::new(w.round(), 900.0 + (60.0 * phase).round()));
+                });
+            });
+            std::mem::forget(timer);
+        });
+    }
+    if let Some(p) = var("RIFFLE_TEST_PAGE") {
+        let (page, section) = p.split_once(':').unwrap_or((p.as_str(), ""));
+        if let Some(ui) = c.ui() {
+            match page {
+                "settings" if !section.is_empty() => ui.global::<State>().set_settings_section(ss(section)),
+                "local" if !section.is_empty() => ui.global::<State>().set_local_tab(ss(section)),
+                "library" if !section.is_empty() => ui.global::<State>().set_library_tab(ss(section)),
+                _ => {}
+            }
+        }
+        let page = match page {
+            "search" => Page::Search,
+            "library" => Page::Library,
+            "local" => Page::Local,
+            "settings" => Page::Settings,
+            "liked" => Page::Liked,
+            _ => Page::Home,
+        };
+        c.navigate(page, true);
+    }
+    // RIFFLE_TEST_POINTER=<x>,<y>: where the glass's light comes from.
+    if let Some((x, y)) = var("RIFFLE_TEST_POINTER").and_then(|v| {
+        let (x, y) = v.split_once(',')?;
+        Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))
+    }) && let Some(ui) = c.ui()
+    {
+        let s = ui.global::<State>();
+        s.set_pointer_in(true);
+        s.set_pointer_x(x);
+        s.set_pointer_y(y);
+    }
+    // RIFFLE_TEST_OPEN=localalbum:<artist>/<album> opens a local album page.
+    if let Some(rest) = var("RIFFLE_TEST_OPEN").and_then(|v| v.strip_prefix("localalbum:").map(str::to_string))
+        && let Some((artist, album)) = rest.split_once('/')
+    {
+        c.navigate(Page::LocalAlbum(format!("{artist}\u{1f}{album}")), true);
+    }
+    // RIFFLE_TEST_DRAG=<x1>,<y1>,<x2>,<y2>@<ms>[,<shot.png>]: a pointer drag
+    // (press, 12 moves, release), optionally snapshotted before the release.
+    if let Some((coords, rest)) = var("RIFFLE_TEST_DRAG").and_then(|v| v.split_once('@').map(|(a, b)| (a.to_string(), b.to_string()))) {
+        let c4: Vec<f32> = coords.split(',').filter_map(|x| x.parse().ok()).collect();
+        let (ms, shot) = rest.split_once(',').map(|(a, b)| (a.to_string(), Some(b.to_string()))).unwrap_or((rest.clone(), None));
+        if c4.len() == 4
+            && let Ok(ms) = ms.parse::<u64>()
+        {
+            slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || test_drag(0, c4.clone(), shot.clone()));
+        }
+    }
+    // RIFFLE_TEST_FX=off@<ms>,on@<ms>,reverb<n>@<ms>,bass<db>@<ms>: the Sound
+    // settings' own handlers on a timeline.
+    if let Some(plan) = var("RIFFLE_TEST_FX") {
+        for item in plan.split(',') {
+            let Some((what, ms)) = item.split_once('@') else { continue };
+            let Ok(ms) = ms.parse::<u64>() else { continue };
+            let what = what.to_string();
+            slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+                on(move |c| {
+                    let Some(ui) = c.ui() else { return };
+                    let s = ui.global::<State>();
+                    match what.as_str() {
+                        "off" => s.invoke_set_toggle(ss("effects"), false),
+                        "on" => s.invoke_set_toggle(ss("effects"), true),
+                        w if w.starts_with("reverb") => s.invoke_fx_value(ss("reverb"), w[6..].parse().unwrap_or(0.0), true),
+                        w if w.starts_with("bass") => s.invoke_fx_value(ss("bass"), w[4..].parse().unwrap_or(0.0), true),
+                        _ => {}
+                    }
+                })
+            });
+        }
+    }
+    // RIFFLE_TEST_UI=<step>@<ms>,…: the interface's own handlers on a
+    // timeline, as clicks reach them. Steps: open:<playlist id>, play and
+    // shuffleplay (the open list's Play / Shuffle buttons), card:<playlist
+    // id> (a card's play button), shuffle and repeat (the player bar's
+    // buttons), next, login and logout (the Sign in / Sign out buttons),
+    // hover:<x>:<y> (the pointer moves there), page:<page>[:<tab>],
+    // localalbum:<artist>/<album>, snap:<png> (a snapshot).
+    if let Some(plan) = var("RIFFLE_TEST_UI") {
+        for item in plan.split(',') {
+            let Some((what, ms)) = item.rsplit_once('@') else { continue };
+            let Ok(ms) = ms.parse::<u64>() else { continue };
+            let what = what.to_string();
+            slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+                log::info!("test step: {what}");
+                on(move |c| {
+                    let Some(ui) = c.ui() else { return };
+                    let s = ui.global::<State>();
+                    match what.split_once(':') {
+                        Some(("open", id)) => c.navigate(Page::Playlist(id.to_string()), true),
+                        Some(("card", id)) => pages::play_card(c, Card { kind: CardKind::Playlist, id: id.into(), uri: format!("spotify:playlist:{id}"), title: String::new(), subtitle: String::new(), art: Art::None }),
+                        Some(("page", p)) => {
+                            let (page, section) = p.split_once(':').unwrap_or((p, ""));
+                            match page {
+                                "settings" if !section.is_empty() => s.set_settings_section(ss(section)),
+                                "local" if !section.is_empty() => s.set_local_tab(ss(section)),
+                                _ => {}
+                            }
+                            let pg = match page {
+                                "search" => Page::Search,
+                                "library" => Page::Library,
+                                "local" => Page::Local,
+                                "settings" => Page::Settings,
+                                _ => Page::Home,
+                            };
+                            c.navigate(pg, true);
+                        }
+                        Some(("localalbum", a)) => {
+                            if let Some((artist, album)) = a.split_once('/') {
+                                c.navigate(Page::LocalAlbum(format!("{artist}\u{1f}{album}")), true);
+                            }
+                        }
+                        Some(("hover", at)) => {
+                            if let Some((x, y)) = at.split_once(':').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?))) {
+                                ui.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
+                            }
+                        }
+                        Some(("snap", path)) => {
+                            if let Ok(shot) = ui.window().take_snapshot() {
+                                let r = image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec()).map(|img| img.save(path));
+                                log::info!("test snapshot {path}: {:?}", r.map(|r| r.is_ok()));
+                            }
+                        }
+                        _ => match what.as_str() {
+                            "play" => s.invoke_detail_play(),
+                            "shuffleplay" => s.invoke_detail_shuffle(),
+                            "shuffle" => s.invoke_toggle_shuffle(),
+                            "repeat" => s.invoke_cycle_repeat(),
+                            "next" => s.invoke_next(),
+                            "login" => s.invoke_login(),
+                            "logout" => s.invoke_logout(),
+                            _ => {}
+                        },
+                    }
+                })
+            });
+        }
+    }
+    // RIFFLE_TEST_PLAYAT=<list>#<row>@<ms>[,<row>@<ms>…]: play rows of a list
+    // already on screen (a double-click on the row; no navigation).
+    if let Some((list, plan)) = var("RIFFLE_TEST_PLAYAT").and_then(|v| v.split_once('#').map(|(l, p)| (l.to_string(), p.to_string()))) {
+        let list: &'static str = Box::leak(list.into_boxed_str());
+        for item in plan.split(',') {
+            if let Some((row, ms)) = item.split_once('@')
+                && let (Ok(row), Ok(ms)) = (row.parse::<usize>(), ms.parse::<u64>())
+            {
+                slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || on(move |c| actions::play_row(c, list, row)));
+            }
+        }
+    }
+    // RIFFLE_TEST_SCROLL=<delay ms>,<steps>,<interval ms>,<dy px>[,<shot every n>,<dir>]:
+    // wheel events at the window's centre, as a mouse wheel sends them,
+    // optionally saving a snapshot every n steps (scroll artefacts).
+    if let Some(spec) = var("RIFFLE_TEST_SCROLL") {
+        let p: Vec<String> = spec.split(',').map(str::to_string).collect();
+        let num = |i: usize, d: f32| p.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(d);
+        let (delay, steps, every, dy) = (num(0, 2500.0) as u64, num(1, 40.0) as u32, num(2, 16.0) as u64, num(3, -40.0));
+        let shot_every = num(4, 0.0) as u32;
+        let dir = p.get(5).cloned();
+        slint::Timer::single_shot(std::time::Duration::from_millis(delay), move || test_scroll(0, steps, every, dy, shot_every, dir.clone()));
+    }
+    if var("RIFFLE_TEST_EXPAND").is_some() {
+        // After any navigation the other hooks make (navigating closes it).
+        slint::Timer::single_shot(std::time::Duration::from_millis(1500), move || {
+            on(move |c| {
+                let panel = std::env::var("RIFFLE_TEST_PANEL").unwrap_or_default();
+                if !panel.is_empty() {
+                    actions::set_panel(c, &panel);
+                } else if let Some(ui) = c.ui() {
+                    ui.global::<State>().set_np_expanded(true);
+                }
+            })
+        });
+    }
+    if let Some(cycles) = var("RIFFLE_TEST_ANIMATE").and_then(|v| v.parse::<u32>().ok()) {
+        animate_step(0, cycles * 7);
+    }
+    // RIFFLE_TEST_NAVLOOP=<n>: Home and Local Music alternately, n times,
+    // 700 ms apart, then quit (profiling page switches).
+    if let Some(n) = var("RIFFLE_TEST_NAVLOOP").and_then(|v| v.parse::<u32>().ok()) {
+        fn nav(i: u32, n: u32) {
+            slint::Timer::single_shot(std::time::Duration::from_millis(700), move || {
+                on(move |c| {
+                    if i >= n {
+                        let _ = slint::quit_event_loop();
+                        return;
+                    }
+                    c.navigate(if i % 2 == 0 { Page::Home } else { Page::Local }, true);
+                    nav(i + 1, n);
+                })
+            });
+        }
+        nav(0, n);
+    }
+    // RIFFLE_TEST_HIDE=<ms>: close the window to the tray then, as the
+    // close button does with close-to-tray on (measuring the tray state).
+    if let Some(ms) = var("RIFFLE_TEST_HIDE").and_then(|v| v.parse::<u64>().ok()) {
+        slint::Timer::single_shot(std::time::Duration::from_millis(ms), || {
+            on(|c| {
+                if let Some(ui) = c.ui() {
+                    let _ = ui.window().hide();
+                    log::info!("test hide");
+                }
+            })
+        });
+    }
+    // RIFFLE_TEST_TRIM=<ms>: hand freed heap back to the OS then (measuring).
+    if let Some(ms) = var("RIFFLE_TEST_TRIM").and_then(|v| v.parse::<u64>().ok()) {
+        slint::Timer::single_shot(std::time::Duration::from_millis(ms), || {
+            let r = unsafe { libc::malloc_trim(0) };
+            log::info!("test trim: {r}");
+        });
+    }
+    if let Some(path) = var("RIFFLE_TEST_SNAPSHOT") {
+        let ms = var("RIFFLE_TEST_SNAPSHOT_MS").and_then(|v| v.parse().ok()).unwrap_or(3000);
+        let quit = var("RIFFLE_TEST_QUIT").is_some();
+        slint::Timer::single_shot(std::time::Duration::from_millis(ms), move || {
+            on(move |c| {
+                let Some(ui) = c.ui() else { return };
+                match ui.window().take_snapshot() {
+                    Ok(shot) => {
+                        let saved = image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec()).map(|img| img.save(&path));
+                        log::info!("test snapshot {path}: {:?}", saved.map(|r| r.is_ok()));
+                    }
+                    Err(e) => log::warn!("test snapshot failed: {e}"),
+                }
+                if quit {
+                    let _ = slint::quit_event_loop();
+                }
+            })
+        });
+    }
+}
+
+fn test_drag(step: u32, c4: Vec<f32>, shot: Option<String>) {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    on(move |c| {
+        let Some(ui) = c.ui() else { return };
+        let w = ui.window();
+        let t = step as f32 / 12.0;
+        let pos = slint::LogicalPosition::new(c4[0] + (c4[2] - c4[0]) * t, c4[1] + (c4[3] - c4[1]) * t);
+        match step {
+            0 => {
+                w.dispatch_event(WindowEvent::PointerMoved { position: pos });
+                w.dispatch_event(WindowEvent::PointerPressed { position: pos, button: PointerEventButton::Left });
+            }
+            1..=12 => w.dispatch_event(WindowEvent::PointerMoved { position: pos }),
+            _ => {
+                if let Some(path) = shot.as_ref()
+                    && let Ok(s) = w.take_snapshot()
+                    && let Some(img) = image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
+                {
+                    let _ = img.save(path);
+                }
+                w.dispatch_event(WindowEvent::PointerReleased { position: pos, button: PointerEventButton::Left });
+                return;
+            }
+        }
+        let shot = shot.clone();
+        let c4 = c4.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || test_drag(step + 1, c4, shot));
+    });
+}
+
+fn test_scroll(step: u32, steps: u32, every: u64, dy: f32, shot_every: u32, dir: Option<String>) {
+    on(move |c| {
+        let Some(ui) = c.ui() else { return };
+        let w = ui.window();
+        let size = w.size().to_logical(w.scale_factor());
+        let fy = std::env::var("RIFFLE_TEST_SCROLL_Y").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.5);
+        let pos = slint::LogicalPosition::new(size.width * 0.55, size.height * fy);
+        if step == 0 {
+            w.dispatch_event(slint::platform::WindowEvent::PointerMoved { position: pos });
+        }
+        if step >= steps {
+            if std::env::var_os("RIFFLE_TEST_QUIT").is_some() {
+                slint::Timer::single_shot(std::time::Duration::from_millis(600), || {
+                    let _ = slint::quit_event_loop();
+                });
+            }
+            return;
+        }
+        w.dispatch_event(slint::platform::WindowEvent::PointerScrolled { position: pos, delta_x: 0.0, delta_y: dy });
+        if shot_every > 0
+            && step % shot_every == 0
+            && let Some(d) = dir.as_ref()
+            && let Ok(shot) = w.take_snapshot()
+            && let Some(img) = image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec())
+        {
+            let _ = img.save(format!("{d}/scroll-{step:03}.png"));
+        }
+        let dir = dir.clone();
+        slint::Timer::single_shot(std::time::Duration::from_millis(every), move || test_scroll(step + 1, steps, every, dy, shot_every, dir));
+    });
+}
+
+/// RIFFLE_TEST_ANIMATE=<cycles>: glass-heavy transitions one after another
+/// (the sidebar lens and pages, the Now Playing sheet and its panel), for
+/// frame timing with RIFFLE_FRAME_STATS=1; quits after the last.
+fn animate_step(step: u32, total: u32) {
+    slint::Timer::single_shot(std::time::Duration::from_millis(1100), move || {
+        on(move |c| {
+            if step >= total {
+                let _ = slint::quit_event_loop();
+                return;
+            }
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            log::info!("animate step {step}");
+            match step % 7 {
+                0 => c.navigate(Page::Search, true),
+                1 => c.navigate(Page::Local, true),
+                2 => c.navigate(Page::Settings, true),
+                3 => s.set_np_expanded(true),
+                4 => s.set_np_panel(ss("queue")),
+                5 => {
+                    s.set_np_panel(ss(""));
+                    s.set_np_expanded(false);
+                }
+                _ => c.navigate(Page::Home, true),
+            }
+            animate_step(step + 1, total);
+        })
+    });
+}
+
+/// RIFFLE_TEST_PLAY: wait for the playlist's rows, then play `row`.
+fn test_play_row(list: &'static str, row: usize, tries: u32) {
+    slint::Timer::single_shot(std::time::Duration::from_millis(500), move || {
+        on(move |c| {
+            let ready = c.rows(list).is_some_and(|(r, _)| r.len() > row);
+            if ready {
+                actions::play_row(c, list, row);
+                // Testing: open a Now Playing panel once playback has started.
+                if let Ok(panel) = std::env::var("RIFFLE_TEST_PANEL")
+                    && std::env::var_os("RIFFLE_TEST_EXPAND").is_none()
+                {
+                    slint::Timer::single_shot(std::time::Duration::from_secs(15), move || on(move |c| actions::set_panel(c, &panel)));
+                }
+            } else if tries < 60 {
+                test_play_row(list, row, tries + 1);
+            }
+        })
+    });
+}
+
+pub fn plan_label(tier: &str) -> String {
+    match tier {
+        "premium" => "Premium".into(),
+        "" => String::new(),
+        "free" | "open" => "Free".into(),
+        other => {
+            let mut s = other.replace('_', " ");
+            if let Some(f) = s.get_mut(0..1) {
+                f.make_ascii_uppercase();
+            }
+            s
+        }
+    }
+}
+
+/// "Thursday, 19 November" in the local time zone.
+pub(crate) fn date_text() -> String {
+    let t = unsafe { libc::time(std::ptr::null_mut()) };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+    format!("{}, {} {}", DAYS[tm.tm_wday.clamp(0, 6) as usize], tm.tm_mday, MONTHS[tm.tm_mon.clamp(0, 11) as usize])
+}
+
+fn local_hour() -> u32 {
+    // localtime_r via libc: no timezone crate needed.
+    let t = unsafe { libc::time(std::ptr::null_mut()) };
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&t, &mut tm) };
+    tm.tm_hour as u32
+}
+
+pub fn shutdown() {
+    CTX.with(|c| *c.borrow_mut() = None);
+}
+
+pub(crate) fn icons(ui: &AppWindow) -> Icons<'_> {
+    ui.global::<Icons>()
+}
+
+pub(crate) fn menu_entry(id: &str, label: &str, icon: slint::Image, danger: bool) -> MenuEntry {
+    MenuEntry { id: ss(id), label: ss(label), icon, danger, checked: false }
+}
+
+pub(crate) fn menu_choice(id: &str, label: &str, icon: slint::Image, checked: bool) -> MenuEntry {
+    MenuEntry { id: ss(id), label: ss(label), icon, danger: false, checked }
+}
+
+/// The window's input hook (see interaction.rs): follows the pointer for
+/// the glass's specular light, and closes an open menu on a press outside
+/// it while letting that press go on to what's beneath.
+fn install_input_hook(ui: &AppWindow) {
+    use slint::winit_030::winit::event::{ElementState, WindowEvent};
+    use slint::winit_030::{EventResult, WinitWindowAccessor};
+    let weak = ui.as_weak();
+    let mut cursor = (f32::NAN, f32::NAN);
+    let mut shown = (f32::NAN, f32::NAN);
+    ui.window().on_winit_window_event(move |window, event| {
+        let Some(ui) = weak.upgrade() else { return EventResult::Propagate };
+        let s = ui.global::<State>();
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                let scale = window.scale_factor().max(0.1);
+                cursor = (position.x as f32 / scale, position.y as f32 / scale);
+                if !s.get_pointer_in() {
+                    s.set_pointer_in(true);
+                }
+                let step = interaction::POINTER_STEP;
+                if shown.0.is_nan() || (cursor.0 - shown.0).abs() >= step || (cursor.1 - shown.1).abs() >= step {
+                    shown = cursor;
+                    s.set_pointer_x(cursor.0);
+                    s.set_pointer_y(cursor.1);
+                }
+            }
+            WindowEvent::CursorLeft { .. } => s.set_pointer_in(false),
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if s.get_menu_open() => {
+                let menu = interaction::Rect {
+                    x: s.get_menu_x(),
+                    y: s.get_menu_y(),
+                    w: interaction::MENU_W,
+                    h: s.get_menu_entries().row_count() as f32 * interaction::MENU_ITEM_H + 12.0,
+                };
+                if cursor.0.is_nan() || interaction::press_dismisses_menu(menu, cursor.0, cursor.1) {
+                    s.set_menu_open(false);
+                }
+            }
+            WindowEvent::Focused(false) if s.get_menu_open() => s.set_menu_open(false),
+            _ => {}
+        }
+        // Slint handles every event as usual: nothing here swallows input.
+        EventResult::Propagate
+    });
+}
+
+/// Follows the desktop's light/dark preference and its "no animations"
+/// setting through the XDG settings portal, at start and as they change.
+fn watch_system_preferences() {
+    let Some(rt) = with(|c| c.svc.rt.clone()) else { return };
+    rt.spawn(async move {
+        use futures_util::StreamExt;
+        let Ok(conn) = zbus::Connection::session().await else { return };
+        let Ok(proxy) = zbus::Proxy::new(&conn, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.Settings").await else { return };
+        let read = |ns: &'static str, key: &'static str| {
+            let proxy = proxy.clone();
+            async move {
+                let v: zbus::zvariant::OwnedValue = proxy.call("ReadOne", &(ns, key)).await.ok()?;
+                Some(v)
+            }
+        };
+        let dark = read("org.freedesktop.appearance", "color-scheme").await.and_then(|v| u32::try_from(&v).ok()).map(|v| v != 2);
+        // KDE's portal may hand the factor over as a number or as text.
+        let factor = |v: &zbus::zvariant::OwnedValue| -> Option<f64> {
+            f64::try_from(v).ok().or_else(|| String::try_from(v.try_clone().ok()?).ok()?.trim().parse().ok())
+        };
+        let reduce = match read("org.kde.kdeglobals.KDE", "AnimationDurationFactor").await.as_ref().and_then(factor) {
+            Some(f) => Some(f <= 0.0),
+            None => std::fs::read_to_string(dirs::config_dir().unwrap_or_default().join("kdeglobals")).ok().map(|t| interaction::kde_animations_off(&t)),
+        };
+        let apply = move |dark: Option<bool>, reduce: Option<bool>| {
+            let _ = slint::invoke_from_event_loop(move || {
+                on(move |c| {
+                    if let Some(d) = dark {
+                        c.system_dark = d;
+                    }
+                    if let Some(r) = reduce {
+                        c.system_reduce_motion = r;
+                    }
+                    actions::apply_appearance(c);
+                })
+            });
+        };
+        apply(dark, reduce);
+        let Ok(mut changes) = proxy.receive_signal("SettingChanged").await else { return };
+        while let Some(msg) = changes.next().await {
+            let Ok((ns, key, value)) = msg.body().deserialize::<(String, String, zbus::zvariant::OwnedValue)>() else { continue };
+            match (ns.as_str(), key.as_str()) {
+                ("org.freedesktop.appearance", "color-scheme") => apply(u32::try_from(&value).ok().map(|v| v != 2), None),
+                ("org.kde.kdeglobals.KDE", "AnimationDurationFactor") => apply(None, factor(&value).map(|f| f <= 0.0)),
+                _ => {}
+            }
+        }
+    });
+}
+
+pub(crate) fn lyric_lines(lines: &[crate::core::lyrics::Line]) -> ModelRc<LyricLine> {
+    ModelRc::new(VecModel::from(lines.iter().map(|l| LyricLine { text: ss(&l.text), ms: l.ms.min(i32::MAX as u64) as i32 }).collect::<Vec<_>>()))
+}
+
+pub(crate) fn sections(v: Vec<UiSection>) -> ModelRc<UiSection> {
+    ModelRc::new(VecModel::from(v))
+}
+
+#[allow(unused)]
+pub(crate) fn art_of(t: &Track) -> Art {
+    t.art.clone()
+}
+
+pub fn with_ctx(f: impl FnOnce(&mut Ctx) + 'static) {
+    on(f);
+}
+
+pub fn sys_command(c: &mut Ctx, cmd: crate::system::SysCmd) {
+    actions::sys(c, cmd);
+}
+
+
+/// Position ticks since the last call (frame statistics).
+pub fn nowplaying_ticks() -> u32 {
+    nowplaying::TICKS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}

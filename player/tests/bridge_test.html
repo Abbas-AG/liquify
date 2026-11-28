@@ -1,0 +1,162 @@
+<!doctype html><meta charset="utf-8"><title>bridge test</title>
+<!-- Mimics what Spotify's web player exposes: a Media Session with action
+     handlers + position state, and a page play button. Plays a quiet tone. -->
+<main><h1 data-testid="entityTitle" id="etitle"></h1>
+<div data-testid="action-bar-row"><button data-testid="play-button" id="pb" aria-label="Play">play</button></div>
+<button data-testid="user-widget-link" aria-label="Test User">me</button>
+<!-- Spotify puts "Recommended" under a playlist; here it comes first in the
+     document, so a lookup by row number alone would land in it. -->
+<div role="grid" id="recs" aria-label="Recommended based on what’s in this playlist"><div aria-rowindex="1">#</div></div>
+<div role="grid" id="grid" aria-label="Test List"><div aria-rowindex="1">#  Title</div></div></main>
+<footer>
+  <div data-testid="now-playing-widget-v2" id="npw" aria-label="">
+    <a data-testid="context-item-link" id="albumlink" href="/album/AAAAAAAAAAAAAAAAAAAAAA">album</a>
+    <span data-testid="now-playing-widget-v2-byline"><a id="artistlink" href="/artist/RRRRRRRRRRRRRRRRRRRRRR">Riffle</a></span>
+  </div>
+  <button data-testid="control-button-skip-back" id="back">back</button>
+  <button data-testid="control-button-playpause" id="pp" aria-label="Play">pp</button>
+  <button data-testid="control-button-skip-forward" id="fwd">fwd</button>
+  <div data-testid="player-controls"><button id="shuf" aria-label="Enable Shuffle for Test Album">shuffle</button></div>
+  <button data-testid="control-button-repeat" id="rep" aria-checked="false" aria-label="Enable repeat">repeat</button>
+</footer>
+<script>
+const rate = 48000, secs = 30, n = rate * secs;
+const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+const w = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+w(0,"RIFF"); v.setUint32(4,36+n*2,true); w(8,"WAVEfmt "); v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+v.setUint32(24,rate,true); v.setUint32(28,rate*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); w(36,"data"); v.setUint32(40,n*2,true);
+for (let i = 0; i < n; i++) v.setInt16(44 + i*2, Math.sin(i/rate*2*Math.PI*440) * 600, true);
+const a = new Audio(URL.createObjectURL(new Blob([buf], {type: "audio/wav"})));
+// What was pressed, in order (and which page title was showing then).
+window.__log = [];
+const note = (what) => __log.push(what + "@" + document.getElementById("etitle").textContent);
+// The page's title follows the address a moment later, as Spotify's does
+// (the router changes the address at once, the page some frames later).
+const titleFor = () => "List " + (location.pathname.split("/").pop() || "home").slice(0, 4);
+let titleDelay = 700;
+const retitle = () => setTimeout(() => { document.getElementById("etitle").textContent = titleFor(); pbLabel(); }, titleDelay);
+window.addEventListener("popstate", retitle);
+document.getElementById("etitle").textContent = titleFor();
+let track = 1, title = "Bridge Test 1";
+// Track 3 is an advertisement: Spotify labels it, it has no album/artist
+// links, and the skip buttons are disabled while it plays. adStyle
+// "marked": as the live player marks one (its own ad title element; the
+// widget's label just names the advertiser). stuck: the player ignores
+// play (an ad that can't go on).
+let adStyle = "label", stuck = false;
+const isAd = () => track === 3;
+const meta = () => {
+  title = isAd() ? "Brand X" : (title.startsWith("Row ") ? title : "Bridge Test " + track);
+  navigator.mediaSession.metadata = new MediaMetadata({title, artist: isAd() ? "" : "Riffle", album: "Test Album",
+    artwork: [{src: "https://i.scdn.co/image/test", sizes: "300x300"}]});
+  const w = document.getElementById("npw");
+  w.setAttribute("aria-label", isAd() ? (adStyle === "marked" ? "Now playing: Brand X" : "Now playing: Advertisement") : "Now playing: " + title + " by Riffle");
+  let mark = document.getElementById("admark");
+  if (isAd() && adStyle === "marked" && !mark) {
+    mark = document.createElement("span"); mark.id = "admark"; mark.setAttribute("data-testid", "context-item-info-ad-title"); mark.textContent = "Brand X"; w.appendChild(mark);
+  } else if (!(isAd() && adStyle === "marked") && mark) mark.remove();
+  document.getElementById("albumlink").style.display = isAd() ? "none" : "";
+  if (isAd()) { document.getElementById("albumlink").removeAttribute("href"); document.getElementById("artistlink").removeAttribute("href"); }
+  else { document.getElementById("albumlink").setAttribute("href", "/album/AAAAAAAAAAAAAAAAAAAAAA"); document.getElementById("artistlink").setAttribute("href", "/artist/RRRRRRRRRRRRRRRRRRRRRR"); }
+  document.getElementById("fwd").disabled = isAd();
+  document.getElementById("back").disabled = isAd();
+};
+// A playlist grid: rows 0..9, each with its own play button and track link.
+const grid = document.getElementById("grid");
+const rowId = (k) => ("T" + k).padEnd(22, "x");
+const recs = document.getElementById("recs");
+for (let k = 0; k < 5; k++) {
+  const wrap = document.createElement("div");
+  wrap.setAttribute("aria-rowindex", String(k + 2));
+  wrap.innerHTML = '<div data-testid="tracklist-row"><div aria-colindex="1"><button aria-label="Play Rec ' + k + '">▶</button></div>'
+    + '<a data-testid="internal-track-link" href="/track/' + ("R" + k).padEnd(22, "x") + '">Rec ' + k + '</a></div>';
+  wrap.querySelector("button").onclick = () => { note("rec:" + k); title = "Rec " + k; meta(); a.currentTime = 0; a.play(); };
+  recs.appendChild(wrap);
+}
+for (let k = 0; k < 10; k++) {
+  const wrap = document.createElement("div");
+  wrap.setAttribute("aria-rowindex", String(k + 2));
+  wrap.innerHTML = '<div data-testid="tracklist-row"><div aria-colindex="1"><button aria-label="Play Row ' + k + '">▶</button></div>'
+    + '<a data-testid="internal-track-link" href="/track/' + rowId(k) + '">Row ' + k + '</a></div>';
+  wrap.querySelector("button").onclick = () => {
+    // ignoreNext: the player ignores this press (seen live after a restore).
+    if (window.ignoreNext) { window.ignoreNext = false; note("ignored:" + k); return; }
+    note("row:" + k);
+    playingList = document.getElementById("etitle").textContent;
+    setTimeout(pbLabel, 0);
+    title = "Row " + k; meta(); a.currentTime = 0; a.play();
+    document.querySelectorAll('#grid [data-testid="tracklist-row"] button').forEach((b, j) => b.setAttribute("aria-label", (j === k ? "Pause Row " : "Play Row ") + j));
+  };
+  grid.appendChild(wrap);
+}
+const pos = () => navigator.mediaSession.setPositionState({duration: secs, position: a.currentTime, playbackRate: 1});
+const ms = navigator.mediaSession;
+ms.setActionHandler("play", () => { if (!stuck) a.play(); });
+ms.setActionHandler("pause", () => a.pause());
+ms.setActionHandler("nexttrack", () => { track++; title = "Bridge Test " + track; meta(); a.currentTime = 0; pos(); });
+ms.setActionHandler("previoustrack", () => { track = Math.max(1, track-1); title = "Bridge Test " + track; meta(); a.currentTime = 0; pos(); });
+ms.setActionHandler("seekto", (d) => { a.currentTime = d.seekTime; pos(); });
+// Spotify keeps playbackState stale; the play/pause button is the truth.
+// The page's play button names its list and says Pause while it plays.
+// (Pause only on the page of the list that's playing.)
+let playingList = null;
+const pbLabel = () => { const t = document.getElementById("etitle").textContent; document.getElementById("pb").setAttribute("aria-label", (!a.paused && playingList === t ? "Pause " : "Play ") + t); };
+a.onplay = () => { document.getElementById("pp").setAttribute("aria-label", "Pause"); pbLabel(); pos(); };
+a.onpause = () => { document.getElementById("pp").setAttribute("aria-label", "Play"); pbLabel(); pos(); };
+// An audio ad the way the live player plays one (Nov 2026): an MP3 from
+// adstudio-assets.scdn.co in a media element of its own; its end moves the
+// player on to the next song. (preload none: nothing is fetched unless it
+// plays, and with the blocker on it never asks for that address.)
+window.playAd = () => {
+  a.pause(); track = 3; meta();
+  const ad = window.adEl = document.createElement("video");
+  ad.preload = "none";
+  ad.src = "https://adstudio-assets.scdn.co/mp3/" + "0".repeat(40) + ".mp3";
+  ad.onended = () => { note("ad-ended"); track = 4; meta(); a.currentTime = 0; a.play(); };
+  ad.play().catch(() => {});
+  return 1;
+};
+// On /track/UUUU… the first start is undone right after it begins, as
+// Spotify's own player sometimes does while it settles a start (seen live
+// on track pages: playing at 0:00, then paused at 0:00).
+let undone = false;
+document.getElementById("pb").onclick = () => {
+  note("pb");
+  playingList = document.getElementById("etitle").textContent;
+  setTimeout(pbLabel, 0);
+  // /track/SSSS…: a start that takes Spotify 4 s (seen live on a cold start).
+  if (location.pathname.includes("SSSSSSSS")) { setTimeout(() => { track = 7; meta(); a.currentTime = 0; a.play(); }, 4000); return; }
+  if (location.pathname.includes("UUUUUUUU")) track = 5;   // its own song
+  meta(); a.currentTime = 0; a.play();   // a track page's play button starts its song from 0:00
+  // Undone once it has started (an event, not a timer: a hidden page's
+  // timers are throttled to whole seconds).
+  if (location.pathname.includes("UUUUUUUU") && !undone) { undone = true; a.addEventListener("playing", () => a.pause(), { once: true }); }
+};
+// Shuffle and repeat as Spotify's player labels them: repeat cycles off →
+// all ("Enable repeat one", checked) → one ("Disable repeat", mixed).
+// Logged in, shuffle has no test id, names the list, and cycles off →
+// shuffle → Smart Shuffle; the label says what the next press does.
+let shuffleMode = 0;
+document.getElementById("shuf").onclick = (e) => {
+  note("shuffle");
+  shuffleMode = (shuffleMode + 1) % 3;
+  e.target.setAttribute("aria-label", ["Enable Shuffle for Test Album", "Enable Smart Shuffle for Test Album", "Disable Shuffle for Test Album"][shuffleMode]);
+};
+// Alt+S as the live web player handles it: off ↔ shuffle, Smart Shuffle → off.
+// (noKeys: a player that ignores it; the button must still work.)
+window.noKeys = false;
+document.addEventListener("keydown", (e) => {
+  if (noKeys || !e.altKey || e.code !== "KeyS") return;
+  note("alt-s");
+  shuffleMode = shuffleMode === 0 ? 1 : 0;
+  document.getElementById("shuf").setAttribute("aria-label", ["Enable Shuffle for Test Album", "Enable Smart Shuffle for Test Album", "Disable Shuffle for Test Album"][shuffleMode]);
+});
+let repeatMode = 0;
+document.getElementById("rep").onclick = (e) => {
+  repeatMode = (repeatMode + 1) % 3;
+  e.target.setAttribute("aria-checked", ["false", "true", "mixed"][repeatMode]);
+  e.target.setAttribute("aria-label", ["Enable repeat", "Enable repeat one", "Disable repeat"][repeatMode]);
+};
+a.onseeked = () => pos();
+meta();
+</script>

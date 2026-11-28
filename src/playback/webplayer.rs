@@ -1,0 +1,858 @@
+//! Spotify **Free** playback: Spotify's official web player, run inside
+//! Riffle by the `riffle-player` component (Qt WebEngine + Google Widevine).
+//!
+//! Spotify only lets third-party players stream Premium accounts. Free
+//! accounts are served by Spotify's own players, so Riffle runs Spotify's own
+//! web player, signed in through Spotify's own sign-in page, with Spotify's
+//! Free rules (ads, skip limits, quality) untouched.
+//!
+//! The component runs **headless** (Qt's offscreen platform): no window
+//! appears; everything is shown in Riffle's own interface. Riffle starts it
+//! on the first Spotify play, operates it through the standard Media Session
+//! API (what OS media keys use) and the player's own buttons, and stops it
+//! when playback has been idle for a while.
+//!
+//! It is also Riffle's one sign-in ([`Mode::SignIn`]): Spotify's own
+//! sign-in page, on screen only when Spotify needs the person. Signing in
+//! there signs this profile in (the web player's session) and hands Riffle
+//! its account authorisation (OAuth, through the loopback redirect), so a
+//! single sign-in covers browsing, the library and Free playback.
+
+use anyhow::{Result, anyhow, bail};
+use parking_lot::Mutex;
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::Arc;
+
+pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
+
+/// The error a play gets while Spotify's player is signed out (the UI
+/// offers Sign in with it).
+pub const SIGN_IN_AGAIN: &str = "Spotify needs you to sign in again before it plays.";
+
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct WebStatus {
+    pub running: bool,
+    /// None = page not loaded yet / can't tell.
+    pub logged_in: Option<bool>,
+    pub visible: bool,
+    pub drm_error: bool,
+    /// Running without a window (normal playback).
+    pub headless: bool,
+    /// Spotify's player needs its one-time sign-in (shown on screen).
+    pub needs_login: bool,
+    /// The account name the web player is signed in as.
+    pub account: Option<String>,
+}
+
+/// How the component runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Mode {
+    /// Normal playback: no window (Qt's offscreen platform).
+    Headless,
+    /// Riffle's sign-in at Spotify's authorisation page `url`. The window
+    /// comes up when Spotify waits for the person; `show` brings it up at
+    /// once (no session in the profile), `hidden` never shows it and
+    /// reports `needs_user` instead (a silent check of a saved session).
+    SignIn { url: String, show: bool, hidden: bool },
+}
+
+/// Where the player component lives: next to the Riffle binary (dev builds,
+/// `RIFFLE_PLAYER_BIN`), else the packaged location.
+pub fn player_binary() -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("RIFFLE_PLAYER_BIN") {
+        return Some(PathBuf::from(p));
+    }
+    let mut c = vec![PathBuf::from("/usr/lib/riffle/riffle-player")];
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        c.insert(0, dir.join("riffle-player"));
+        c.push(dir.join("../lib/riffle/riffle-player")); // <prefix>/bin/riffle (Flatpak: /app)
+        c.push(dir.join("../../player/build/riffle-player")); // target/<profile>/riffle
+    }
+    c.into_iter().find(|p| p.is_file())
+}
+
+/// Chromium switches for the web-player process. Besides Widevine, they cap
+/// Chromium to a single renderer process and trim background features
+/// that only cost memory for a single-site music player.
+pub fn chromium_flags(widevine: Option<&std::path::Path>) -> String {
+    let extra = std::env::var("RIFFLE_WEB_EXTRA_FLAGS").unwrap_or_default();
+    [
+        widevine.map(|w| format!("--widevine-path={}", w.display())).unwrap_or_default(),
+        "--autoplay-policy=no-user-gesture-required".into(),
+        "--renderer-process-limit=1".into(),
+        "--process-per-site".into(),
+        // IntensiveWakeUpThrottling: a page hidden for 5 min that has been
+        // silent for 30 s (a muted ad) runs its timers only once a minute,
+        // so the bridge could notice an ad's end, and unmute the next song,
+        // up to a minute late.
+        "--disable-features=BackForwardCache,MediaRouter,DialMediaRouteProvider,OptimizationHints,Translate,SpareRendererForSitePerProcess,AudioServiceOutOfProcess,IntensiveWakeUpThrottling".into(),
+        // A hidden page's timers otherwise wake once a second: Spotify's
+        // player takes a dozen timer steps to start a song, so a start
+        // that went on after the page was hidden again took ~9 s instead
+        // of ~2 s (measured live, Nov 2026). Cost: +0.4 % of a core while
+        // playing (3.5 → 3.9 %), within noise.
+        "--disable-background-timer-throttling".into(),
+        "--disable-background-networking".into(),
+        "--disable-component-update".into(),
+        "--disable-domain-reliability".into(),
+        "--disable-breakpad".into(),
+        "--no-pings".into(),
+        // V8 favours a smaller heap over peak JS speed: ~140 MB less for
+        // Spotify's web app in tests, with no audible or visible difference.
+        "--js-flags=--optimize-for-size".into(),
+        extra,
+    ]
+    .join(" ")
+    .trim()
+    .to_string()
+}
+
+/// A bridge message for the log, without its `type`.
+fn compact(v: &Value) -> String {
+    let mut v = v.clone();
+    if let Some(o) = v.as_object_mut() {
+        o.remove("type");
+    }
+    v.to_string()
+}
+
+/// `spotify:album:ID` → `/album/ID` (the web player's own URL scheme).
+pub fn uri_to_path(uri: &str) -> Option<String> {
+    let parts: Vec<&str> = uri.split(':').collect();
+    let valid_id = |id: &str| id.len() == 22 && id.chars().all(|c| c.is_ascii_alphanumeric());
+    match parts.as_slice() {
+        ["spotify", kind @ ("track" | "album" | "playlist" | "artist" | "episode" | "show"), id] if valid_id(id) => Some(format!("/{kind}/{id}")),
+        ["spotify", "user", _, "collection"] => Some("/collection/tracks".into()),
+        _ => None,
+    }
+}
+
+/// Where a load request starts in the web player: the context's page (a
+/// playlist, album or Liked Songs) and the row to start at with the track
+/// expected there; else the picked track's own page.
+pub fn load_target(cmd: &Value) -> Option<(String, Option<u64>, Option<String>)> {
+    let offset_uri = cmd["offset_uri"].as_str().filter(|s| s.starts_with("spotify:track:")).map(str::to_string);
+    let index = cmd["offset_index"].as_u64().or(cmd["row_index"].as_u64());
+    if let Some(path) = cmd["context_uri"].as_str().and_then(uri_to_path)
+        && (path.starts_with("/playlist/") || path.starts_with("/album/") || path == "/collection/tracks")
+    {
+        return Some((path, index, offset_uri));
+    }
+    let uri = uri_for_load(cmd)?;
+    Some((uri_to_path(&uri)?, None, None))
+}
+
+/// Pick the single item to open for a load request without a usable
+/// context (a picked track wins).
+pub fn uri_for_load(cmd: &Value) -> Option<String> {
+    if let Some(u) = cmd["offset_uri"].as_str().filter(|s| !s.is_empty()) {
+        return Some(u.to_string());
+    }
+    if let (Some(list), Some(i)) = (cmd["uris"].as_array(), cmd["offset_index"].as_u64())
+        && let Some(u) = list.get(i as usize).and_then(|u| u.as_str())
+    {
+        return Some(u.to_string());
+    }
+    if let Some(u) = cmd["context_uri"].as_str().filter(|s| !s.is_empty()) {
+        return Some(u.to_string());
+    }
+    cmd["uris"].as_array().and_then(|l| l.first()).and_then(|u| u.as_str()).map(str::to_string)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+/// Bridge `state` message → frontend `playback_state` (same shape as
+/// librespot's, plus `ad` and the controls Spotify currently allows).
+/// `uri` is the track playing when known (from the page, or worked out from
+/// the list Riffle started).
+pub fn state_to_playback(st: &Value, volume: u8, uri: &str) -> Value {
+    let meta = &st["meta"];
+    let playing = st["playback"] == "playing";
+    let item = if meta.is_object() && meta["title"].as_str().is_some_and(|t| !t.is_empty()) {
+        let art = meta["artwork"]
+            .as_array()
+            .and_then(|a| {
+                a.iter().max_by_key(|x| x["sizes"].as_str().and_then(|s| s.split('x').next()).and_then(|w| w.parse::<u32>().ok()).unwrap_or(0))
+            })
+            .and_then(|x| x["src"].as_str())
+            .map(|s| vec![json!({"url": s, "size": "large"})])
+            .unwrap_or_default();
+        let dur_ms = (st["pos"]["duration"].as_f64().unwrap_or(0.0) * 1000.0) as u64;
+        let ad = st["ad"].as_bool().unwrap_or(false);
+        json!({
+            "uri": if ad { "" } else { uri },
+            "entity_type": if ad { "ad" } else { "track" },
+            "decorations": {
+                "identity": {"name": meta["title"]},
+                "visual_identity": {"cover": art},
+                "parent": {"entity": {"uri": st["album_uri"].as_str().unwrap_or(""), "decorations": {"identity": {"name": meta["album"].as_str().unwrap_or("")}}}},
+                "creators": [{"entity": {"uri": st["artist_uris"][0].as_str().unwrap_or(""), "decorations": {"identity": {"name": if ad { "Advertisement" } else { meta["artist"].as_str().unwrap_or("") }}}}}],
+                "playback": {"duration_ms": dur_ms, "content_ratings": []}
+            }
+        })
+    } else {
+        Value::Null
+    };
+    let (pos_ms, at) = match st["pos"].as_object() {
+        Some(p) => {
+            let pos = p.get("position").and_then(|v| v.as_f64()).unwrap_or(0.0) * 1000.0;
+            (pos as u64, p.get("at").and_then(|v| v.as_u64()).unwrap_or_else(now_ms))
+        }
+        None => (0, now_ms()),
+    };
+    let rate = st["pos"]["rate"].as_f64().unwrap_or(1.0);
+    json!({
+        "type": "playback_state",
+        "status": if item.is_null() { "idle" } else if playing { "playing" } else { "paused" },
+        "item": item,
+        "context": Value::Null,
+        "position": {"position_ms": pos_ms, "timestamp_ms": at, "speed": if playing { rate } else { 0.0 }},
+        "volume": volume,
+        "is_active": true,
+        "options": {
+            "shuffle": st["shuffle"].as_bool().unwrap_or(false),
+            "repeat": match st["repeat"].as_str() { Some("one") => "track", Some("all") => "context", _ => "off" },
+            "playback_speed": 1.0,
+            "modes": {},
+        },
+        "available_actions": {},
+        "ad": st["ad"].as_bool().unwrap_or(false),
+        "controls": {
+            "next": st["controls"]["next"].as_bool().unwrap_or(true),
+            "prev": st["controls"]["prev"].as_bool().unwrap_or(true),
+            "seek": st["controls"]["seek"].as_bool().unwrap_or(true),
+        },
+    })
+}
+
+struct Inner {
+    child: Child,
+    stdin: ChildStdin,
+    pid: u32,
+    last_state: Value,
+    volume: u8,
+    /// The page's bridge has reported in (commands that run page script work).
+    page_ready: bool,
+    /// Page commands sent before the page was ready; flushed on first state.
+    pending: Vec<Value>,
+    /// The list Riffle started (uri, title) and where in it playback is,
+    /// to name the track playing when the page doesn't show it.
+    context: Vec<(String, String)>,
+    /// Relinked version's ID → the list's own ID for it.
+    relinked: std::collections::HashMap<String, String>,
+    ctx_pos: usize,
+    /// Searches waiting for the page's answers, by id.
+    searches: std::collections::HashMap<i64, tokio::sync::mpsc::UnboundedSender<Value>>,
+    next_search: i64,
+}
+
+/// Start a child process from one thread that lives as long as Riffle.
+///
+/// PR_SET_PDEATHSIG fires when the *thread* that started the child exits,
+/// not the process. Started from a tokio thread, the web player was killed
+/// whenever the runtime retired that thread (an idle blocking-pool thread
+/// ends after `thread_keep_alive`): Spotify stopped about 10 s later.
+/// A helper process that ends with Riffle (PR_SET_PDEATHSIG), started from
+/// the launcher thread (see [`spawn_from_launcher`]).
+pub(crate) fn spawn_child(mut cmd: Command) -> std::io::Result<Child> {
+    // SAFETY: prctl is async-signal-safe; it only affects the child.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
+            Ok(())
+        });
+    }
+    spawn_from_launcher(cmd)
+}
+
+fn spawn_from_launcher(cmd: Command) -> std::io::Result<Child> {
+    use std::sync::OnceLock;
+    use std::sync::mpsc;
+    type Job = (Command, mpsc::SyncSender<std::io::Result<Child>>);
+    static LAUNCHER: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    let tx = LAUNCHER.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::Builder::new()
+            .name("riffle-launcher".into())
+            .spawn(move || {
+                for (mut cmd, reply) in rx {
+                    let _ = reply.send(cmd.spawn());
+                }
+            })
+            .expect("couldn't start the process launcher thread");
+        tx
+    });
+    let (reply, result) = mpsc::sync_channel(1);
+    let gone = || std::io::Error::other("process launcher stopped");
+    tx.send((cmd, reply)).map_err(|_| gone())?;
+    result.recv().map_err(|_| gone())?
+}
+
+#[derive(Clone)]
+pub struct WebPlayer {
+    inner: Arc<Mutex<Option<Inner>>>,
+    status: Arc<Mutex<WebStatus>>,
+    emit: Emit,
+}
+
+impl WebPlayer {
+    /// Start the component (see [`Mode`]). `widevine`: the CDM (playback
+    /// needs it, sign-in doesn't). `adblock`: the listener's ad blocker
+    /// setting. `sink`: the PipeWire output to play to (the effects chain
+    /// while effects are on).
+    #[allow(clippy::too_many_arguments)]
+    pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, sink: Option<String>, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
+        let headless = mode == Mode::Headless;
+        let bin = player_binary().ok_or_else(|| anyhow!("Riffle's web-player component (riffle-player) is missing; reinstall Riffle"))?;
+        std::fs::create_dir_all(&data)?;
+        std::fs::create_dir_all(&cache)?;
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
+        let mut cmd = Command::new(&bin);
+        cmd.env("RIFFLE_WEB_DATA", &data)
+            .env("RIFFLE_WEB_CACHE", &cache)
+            .env("QTWEBENGINE_CHROMIUM_FLAGS", chromium_flags(widevine))
+            .env_remove("PIPEWIRE_NODE")
+            .env_remove("RIFFLE_WEB_SHOW")
+            .env_remove("RIFFLE_WEB_SIGNIN_URL")
+            .env_remove("RIFFLE_WEB_SIGNIN_SHOW")
+            .env_remove("RIFFLE_WEB_SIGNIN_HIDDEN")
+            .env("RIFFLE_ADBLOCK", if adblock { "1" } else { "0" })
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        match &sink {
+            Some(s) => cmd.env("PULSE_SINK", s),
+            None => cmd.env_remove("PULSE_SINK"),
+        };
+        match &mode {
+            Mode::Headless => {
+                cmd.env("QT_QPA_PLATFORM", "offscreen");
+            }
+            Mode::SignIn { url, show, hidden } => {
+                cmd.env("RIFFLE_WEB_SIGNIN_URL", url);
+                if *hidden {
+                    cmd.env("RIFFLE_WEB_SIGNIN_HIDDEN", "1");
+                } else if *show {
+                    cmd.env("RIFFLE_WEB_SIGNIN_SHOW", "1");
+                }
+            }
+        }
+        let mut child = spawn_child(cmd).map_err(|e| anyhow!("couldn't start the web player ({}): {e}", bin.display()))?;
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let pid = child.id();
+        let wp = Self {
+            inner: Arc::new(Mutex::new(Some(Inner { child, stdin, pid, last_state: Value::Null, volume: 100, page_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, searches: Default::default(), next_search: 1 }))),
+            status: Arc::new(Mutex::new(WebStatus { running: true, headless, ..Default::default() })),
+            emit: emit.clone(),
+        };
+        on_status(wp.status());
+        let me = wp.clone();
+        std::thread::Builder::new().name("riffle-webplayer".into()).spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                log::debug!("web player → {} {} {} shuffle={} repeat={}", v["type"], v["playback"], v["pos"], v["shuffle"], v["repeat"]);
+                me.on_message(&v, &emit, &on_status);
+            }
+            // Process ended.
+            *me.inner.lock() = None;
+            {
+                let mut s = me.status.lock();
+                s.running = false;
+                s.visible = false;
+            }
+            on_status(me.status());
+            emit(json!({"type": "playback_changed", "status": "idle"}));
+        })?;
+        Ok(wp)
+    }
+
+    fn on_message(&self, v: &Value, emit: &Emit, on_status: &Arc<dyn Fn(WebStatus) + Send + Sync>) {
+        match v["type"].as_str() {
+            Some("state") => {
+                // First report from the page: run what was waiting for it.
+                {
+                    let mut g = self.inner.lock();
+                    if let Some(i) = g.as_mut()
+                        && !i.page_ready
+                    {
+                        i.page_ready = true;
+                        for m in std::mem::take(&mut i.pending) {
+                            let _ = writeln!(i.stdin, "{m}");
+                        }
+                    }
+                }
+                let changed = {
+                    let mut s = self.status.lock();
+                    let li = v["logged_in"].as_bool();
+                    let drm = v["drm_error"].as_bool().unwrap_or(false);
+                    let account = v["account"].as_str().filter(|a| !a.is_empty()).map(str::to_string);
+                    let needs = s.headless && li == Some(false);
+                    let ch = (li.is_some() && s.logged_in != li) || s.drm_error != drm || (account.is_some() && s.account != account) || (needs && !s.needs_login);
+                    if li.is_some() {
+                        s.logged_in = li;
+                    }
+                    if account.is_some() {
+                        s.account = account;
+                    }
+                    s.needs_login |= needs;
+                    s.drm_error = drm;
+                    ch
+                };
+                if changed {
+                    on_status(self.status());
+                }
+                let (vol, uri) = {
+                    let mut g = self.inner.lock();
+                    let Some(i) = g.as_mut() else { return };
+                    i.last_state = v.clone();
+                    let page_uri = v["track_uri"].as_str().map(|u| i.relinked.get(u).cloned().unwrap_or_else(|| u.to_string()));
+                    let uri = resolve_track(&mut i.context, &mut i.ctx_pos, page_uri.as_deref(), v["meta"]["title"].as_str());
+                    (i.volume, uri)
+                };
+                emit(state_to_playback(v, vol, &uri));
+            }
+            Some("needs_window") => {
+                self.status.lock().needs_login = true;
+                on_status(self.status());
+            }
+            Some("started") => log::debug!("web player started {}{}", v["index"], if v["already"] == true { " (already playing)" } else { "" }),
+            Some("search") => {
+                let id = v["id"].as_i64().unwrap_or(0);
+                if let Some(tx) = self.inner.lock().as_ref().and_then(|i| i.searches.get(&id).cloned()) {
+                    let _ = tx.send(v.clone());
+                }
+            }
+            // Dropping the sender ends the search's stream of answers.
+            Some("search_done") => {
+                let id = v["id"].as_i64().unwrap_or(0);
+                if let Some(i) = self.inner.lock().as_mut() {
+                    i.searches.remove(&id);
+                }
+            }
+            // The ad blocker's steps (bridge.js), for diagnosing ads that misbehave.
+            Some("ad_start") => log::info!("ad started (blocker {}): {}", if v["blocker"] == true { "on, muting it" } else { "off" }, compact(v)),
+            Some("ad_end") => log::info!("ad break over after {} s ({} ads, {} swapped for silence, {} run to their end, {} play presses)", v["secs"], v["ads"], v["swapped"], v["skipped"], v["presses"]),
+            Some("ad_swapped") => log::debug!("ad audio from {} swapped for silence", v["host"].as_str().unwrap_or("?")),
+            Some("stall") => log::warn!("the song stopped moving for {} s; nudged it: {}", v["secs"], compact(v)),
+            Some("stall_reload") => log::warn!("the song stayed stuck for 30 s; reloading the Spotify page: {}", compact(v)),
+            Some("ad_stuck") => log::warn!("an ad isn't moving on; leaving it to play: {}", compact(v)),
+            Some("ad_press_play") => log::warn!("Spotify left an ad paused; pressed play"),
+            Some("ad_reload") => log::warn!("an ad stayed stuck for 30 s; reloading the Spotify page: {}", compact(v)),
+            Some("ad_resumed") => log::info!("playing on after reloading the Spotify page"),
+            Some("blocked") => log::info!("ad blocker: blocked requests to {}", v["host"].as_str().unwrap_or("?")),
+            Some("adblock") => log::info!("ad blocker {} ({} requests blocked so far)", if v["on"] == true { "on" } else { "off" }, v["blocked"]),
+            Some("resumed") => log::info!("Spotify's player undid a start; the bridge pressed play again"),
+            Some("control") => log::debug!("pressed Spotify's {} button: {}", v["what"].as_str().unwrap_or("?"), compact(v)),
+            Some("window") => {
+                self.status.lock().visible = v["visible"].as_bool().unwrap_or(false);
+                on_status(self.status());
+            }
+            Some("error") => emit(json!({"type": "error", "message": v["message"]})),
+            // Something the listener should know that isn't a failure (the
+            // start goes on), shown the same way.
+            Some("notice") => emit(json!({"type": "error", "message": v["message"]})),
+            Some("show_riffle") | Some("signin") => emit(v.clone()),
+            Some("open_external") => {
+                if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
+                    let _ = Command::new("xdg-open").arg(u).spawn();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn status(&self) -> WebStatus {
+        self.status.lock().clone()
+    }
+
+    fn write(&self, msg: Value) -> Result<()> {
+        let mut g = self.inner.lock();
+        let i = g.as_mut().ok_or_else(|| anyhow!("The Spotify web player isn't running"))?;
+        // A pause before the page has loaded: nothing plays yet, and the
+        // start still waiting (if any) is cancelled rather than run later.
+        if !i.page_ready && msg["cmd"] == "media" && msg["action"] == "pause" {
+            i.pending.retain(|m| !((m["cmd"] == "open" && m["play"] == true) || (m["cmd"] == "media" && m["action"] == "play")));
+            return Ok(());
+        }
+        // Page-script commands are queued until the web player's page has loaded.
+        if !i.page_ready && matches!(msg["cmd"].as_str(), Some("open") | Some("media") | Some("shuffle") | Some("repeat") | Some("search") | Some("adblock")) {
+            i.pending.retain(|m| m["cmd"] != msg["cmd"]);
+            i.pending.push(msg);
+            return Ok(());
+        }
+        writeln!(i.stdin, "{msg}").map_err(|_| anyhow!("The Spotify web player stopped"))?;
+        Ok(())
+    }
+
+    pub fn show(&self) -> Result<()> {
+        self.write(json!({"cmd": "show"}))
+    }
+
+    pub fn send(&self, cmd: &Value) -> Result<()> {
+        let name = cmd["command"].as_str().unwrap_or("");
+        let media = |a: &str| self.write(json!({"cmd": "media", "action": a}));
+        let open = |uri: &str| -> Result<()> {
+            let path = uri_to_path(uri).ok_or_else(|| anyhow!("can't open {uri} in the web player"))?;
+            if self.status.lock().logged_in == Some(false) {
+                bail!("{SIGN_IN_AGAIN}");
+            }
+            self.write(json!({"cmd": "open", "path": path, "play": true}))
+        };
+        match name {
+            "play" => match cmd["uri"].as_str() {
+                Some(u) => open(u),
+                None => media("play"),
+            },
+            "load" => {
+                let (path, index, uri) = load_target(cmd).ok_or_else(|| anyhow!("nothing to play"))?;
+                if self.status.lock().logged_in == Some(false) {
+                    bail!("{SIGN_IN_AGAIN}");
+                }
+                // The list Riffle started, to name each track as it plays.
+                if let Some(list) = cmd["context_tracks"].as_array()
+                    && let Some(i) = self.inner.lock().as_mut()
+                {
+                    i.context = list.iter().map(|t| (t["uri"].as_str().unwrap_or("").to_string(), normalize(t["title"].as_str().unwrap_or("")))).collect();
+                    i.relinked = list
+                        .iter()
+                        .flat_map(|t| {
+                            let own = t["uri"].as_str().unwrap_or("").to_string();
+                            t["linked"].as_array().into_iter().flatten().filter_map(|l| l.as_str()).map(move |l| (l.to_string(), own.clone()))
+                        })
+                        .collect();
+                    i.ctx_pos = cmd["context_pos"].as_u64().or(index).unwrap_or(0) as usize;
+                }
+                let mut msg = json!({"cmd": "open", "path": path, "play": true});
+                if let Some(i) = index {
+                    msg["index"] = json!(i);
+                }
+                if let Some(u) = uri {
+                    msg["uri"] = json!(u);
+                }
+                if let Some(l) = cmd["offset_linked"].as_array() {
+                    msg["linked"] = json!(l.iter().filter_map(|u| u.as_str()).filter(|u| u.starts_with("spotify:track:")).take(8).collect::<Vec<_>>());
+                }
+                self.write(msg)
+            }
+            "pause" => media("pause"),
+            "skip_next" => media("nexttrack"),
+            "skip_prev" => media("previoustrack"),
+            "seek" => self.write(json!({"cmd": "media", "action": "seekto", "seekTime": cmd["position_ms"].as_f64().unwrap_or(0.0) / 1000.0})),
+            "set_volume" => self.set_volume(cmd["volume"].as_u64().unwrap_or(100).min(100) as u8),
+            "get_state" => {
+                let (st, vol, uri) = self.inner.lock().as_ref().map(|i| (i.last_state.clone(), i.volume, i.context.get(i.ctx_pos).map(|c| c.0.clone()).unwrap_or_default())).unwrap_or((Value::Null, 100, String::new()));
+                if !st.is_null() {
+                    (self.emit)(state_to_playback(&st, vol, &uri));
+                }
+                Ok(())
+            }
+            "open_page" => {
+                let path = match cmd["uri"].as_str() {
+                    Some(u) => uri_to_path(u).ok_or_else(|| anyhow!("can't open {u} in the web player"))?,
+                    None => page_path(cmd["page"].as_str().unwrap_or("")).ok_or_else(|| anyhow!("unknown page"))?.to_string(),
+                };
+                self.write(json!({"cmd": "open", "path": path, "play": false, "show": true}))
+            }
+            // A list the listener is looking at, opened in the background
+            // (no start): only once the page is up and signed in.
+            "prefetch" => {
+                let Some(path) = cmd["uri"].as_str().and_then(uri_to_path) else { return Ok(()) };
+                let ready = self.inner.lock().as_ref().is_some_and(|i| i.page_ready);
+                if !ready || self.status.lock().logged_in != Some(true) || !(path.starts_with("/playlist/") || path.starts_with("/album/") || path == "/collection/tracks") {
+                    return Ok(());
+                }
+                self.write(json!({"cmd": "open", "path": path, "play": false}))
+            }
+            "activate" | "get_queue" | "get_auth_state" => Ok(()),
+            // The player's own shuffle and repeat buttons, pressed by the page bridge.
+            "set_shuffle" => self.write(json!({"cmd": "shuffle", "on": cmd["enabled"].as_bool().unwrap_or(false)})),
+            "set_repeat" => {
+                let mode = match cmd["mode"].as_str() {
+                    Some("one") => "one",
+                    Some("all") => "all",
+                    _ => "off",
+                };
+                self.write(json!({"cmd": "repeat", "mode": mode}))
+            }
+            "set_repeat_context" => self.write(json!({"cmd": "repeat", "mode": if cmd["enabled"].as_bool().unwrap_or(false) { "all" } else { "off" }})),
+            "set_repeat_track" => self.write(json!({"cmd": "repeat", "mode": if cmd["enabled"].as_bool().unwrap_or(false) { "one" } else { "all" }})),
+            "set_adblock" => self.write(json!({"cmd": "adblock", "on": cmd["enabled"].as_bool().unwrap_or(false)})),
+            "add_to_queue" | "clear_queue" => bail!("Adding to the queue isn't available with Spotify Free playback in Riffle yet."),
+            other => bail!("unknown command: {other}"),
+        }
+    }
+
+    /// Search Spotify the way its own search page shows it. The receiver
+    /// gets the page's answers (overview first, then the full songs tab)
+    /// and closes when the page is done.
+    pub fn search(&self, q: &str) -> Result<tokio::sync::mpsc::UnboundedReceiver<Value>> {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let id = {
+            let mut g = self.inner.lock();
+            let i = g.as_mut().ok_or_else(|| anyhow!("The Spotify web player isn't running"))?;
+            // A newer search replaces the older one (the page stops it too).
+            i.searches.clear();
+            let id = i.next_search;
+            i.next_search += 1;
+            i.searches.insert(id, tx);
+            id
+        };
+        self.write(json!({"cmd": "search", "q": q, "id": id}))?;
+        Ok(rx)
+    }
+
+    /// Move the player's audio to `sink` (None: the system default), e.g.
+    /// into the effects chain and back.
+    pub fn route(&self, sink: Option<&str>) {
+        let Some(root) = self.inner.lock().as_ref().map(|i| i.pid) else { return };
+        let Ok(out) = crate::system::sandbox::command("pactl").args(["-f", "json", "list", "sink-inputs"]).output() else { return };
+        let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        for si in list.as_array().into_iter().flatten() {
+            let pid = si["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
+            if pid.is_some_and(|p| descends_from(p, root)) {
+                let idx = si["index"].as_u64().unwrap_or(0).to_string();
+                let _ = crate::system::sandbox::command("pactl").args(["move-sink-input", &idx, sink.unwrap_or("@DEFAULT_SINK@")]).status();
+            }
+        }
+    }
+
+    /// Per-stream volume through PipeWire/PulseAudio, for the player's audio only.
+    fn set_volume(&self, pct: u8) -> Result<()> {
+        let root = self.inner.lock().as_ref().map(|i| i.pid).ok_or_else(|| anyhow!("The Spotify web player isn't running"))?;
+        if let Some(i) = self.inner.lock().as_mut() {
+            i.volume = pct;
+        }
+        let out = crate::system::sandbox::command("pactl").args(["-f", "json", "list", "sink-inputs"]).output().map_err(|e| anyhow!("pactl: {e}"))?;
+        let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
+        let mut n = 0;
+        for si in list.as_array().into_iter().flatten() {
+            let pid = si["properties"]["application.process.id"].as_str().and_then(|p| p.parse::<u32>().ok());
+            if pid.is_some_and(|p| descends_from(p, root)) {
+                let idx = si["index"].as_u64().unwrap_or(0).to_string();
+                let _ = crate::system::sandbox::command("pactl").args(["set-sink-input-volume", &idx, &format!("{pct}%")]).status();
+                n += 1;
+            }
+        }
+        if n == 0 {
+            log::debug!("no web player audio stream yet; volume applies when playback starts");
+        }
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        if let Some(mut i) = self.inner.lock().take() {
+            let _ = writeln!(i.stdin, "{}", json!({"cmd": "quit"}));
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                let _ = i.child.kill();
+                let _ = i.child.wait();
+            });
+        }
+    }
+
+    /// Quit it and block until it has exited (Riffle quitting: its window
+    /// is already gone). Then it's killed.
+    pub fn stop_blocking(&self, timeout: std::time::Duration) {
+        let Some(mut i) = self.inner.lock().take() else { return };
+        let _ = writeln!(i.stdin, "{}", json!({"cmd": "quit"}));
+        let until = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < until {
+            if matches!(i.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let _ = i.child.kill();
+        let _ = i.child.wait();
+    }
+
+    /// Quit it and wait until it has exited (3 s at most, then it's
+    /// killed). A quit lets Chromium write the profile's cookies out, and
+    /// the next process on the same profile mustn't start before that.
+    pub async fn stop_and_wait(&self) {
+        let Some(mut i) = self.inner.lock().take() else { return };
+        let _ = writeln!(i.stdin, "{}", json!({"cmd": "quit"}));
+        for _ in 0..60 {
+            if matches!(i.child.try_wait(), Ok(Some(_))) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        log::warn!("the Spotify component didn't quit in 3 s; stopping it");
+        let _ = i.child.kill();
+        let _ = tokio::task::spawn_blocking(move || i.child.wait()).await;
+    }
+}
+
+fn normalize(t: &str) -> String {
+    t.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// The URI of the track playing: the page's own answer when it has one,
+/// else the next entry of the started list with the same title (the web
+/// player plays the list in order unless Spotify inserts something).
+/// Keeps `pos` at the matched entry; "" when nothing matches.
+pub fn resolve_track(context: &mut [(String, String)], pos: &mut usize, page_uri: Option<&str>, title: Option<&str>) -> String {
+    if let Some(u) = page_uri.filter(|u| u.starts_with("spotify:track:")) {
+        if let Some(i) = context.iter().position(|(c, _)| c == u) {
+            // The nearest copy to where playback was (duplicates).
+            let near = context.iter().enumerate().filter(|(_, (c, _))| c == u).min_by_key(|(j, _)| j.abs_diff(*pos)).map(|(j, _)| j).unwrap_or(i);
+            *pos = near;
+        }
+        return u.to_string();
+    }
+    let Some(t) = title.map(normalize).filter(|t| !t.is_empty()) else { return String::new() };
+    if context.get(*pos).is_some_and(|(_, ct)| *ct == t) {
+        return context[*pos].0.clone();
+    }
+    // Forward first (next / auto-advance), then backward (previous).
+    let found = (*pos + 1..context.len().min(*pos + 30)).chain((pos.saturating_sub(10)..*pos).rev()).find(|&j| context[j].1 == t);
+    match found {
+        Some(j) => {
+            *pos = j;
+            context[j].0.clone()
+        }
+        None => String::new(),
+    }
+}
+
+/// Riffle section → web player page.
+pub fn page_path(page: &str) -> Option<&'static str> {
+    Some(match page {
+        "home" => "/",
+        "search" => "/search",
+        "liked" => "/collection/tracks",
+        "albums" => "/collection/albums",
+        "artists" => "/collection/artists",
+        "playlists" => "/collection/playlists",
+        _ => return None,
+    })
+}
+
+fn descends_from(mut pid: u32, root: u32) -> bool {
+    for _ in 0..16 {
+        if pid == root {
+            return true;
+        }
+        let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else { return false };
+        // ppid is the 2nd field after the parenthesised comm.
+        let Some(after) = stat.rfind(')').map(|i| &stat[i + 2..]) else { return false };
+        let Some(ppid) = after.split_whitespace().nth(1).and_then(|p| p.parse().ok()) else { return false };
+        if ppid <= 1 {
+            return false;
+        }
+        pid = ppid;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uri_paths() {
+        assert_eq!(uri_to_path("spotify:album:4aawyAB9vmqN3uQ7FjRGTy").as_deref(), Some("/album/4aawyAB9vmqN3uQ7FjRGTy"));
+        assert_eq!(uri_to_path("spotify:track:4uLU6hMCjMI75M1A2tKUQC").as_deref(), Some("/track/4uLU6hMCjMI75M1A2tKUQC"));
+        assert_eq!(uri_to_path("spotify:user:abc:collection").as_deref(), Some("/collection/tracks"));
+        assert_eq!(uri_to_path("spotify:album:../../etc"), None);
+        assert_eq!(uri_to_path("spotify:ad:4uLU6hMCjMI75M1A2tKUQC"), None);
+        assert_eq!(uri_to_path("https://evil"), None);
+    }
+
+    #[test]
+    fn pages() {
+        assert_eq!(page_path("liked"), Some("/collection/tracks"));
+        assert_eq!(page_path("home"), Some("/"));
+        assert_eq!(page_path("../x"), None);
+    }
+
+    #[test]
+    fn load_choice() {
+        assert_eq!(uri_for_load(&json!({"context_uri": "spotify:album:A", "offset_uri": "spotify:track:T"})).as_deref(), Some("spotify:track:T"));
+        assert_eq!(uri_for_load(&json!({"uris": ["a", "b"], "offset_index": 1})).as_deref(), Some("b"));
+        assert_eq!(uri_for_load(&json!({"context_uri": "spotify:playlist:P"})).as_deref(), Some("spotify:playlist:P"));
+    }
+
+    #[test]
+    fn maps_media_session_state() {
+        let st = json!({"type": "state", "playback": "playing",
+            "meta": {"title": "Song", "artist": "Artist", "album": "Album",
+                     "artwork": [{"src": "https://i.scdn.co/s", "sizes": "64x64"}, {"src": "https://i.scdn.co/l", "sizes": "640x640"}]},
+            "pos": {"duration": 200.5, "position": 12.25, "rate": 1, "at": 1000}});
+        let p = state_to_playback(&st, 40, "spotify:track:T");
+        assert_eq!(p["status"], "playing");
+        assert_eq!(p["item"]["decorations"]["identity"]["name"], "Song");
+        assert_eq!(p["item"]["decorations"]["visual_identity"]["cover"][0]["url"], "https://i.scdn.co/l");
+        assert_eq!(p["item"]["decorations"]["playback"]["duration_ms"], 200500);
+        assert_eq!(p["position"]["position_ms"], 12250);
+        assert_eq!(p["position"]["timestamp_ms"], 1000);
+        assert_eq!(p["volume"], 40);
+        assert_eq!(p["item"]["uri"], "spotify:track:T");
+        assert_eq!(p["controls"], json!({"next": true, "prev": true, "seek": true}));
+        let idle = state_to_playback(&json!({"type": "state", "playback": "none", "meta": null}), 100, "");
+        assert_eq!(idle["status"], "idle");
+        // An ad: no track URI, labelled, and Spotify's disabled controls pass through.
+        let ad = json!({"type": "state", "playback": "playing", "ad": true, "meta": {"title": "Brand", "artist": "", "album": ""},
+            "controls": {"next": false, "prev": false, "seek": false}, "pos": {"duration": 30, "position": 3}});
+        let a = state_to_playback(&ad, 50, "spotify:track:T");
+        assert_eq!(a["ad"], true);
+        assert_eq!(a["item"]["uri"], "");
+        assert_eq!(a["item"]["decorations"]["creators"][0]["entity"]["decorations"]["identity"]["name"], "Advertisement");
+        assert_eq!(a["controls"]["next"], false);
+        // Shuffle and repeat as the bridge reads them from the player's buttons.
+        let sr = state_to_playback(&json!({"type": "state", "playback": "paused", "shuffle": true, "repeat": "one"}), 50, "");
+        assert_eq!(sr["options"]["shuffle"], true);
+        assert_eq!(sr["options"]["repeat"], "track");
+        let all = state_to_playback(&json!({"type": "state", "repeat": "all"}), 50, "");
+        assert_eq!((all["options"]["shuffle"].clone(), all["options"]["repeat"].clone()), (json!(false), json!("context")));
+    }
+
+    #[test]
+    fn loads_start_inside_their_list() {
+        let t = "spotify:track:4uLU6hMCjMI75M1A2tKUQC";
+        let pl = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M";
+        assert_eq!(load_target(&json!({"context_uri": pl, "offset_uri": t, "offset_index": 7})), Some(("/playlist/37i9dQZF1DXcBWIGoYBM5M".into(), Some(7), Some(t.into()))));
+        // Albums: the clicked row (no playlist position).
+        assert_eq!(load_target(&json!({"context_uri": "spotify:album:4aawyAB9vmqN3uQ7FjRGTy", "offset_uri": t, "row_index": 3})).unwrap().1, Some(3));
+        assert_eq!(load_target(&json!({"context_uri": "spotify:user:me:collection", "offset_uri": t, "row_index": 0})).unwrap().0, "/collection/tracks");
+        // No usable context: the track's own page.
+        assert_eq!(load_target(&json!({"uris": [t], "offset_index": 0})), Some(("/track/4uLU6hMCjMI75M1A2tKUQC".into(), None, None)));
+        assert_eq!(load_target(&json!({"context_uri": "spotify:artist:0OdUWJ0sBjDrqHygGUXeCF", "offset_uri": t})).unwrap().0, "/track/4uLU6hMCjMI75M1A2tKUQC");
+    }
+
+    #[test]
+    fn names_the_track_playing() {
+        let mut ctx: Vec<(String, String)> = [("a", "Song A"), ("b", "Song B"), ("c", "Song C"), ("b2", "Song B")].iter().map(|(u, t)| (format!("spotify:track:{u}"), normalize(t))).collect();
+        let mut pos = 0;
+        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Song A")), "spotify:track:a");
+        // next → B (forward search), then C
+        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("song b")), "spotify:track:b");
+        assert_eq!(pos, 1);
+        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Song C")), "spotify:track:c");
+        // a repeated title later in the list is the next one, not the first
+        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Song B")), "spotify:track:b2");
+        // the page's own answer wins; unknown titles give nothing
+        assert_eq!(resolve_track(&mut ctx, &mut pos, Some("spotify:track:a"), Some("x")), "spotify:track:a");
+        assert_eq!(pos, 0);
+        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Something else")), "");
+    }
+
+    #[test]
+    fn process_ancestry() {
+        let me = std::process::id();
+        assert!(descends_from(me, me));
+        assert!(!descends_from(me, 999_999));
+    }
+}

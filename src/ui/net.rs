@@ -1,0 +1,131 @@
+//! Spotify network status → the UI's status pill, and automatic recovery:
+//! when Spotify answers again after a rate limit or outage, a page that
+//! couldn't load reloads by itself (no Retry button).
+
+use super::slint_ui::State;
+use super::{Ctx, on, ss};
+use crate::core::spotify_api::NetState;
+use crate::core::writes::{Edit, Outcome};
+use slint::{ComponentHandle, Timer, TimerMode};
+use std::time::{Duration, Instant};
+
+thread_local! {
+    static COUNTDOWN: Timer = Timer::default();
+    static LAST: std::cell::RefCell<NetState> = std::cell::RefCell::new(NetState::default());
+}
+
+pub(crate) fn start() {
+    let Some((rt, mut rx, sp)) = super::with(|c| (c.svc.rt.clone(), c.svc.spotify.net_state(), c.svc.spotify.clone())) else { return };
+    rt.spawn(async move {
+        while rx.changed().await.is_ok() {
+            let st = rx.borrow_and_update().clone();
+            let _ = slint::invoke_from_event_loop(move || on(move |c| apply(c, st)));
+        }
+    });
+    // Queued library/playlist edits: deliver them, report the outcome, and
+    // keep the pill's "changes waiting" count current.
+    rt.spawn(sp.writes.clone().run((*sp).clone()));
+    let mut outcomes = sp.writes.outcomes();
+    rt.spawn(async move {
+        loop {
+            match outcomes.recv().await {
+                Ok(o) => {
+                    let _ = slint::invoke_from_event_loop(move || on(move |c| outcome(c, o)));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    let mut pending = sp.writes.pending();
+    rt.spawn(async move {
+        while pending.changed().await.is_ok() {
+            let _ = slint::invoke_from_event_loop(|| {
+                on(|c| {
+                    let st = LAST.with(|l| l.borrow().clone());
+                    show(c, &st);
+                })
+            });
+        }
+    });
+}
+
+fn outcome(c: &mut Ctx, o: Outcome) {
+    match o {
+        Outcome::Rejected(edit, msg) => {
+            log::warn!("edit rejected: {edit:?}: {msg}");
+            if let Edit::Library { uri, saved } = &edit {
+                c.liked_cache.insert(uri.clone(), !saved);
+                c.refresh_rows();
+            } else {
+                c.reload();
+            }
+            c.toast(format!("Spotify didn't accept that change ({}).", msg.chars().take(120).collect::<String>()), true);
+        }
+        Outcome::Done(Edit::PlaylistAdd { playlist, .. }) if c.detail.playlist_id == playlist => c.reload(),
+        Outcome::Done(_) => {}
+    }
+}
+
+fn apply(c: &mut Ctx, st: NetState) {
+    let prev = LAST.with(|l| std::mem::replace(&mut *l.borrow_mut(), st.clone()));
+    let recovered = (prev.cooldown_until.is_some() || prev.offline) && st.cooldown_until.is_none() && !st.offline;
+    show(c, &st);
+    if st.cooldown_until.is_some() {
+        // 1 Hz countdown only while a cooldown is active.
+        COUNTDOWN.with(|t| {
+            if !t.running() {
+                t.start(TimerMode::Repeated, Duration::from_secs(1), || {
+                    on(|c| {
+                        let st = LAST.with(|l| l.borrow().clone());
+                        show(c, &st);
+                    })
+                });
+            }
+        });
+    } else {
+        COUNTDOWN.with(|t| t.stop());
+    }
+    if recovered && c.page_failed {
+        log::info!("Spotify answers again; reloading the page");
+        c.page_failed = false;
+        c.reload();
+    }
+    // Spotify ended the saved login: sign in again with the Spotify
+    // session saved in Riffle's Spotify component, without a window. Only
+    // if that needs the person does Riffle ask (a toast with Sign in).
+    if st.signed_out && !prev.signed_out {
+        log::info!("Spotify ended the saved login; signing in again with the saved session");
+        if let Some(ui) = c.ui() {
+            ui.global::<State>().set_logged_in(false);
+        }
+        super::actions::sign_in(c, true);
+    }
+}
+
+fn show(c: &mut Ctx, st: &NetState) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let left = st.cooldown_until.map(|t| t.saturating_duration_since(Instant::now()).as_secs() as i32).unwrap_or(0);
+    let waiting = *c.svc.spotify.writes.pending().borrow();
+    let waiting = match waiting {
+        0 => String::new(),
+        1 => " · 1 change waiting".into(),
+        n => format!(" · {n} changes waiting"),
+    };
+    if st.offline {
+        s.set_net_visible(true);
+        s.set_net_kind(ss("offline"));
+        s.set_net_text(ss(format!("Offline · showing saved content{waiting}")));
+        s.set_net_countdown(0);
+    } else if st.cooldown_until.is_some() {
+        s.set_net_visible(true);
+        s.set_net_kind(ss("limited"));
+        s.set_net_text(ss(if left > 0 { format!("Spotify is busy{waiting}") } else { format!("Spotify is busy · checking{waiting}") }));
+        s.set_net_countdown(left.max(0));
+    } else {
+        s.set_net_visible(false);
+        s.set_net_countdown(0);
+    }
+    s.set_net_stats(ss(c.svc.spotify.stats.summary()));
+}

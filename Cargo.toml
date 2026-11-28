@@ -1,0 +1,105 @@
+[package]
+name = "riffle"
+version = "5.7.0"
+edition = "2024"
+description = "Native Rust music player for Linux: Spotify (native browsing for all plans; Premium in-app via librespot; Free via Spotify's own player, built in and headless) and local files"
+license = "MIT"
+build = "build.rs"
+
+[dependencies]
+flate2 = "1"
+# ---- UI: Slint (native, GPU-accelerated via OpenGL/femtovg, winit for Wayland/X11)
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "unstable-winit-030"] }
+winit = { version = "0.30", default-features = false, features = ["wayland", "x11"] }
+
+# ---- async + networking
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "io-util", "process", "fs"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form", "query"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+url = "2"
+
+# ---- storage
+rusqlite = { version = "0.42", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+
+# ---- local audio + tags + artwork
+rodio = { version = "0.23", default-features = false, features = ["playback", "symphonia-all"] }
+lofty = "0.25"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+walkdir = "2"
+
+# ---- Linux desktop integration (one D-Bus implementation: zbus on tokio)
+mpris-server = { version = "0.11", features = ["tokio"] }
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+
+# ---- misc
+anyhow = "1"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+parking_lot = "0.12"
+libc = "0.2"
+sha2 = "0.10"
+base64 = "0.22"
+rand = "0.9"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+
+# ---- Spotify Premium engine: librespot (pinned dev-branch commit; 0.8.0 on crates.io
+# predates Spotify's Aug 2026 login changes).
+librespot-core = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-connect = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-playback = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots", "pulseaudio-backend"] }
+librespot-metadata = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots"] }
+librespot-protocol = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8" }
+protobuf = "3.7"
+
+[build-dependencies]
+slint-build = "1.19"
+
+[dev-dependencies]
+tempfile = "3"
+# Interaction tests drive the real UI with pointer events (src/ui/ui_tests.rs).
+i-slint-backend-testing = "=1.19.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true
+
+# Faster optimized builds while iterating (same code, no LTO).
+[profile.fastrel]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+
+# Optimized + symbols, for perf/heaptrack.
+[profile.profiling]
+inherits = "fastrel"
+strip = false
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# librespot-core with upstream PR #1855 (no process exit on non-Premium accounts)
+# and Riffle's browse-only mode (SessionConfig::metadata_only: stays connected for
+# any plan, refuses audio keys/storage/CDN audio; see docs/SPOTIFY.md §7).
+[patch."https://github.com/librespot-org/librespot"]
+librespot-core = { path = "vendor/librespot-core" }
+
+# femtovg 0.28.0 with one change (vendor/femtovg/src/transient.rs): offscreen
+# images a frame used stay pooled for the next frame instead of being deleted
+# at every flush, so blur/fade/shadow animations stop recreating textures and
+# GL framebuffers each frame (NVIDIA busy-waits in framebuffer setup).
+[patch.crates-io]
+femtovg = { path = "vendor/femtovg" }
+# Slint 1.19.0 with Riffle's Liquid Glass material: `glass-*` properties on
+# Rectangle (compiler + core) drawn by femtovg's glass pass (renderer).
+# See vendor/RIFFLE-SLINT-PATCH.md.
+i-slint-compiler = { path = "vendor/i-slint-compiler" }
+i-slint-core = { path = "vendor/i-slint-core" }
+i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }

@@ -1,0 +1,1059 @@
+import { State, Card, Row, Section, LyricLine, MenuEntry, Choice } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur } from "glass.slint";
+import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText } from "components.slint";
+import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage } from "pages.slint";
+
+export { State, Theme, Icons }
+
+global Fmt {
+    public pure function time(ms: int) -> string {
+        if ms < 0 { return "0:00"; }
+        let s = floor(ms / 1000);
+        let m = floor(s / 60);
+        let r = mod(s, 60);
+        return m + ":" + (r < 10 ? "0" : "") + r;
+    }
+}
+
+// ------------------------------------------------------------------ Light
+// A soft round light. Slint sizes a circle gradient to the farthest corner
+// of its box, so on a box wider than tall the light hadn't faded out yet at
+// the top and bottom edges and was cut off there: a straight line across
+// the window's blurred backdrop. These are squares, and every glow ends by
+// 68 % of the corner distance (inside the square), on an eased curve
+// ((1 - u²)³) so there's no visible ring where it ends either.
+global Light {
+    public pure function glow(c: color, a: float) -> brush {
+        return @radial-gradient(circle,
+            c.with-alpha(a) 0%, c.with-alpha(a * 0.953) 8.5%, c.with-alpha(a * 0.824) 17%,
+            c.with-alpha(a * 0.634) 25.5%, c.with-alpha(a * 0.422) 34%, c.with-alpha(a * 0.226) 42.5%,
+            c.with-alpha(a * 0.084) 51%, c.with-alpha(a * 0.013) 59.5%, c.with-alpha(0) 68%);
+    }
+}
+
+component Glow inherits Rectangle {
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> size;
+    in property <color> light;
+    in property <float> strength;
+    in property <duration> fade: 1100ms;
+    property <color> c: root.light;
+    animate c { duration: root.fade; }
+    x: cx - size / 2;
+    y: cy - size / 2;
+    width: size;
+    height: size;
+    visible: strength > 0.002;
+    background: Light.glow(c, strength);
+}
+
+// ------------------------------------------------------------------ Backdrop
+// Light from the artwork: two pre-blurred 256 px textures cross-faded and
+// scaled by the GPU, an accent glow, a legibility veil and a faint grain
+// that dithers the gradients. Static unless the track changes, so a still
+// window costs nothing.
+component Backdrop inherits Rectangle {
+    in property <float> intensity: 1.0;
+    property <length> big: max(self.width, self.height);
+    background: State.translucent ? Theme.base.with-alpha(0.55) : Theme.base;
+    animate background { duration: Motion.slow-fade; }
+    // default light when nothing is playing
+    Rectangle {
+        opacity: State.bg-has-art ? 0 : 1;
+        visible: self.opacity > 0;
+        animate opacity { duration: Motion.slow-fade; }
+        background: Theme.dark
+            ? @linear-gradient(135deg, #1b2250 0%, #2b1742 48%, #0d2a3b 100%)
+            : @linear-gradient(135deg, #dfe4ff 0%, #f1e3ff 48%, #dff3fb 100%);
+        Glow { cx: parent.width * 0.25; cy: parent.height * 0.15; size: root.big * 0.8; light: Theme.dark ? #6d7dff : #8b9cff; strength: 0.33; }
+        Glow { cx: parent.width * 0.85; cy: parent.height * 0.8; size: root.big * 0.74; light: #c05cff; strength: 0.2; }
+    }
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: State.bg-a;
+        image-fit: cover;
+        image-rendering: smooth;
+        opacity: State.bg-has-art && State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: 1100ms; easing: ease-in-out; }
+    }
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: State.bg-b;
+        image-fit: cover;
+        image-rendering: smooth;
+        opacity: State.bg-has-art && !State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: 1100ms; easing: ease-in-out; }
+    }
+    // the light source the glass picks up
+    Glow { cx: parent.width * 0.2; cy: parent.height * 0.05; size: root.big * 0.8; light: State.accent; strength: Theme.dark ? 0.24 : 0.18; }
+    // legibility veil (an eased ramp: a kink in it showed as a band)
+    Rectangle {
+        background: Theme.dark
+            ? @linear-gradient(180deg, #00000014 0%, #0000001c 20%, #0000002d 40%, #00000044 60%, #0000005f 80%, #00000080 100%)
+            : @linear-gradient(180deg, #ffffff8c 0%, #ffffff95 20%, #ffffffa0 40%, #ffffffac 60%, #ffffffb9 80%, #ffffffc7 100%);
+    }
+    @children
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: State.grain;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+}
+
+// The open album's or playlist's light: a wash of the cover's colour from
+// the top and a glow behind the cover. It lies under the whole window, so
+// the sidebar's glass picks it up too; inside the page it was cut off at
+// the page's edge, a hard line beside the sidebar.
+component DetailLight inherits Rectangle {
+    in property <length> page-x;
+    in property <bool> shown;
+    property <float> k: shown ? 1 : 0;
+    animate k { duration: 320ms; easing: ease-out; }
+    property <bool> narrow: State.width-class == 0;
+    property <length> header-h: narrow ? 430px : 320px;
+    property <length> art: narrow ? 190px : 240px;
+    property <length> side: narrow ? 22px : 34px;
+    property <length> top: -State.d-scrolled;
+    property <color> tint: State.d-tint;
+    animate tint { duration: Motion.slow-fade; }
+    visible: k > 0.002 && top > -header-h - 260px;
+    Rectangle {
+        y: root.top - 40px;
+        height: root.header-h + 100px;
+        background: @linear-gradient(180deg,
+            root.tint.with-alpha((Theme.dark ? 0.62 : 0.32) * root.k) 0%,
+            root.tint.with-alpha((Theme.dark ? 0.40 : 0.22) * root.k) 25%,
+            root.tint.with-alpha((Theme.dark ? 0.22 : 0.12) * root.k) 55%,
+            root.tint.with-alpha((Theme.dark ? 0.08 : 0.04) * root.k) 80%,
+            root.tint.with-alpha(0) 100%);
+    }
+    Glow {
+        cx: root.page-x + root.side + root.art / 2 + 46px;
+        cy: root.top + 34px + root.art / 2 - 4px;
+        size: 660px;
+        light: State.d-glow;
+        fade: Motion.slow-fade;
+        strength: (Theme.dark ? 0.42 : 0.3) * root.k;
+    }
+}
+
+// ------------------------------------------------------------------ Sidebar
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> collapsed;
+    callback clicked();
+    height: 40px;
+    ta := Tap {
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+        Rectangle {
+            transform-scale: ta.pressed ? 0.96 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
+            Rectangle {
+                border-radius: 12px;
+                background: Theme.fill-1;
+                opacity: !root.selected && ta.has-hover ? 1 : 0;
+                animate opacity { duration: Motion.fade; }
+            }
+            Image {
+                x: root.collapsed ? (parent.width - self.width) / 2 : 12px;
+                y: (parent.height - self.height) / 2;
+                source: root.icon;
+                width: 21px;
+                height: 21px;
+                colorize: root.selected ? Theme.accent : Theme.text;
+                opacity: root.selected ? 1 : ta.has-hover ? 0.95 : 0.72;
+                animate x { duration: Motion.sheet; easing: spring(0.12); }
+                animate opacity { duration: Motion.fade; }
+            }
+            Text {
+                x: 46px;
+                width: parent.width - 52px;
+                text: root.label;
+                vertical-alignment: center;
+                font-size: 14.5px;
+                font-weight: root.selected ? 650 : 500;
+                color: root.selected ? Theme.text : Theme.text-2;
+                overflow: elide;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: Motion.fade; }
+                visible: self.opacity > 0;
+            }
+        }
+    }
+}
+
+component Sidebar inherits Rectangle {
+    in property <bool> collapsed;
+    property <int> sel: State.page == "home" ? 0
+        : State.page == "search" ? 1
+        : State.page == "library" && State.library-tab == "playlists" ? 2
+        : State.page == "library" && State.library-tab == "albums" ? 3
+        : State.page == "library" && State.library-tab == "artists" ? 4
+        : State.page == "local" ? 5
+        : State.page == "settings" ? 6 : -1;
+    // item tops, measured from the layout below
+    property <length> top: 66px;
+    property <length> item-h: 40px;
+    property <length> gap: 2px;
+    property <length> section: 34px;
+    property <length> target: root.top + max(0, root.sel) * (root.item-h + root.gap)
+        + (root.sel >= 2 ? root.section : 0px) + (root.sel >= 5 ? 14px : 0px) + (root.sel >= 6 ? 14px : 0px);
+    // The lens's leading edge goes on the quicker spring, its trailing edge
+    // on the softer one: it stretches toward where it's going and settles.
+    property <bool> down;
+    property <length> last;
+    changed target => {
+        self.down = root.target > root.last;
+        self.last = root.target;
+    }
+    property <length> lens-top: root.target;
+    property <length> lens-bottom: root.target + root.item-h;
+    animate lens-top { duration: root.down ? Motion.release : Motion.layout * 0.85; easing: spring(0.3); }
+    animate lens-bottom { duration: root.down ? Motion.layout * 0.85 : Motion.release; easing: spring(0.3); }
+    // Stretched between two items it thins, like a drop pulled long.
+    property <float> lens-stretch: max(0, (root.lens-bottom - root.lens-top - root.item-h) / root.item-h);
+
+    GlassSurface {
+        material: 2;
+        radius: Theme.r-xl;
+        elevated: true;
+        specular: true;
+    }
+    // selection lens: Clear glass over the Regular panel
+    GlassMaterial {
+        width: (parent.width - 20px) * (1 - 0.08 * min(1, root.lens-stretch));
+        x: (parent.width - self.width) / 2;
+        y: root.lens-top;
+        height: max(24px, root.lens-bottom - root.lens-top);
+        material: 1;
+        radius: 13px;
+        refraction: 12px;
+        specular: true;
+        light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+        opacity: root.sel >= 0 ? 1 : 0;
+        animate opacity { duration: Motion.fade; }
+    }
+    // back / forward / collapse
+    HorizontalLayout {
+        x: 10px;
+        y: 14px;
+        width: parent.width - 20px;
+        height: 36px;
+        spacing: 2px;
+        alignment: root.collapsed ? center : start;
+        ToolbarButton { label: "Back"; icon: Icons.back; size: 34px; icon-size: 17px; enabled: State.can-back; clicked => { State.back(); } }
+        if !root.collapsed: ToolbarButton { label: "Forward"; icon: Icons.forward; size: 34px; icon-size: 17px; enabled: State.can-forward; clicked => { State.forward(); } }
+        if !root.collapsed: Rectangle { horizontal-stretch: 1; }
+        if !root.collapsed: ToolbarButton {
+            icon: Icons.sidebar;
+            size: 34px;
+            icon-size: 17px;
+            tint: Theme.text-2;
+            clicked => { State.sidebar-pinned-compact = true; }
+        }
+    }
+    VerticalLayout {
+        x: 10px;
+        y: root.top;
+        width: parent.width - 20px;
+        spacing: root.gap;
+        alignment: start;
+        NavItem { icon: Icons.home; label: "Home"; collapsed: root.collapsed; selected: root.sel == 0; clicked => { State.navigate("home"); } }
+        NavItem { icon: Icons.search; label: "Search"; collapsed: root.collapsed; selected: root.sel == 1; clicked => { State.navigate("search"); } }
+        Rectangle {
+            height: root.section - root.gap;
+            Text {
+                x: 12px;
+                y: 14px;
+                text: "Library";
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: Theme.text-3;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: Motion.fade; }
+            }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 16px;
+                height: 1px;
+                width: 28px;
+                background: Theme.separator;
+                opacity: root.collapsed ? 1 : 0;
+            }
+        }
+        NavItem { icon: Icons.playlist; label: "Playlists"; collapsed: root.collapsed; selected: root.sel == 2; clicked => { State.set-library-tab("playlists"); State.navigate("library"); } }
+        NavItem { icon: Icons.album; label: "Albums"; collapsed: root.collapsed; selected: root.sel == 3; clicked => { State.set-library-tab("albums"); State.navigate("library"); } }
+        NavItem { icon: Icons.artist; label: "Artists"; collapsed: root.collapsed; selected: root.sel == 4; clicked => { State.set-library-tab("artists"); State.navigate("library"); } }
+        Rectangle { height: 14px - root.gap; Rectangle { x: 12px; width: parent.width - 24px; height: 1px; y: 6px; background: Theme.separator; } }
+        NavItem { icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 5; clicked => { State.navigate("local"); } }
+        Rectangle { height: 14px - root.gap; }
+        NavItem { icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("settings"); } }
+    }
+    // expand (collapsed) and the account chip
+    VerticalLayout {
+        x: 10px;
+        width: parent.width - 20px;
+        height: self.preferred-height;
+        y: parent.height - self.height - 12px;
+        spacing: 8px;
+        if root.collapsed && State.sidebar-pinned-compact && State.width-class == 2: HorizontalLayout {
+            alignment: center;
+            ToolbarButton { icon: Icons.sidebar; size: 34px; icon-size: 17px; tint: Theme.text-2; clicked => { State.sidebar-pinned-compact = false; } }
+        }
+        account := Tap {
+            height: 52px;
+            clicked => { if State.logged-in { State.settings-section = "account"; State.navigate("settings"); } else { State.login(); } }
+            Rectangle {
+                border-radius: 16px;
+                background: account.pressed ? Theme.fill-3 : account.has-hover ? Theme.fill-2 : Theme.fill-1;
+                animate background { duration: Motion.fade; }
+            }
+            Rectangle {
+                x: root.collapsed ? (parent.width - self.width) / 2 : 10px;
+                y: (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: @linear-gradient(135deg, State.accent 0%, State.accent.darker(0.45) 100%);
+                animate x { duration: Motion.sheet; easing: spring(0.12); }
+                Text {
+                    text: State.logged-in ? "♪" : "?";
+                    color: #0b0c12;
+                    font-weight: 800;
+                    font-size: 14px;
+                }
+            }
+            VerticalLayout {
+                x: 52px;
+                width: parent.width - 60px;
+                alignment: center;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: Motion.fade; }
+                visible: self.opacity > 0;
+                Text { text: State.logged-in ? (State.user-name != "" ? State.user-name : "Spotify") : State.logging-in ? "Signing in…" : "Sign in"; color: Theme.text; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                Text { text: State.logged-in ? (State.plan != "" ? "Spotify " + State.plan : "Connecting…") : State.logging-in ? (State.login-stage == "window" ? "In the Spotify window" : "One moment") : "Connect Spotify"; color: Theme.text-3; font-size: 12px; overflow: elide; }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Player bar
+// A floating capsule of Regular glass over the page; content scrolls
+// beneath it and is refracted at its rim.
+component PlayerBar inherits Rectangle {
+    in property <int> size-class;   // 0 compact, 1 medium, 2 wide
+    property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+    // Compact mode's progress line spans the bar less 24px a side (below).
+    function report-width() { if root.size-class == 0 { State.bar-progress-width = root.width - 48px; } }
+    init => { root.report-width(); }
+    changed width => { root.report-width(); }
+    changed size-class => { root.report-width(); }
+    GlassSurface {
+        material: 2;
+        radius: min(Theme.r-xl, root.height / 2);
+        elevated: true;
+        specular: true;
+        interactive: true;
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        spacing: 14px;
+        // track → opens Now Playing
+        info := Tap {
+            accessible-label: "Open Now Playing";
+            width: root.size-class == 0 ? root.width * 0.5 : min(330px, root.width * 0.3);
+            clicked => { State.np-expanded = true; }
+            HorizontalLayout {
+                spacing: 12px;
+                Rectangle {
+                    width: 54px;
+                    height: 54px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 13px;
+                    drop-shadow-blur: 12px;
+                    drop-shadow-color: #00000059;
+                    drop-shadow-offset-y: 4px;
+                    background: Theme.base;
+                    // the cover settles in on a spring when the track changes
+                    property <int> serial: State.np-art-serial;
+                    property <bool> pulse;
+                    changed serial => { self.pulse = true; pulse-timer.running = true; }
+                    pulse-timer := Timer { interval: 90ms; running: false; triggered => { parent.pulse = false; self.running = false; } }
+                    transform-scale: self.pulse ? 0.88 : info.pressed ? 0.95 : 1.0;
+                    animate transform-scale { duration: Motion.release; easing: spring(0.4); }
+                    Artwork { source: State.np-art; has-image: State.np-has-art; radius: 13px; shimmer: false; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-size: 14.5px; font-weight: 650; }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        // Spotify Free ads: labelled like Spotify does.
+                        if State.np-ad: Rectangle {
+                            width: ad-text.preferred-width + 12px;
+                            height: 16px;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 8px;
+                            background: Theme.accent.with-alpha(0.25);
+                            ad-text := Text { text: "AD"; color: Theme.text; font-size: 10px; font-weight: 800; letter-spacing: 0.6px; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        TickerText { text: State.np-active ? State.np-artist : "Pick something to play"; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text-2; font-size: 12.5px; }
+                    }
+                }
+            }
+        }
+        // transport and progress
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 0px;
+            HorizontalLayout {
+                alignment: root.size-class == 0 ? end : center;
+                spacing: 8px;
+                if root.size-class > 0: ToolbarButton { y: 5px; label: "Shuffle"; icon: Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
+                if root.size-class > 0: ToolbarButton { y: 2px; label: "Previous"; icon: Icons.prev; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-prev; clicked => { State.prev(); } }
+                PlayButton { size: 44px; playing: State.np-playing; busy: State.np-buffering; enabled: State.np-active; clicked => { State.toggle-play(); } }
+                ToolbarButton { y: 2px; label: "Next"; icon: Icons.next; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-next; clicked => { State.next(); } }
+                if root.size-class > 0: ToolbarButton { y: 5px; label: "Repeat"; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; size: 34px; icon-size: 17px; active: State.repeat != "off"; dot: State.repeat != "off"; enabled: State.np-active; clicked => { State.cycle-repeat(); } }
+            }
+            if root.size-class > 0: HorizontalLayout {
+                spacing: 10px;
+                Text { width: 40px; text: Fmt.time(bar.dragging ? bar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.text-3; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                bar := GlassSlider {
+                    label: "Position";
+                    progress-slot: 1;
+                    height: 22px;
+                    value: root.progress;
+                    track-height: 5px;
+                    thumb-always: false;
+                    interactive: State.np-active && State.np-duration-ms > 0 && State.np-can-seek;
+                    bubble-text: Fmt.time(self.preview * State.np-duration-ms);
+                    changed(v) => { State.seek(v * State.np-duration-ms); }
+                }
+                Text { width: 40px; text: Fmt.time(State.np-duration-ms); color: Theme.text-3; font-size: 11.5px; vertical-alignment: center; }
+            }
+        }
+        // extras
+        if root.size-class == 2: HorizontalLayout {
+            spacing: 2px;
+            alignment: end;
+            width: min(310px, root.width * 0.27);
+            if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.like-current(); } }
+            ToolbarButton { y: (parent.height - self.height) / 2; label: "Lyrics"; icon: Icons.lyrics; size: 34px; icon-size: 17px; active: State.np-expanded && State.np-panel == "lyrics"; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
+            ToolbarButton { y: (parent.height - self.height) / 2; label: "Queue"; icon: Icons.queue; size: 34px; icon-size: 17px; active: State.np-expanded && State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
+            ToolbarButton { y: (parent.height - self.height) / 2; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
+            GlassSlider {
+                label: "Volume";
+                y: (parent.height - self.height) / 2;
+                width: 96px;
+                value: State.volume / 100;
+                fill: Theme.text;
+                track-height: 5px;
+                moved(v) => { State.set-volume(round(v * 100)); }
+                changed(v) => { State.set-volume(round(v * 100)); }
+            }
+            ToolbarButton { y: (parent.height - self.height) / 2; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
+        }
+        if root.size-class == 1: HorizontalLayout {
+            spacing: 2px;
+            alignment: end;
+            ToolbarButton { y: (parent.height - self.height) / 2; label: "Lyrics"; icon: Icons.lyrics; size: 34px; icon-size: 17px; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
+            ToolbarButton { y: (parent.height - self.height) / 2; label: "Queue"; icon: Icons.queue; size: 34px; icon-size: 17px; clicked => { State.set-panel("queue"); } }
+            ToolbarButton { y: (parent.height - self.height) / 2; icon: State.volume == 0 ? Icons.mute : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
+        }
+    }
+    // progress along the bottom edge in compact mode
+    if root.size-class == 0: Rectangle {
+        x: 24px;
+        y: parent.height - 5px;
+        width: (parent.width - 48px) * root.progress;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+}
+
+// ------------------------------------------------------------------ Lyrics & queue
+component LyricsPanel inherits Rectangle {
+    property <length> line-h: 64px;
+    clip: true;
+    if State.lyrics.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        HorizontalLayout { alignment: center; Icon { source: Icons.lyrics; width: 36px; height: 36px; tint: Theme.text-3; } }
+        Text { text: State.lyrics-status; color: Theme.text-2; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; }
+    }
+    // synced: the column follows the song on a soft spring
+    if State.lyrics.length > 0 && State.lyrics-synced: Rectangle {
+        property <length> target: parent.height * 0.36 - max(0, State.lyric-index) * root.line-h;
+        y: target;
+        animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.12); }
+        height: State.lyrics.length * root.line-h;
+        for l[i] in State.lyrics: Tap {
+            y: i * root.line-h;
+            height: root.line-h;
+            clicked => { State.lyric-seek(l.ms); }
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                height: root.line-h;
+                text: l.text == "" ? "♪" : l.text;
+                font-family: Theme.display-font;
+                font-size: 22px;
+                font-weight: 750;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: center;
+                color: Theme.text;
+                opacity: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.28 : 0.45;
+                transform-scale: i == State.lyric-index ? 1.0 : 0.94;
+                transform-origin: { x: 0px, y: self.height / 2 };
+                animate opacity { duration: 380ms; }
+                animate transform-scale { duration: Motion.full ? 520ms : 0ms; easing: spring(0.2); }
+            }
+        }
+    }
+    // plain lyrics: scrollable
+    if State.lyrics.length > 0 && !State.lyrics-synced: Flickable {
+        content-height: plain.preferred-height + 40px;
+        plain := VerticalLayout {
+            spacing: 10px;
+            for l in State.lyrics: Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; }
+        }
+    }
+}
+
+component QueuePanel inherits Rectangle {
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "Up next"; color: Theme.text; font-size: 19px; font-weight: 750; font-family: Theme.display-font; horizontal-stretch: 1; vertical-alignment: center; }
+            if State.queue-rows.length > 0 && State.np-full-control: ActionButton { text: "Clear"; height: 34px; clicked => { State.queue-clear(); } }
+        }
+        if State.queue-note != "": Text { text: State.queue-note; color: Theme.text-3; font-size: 13px; wrap: word-wrap; }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: ql.preferred-height + 20px;
+            ql := VerticalLayout {
+                alignment: start;
+                for r[i] in State.queue-rows: Rectangle {
+                    height: 56px;
+                    property <bool> shown: false;
+                    init => { self.shown = true; }
+                    opacity: shown ? 1 : 0;
+                    animate opacity { duration: 280ms; delay: min(i, 12) * Motion.stagger; easing: ease-out; }
+                    // Its own double click plays it (the row's handler routes "queue" rows).
+                    TrackRow {
+                        x: parent.shown ? 0px : 16px;
+                        animate x { duration: Motion.sheet; delay: min(i, 12) * Motion.stagger; easing: spring(0.15); }
+                        data: r;
+                        show-album: false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Now Playing
+component NowPlaying inherits Rectangle {
+    property <bool> panel: State.np-panel != "";
+    property <bool> narrow: self.width < 900px;
+    property <length> ctl-h: 264px;
+    property <length> art-size: max(140px, narrow
+        ? min(self.width - 80px, self.height - 80px - ctl-h - 60px)
+        : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px));
+    property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+
+    TouchArea { }   // the sheet takes clicks on its backdrop
+    Backdrop {
+        intensity: 1.0;
+        // a deeper wash of the artwork's colour behind the cover
+        Glow { cx: parent.width / 2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.8; light: State.accent; strength: Theme.dark ? 0.28 : 0.22; }
+    }
+
+    // header
+    HorizontalLayout {
+        y: 16px;
+        height: 44px;
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 10px;
+        GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.chevron-down; icon-size: 20px; clicked => { State.np-expanded = false; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: "PLAYING FROM"; color: Theme.text-3; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
+            Text { text: State.np-album != "" ? State.np-album : "Riffle"; color: Theme.text; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
+        }
+        GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
+    }
+
+    main := Rectangle {
+        x: 0;
+        y: 70px;
+        width: root.panel && !root.narrow ? parent.width - 450px : parent.width;
+        height: parent.height - 70px;
+        animate width { duration: Motion.sheet; easing: spring(0.12); }
+
+        // Artwork: two layers; a new cover slides in the way the song went
+        // and settles on a spring while the outgoing one drifts off and
+        // fades. Paused, the cover eases back a little.
+        art := Rectangle {
+            width: root.art-size;
+            height: root.art-size;
+            x: (parent.width - self.width) / 2;
+            y: max(8px, (parent.height - self.height - 24px - root.ctl-h) / 2);
+            transform-scale: State.np-playing ? 1.0 : 0.88;
+            animate transform-scale { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
+            animate x, y { duration: Motion.sheet; easing: spring(0.12); }
+            Rectangle {
+                border-radius: Theme.r-xl;
+                drop-shadow-blur: 60px;
+                drop-shadow-offset-y: 26px;
+                drop-shadow-color: Theme.dark ? #000000a6 : #1b1e2a52;
+                background: Theme.base;
+            }
+            Rectangle {
+                border-radius: Theme.r-xl;
+                clip: true;
+                if !State.np-has-art: Icon { source: Icons.note; width: parent.width * 0.3; height: self.width; tint: Theme.text-4; }
+                Image {
+                    // The new cover slides in the way the song went (Next from
+                    // the right, Previous from the left) on a soft spring while
+                    // the old one drifts the other way and fades.
+                    property <bool> current: State.np-art-show-a;
+                    property <bool> jump: self.current && State.np-art-entering;
+                    property <length> slide: Motion.full ? parent.width * 0.22 * State.np-dir : 0;
+                    width: parent.width;
+                    height: parent.height;
+                    source: State.np-art-a;
+                    image-fit: cover;
+                    x: self.jump ? self.slide : self.current ? 0 : -self.slide * 0.45;
+                    opacity: State.np-has-art && self.current && !self.jump ? 1 : 0;
+                    transform-scale: self.jump ? 0.9 : self.current ? 1.0 : 1.05;
+                    animate x { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.18); }
+                    animate opacity { duration: self.jump ? 0ms : 420ms; easing: ease-in-out; }
+                    animate transform-scale { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.2); }
+                }
+                Image {
+                    // The new cover slides in the way the song went (Next from
+                    // the right, Previous from the left) on a soft spring while
+                    // the old one drifts the other way and fades.
+                    property <bool> current: !State.np-art-show-a;
+                    property <bool> jump: self.current && State.np-art-entering;
+                    property <length> slide: Motion.full ? parent.width * 0.22 * State.np-dir : 0;
+                    width: parent.width;
+                    height: parent.height;
+                    source: State.np-art-b;
+                    image-fit: cover;
+                    x: self.jump ? self.slide : self.current ? 0 : -self.slide * 0.45;
+                    opacity: State.np-has-art && self.current && !self.jump ? 1 : 0;
+                    transform-scale: self.jump ? 0.9 : self.current ? 1.0 : 1.05;
+                    animate x { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.18); }
+                    animate opacity { duration: self.jump ? 0ms : 420ms; easing: ease-in-out; }
+                    animate transform-scale { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.2); }
+                }
+            }
+            Rectangle {
+                border-radius: Theme.r-xl;
+                border-width: 1px;
+                border-color: #ffffff21;
+            }
+        }
+
+        // controls on layered glass
+        GlassSurface {
+            x: (parent.width - self.width) / 2;
+            y: art.y + art.height * (State.np-playing ? 1 : 0.94) + 26px;
+            animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
+            width: min(parent.width - 48px, 640px);
+            height: ctl.preferred-height;
+            radius: Theme.r-xl;
+            material: 2;
+            elevated: true;
+            interactive: true;
+            ctl := VerticalLayout {
+                padding: 22px;
+                padding-top: 18px;
+                padding-bottom: 16px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        spacing: 3px;
+                        TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-family: Theme.display-font; font-size: 24px; font-weight: 800; letter-spacing: -0.3px; }
+                        artist := Tap {
+                            height: artist-t.preferred-height;
+                            active: State.np-has-artist;
+                            clicked => { State.np-expanded = false; State.open-np-artist(); }
+                            artist-t := TickerText { x: 0; width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: artist.has-hover ? Theme.text : Theme.text-2; font-size: 15px; }
+                        }
+                    }
+                    if State.np-can-like: ToolbarButton { y: 4px; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text; size: 40px; icon-size: 20px; clicked => { State.like-current(); } }
+                }
+                VerticalLayout {
+                    spacing: 0px;
+                    pbar := GlassSlider {
+                        progress-slot: 2;
+                        value: root.progress;
+                        interactive: State.np-active && State.np-duration-ms > 0 && State.np-can-seek;
+                        bubble-text: Fmt.time(self.preview * State.np-duration-ms);
+                        fill: Theme.text;
+                        changed(v) => { State.seek(v * State.np-duration-ms); }
+                    }
+                    HorizontalLayout {
+                        Text { text: Fmt.time(pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.text-3; font-size: 12px; }
+                        Text { text: State.np-quality; color: Theme.text-3; font-size: 11.5px; horizontal-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Text { text: "-" + Fmt.time(State.np-duration-ms - State.np-position-s * 1000); color: Theme.text-3; font-size: 12px; horizontal-alignment: right; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 16px;
+                    ToolbarButton { y: 14px; icon: Icons.shuffle; size: 40px; icon-size: 20px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
+                    ToolbarButton { y: 8px; icon: Icons.prev; size: 52px; icon-size: 27px; enabled: State.np-can-prev; clicked => { State.prev(); } }
+                    PlayButton { size: 68px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.toggle-play(); } }
+                    ToolbarButton { y: 8px; icon: Icons.next; size: 52px; icon-size: 27px; enabled: State.np-can-next; clicked => { State.next(); } }
+                    ToolbarButton { y: 14px; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; size: 40px; icon-size: 20px; active: State.repeat != "off"; dot: State.repeat != "off"; enabled: State.np-active; clicked => { State.cycle-repeat(); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Icon { y: (parent.height - self.height) / 2; source: Icons.volume-low; width: 16px; height: 16px; tint: Theme.text-3; }
+                    GlassSlider {
+                        value: State.volume / 100;
+                        fill: Theme.text;
+                        track-height: 5px;
+                        moved(v) => { State.set-volume(round(v * 100)); }
+                        changed(v) => { State.set-volume(round(v * 100)); }
+                    }
+                    Icon { y: (parent.height - self.height) / 2; source: Icons.volume; width: 16px; height: 16px; tint: Theme.text-3; }
+                    Rectangle { width: 8px; }
+                    ToolbarButton { icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
+                    ToolbarButton { icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
+                    if State.np-has-album: ToolbarButton { icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
+                }
+            }
+        }
+    }
+
+    // side panel: lyrics / queue, sliding in on a spring
+    side := GlassSurface {
+        width: root.narrow ? parent.width - 32px : 420px;
+        height: parent.height - 96px;
+        y: 78px;
+        x: root.panel ? parent.width - self.width - 16px : parent.width + 40px;
+        animate x { duration: Motion.sheet; easing: spring(0.14); }
+        radius: Theme.r-xl;
+        material: 2;
+        elevated: true;
+        visible: self.x < parent.width;
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                GlassTabs {
+                    width: 200px;
+                    height: 36px;
+                    labels: ["Lyrics", "Queue"];
+                    values: ["lyrics", "queue"];
+                    current: State.np-panel;
+                    picked(v) => { State.set-panel(v); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ToolbarButton { icon: Icons.close; size: 34px; icon-size: 15px; clicked => { State.np-panel = ""; } }
+            }
+            if State.np-panel == "lyrics": LyricsPanel { vertical-stretch: 1; }
+            if State.np-panel == "queue": QueuePanel { vertical-stretch: 1; }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Mini player (window mode)
+component MiniPlayer inherits Rectangle {
+    property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+    property <bool> shown;
+    init => { shown = true; }
+    Backdrop { }
+    GlassSurface {
+        x: 8px;
+        y: 8px;
+        width: parent.width - 16px;
+        height: parent.height - 16px;
+        radius: 26px;
+        material: 2;
+        interactive: true;
+        fade: root.shown ? 1 : 0;
+        transform-scale: root.shown ? 1.0 : 0.94;
+        animate fade { duration: Motion.fade; }
+        animate transform-scale { duration: Motion.release; easing: spring(0.3); }
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 14px;
+            Rectangle {
+                width: min(104px, root.height - 40px);
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                border-radius: 16px;
+                drop-shadow-blur: 16px;
+                drop-shadow-color: #00000070;
+                background: Theme.base;
+                Artwork { source: State.np-art; has-image: State.np-has-art; radius: 16px; shimmer: false; }
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-size: 15px; font-weight: 700; }
+                TickerText { text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text-2; font-size: 12.5px; }
+                GlassSlider { progress-slot: 3; height: 22px; value: root.progress; track-height: 4px; fill: Theme.text; thumb-always: false; interactive: State.np-active && State.np-can-seek; changed(v) => { State.seek(v * State.np-duration-ms); } }
+                HorizontalLayout {
+                    spacing: 6px;
+                    ToolbarButton { icon: Icons.prev; size: 34px; icon-size: 18px; enabled: State.np-can-prev; clicked => { State.prev(); } }
+                    PlayButton { size: 38px; playing: State.np-playing; clicked => { State.toggle-play(); } }
+                    ToolbarButton { icon: Icons.next; size: 34px; icon-size: 18px; enabled: State.np-can-next; clicked => { State.next(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    ToolbarButton { icon: Icons.expand; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Context menu
+// Regular glass that grows out of where it was asked for. There is no
+// overlay behind it: Rust closes it on a press outside it and lets that
+// press through, so the click lands on the first try.
+component ContextMenu inherits Rectangle {
+    property <bool> shown;
+    init => { self.shown = true; }
+    width: State.menu-w;
+    height: State.menu-entries.length * State.menu-item-h + 12px;
+    x: State.menu-x;
+    y: State.menu-y;
+    transform-origin: { x: 0px, y: 0px };
+    transform-scale: root.shown ? 1.0 : 0.86;
+    animate transform-scale { duration: Motion.press; easing: spring(0.2); }
+    GlassSurface {
+        material: 2;
+        radius: 18px;
+        elevated: true;
+        fade: root.shown ? 1 : 0;
+        animate fade { duration: 120ms; }
+        VerticalLayout {
+            padding: 6px;
+            for m[mi] in State.menu-entries: item := Tap {
+                accessible-label: m.label;
+                height: State.menu-item-h;
+                clicked => {
+                    State.menu-open = false;
+                    State.menu-pick(m.id);
+                }
+                Rectangle {
+                    border-radius: 11px;
+                    background: Theme.text;
+                    opacity: item.pressed ? 0.12 : item.has-hover ? 0.08 : 0;
+                    animate opacity { duration: 90ms; }
+                }
+                // the entries pour in one after another as the menu opens
+                property <bool> in: root.shown;
+                HorizontalLayout {
+                    x: item.in || !Motion.full ? 0px : -10px;
+                    animate x { duration: Motion.release; delay: min(mi, 8) * 22ms; easing: spring(0.3); }
+                    opacity: item.in ? 1 : 0;
+                    animate opacity { duration: 160ms; delay: min(mi, 8) * 22ms; }
+                    padding-left: 12px;
+                    padding-right: 12px;
+                    spacing: 12px;
+                    Icon { y: (parent.height - self.height) / 2; source: m.icon; width: 17px; height: 17px; tint: m.danger ? Theme.danger : Theme.text-2; }
+                    Text { text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: 13.5px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    if m.checked: Icon { y: (parent.height - self.height) / 2; source: Icons.check; width: 15px; height: 15px; tint: Theme.accent; }
+                }
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Window
+export component AppWindow inherits Window {
+    title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Riffle";
+    icon: @image-url("../assets/128x128.png");
+    preferred-width: 1280px;
+    preferred-height: 820px;
+    min-width: State.mini-mode ? 340px : 420px;
+    min-height: State.mini-mode ? 130px : 520px;
+    background: State.translucent ? transparent : Theme.base;
+    default-font-family: Theme.font;
+    default-font-size: 14px;
+
+    public function focus-root() { keys.focus(); }
+
+    changed width => { State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2; }
+    init => { State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2; keys.focus(); }
+    // Switching to or from the mini player destroys the other layout, and
+    // with it whatever had focus: hand focus back to the shortcut scope.
+    property <bool> mini: State.mini-mode;
+    changed mini => { keys.focus(); }
+
+    property <bool> collapsed: State.width-class < 2 || State.sidebar-pinned-compact;
+    property <length> side-w: collapsed ? 76px : 236px;
+    animate side-w { duration: Motion.sheet; easing: spring(0.14); }
+    property <int> bar-class: self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
+    property <bool> np-covers: State.np-expanded && np-y <= 0.5px;
+    // Mirrors the sheet's position (its animated y), read by np-covers.
+    property <length> np-y: State.np-expanded ? 0px : self.height + 40px;
+    animate np-y { duration: Motion.sheet; easing: spring(0.1); }
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if State.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt) { return accept; }
+            return reject;
+        }
+
+        if !State.mini-mode: Rectangle {
+          // Everything beneath a fully open Now Playing sheet is hidden:
+          // the renderer has no occlusion culling, and the shell's glass
+          // would otherwise be drawn under the opaque sheet every frame.
+          shell := Rectangle {
+            visible: !root.np-covers;
+            Backdrop {
+                DetailLight { page-x: content.x; shown: State.page == "detail" && !State.entering; }
+            }
+
+            // ----- pages (beneath the floating glass, which refracts them)
+            content := Rectangle {
+                x: root.side-w + 12px;
+                y: 0px;
+                width: parent.width - self.x;
+                height: parent.height;
+                clip: true;
+                page := Rectangle {
+                    // direction-aware page transition: a short travel on the
+                    // layout spring with a fade, never a bare cross-fade
+                    opacity: State.entering ? 0 : 1;
+                    x: State.entering ? 28px * State.nav-dir : 0px;
+                    animate opacity { duration: State.entering ? 0ms : 220ms; easing: ease-out; }
+                    animate x { duration: State.entering ? 0ms : Motion.sheet; easing: spring(0.2); }
+                    // and settles into place from a hair smaller, on a spring
+                    transform-scale: State.entering && Motion.full ? 0.985 : 1.0;
+                    animate transform-scale { duration: State.entering ? 0ms : Motion.sheet; easing: spring(0.24); }
+                    if State.page == "home": HomePage { }
+                    if State.page == "search": SearchPage { }
+                    if State.page == "library": LibraryPage { }
+                    if State.page == "local": LocalPage { }
+                    if State.page == "detail": DetailPage { }
+                    if State.page == "settings": SettingsPage { }
+                }
+            }
+
+            Sidebar {
+                x: 12px;
+                y: 12px;
+                width: root.side-w;
+                height: parent.height - 24px - (root.bar-class == 0 ? 92px : 0px);
+                collapsed: root.collapsed;
+            }
+
+            PlayerBar {
+                x: root.bar-class == 0 ? 12px : content.x + 14px;
+                width: root.bar-class == 0 ? parent.width - 24px : content.width - 30px;
+                height: 76px;
+                // rises into place the first time something plays
+                y: State.np-active || root.bar-class == 0 ? parent.height - self.height - 14px : parent.height - self.height + 6px;
+                animate y { duration: Motion.sheet; easing: spring(0.2); }
+                size-class: root.bar-class;
+            }
+
+            // toast
+            GlassSurface {
+                property <bool> show: State.toast-visible;
+                width: min(parent.width - 60px, tl.preferred-width + 16px);
+                height: 46px;
+                x: (parent.width - self.width) / 2;
+                y: show ? parent.height - 76px - 14px - self.height - 14px : parent.height + 10px;
+                fade: show ? 1 : 0;
+                transform-scale: show ? 1.0 : 0.9;
+                animate y, transform-scale { duration: Motion.release; easing: spring(0.25); }
+                animate fade { duration: Motion.fade; }
+                radius: 23px;
+                material: 2;
+                elevated: true;
+                tl := HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 6px;
+                    spacing: 8px;
+                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: State.toast-error ? Theme.danger : Theme.accent; }
+                    Text { text: State.toast; color: Theme.text; font-size: 13.5px; vertical-alignment: center; overflow: elide; }
+                    if State.toast-action != "": ActionButton { y: (parent.height - self.height) / 2; height: 34px; text: State.toast-action; primary: true; clicked => { State.toast-act(); } }
+                    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; size: 34px; icon-size: 13px; clicked => { State.dismiss-toast(); } }
+                }
+            }
+
+          }
+            // ----- Now Playing sheet
+            np := NowPlaying {
+                y: root.np-y;
+                height: parent.height;
+                visible: self.y < parent.height;
+            }
+
+            // ----- context menu (no overlay: see ContextMenu)
+            if State.menu-open: ContextMenu { }
+
+            // ----- prompt dialog (modal: the scrim cancels)
+            if State.prompt-open: Rectangle {
+                property <bool> shown;
+                init => { shown = true; }
+                background: shown ? Theme.scrim : #00000000;
+                animate background { duration: Motion.fade; }
+                TouchArea { clicked => { State.prompt-cancel(); } }
+                GlassSurface {
+                    width: min(parent.width - 40px, 420px);
+                    height: 196px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    radius: 28px;
+                    material: 2;
+                    elevated: true;
+                    transform-scale: parent.shown ? 1.0 : 0.9;
+                    animate transform-scale { duration: Motion.release; easing: spring(0.28); }
+                    VerticalLayout {
+                        padding: 22px;
+                        spacing: 16px;
+                        Text { text: State.prompt-title; color: Theme.text; font-size: 18px; font-weight: 700; }
+                        f := GlassField {
+                            icon: Icons.playlist;
+                            text <=> State.prompt-text;
+                            placeholder: "Name";
+                            init => { self.focus-input(); }
+                            accepted(t) => { State.prompt-accept(t); }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: end;
+                            ActionButton { text: "Cancel"; height: 40px; clicked => { State.prompt-cancel(); } }
+                            ActionButton { text: State.prompt-action; primary: true; height: 40px; clicked => { State.prompt-accept(State.prompt-text); } }
+                        }
+                    }
+                }
+            }
+        }
+
+        if State.mini-mode: MiniPlayer { }
+    }
+}

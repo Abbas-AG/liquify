@@ -1,0 +1,1811 @@
+//! UI callbacks: navigation, playback, menus, settings, keyboard, window.
+
+use super::slint_ui::{Card as UiCard, State};
+use super::nowplaying;
+use super::pages;
+use super::{AppWindow, Ctx, Page, PromptFor, icons, interaction, menu_choice, menu_entry, on, ss, with};
+use crate::playback::Repeat;
+use std::time::Instant;
+use crate::core::catalog;
+use crate::core::config;
+use crate::core::model::{Card, CardKind};
+use crate::playback::Source;
+use crate::system::SysCmd;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
+
+fn card_from_ui(c: &UiCard) -> Card {
+    Card {
+        kind: CardKind::parse(&c.kind).unwrap_or_default(),
+        id: c.id.to_string(),
+        uri: c.uri.to_string(),
+        title: c.title.to_string(),
+        subtitle: c.subtitle.to_string(),
+        art: Default::default(),
+    }
+}
+
+fn run(c: &Ctx, fut: impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static) {
+    c.spawn(fut, |c, r| {
+        if let Err(e) = r {
+            c.player_error(e);
+        }
+    });
+}
+
+macro_rules! player_cmd {
+    ($c:expr, |$p:ident| $body:expr) => {{
+        let $p = $c.svc.player.clone();
+        run($c, async move { $body.await });
+    }};
+}
+
+pub(crate) fn wire(ui: &AppWindow) {
+    let s = ui.global::<State>();
+
+    s.on_navigate(|p| {
+        on(move |c| {
+            let page = match p.as_str() {
+                "search" => Page::Search,
+                "library" => Page::Library,
+                "local" => Page::Local,
+                "settings" => Page::Settings,
+                _ => Page::Home,
+            };
+            // Re-selecting the library from the sidebar with another tab reloads it.
+            if page == c.page && page == Page::Library {
+                c.reload();
+            } else {
+                c.navigate(page, true);
+            }
+        });
+    });
+    s.on_back(|| on(move |c| c.go_back()));
+    s.on_forward(|| on(move |c| c.go_forward()));
+    s.on_open_card(|card| {
+        on(move |c| {
+            if card.list.starts_with("search:") {
+                remember_current_search(c);
+            }
+            pages::open_card(c, &card.kind, &card.id)
+        })
+    });
+    s.on_play_card(|card| {
+        on(move |c| {
+            let full = c.card(&card.list, card.index as usize).cloned().unwrap_or_else(|| card_from_ui(&card));
+            pages::play_card(c, full);
+        });
+    });
+    s.on_card_art(|list, i, size| on(move |c| c.request_art(&list, i as usize, size)));
+    s.on_row_art(|list, i| on(move |c| c.request_art(&list, i as usize, 42.0)));
+    s.on_play_row(|list, i| on(move |c| play_row(c, &list, i as usize)));
+    s.on_row_menu(|list, i, x, y| on(move |c| open_row_menu(c, &list, i as usize, x, y)));
+    s.on_like_row(|list, i| {
+        on(move |c| {
+            if let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(i as usize)).cloned() {
+                toggle_like(c, t.uri);
+            }
+        });
+    });
+    s.on_menu_pick(|id| on(move |c| menu_pick(c, &id)));
+    s.on_pick_device(|x, y| on(move |c| open_device_picker(c, x, y)));
+    s.on_pick_fx_preset(|x, y| on(move |c| open_fx_preset_picker(c, x, y)));
+    s.on_fx_band(|i, db, done| {
+        on(move |c| {
+            FX.with(|f| {
+                let mut f = f.borrow_mut();
+                if let Some(g) = f.eq.get_mut(i as usize) {
+                    *g = db.clamp(-12.0, 12.0);
+                }
+                f.preset = "custom".into();
+            });
+            apply_fx(c, done);
+        })
+    });
+    s.on_fx_value(|name, v, done| {
+        on(move |c| {
+            FX.with(|f| {
+                let mut f = f.borrow_mut();
+                match name.as_str() {
+                    "bass" => f.bass = (v * 2.0).round() / 2.0,
+                    "width" => f.width = if (v - 1.0).abs() < 0.04 { 1.0 } else { v },
+                    "reverb-mix" => f.reverb_mix = v,
+                    "reverb" => f.reverb = v.round().clamp(0.0, 3.0) as u8,
+                    _ => {}
+                }
+            });
+            apply_fx(c, done);
+        })
+    });
+    s.on_fx_reset(|| {
+        on(move |c| {
+            FX.with(|f| {
+                let enabled = f.borrow().enabled;
+                *f.borrow_mut() = crate::playback::effects::EffectsSettings { enabled, ..Default::default() };
+            });
+            apply_fx(c, true);
+        })
+    });
+    s.on_pick_bitrate(|x, y| on(move |c| open_bitrate_picker(c, x, y)));
+    s.on_set_appearance(|i| {
+        on(move |c| {
+            update_settings(c, |s| s.appearance = i.clamp(0, 2) as u8);
+            apply_appearance(c);
+        })
+    });
+    s.on_search(|q| on(move |c| pages::search(c, q.to_string())));
+    s.on_search_recent(|q| {
+        on(move |c| {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_search_text(q.clone());
+            }
+            pages::remember_search(c, &q);
+            pages::search(c, q.to_string());
+        })
+    });
+    s.on_search_forget(|q| on(move |c| pages::forget_search(c, Some(&q))));
+    s.on_search_clear_recent(|| on(|c| pages::forget_search(c, None)));
+    s.on_detail_play(|| on(move |c| detail_play(c, false)));
+    s.on_detail_shuffle(|| on(move |c| detail_play(c, true)));
+    s.on_detail_save(|| on(detail_save));
+    s.on_set_library_tab(|t| {
+        on(move |c| {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_library_tab(t.clone());
+            }
+            if c.page == Page::Library {
+                pages::library(c);
+            }
+        });
+    });
+    s.on_set_local_tab(|t| {
+        on(move |c| {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_local_tab(t);
+            }
+            pages::local(c);
+        });
+    });
+
+    // ---- transport
+    s.on_toggle_play(|| on(toggle_play));
+    s.on_next(|| {
+        on(move |c| {
+            c.np_dir = (1, Some(Instant::now()));
+            player_cmd!(c, |p| p.next())
+        })
+    });
+    s.on_prev(|| {
+        on(move |c| {
+            c.np_dir = (-1, Some(Instant::now()));
+            player_cmd!(c, |p| p.prev())
+        })
+    });
+    s.on_seek(|ms| on(move |c| seek_to(c, ms.max(0) as u64)));
+    s.on_seek_by(|d| on(move |c| seek_by(c, d as i64)));
+    s.on_set_volume(|v| {
+        on(move |c| {
+            c.muted_from = None;
+            set_volume(c, v.clamp(0, 100) as u8);
+        });
+    });
+    s.on_toggle_mute(|| on(toggle_mute));
+    s.on_toggle_shuffle(|| on(toggle_shuffle));
+    s.on_cycle_repeat(|| on(cycle_repeat));
+    s.on_like_current(|| {
+        on(move |c| {
+            if c.np.target.starts_with("spotify:track:") {
+                let u = c.np.target.clone();
+                toggle_like(c, u);
+            }
+        });
+    });
+    s.on_open_np_album(|| {
+        on(move |c| {
+            let np = c.np.clone();
+            match np.source {
+                Source::Local if !np.album_uri.is_empty() => c.navigate(Page::LocalAlbum(np.album_uri), true),
+                Source::Spotify => {
+                    if let Some(("album", id)) = crate::core::model::split_uri(&np.album_uri) {
+                        c.navigate(Page::Album(id.to_string()), true);
+                    }
+                }
+                _ => {}
+            }
+        });
+    });
+    s.on_open_np_artist(|| {
+        on(move |c| {
+            if let Some(("artist", id)) = crate::core::model::split_uri(&c.np.artist_uri.clone()) {
+                c.navigate(Page::Artist(id.to_string()), true);
+            }
+        });
+    });
+    s.on_set_panel(|p| on(move |c| set_panel(c, &p)));
+    s.on_lyric_seek(|ms| on(move |c| seek_to(c, ms.max(0) as u64)));
+    s.on_queue_play(|i| {
+        on(move |c| {
+            if c.np.source == Source::Local {
+                c.svc.player.local_jump(i as usize);
+            } else if let Some(t) = c.rows("queue").and_then(|(r, _)| r.get(i as usize)).cloned() {
+                player_cmd!(c, |p| p.play_list(vec![t], 0, None));
+            }
+        });
+    });
+    s.on_queue_remove(|i| on(move |c| c.svc.player.local_remove(i as usize)));
+    s.on_queue_clear(|| on(move |c| c.svc.player.local_clear()));
+    s.on_toggle_mini(|| on(toggle_mini));
+    s.on_show_spotify_window(|| on(login));
+    s.on_check_updates(|| on(|c| super::updates::check(c, true)));
+    s.on_install_update(|| on(super::updates::install));
+
+    // ---- account
+    s.on_login(|| on(login));
+    s.on_logout(|| on(logout));
+    // The plan as Spotify reports it for the account. (This used to forget
+    // the plan and log in a playback session to find it again: for a Free
+    // account that stopped Spotify's player mid-song and failed.)
+    s.on_recheck_plan(|| {
+        on(move |c| {
+            let (sp, e) = (c.svc.spotify.clone(), c.svc.player.engine.clone());
+            c.spawn(
+                async move {
+                    let me = catalog::me(&sp).await?;
+                    if me.product.is_empty() {
+                        anyhow::bail!("Spotify didn't say which plan this account has");
+                    }
+                    e.start(None, Some(me.product.clone())).await?;
+                    Ok::<_, anyhow::Error>(me.product)
+                },
+                |c, r| match r {
+                    Ok(p) => {
+                        if let Some(ui) = c.ui() {
+                            ui.global::<State>().set_plan(ss(super::plan_label(&p)));
+                        }
+                        c.toast(format!("Your plan: Spotify {}", super::plan_label(&p)), false)
+                    }
+                    Err(e) => c.error(e),
+                },
+            );
+        });
+    });
+    s.on_new_playlist(|| {
+        on(move |c| {
+            let local = c.page == Page::Local;
+            c.prompt = Some(if local { PromptFor::LocalPlaylist } else { PromptFor::SpotifyPlaylist });
+            if let Some(ui) = c.ui() {
+                let s = ui.global::<State>();
+                s.set_prompt_title(ss(if local { "New local playlist" } else { "New Spotify playlist" }));
+                s.set_prompt_text(ss(""));
+                s.set_prompt_action(ss("Create"));
+                s.set_prompt_open(true);
+            }
+        });
+    });
+    s.on_detail_rename(|| {
+        on(move |c| {
+            let local = c.detail.local_playlist.is_some();
+            c.prompt = Some(if local { PromptFor::RenameLocal } else { PromptFor::RenameSpotify });
+            if let Some(ui) = c.ui() {
+                let s = ui.global::<State>();
+                s.set_prompt_title(ss("Rename playlist"));
+                s.set_prompt_text(s.get_d_title());
+                s.set_prompt_action(ss("Save"));
+                s.set_prompt_open(true);
+            }
+        })
+    });
+    s.on_detail_delete(|| {
+        on(move |c| {
+            let Some(id) = c.detail.local_playlist else { return };
+            let lib = c.svc.library.clone();
+            c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().delete_playlist(id)).await? }, |c, r| match r {
+                Ok(()) => {
+                    c.toast("Playlist deleted", false);
+                    if let Some(ui) = c.ui() {
+                        ui.global::<State>().set_local_tab(ss("playlists"));
+                    }
+                    c.navigate(Page::Local, false);
+                }
+                Err(e) => c.error(e),
+            });
+        })
+    });
+    s.on_prompt_cancel(|| {
+        on(move |c| {
+            c.prompt = None;
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_prompt_open(false);
+                ui.invoke_focus_root();
+            }
+        });
+    });
+    s.on_prompt_accept(|text| on(move |c| prompt_accept(c, text.trim().to_string())));
+
+    // ---- settings
+    s.on_set_device(|i| {
+        on(move |c| {
+            let name = if i <= 0 { String::new() } else { c.devices.get(i as usize - 1).map(|d| d.name.clone()).unwrap_or_default() };
+            update_settings(c, |s| s.output_device = name.clone());
+            c.svc.player.set_output_device(name);
+            restart_engine_if_premium(c);
+        });
+    });
+    s.on_set_bitrate(|i| {
+        on(move |c| {
+            let b = [96u16, 160, 320].get(i.max(0) as usize).copied().unwrap_or(320);
+            update_settings(c, |s| s.bitrate = b);
+            restart_engine_if_premium(c);
+        });
+    });
+    s.on_set_toggle(|name, v| {
+        on(move |c| {
+            update_settings(c, |s| match name.as_str() {
+                "normalisation" => s.normalisation = v,
+                "match-rate" => s.match_sample_rate = v,
+                "pause-on-sleep" => s.pause_on_sleep = v,
+                "close-to-tray" => s.close_to_tray = v,
+                "notifications" => s.notifications = v,
+                "blur" => s.window_blur = v,
+                "reduce-transparency" => s.reduce_transparency = v,
+                "reduce-motion" => s.reduce_motion = v,
+                "free-web-player" => s.free_web_player = v,
+                "block-ads" => s.block_ads = v,
+                "effects" => s.effects.enabled = v,
+                "update-checks" => s.update_checks = v,
+                _ => {}
+            });
+            match name.as_str() {
+                "block-ads" => {
+                    let p = c.svc.player.clone();
+                    run(c, async move { p.set_adblock(v).await });
+                }
+                "effects" => {
+                    FX.with(|f| f.borrow_mut().enabled = v);
+                    apply_fx(c, true);
+                }
+                _ => {}
+            }
+            if name == "free-web-player" {
+                if v {
+                    c.svc.player.engine.emit_status();
+                } else {
+                    c.svc.player.engine.stop_webplayer();
+                }
+            }
+            match name.as_str() {
+                "match-rate" => c.svc.player.set_match_rate(v),
+                "normalisation" => restart_engine_if_premium(c),
+                "blur" => c.toast("The translucent window applies the next time Riffle starts", false),
+                _ => {}
+            }
+            load_settings_into_ui_ctx(c);
+        });
+    });
+    s.on_set_number(|name, v| {
+        on(move |c| {
+            update_settings(c, |s| match name.as_str() {
+                "idle" => s.webplayer_idle_minutes = v.max(0) as u32,
+                "cache" => s.cache_size_mb = v.max(0) as u32,
+                _ => {}
+            });
+            load_settings_into_ui_ctx(c);
+        });
+    });
+    s.on_set_text(|name, v| {
+        on(move |c| {
+            if name.as_str() == "device-name" && !v.trim().is_empty() {
+                update_settings(c, |s| s.device_name = v.trim().to_string());
+                restart_engine_if_premium(c);
+            }
+        });
+    });
+    s.on_add_music_dir(|| {
+        on(move |c| {
+            c.spawn(async { crate::system::portal::choose("Add music folder", true, true).await }, |c, r| match r {
+                Ok(dirs) if !dirs.is_empty() => {
+                    update_settings(c, |s| {
+                        for d in &dirs {
+                            if !s.music_dirs.contains(d) {
+                                s.music_dirs.push(d.clone());
+                            }
+                        }
+                    });
+                    load_settings_into_ui_ctx(c);
+                    rescan(c);
+                }
+                Ok(_) => {}
+                Err(e) => c.error(format!("Couldn't open the folder picker: {e}")),
+            });
+        });
+    });
+    s.on_remove_music_dir(|i| {
+        on(move |c| {
+            update_settings(c, |s| {
+                if (i as usize) < s.music_dirs.len() {
+                    s.music_dirs.remove(i as usize);
+                }
+            });
+            load_settings_into_ui_ctx(c);
+            rescan(c);
+        });
+    });
+    s.on_rescan(|| on(rescan));
+    s.on_import_files(|move_files| {
+        on(move |c| {
+            let lib = c.svc.library.clone();
+            c.spawn(
+                async move {
+                    let files = crate::system::portal::choose("Import music", false, true).await?;
+                    if files.is_empty() {
+                        return Ok(None);
+                    }
+                    let root = std::path::PathBuf::from(config::load_settings().import_dir);
+                    let rep = tokio::task::spawn_blocking(move || lib.lock().import(&files, &root, move_files)).await??;
+                    anyhow::Ok(Some(rep))
+                },
+                |c, r| match r {
+                    Ok(Some(rep)) => {
+                        c.toast(format!("Imported {} file(s){}", rep.added_or_updated, if rep.errors.is_empty() { String::new() } else { format!(", {} failed", rep.errors.len()) }), !rep.errors.is_empty());
+                        pages::refresh_local_if_open(c);
+                    }
+                    Ok(None) => {}
+                    Err(e) => c.error(e),
+                },
+            );
+        });
+    });
+    s.on_choose_import_dir(|| {
+        on(move |c| {
+            c.spawn(async { crate::system::portal::choose("Import destination", true, false).await }, |c, r| {
+                if let Ok(Some(d)) = r.map(|v| v.into_iter().next()) {
+                    update_settings(c, |s| s.import_dir = d.clone());
+                    load_settings_into_ui_ctx(c);
+                }
+            });
+        });
+    });
+    s.on_dismiss_toast(|| {
+        on(move |c| {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_toast_visible(false);
+            }
+        });
+    });
+    s.on_quit(quit);
+    s.on_open_in_spotify(|section| {
+        on(move |_c| {
+            // Spotify's own app (or the user's browser) via the desktop:
+            // Riffle's built-in Spotify player has no window to show.
+            let path = match section.as_str() {
+                "playlists" => "collection/playlists",
+                "albums" => "collection/albums",
+                "artists" => "collection/artists",
+                "liked" => "collection/tracks",
+                "search" => "search",
+                _ => "",
+            };
+            crate::open_url(&format!("https://open.spotify.com/{path}"));
+        })
+    });
+    s.on_toast_act(|| {
+        on(move |c| {
+            if let Some(link) = c.toast_link_shown.take() {
+                if link == super::SPOTIFY_SIGNIN {
+                    login(c);
+                } else if link == super::updates::INSTALL {
+                    super::updates::install(c);
+                } else if link == super::updates::RESTART {
+                    super::updates::restart();
+                } else {
+                    crate::open_url(&link);
+                }
+            }
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_toast_visible(false);
+            }
+        })
+    });
+    s.on_key(|text, ctrl, shift, alt| with(|c| key(c, &text, ctrl, shift, alt)).unwrap_or(false));
+
+    ui.window().on_close_requested(|| {
+        if config::load_settings().close_to_tray {
+            on(|c| c.schedule_trim());
+            slint::CloseRequestResponse::HideWindow
+        } else {
+            quit();
+            slint::CloseRequestResponse::HideWindow
+        }
+    });
+}
+
+pub(crate) fn quit() {
+    on(move |c| {
+        // remember the window size (not the mini player's)
+        if let Some(ui) = c.ui() {
+            let mini = ui.global::<State>().get_mini_mode();
+            let size = if mini { c.saved_size } else { Some(ui.window().size().to_logical(ui.window().scale_factor())) };
+            if let Some(sz) = size {
+                update_settings(c, |s| {
+                    s.window_width = sz.width.round() as u32;
+                    s.window_height = sz.height.round() as u32;
+                });
+            }
+        }
+    });
+    let _ = slint::quit_event_loop();
+}
+
+pub(crate) fn play_row(c: &mut Ctx, list: &str, idx: usize) {
+    c.np_dir = (0, Some(Instant::now()));
+    if list.starts_with("search:") {
+        remember_current_search(c);
+    }
+    if list == "queue" {
+        if c.np.source == Source::Local {
+            c.svc.player.local_jump(idx);
+        }
+        return;
+    }
+    let Some((items, ctx)) = c.rows(list) else { return };
+    let items = items.to_vec();
+    let ctx = ctx.cloned();
+    player_cmd!(c, |p| p.play_list(items, idx, ctx));
+}
+
+/// Shuffle's first song: any of `candidates` (indices into `rows`) but the
+/// one playing now, when there's another to choose (shuffling the list
+/// you're listening to should change the song).
+fn shuffle_start(rows: &[crate::core::model::Track], candidates: &[usize], playing: &str) -> Option<usize> {
+    let others: Vec<usize> = candidates.iter().copied().filter(|&i| playing.is_empty() || rows[i].target() != playing).collect();
+    let pool = if others.is_empty() { candidates } else { &others };
+    (!pool.is_empty()).then(|| pool[rand::random_range(0..pool.len())])
+}
+
+/// The open list's Play and Shuffle, as Apple Music has them: Play plays it
+/// in order from the top (shuffle off), Shuffle plays it shuffled from a
+/// random song (never the one already playing). Both always do exactly
+/// that, whatever shuffle was left at before (the player bar's toggle, or
+/// Spotify's own per-list setting, which made Play shuffle after the first
+/// song). The button shows that it's starting until the music does, and a
+/// second press meanwhile is taken as the same press.
+fn detail_play(c: &mut Ctx, shuffle: bool) {
+    let kind = if shuffle { "shuffle" } else { "play" };
+    let key = detail_key(c);
+    if let Some((k, what, at)) = &c.starting
+        && *k == key
+        && *what == kind
+        && at.elapsed() < std::time::Duration::from_millis(1500)
+    {
+        return;
+    }
+    let rows = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
+    let playing = if c.np.active() { c.np.target.clone() } else { String::new() };
+    let uri = c.detail.uri.clone();
+    let all_local = !rows.is_empty() && rows.iter().all(|t| t.is_local());
+    // The player bar's shuffle shows the new state at once.
+    c.intents.want_shuffle(shuffle, Instant::now());
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_shuffle(shuffle);
+    }
+    if all_local || (uri.is_empty() && !rows.is_empty()) {
+        let all: Vec<usize> = (0..rows.len()).collect();
+        let start = if shuffle { shuffle_start(&rows, &all, &playing).unwrap_or(0) } else { 0 };
+        let p = c.svc.player.clone();
+        starting(c, key, kind, async move {
+            p.set_shuffle(shuffle).await?;
+            p.play_list(rows, start, None).await
+        });
+        return;
+    }
+    if uri.is_empty() {
+        return;
+    }
+    // Spotify Free (the web player): a list shown here starts at a row, as
+    // a song clicked in it does: exact, shown at once, and "Up next" known.
+    // (The page's own play button would pause a list that's already
+    // playing, and with Spotify's per-list shuffle on it starts anywhere.)
+    let list = uri.starts_with("spotify:playlist:") || uri.starts_with("spotify:album:") || uri.ends_with(":collection");
+    if list && c.svc.player.engine.is_webplayer() {
+        let playable: Vec<usize> = rows.iter().enumerate().filter(|(_, t)| !t.is_local() && t.playable).map(|(i, _)| i).collect();
+        if !playable.is_empty() {
+            let start = if shuffle { shuffle_start(&rows, &playable, &playing).unwrap_or(playable[0]) } else { playable[0] };
+            let p = c.svc.player.clone();
+            starting(c, key, kind, async move {
+                p.play_list(rows, start, Some(uri)).await?;
+                // Spotify keeps shuffle per list: set once this one is in
+                // (the web player waits for the start).
+                p.set_shuffle(shuffle).await
+            });
+            return;
+        }
+    }
+    let p = c.svc.player.clone();
+    starting(c, key, kind, async move { p.play_context(&uri, shuffle).await });
+}
+
+/// Which list the detail page shows ("" on other pages).
+pub(crate) fn detail_key(c: &Ctx) -> String {
+    match &c.page {
+        Page::Album(id) => format!("album:{id}"),
+        Page::Playlist(id) => format!("playlist:{id}"),
+        Page::Liked => "liked".into(),
+        Page::Artist(id) => format!("artist:{id}"),
+        Page::LocalAlbum(k) => format!("local-album:{k}"),
+        Page::LocalPlaylist(n) => format!("local-playlist:{n}"),
+        _ => String::new(),
+    }
+}
+
+/// Run a Play/Shuffle start, with the button showing it until the music
+/// starts (nowplaying.rs clears it), it fails, or 15 s pass.
+fn starting(c: &mut Ctx, key: String, kind: &'static str, fut: impl std::future::Future<Output = anyhow::Result<()>> + Send + 'static) {
+    let at = Instant::now();
+    c.starting = Some((key, kind, at));
+    super::show_starting(c);
+    c.spawn(fut, move |c, r| {
+        if let Err(e) = r {
+            if c.starting.as_ref().is_some_and(|s| s.2 == at) {
+                c.starting = None;
+                super::show_starting(c);
+            }
+            c.player_error(e);
+        }
+    });
+    slint::Timer::single_shot(std::time::Duration::from_secs(15), move || {
+        on(move |c| {
+            if c.starting.as_ref().is_some_and(|s| s.2 == at) {
+                c.starting = None;
+                super::show_starting(c);
+            }
+        })
+    });
+}
+
+fn detail_save(c: &mut Ctx) {
+    let uri = c.detail.uri.clone();
+    if uri.is_empty() {
+        return;
+    }
+    let Some(ui) = c.ui() else { return };
+    let saved = !ui.global::<State>().get_d_saved();
+    ui.global::<State>().set_d_saved(saved);
+    let sp = c.svc.spotify.clone();
+    c.spawn(async move { catalog::library_set(&sp, &uri, saved).await }, move |c, r| match r {
+        Ok(()) => c.toast(if saved { "Saved to your library" } else { "Removed from your library" }, false),
+        Err(e) => {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_d_saved(!saved);
+            }
+            c.error(e);
+        }
+    });
+}
+
+// ------------------------------------------------------------------ transport
+// Each control acts on what it shows: the click asks for the opposite of
+// the displayed state, which appears at once and is held (interaction.rs)
+// until the engine reports it. Asking the engine to "toggle" its own last
+// report made a click right after a change do nothing visible.
+
+pub(crate) fn toggle_play(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    if !s.get_np_active() {
+        player_cmd!(c, |p| p.toggle());
+        return;
+    }
+    let want = !s.get_np_playing();
+    c.intents.want_playing(want, Instant::now());
+    s.set_np_playing(want);
+    nowplaying::retick(c);
+    if want {
+        player_cmd!(c, |p| p.play());
+    } else {
+        player_cmd!(c, |p| p.pause());
+    }
+}
+
+pub(crate) fn seek_to(c: &mut Ctx, ms: u64) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let dur = s.get_np_duration_ms().max(0) as u64;
+    let ms = if dur > 0 { ms.min(dur) } else { ms };
+    c.intents.want_seek(ms, Instant::now());
+    super::nowplaying::set_position(&s, ms);
+    player_cmd!(c, |p| p.seek(ms));
+}
+
+fn seek_by(c: &mut Ctx, delta: i64) {
+    let Some(ui) = c.ui() else { return };
+    let pos = ui.global::<State>().get_np_position_ms() as i64;
+    seek_to(c, (pos + delta).max(0) as u64);
+}
+
+/// Volume: shown at once; sends are coalesced so a drag keeps one command
+/// in flight, and the value is saved once the drag settles.
+pub(crate) fn set_volume(c: &mut Ctx, v: u8) {
+    c.intents.want_volume(v, Instant::now());
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_volume(v as i32);
+    }
+    c.volume_pending = Some(v);
+    if !c.volume_sending {
+        send_volume(c);
+    }
+}
+
+fn send_volume(c: &mut Ctx) {
+    let Some(v) = c.volume_pending.take() else {
+        c.volume_sending = false;
+        return;
+    };
+    c.volume_sending = true;
+    let p = c.svc.player.clone();
+    c.spawn(async move { p.set_volume_persist(v, false).await }, move |c, r| {
+        if let Err(e) = r {
+            c.player_error(e);
+        }
+        if c.volume_pending.is_some() {
+            send_volume(c);
+        } else {
+            c.volume_sending = false;
+            c.spawn(
+                async move {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let mut st = config::load_settings();
+                        if st.local_volume != v {
+                            st.local_volume = v;
+                            let _ = config::save_settings(&st);
+                        }
+                    })
+                    .await;
+                },
+                |_, _| {},
+            );
+        }
+    });
+}
+
+fn toggle_shuffle(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let want = !s.get_shuffle();
+    c.intents.want_shuffle(want, Instant::now());
+    s.set_shuffle(want);
+    player_cmd!(c, |p| p.set_shuffle(want));
+}
+
+fn cycle_repeat(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let shown = match s.get_repeat().as_str() {
+        "all" => Repeat::All,
+        "one" => Repeat::One,
+        _ => Repeat::Off,
+    };
+    let next = shown.cycle();
+    c.intents.want_repeat(next, Instant::now());
+    s.set_repeat(ss(match next {
+        Repeat::Off => "off",
+        Repeat::All => "all",
+        Repeat::One => "one",
+    }));
+    player_cmd!(c, |p| p.set_repeat(next));
+}
+
+/// Dark, light or the system's, and Reduce Motion from the setting or the
+/// desktop.
+pub(crate) fn apply_appearance(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let st = config::load_settings();
+    let s = ui.global::<State>();
+    let dark = match std::env::var("RIFFLE_TEST_APPEARANCE").ok().as_deref() {
+        Some("light") => false,
+        Some("dark") => true,
+        _ => match st.appearance {
+            1 => false,
+            2 => c.system_dark,
+            _ => true,
+        },
+    };
+    s.set_s_appearance(st.appearance.min(2) as i32);
+    s.set_dark(dark);
+    s.set_s_reduce_motion_system(c.system_reduce_motion);
+    s.set_reduce_motion(st.reduce_motion || c.system_reduce_motion);
+}
+
+fn open_device_picker(c: &mut Ctx, x: f32, y: f32) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let current = s.get_device_index();
+    let ic = icons(&ui);
+    let entries = s
+        .get_device_labels()
+        .iter()
+        .enumerate()
+        .map(|(i, label)| menu_choice(&format!("device:{i}"), &label, ic.get_speaker(), i as i32 == current))
+        .collect();
+    c.menu_target = None;
+    c.menu_mode = "picker".into();
+    show_menu(c, entries, x, y);
+}
+
+thread_local! {
+    /// The effects as shown (saved when a drag ends, applied as it moves).
+    static FX: std::cell::RefCell<crate::playback::effects::EffectsSettings> = std::cell::RefCell::new(config::load_settings().effects);
+}
+
+fn fx_preset_label(id: &str) -> &'static str {
+    crate::playback::effects::PRESETS.iter().find(|p| p.0 == id).map(|p| p.1).unwrap_or("Custom")
+}
+
+/// Show the effects as set, apply them to the running filter, and save
+/// them when `done` (a drag's end, a click).
+fn apply_fx(c: &mut Ctx, done: bool) {
+    let fx = FX.with(|f| f.borrow().clone().sanitized());
+    if let Some(ui) = c.ui() {
+        let s = ui.global::<State>();
+        s.set_fx_enabled(fx.enabled);
+        s.set_fx_preset_label(ss(fx_preset_label(&fx.preset)));
+        s.set_fx_eq(ModelRc::new(VecModel::from(fx.eq.to_vec())));
+        s.set_fx_bass(fx.bass);
+        s.set_fx_width(fx.width);
+        s.set_fx_reverb(fx.reverb as i32);
+        s.set_fx_reverb_mix(fx.reverb_mix);
+    }
+    if done {
+        let saved = fx.clone();
+        update_settings(c, move |s| s.effects = saved);
+    }
+    // Moves while dragging only change the running filter's controls;
+    // switching on, off or the room rebuilds it (off the UI thread).
+    let p = c.svc.player.clone();
+    let structural = done;
+    c.spawn(async move { p.set_effects(fx).await }, move |c, r| {
+        let Some(ui) = c.ui() else { return };
+        match r {
+            Ok(()) => ui.global::<State>().set_fx_status(ss("")),
+            Err(e) if structural => {
+                ui.global::<State>().set_fx_status(ss(&format!("Couldn't start the effects: {e}")));
+                c.error(format!("Sound effects: {e}"));
+            }
+            Err(e) => log::warn!("effects: {e:#}"),
+        }
+    });
+}
+
+fn open_fx_preset_picker(c: &mut Ctx, x: f32, y: f32) {
+    let Some(ui) = c.ui() else { return };
+    let ic = icons(&ui);
+    let current = FX.with(|f| f.borrow().preset.clone());
+    let entries = crate::playback::effects::PRESETS.iter().map(|(id, label, _)| menu_choice(&format!("fxp:{id}"), label, ic.get_sparkle(), *id == current)).collect();
+    c.menu_target = None;
+    c.menu_mode = "picker".into();
+    show_menu(c, entries, x, y);
+}
+
+fn open_bitrate_picker(c: &mut Ctx, x: f32, y: f32) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let current = s.get_bitrate_index();
+    let ic = icons(&ui);
+    let entries = s
+        .get_bitrate_labels()
+        .iter()
+        .enumerate()
+        .map(|(i, label)| menu_choice(&format!("bitrate:{i}"), &label, ic.get_sparkle(), i as i32 == current))
+        .collect();
+    c.menu_target = None;
+    c.menu_mode = "picker".into();
+    show_menu(c, entries, x, y);
+}
+
+fn toggle_like(c: &mut Ctx, uri: String) {
+    if !uri.starts_with("spotify:") {
+        return;
+    }
+    c.liked_touched.insert(uri.clone());
+    let now = !c.liked_cache.get(&uri).copied().unwrap_or(false);
+    c.liked_cache.insert(uri.clone(), now);
+    c.refresh_rows();
+    if c.np.target == uri
+        && let Some(ui) = c.ui()
+    {
+        ui.global::<State>().set_np_liked(now);
+    }
+    let sp = c.svc.spotify.clone();
+    // Queued (see writes.rs): a rejected edit is undone by `edit_rejected`.
+    c.spawn(async move { (catalog::library_set(&sp, &uri, now).await, uri) }, move |c, (r, uri)| match r {
+        Ok(()) => c.toast(if now { "Added to Liked Songs" } else { "Removed from Liked Songs" }, false),
+        Err(e) => {
+            c.liked_cache.insert(uri, !now);
+            c.refresh_rows();
+            c.error(e);
+        }
+    });
+}
+
+fn toggle_mute(c: &mut Ctx) {
+    let cur = c.ui().map(|ui| ui.global::<State>().get_volume().clamp(0, 100) as u8).unwrap_or(c.np.volume);
+    let target = match c.muted_from.take() {
+        Some(v) => v,
+        None if cur > 0 => {
+            c.muted_from = Some(cur);
+            0
+        }
+        None => 50,
+    };
+    set_volume(c, target);
+}
+
+pub(crate) fn set_panel(c: &mut Ctx, p: &str) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    if s.get_np_expanded() && s.get_np_panel() == p {
+        s.set_np_panel(ss(""));
+        return;
+    }
+    s.set_np_panel(ss(p));
+    s.set_np_expanded(true);
+    match p {
+        "lyrics" => nowplaying::load_lyrics(c, false),
+        "queue" => nowplaying::load_queue(c),
+        _ => {}
+    }
+}
+
+// ------------------------------------------------------------------ context menu
+
+fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
+    let Some(t) = c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
+    let Some(ui) = c.ui() else { return };
+    let ic = icons(&ui);
+    let mut e = vec![];
+    if list != "queue" {
+        e.push(menu_entry("play", "Play", ic.get_play(), false));
+        e.push(menu_entry("queue", "Add to queue", ic.get_queue(), false));
+    } else if c.np.source == Source::Local {
+        e.push(menu_entry("queue-remove", "Remove from queue", ic.get_close(), true));
+    }
+    if t.is_local() {
+        e.push(menu_entry("album", "Go to album", ic.get_album(), false));
+        e.push(menu_entry("add-local", "Add to local playlist…", ic.get_playlist(), false));
+        if list == "detail" && c.detail.local_playlist.is_some() {
+            e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
+        }
+        e.push(menu_entry("folder", "Show in folder", ic.get_folder(), false));
+    } else {
+        if !t.album_id.is_empty() {
+            e.push(menu_entry("album", "Go to album", ic.get_album(), false));
+        }
+        if t.artists.first().is_some_and(|(_, id)| !id.is_empty()) {
+            e.push(menu_entry("artist", "Go to artist", ic.get_artist(), false));
+        }
+        let liked = c.liked_cache.get(&t.uri).copied().unwrap_or(false);
+        e.push(menu_entry("like", if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" }, if liked { ic.get_heart_fill() } else { ic.get_heart() }, false));
+        e.push(menu_entry("add-spotify", "Add to playlist…", ic.get_playlist(), false));
+        if list == "detail" && c.detail.editable && !c.detail.playlist_id.is_empty() {
+            e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
+        }
+        e.push(menu_entry("open-web", "Open in Spotify web", ic.get_globe(), false));
+    }
+    c.menu_target = Some((list.to_string(), idx));
+    c.menu_mode = "row".into();
+    show_menu(c, e, x, y);
+}
+
+fn show_menu(c: &mut Ctx, entries: Vec<super::slint_ui::MenuEntry>, x: f32, y: f32) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let size = ui.window().size().to_logical(ui.window().scale_factor());
+    let rect = interaction::menu_rect(x, y, entries.len(), size.width, size.height);
+    s.set_menu_entries(ModelRc::new(VecModel::from(entries)));
+    // Reopening at a new place replays the menu's grow-in.
+    s.set_menu_open(false);
+    s.set_menu_x(rect.x);
+    s.set_menu_y(rect.y);
+    s.set_menu_open(true);
+}
+
+fn menu_pick(c: &mut Ctx, id: &str) {
+    if let Some(pid) = id.strip_prefix("fxp:") {
+        if let Some(eq) = crate::playback::effects::preset(pid) {
+            FX.with(|f| {
+                let mut f = f.borrow_mut();
+                f.eq = eq;
+                f.preset = pid.to_string();
+            });
+            apply_fx(c, true);
+        }
+        return;
+    }
+    if let Some(i) = id.strip_prefix("device:").and_then(|i| i.parse::<i32>().ok()) {
+        if let Some(ui) = c.ui() {
+            ui.global::<State>().set_device_index(i);
+            ui.global::<State>().invoke_set_device(i);
+        }
+        return;
+    }
+    if let Some(i) = id.strip_prefix("bitrate:").and_then(|i| i.parse::<i32>().ok()) {
+        if let Some(ui) = c.ui() {
+            ui.global::<State>().set_bitrate_index(i);
+            ui.global::<State>().invoke_set_bitrate(i);
+        }
+        return;
+    }
+    let Some((list, idx)) = c.menu_target.clone() else { return };
+    let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
+    if let Some(pid) = id.strip_prefix("pl:") {
+        let (sp, pid, uri) = (c.svc.spotify.clone(), pid.to_string(), t.uri.clone());
+        c.spawn(async move { catalog::playlist_add(&sp, &pid, &[uri]).await }, |c, r| match r {
+            Ok(()) => c.toast("Added to playlist", false),
+            Err(e) => c.error(e),
+        });
+        return;
+    }
+    if let Some(pid) = id.strip_prefix("lpl:") {
+        let Ok(pid) = pid.parse::<i64>() else { return };
+        let Ok(tid) = t.id.parse::<i64>() else { return };
+        let lib = c.svc.library.clone();
+        c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlist_add(pid, &[tid])).await? }, |c, r| match r {
+            Ok(()) => c.toast("Added to playlist", false),
+            Err(e) => c.error(e),
+        });
+        return;
+    }
+    match id {
+        "play" => play_row(c, &list, idx),
+        "queue" => player_cmd!(c, |p| p.add_to_queue(t)),
+        "queue-remove" => c.svc.player.local_remove(idx),
+        "album" => {
+            if t.is_local() {
+                c.navigate(Page::LocalAlbum(t.album_id.clone()), true);
+            } else {
+                c.navigate(Page::Album(t.album_id.clone()), true);
+            }
+        }
+        "artist" => {
+            if let Some((_, aid)) = t.artists.first() {
+                c.navigate(Page::Artist(aid.clone()), true);
+            }
+        }
+        "like" => toggle_like(c, t.uri.clone()),
+        "folder" => {
+            if let Some(dir) = std::path::Path::new(&t.path).parent() {
+                let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+            }
+        }
+        "open-web" => {
+            if let Some((kind, tid)) = crate::core::model::split_uri(&t.uri) {
+                let _ = std::process::Command::new("xdg-open").arg(format!("https://open.spotify.com/{kind}/{tid}")).spawn();
+            }
+        }
+        "add-spotify" => {
+            let Some(ui) = c.ui() else { return };
+            let my = c.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+            let icon = icons(&ui).get_playlist();
+            let entries: Vec<_> = c
+                .my_playlists
+                .iter()
+                .filter(|(_, owner)| *owner == my)
+                .take(14)
+                .map(|(p, _)| menu_entry(&format!("pl:{}", p.id), &p.title, icon.clone(), false))
+                .collect();
+            if entries.is_empty() {
+                c.toast("You don't have playlists of your own yet. Create one in Your Library.", true);
+                return;
+            }
+            let (x, y) = (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y());
+            show_menu(c, entries, x, y);
+        }
+        "add-local" => {
+            let lib = c.svc.library.clone();
+            c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlists().unwrap_or_default()).await.unwrap_or_default() }, |c, pls| {
+                let Some(ui) = c.ui() else { return };
+                if pls.is_empty() {
+                    c.toast("No local playlists yet. Create one under Local Music → Playlists.", true);
+                    return;
+                }
+                let icon = icons(&ui).get_playlist();
+                let entries = pls.iter().take(14).map(|p| menu_entry(&format!("lpl:{}", p.id), &p.name, icon.clone(), false)).collect();
+                let (x, y) = (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y());
+                show_menu(c, entries, x, y);
+            });
+        }
+        "remove" => {
+            if let Some(lp) = c.detail.local_playlist {
+                let lib = c.svc.library.clone();
+                c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlist_remove_at(lp, idx)).await? }, |c, r| match r {
+                    Ok(()) => c.reload(),
+                    Err(e) => c.error(e),
+                });
+            } else {
+                // Spotify's public interface removes every copy of a song at
+                // once; don't let one click delete more than the row clicked.
+                let copies = c.rows(&list).map(|(r, _)| r.iter().filter(|x| x.uri == t.uri).count()).unwrap_or(1);
+                if copies > 1 {
+                    c.toast(format!("This song is in the playlist {copies} times. Spotify would remove every copy, so remove it in Spotify's app to keep the others."), true);
+                    return;
+                }
+                let (sp, pid, uri, snap) = (c.svc.spotify.clone(), c.detail.playlist_id.clone(), t.uri.clone(), c.detail.snapshot.clone());
+                // Shown at once; the queue delivers it (and survives restarts).
+                if let Some((rows, _)) = c.rows(&list) {
+                    let mut rest = rows.to_vec();
+                    rest.remove(idx);
+                    let tail = rest.split_off(idx);
+                    c.patch_rows(&list, idx, tail, true);
+                }
+                c.spawn(async move { catalog::playlist_remove(&sp, &pid, &uri, &snap).await }, |c, r| match r {
+                    Ok(()) => c.toast("Removed from playlist", false),
+                    Err(e) => c.error(e),
+                });
+            }
+        }
+        _ => {}
+    }
+}
+
+fn prompt_accept(c: &mut Ctx, name: String) {
+    let which = c.prompt.take();
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_prompt_open(false);
+        ui.invoke_focus_root();
+    }
+    if name.is_empty() {
+        return;
+    }
+    match which {
+        Some(PromptFor::LocalPlaylist) => {
+            let lib = c.svc.library.clone();
+            c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().create_playlist(&name)).await? }, |c, r| match r {
+                Ok(_) => {
+                    c.toast("Playlist created", false);
+                    pages::local(c);
+                }
+                Err(e) => c.error(e),
+            });
+        }
+        Some(PromptFor::SpotifyPlaylist) => {
+            let sp = c.svc.spotify.clone();
+            c.spawn(async move { catalog::create_playlist(&sp, &name).await }, |c, r| match r {
+                Ok(card) => {
+                    c.toast(format!("Created “{}”", card.title), false);
+                    if c.page == Page::Library {
+                        pages::library(c);
+                    }
+                }
+                Err(e) => c.error(e),
+            });
+        }
+        Some(PromptFor::RenameLocal) => {
+            let Some(id) = c.detail.local_playlist else { return };
+            let lib = c.svc.library.clone();
+            c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().rename_playlist(id, &name)).await? }, |c, r| match r {
+                Ok(()) => c.reload(),
+                Err(e) => c.error(e),
+            });
+        }
+        Some(PromptFor::RenameSpotify) => {
+            let (sp, id) = (c.svc.spotify.clone(), c.detail.playlist_id.clone());
+            c.spawn(async move { catalog::rename_playlist(&sp, &id, &name).await }, |c, r| match r {
+                Ok(()) => c.reload(),
+                Err(e) => c.error(e),
+            });
+        }
+        None => {}
+    }
+}
+
+// ------------------------------------------------------------------ account
+
+fn login(c: &mut Ctx) {
+    sign_in(c, false);
+}
+
+/// The sign-in's progress, for the Sign in buttons.
+fn set_login_stage(stage: &'static str) {
+    let _ = slint::invoke_from_event_loop(move || {
+        on(move |c| {
+            if let Some(ui) = c.ui() {
+                let s = ui.global::<State>();
+                if s.get_logging_in() {
+                    s.set_login_stage(ss(stage));
+                }
+            }
+        })
+    });
+}
+
+/// How a sign-in ended without signing in.
+enum SignInEnd {
+    /// The window was closed: not an error.
+    Cancelled,
+    /// A silent attempt found no live Spotify session.
+    NeedsUser,
+    Failed(anyhow::Error),
+}
+
+/// Riffle's one sign-in. Spotify's own sign-in page opens in a small window
+/// of Riffle's Spotify component (or nothing opens at all, when the
+/// session saved there is still live): that one sign-in authorises Riffle
+/// (library, browsing, Premium playback) and signs in the web player that
+/// plays Spotify Free. `silent`: only use a saved session, never show a
+/// window, and say nothing if it doesn't work (session recovery).
+pub(crate) fn sign_in(c: &mut Ctx, silent: bool) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let engine = c.svc.player.engine.clone();
+    if s.get_logging_in() {
+        // A second click: the window is somewhere; bring it forward.
+        if !silent && !engine.show_signin() {
+            c.toast("Signing in to Spotify…", false);
+        }
+        return;
+    }
+    if silent && !crate::playback::spotify_engine::web_profile_has_session() {
+        return;
+    }
+    s.set_logging_in(true);
+    s.set_login_stage(ss(if silent { "silent" } else { "opening" }));
+    let sp = c.svc.spotify.clone();
+    c.spawn(
+        async move {
+            let pending = sp.begin_login().await.map_err(SignInEnd::Failed)?;
+            let window = match engine.open_signin(pending.url(), silent).await {
+                Ok(rx) => Some(rx),
+                // No Spotify component (a broken install): the browser.
+                Err(e) if !silent => {
+                    log::warn!("sign-in window unavailable ({e:#}); signing in in the browser");
+                    crate::open_url(pending.url());
+                    set_login_stage("browser");
+                    None
+                }
+                Err(e) => return Err(SignInEnd::Failed(e)),
+            };
+            let mut why = None;
+            let ended = {
+                let why = &mut why;
+                async move {
+                    let Some(mut rx) = window else { return std::future::pending().await };
+                    loop {
+                        let st = rx.borrow_and_update().clone();
+                        use crate::playback::spotify_engine::SignIn;
+                        match st {
+                            SignIn::Shown => set_login_stage("window"),
+                            SignIn::Redirected => set_login_stage("finishing"),
+                            SignIn::Closed => {
+                                *why = Some(SignInEnd::Cancelled);
+                                return "Sign-in cancelled".to_string();
+                            }
+                            SignIn::NeedsUser => {
+                                *why = Some(SignInEnd::NeedsUser);
+                                return "Spotify needs you to sign in".to_string();
+                            }
+                            SignIn::Failed(m) => return m,
+                            SignIn::Loading => {}
+                        }
+                        if rx.changed().await.is_err() {
+                            *why = Some(SignInEnd::Cancelled);
+                            return "Sign-in cancelled".to_string();
+                        }
+                    }
+                }
+            };
+            let token = sp.finish_login(pending, ended).await;
+            // Done or not, the sign-in component goes; waiting for it lets
+            // it write the signed-in profile before the web player uses it.
+            engine.close_signin().await;
+            let token = match token {
+                Ok(t) => t,
+                Err(e) => return Err(why.unwrap_or(SignInEnd::Failed(e))),
+            };
+            set_login_stage("finishing");
+            let me = catalog::me(&sp).await.ok();
+            let hint = me.as_ref().map(|m| m.product.clone()).filter(|p| !p.is_empty());
+            engine.start(Some(token), hint).await.map_err(SignInEnd::Failed)?;
+            // Spotify Free: start its player now, already signed in, so the
+            // first song starts at once.
+            if engine.is_webplayer() {
+                let e = engine.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = e.use_webplayer().await {
+                        log::warn!("starting Spotify's player after sign-in: {err:#}");
+                    }
+                });
+            }
+            Ok(me.map(|m| m.name).unwrap_or_default())
+        },
+        move |c, r: Result<String, SignInEnd>| {
+            if let Some(ui) = c.ui() {
+                let s = ui.global::<State>();
+                s.set_logging_in(false);
+                s.set_login_stage(ss(""));
+                s.set_logged_in(c.svc.spotify.has_refresh_token());
+            }
+            match r {
+                Ok(name) => {
+                    if !silent {
+                        raise(c);
+                    }
+                    let msg = if name.is_empty() { "Signed in to Spotify".to_string() } else { format!("Signed in as {name}") };
+                    c.toast(msg, false);
+                    pages::refresh_me(c);
+                    c.reload();
+                }
+                Err(SignInEnd::Cancelled) if !silent => c.toast("Sign-in cancelled", false),
+                Err(SignInEnd::NeedsUser) | Err(SignInEnd::Cancelled) => {
+                    c.toast_link("Spotify needs you to sign in again.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
+                }
+                Err(SignInEnd::Failed(e)) if silent => {
+                    log::warn!("signing in again with the saved session failed: {e:#}");
+                    c.toast_link("Spotify needs you to sign in again.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
+                }
+                Err(SignInEnd::Failed(e)) => c.error(e),
+            }
+        },
+    );
+}
+
+fn logout(c: &mut Ctx) {
+    let engine = c.svc.player.engine.clone();
+    let sp = c.svc.spotify.clone();
+    c.me = None;
+    c.liked_cache.clear();
+    c.my_playlists.clear();
+    if let Some(ui) = c.ui() {
+        let s = ui.global::<State>();
+        s.set_logged_in(false);
+        s.set_user_name(ss(""));
+        s.set_plan(ss(""));
+        s.set_free_plan(false);
+    }
+    c.spawn(
+        async move {
+            engine.logout().await;
+            sp.logout().await
+        },
+        |c, r| {
+            if let Err(e) = r {
+                c.error(e);
+            }
+            c.toast("Signed out", false);
+            c.reload();
+        },
+    );
+}
+
+// ------------------------------------------------------------------ settings
+
+fn update_settings(_c: &mut Ctx, f: impl FnOnce(&mut config::Settings)) {
+    let mut s = config::load_settings();
+    f(&mut s);
+    if let Err(e) = config::save_settings(&s) {
+        log::warn!("saving settings failed: {e}");
+    }
+}
+
+fn restart_engine_if_premium(c: &mut Ctx) {
+    let e = c.svc.player.engine.clone();
+    if e.status().backend == "librespot" {
+        run(c, async move { e.start(None, None).await });
+    }
+}
+
+pub(crate) fn rescan(c: &mut Ctx) {
+    let lib = c.svc.library.clone();
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_s_scan_status(ss("Scanning…"));
+    }
+    c.spawn(
+        async move {
+            let dirs = config::load_settings().music_dirs;
+            tokio::task::spawn_blocking(move || lib.lock().scan(&dirs)).await?
+        },
+        |c, r| {
+            let msg = match &r {
+                Ok(rep) => format!("{} files · {} new or changed · {} removed", rep.scanned, rep.added_or_updated, rep.removed),
+                Err(e) => format!("Scan failed: {e}"),
+            };
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_s_scan_status(ss(msg));
+            }
+            pages::refresh_local_if_open(c);
+        },
+    );
+}
+
+pub(crate) fn load_settings_into_ui() {
+    with(load_settings_into_ui_ctx);
+}
+
+pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let st = config::load_settings();
+    let s = ui.global::<State>();
+    s.set_s_normalisation(st.normalisation);
+    s.set_s_close_to_tray(st.close_to_tray);
+    s.set_s_notifications(st.notifications);
+    s.set_s_match_rate(st.match_sample_rate);
+    s.set_s_blur(st.window_blur);
+    s.set_s_pause_on_sleep(st.pause_on_sleep);
+    s.set_reduce_transparency(st.reduce_transparency);
+    s.set_s_free_web_player(st.free_web_player);
+    s.set_s_block_ads(st.block_ads);
+    s.set_s_update_checks(st.update_checks);
+    {
+        let fx = st.effects.clone().sanitized();
+        s.set_fx_enabled(fx.enabled);
+        s.set_fx_preset_label(ss(fx_preset_label(&fx.preset)));
+        s.set_fx_eq(ModelRc::new(VecModel::from(fx.eq.to_vec())));
+        s.set_fx_bass(fx.bass);
+        s.set_fx_width(fx.width);
+        s.set_fx_reverb(fx.reverb as i32);
+        s.set_fx_reverb_mix(fx.reverb_mix);
+        FX.with(|f| *f.borrow_mut() = fx);
+    }
+    s.set_s_device_name(ss(&st.device_name));
+    s.set_s_cache_mb(st.cache_size_mb as i32);
+    s.set_s_idle_minutes(st.webplayer_idle_minutes as i32);
+    s.set_s_import_dir(ss(&st.import_dir));
+    s.set_s_music_dirs(ModelRc::new(VecModel::from(st.music_dirs.iter().map(ss).collect::<Vec<_>>())));
+    s.set_bitrate_labels(ModelRc::new(VecModel::from(vec![ss("96 kbps"), ss("160 kbps"), ss("320 kbps")])));
+    s.set_bitrate_index(match st.bitrate {
+        0..=96 => 0,
+        97..=160 => 1,
+        _ => 2,
+    });
+    s.set_memory_usage(ss(rss_mb().map(|m| format!("{m:.0} MB")).unwrap_or_else(|| "?".into())));
+    s.set_net_stats(ss(c.svc.spotify.stats.summary()));
+    s.set_display_text(ss(match crate::system::display::current(ui.window()) {
+        Some(d) => format!("{d} · animations render at up to this rate"),
+        None => "Frames follow the compositor's pacing".to_string(),
+    }));
+    apply_appearance(c);
+    // Output devices (pw-dump) off the UI thread.
+    let current = st.output_device.clone();
+    c.spawn(async { tokio::task::spawn_blocking(crate::core::devices::list_output_devices).await.unwrap_or_default() }, move |c, devs| {
+        let Some(ui) = c.ui() else { return };
+        let s = ui.global::<State>();
+        let mut labels = vec![ss("System default")];
+        labels.extend(devs.iter().map(|d| ss(if d.is_default { format!("{} (default)", d.description) } else { d.description.clone() })));
+        let idx = devs.iter().position(|d| d.name == current).map(|i| i as i32 + 1).unwrap_or(0);
+        s.set_device_labels(ModelRc::new(VecModel::from(labels)));
+        s.set_device_index(idx);
+        c.devices = devs;
+    });
+}
+
+pub fn rss_mb() -> Option<f64> {
+    let s = std::fs::read_to_string("/proc/self/status").ok()?;
+    let kb: f64 = s.lines().find(|l| l.starts_with("VmRSS:"))?.split_whitespace().nth(1)?.parse().ok()?;
+    Some(kb / 1024.0)
+}
+
+// ------------------------------------------------------------------ keyboard
+
+fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
+    use slint::platform::Key;
+    let k = |key: Key| -> String { char::from(key).to_string() };
+    let Some(ui) = c.ui() else { return false };
+    let s = ui.global::<State>();
+    let t = text.to_lowercase();
+    let p = c.svc.player.clone();
+    macro_rules! go {
+        ($e:expr) => {{
+            run(c, async move { $e.await });
+            true
+        }};
+    }
+    if t == k(Key::Escape) {
+        if s.get_menu_open() {
+            s.set_menu_open(false);
+        } else if s.get_prompt_open() {
+            s.invoke_prompt_cancel();
+        } else if s.get_np_panel() != "" && s.get_np_expanded() {
+            s.set_np_panel(ss(""));
+        } else if s.get_np_expanded() {
+            s.set_np_expanded(false);
+        } else if s.get_mini_mode() {
+            toggle_mini(c);
+        } else {
+            return false;
+        }
+        return true;
+    }
+    match (t.as_str(), ctrl, shift, alt) {
+        (" ", false, _, false) => {
+            toggle_play(c);
+            true
+        }
+        // Enter plays the selected song (one click selects a row).
+        ("\n" | "\r", false, false, false) if s.get_sel_index() >= 0 && s.get_sel_list() != "" => {
+            let (list, i) = (s.get_sel_list().to_string(), s.get_sel_index() as usize);
+            play_row(c, &list, i);
+            true
+        }
+        (x, true, false, false) if x == k(Key::RightArrow) => {
+            c.np_dir = (1, Some(Instant::now()));
+            go!(p.next())
+        }
+        (x, true, false, false) if x == k(Key::LeftArrow) => {
+            c.np_dir = (-1, Some(Instant::now()));
+            go!(p.prev())
+        }
+        (x, false, true, false) if x == k(Key::RightArrow) => {
+            seek_by(c, 10_000);
+            true
+        }
+        (x, false, true, false) if x == k(Key::LeftArrow) => {
+            seek_by(c, -10_000);
+            true
+        }
+        (x, true, _, false) if x == k(Key::UpArrow) => {
+            let v = (s.get_volume().clamp(0, 100) as u8 + 5).min(100);
+            set_volume(c, v);
+            true
+        }
+        (x, true, _, false) if x == k(Key::DownArrow) => {
+            let v = (s.get_volume().clamp(0, 100) as u8).saturating_sub(5);
+            set_volume(c, v);
+            true
+        }
+        (x, false, false, true) if x == k(Key::LeftArrow) => {
+            c.go_back();
+            true
+        }
+        (x, false, false, true) if x == k(Key::RightArrow) => {
+            c.go_forward();
+            true
+        }
+        ("m", true, _, _) => {
+            toggle_mini(c);
+            true
+        }
+        ("m", false, false, false) => {
+            toggle_mute(c);
+            true
+        }
+        ("s", false, false, false) => {
+            toggle_shuffle(c);
+            true
+        }
+        ("r", false, false, false) => {
+            cycle_repeat(c);
+            true
+        }
+        ("k", true, _, _) | ("/", false, _, false) => {
+            c.navigate(Page::Search, true);
+            true
+        }
+        ("q", false, false, false) => {
+            set_panel(c, "queue");
+            true
+        }
+        ("l", false, false, false) => {
+            set_panel(c, "lyrics");
+            true
+        }
+        ("f", false, false, false) => {
+            s.set_np_expanded(!s.get_np_expanded());
+            true
+        }
+        (",", true, _, _) => {
+            c.navigate(Page::Settings, true);
+            true
+        }
+        ("q", true, _, _) => {
+            quit();
+            true
+        }
+        _ => false,
+    }
+}
+
+// ------------------------------------------------------------------ window
+
+/// A spotify: link from the command line, the file manager or another app.
+/// As in Spotify's own app, an album, playlist or artist link opens its page
+/// without starting playback; a track or episode link plays.
+fn open_link(c: &mut Ctx, uri: String) {
+    if uri == "spotify:collection" {
+        c.navigate(Page::Liked, true);
+        return;
+    }
+    match crate::core::model::split_uri(&uri) {
+        Some((kind @ ("album" | "playlist" | "artist"), id)) => super::pages::open_card(c, kind, id),
+        _ => {
+            let p = c.svc.player.clone();
+            run(c, async move { p.play_uri(&uri).await });
+        }
+    }
+}
+
+pub(crate) fn toggle_mini(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let w = ui.window();
+    // The size request runs a frame later, after the window's min-size
+    // binding has switched to the new mode.
+    let resize = |size: slint::LogicalSize| {
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+            on(move |c| {
+                if let Some(ui) = c.ui() {
+                    ui.window().set_size(size);
+                }
+            });
+        });
+    };
+    if s.get_mini_mode() {
+        s.set_mini_mode(false);
+        resize(c.saved_size.take().unwrap_or(slint::LogicalSize::new(1280.0, 820.0)));
+    } else {
+        c.saved_size = Some(w.size().to_logical(w.scale_factor()));
+        s.set_np_expanded(false);
+        s.set_mini_mode(true);
+        resize(slint::LogicalSize::new(440.0, 150.0));
+    }
+}
+
+pub(crate) fn raise(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let _ = ui.show();
+    // The position ticker stops while the window is hidden.
+    super::nowplaying::retick(c);
+    use slint::winit_030::WinitWindowAccessor;
+    ui.window().with_winit_window(|w| {
+        w.set_minimized(false);
+        w.focus_window();
+    });
+}
+
+pub(crate) fn window_focused(ui: &AppWindow) -> bool {
+    use slint::winit_030::WinitWindowAccessor;
+    ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(true)
+}
+
+pub(crate) fn show_hide(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    if ui.window().is_visible() && window_focused(&ui) {
+        let _ = ui.hide();
+        c.schedule_trim();
+    } else {
+        raise(c);
+    }
+}
+
+/// Keep the tray menu's Play/Pause label and tooltip current.
+pub(crate) fn update_tray(c: &mut Ctx, free: Option<bool>) {
+    let Some(h) = c.svc.tray.get().cloned() else { return };
+    let playing = c.np.playing;
+    let title = if c.np.active() { format!("{} — {}", c.np.title, c.np.artist) } else { String::new() };
+    c.svc.rt.spawn(async move {
+        h.update(|t| {
+            t.playing = playing;
+            t.title = title;
+            if let Some(f) = free {
+                t.free_plan = f;
+            }
+        })
+        .await;
+    });
+}
+
+/// Commands from MPRIS, the tray, logind and second launches.
+pub(crate) fn sys(c: &mut Ctx, cmd: SysCmd) {
+    let p = c.svc.player.clone();
+    match cmd {
+        SysCmd::Toggle => run(c, async move { p.toggle().await }),
+        SysCmd::Play => run(c, async move { p.play().await }),
+        SysCmd::Pause | SysCmd::Stop => run(c, async move { p.pause().await }),
+        SysCmd::Next => {
+            c.np_dir = (1, Some(Instant::now()));
+            run(c, async move { p.next().await })
+        }
+        SysCmd::Prev => {
+            c.np_dir = (-1, Some(Instant::now()));
+            run(c, async move { p.prev().await })
+        }
+        SysCmd::SeekBy(d) => run(c, async move { p.seek_by(d).await }),
+        SysCmd::SeekTo(ms) => run(c, async move { p.seek(ms).await }),
+        SysCmd::Volume(v) => run(c, async move { p.set_volume(v).await }),
+        SysCmd::Shuffle(on) => run(c, async move { p.set_shuffle(on).await }),
+        SysCmd::Loop(r) => {
+            // cycle until it matches (at most two steps)
+            let cur = c.np.repeat;
+            let steps = if cur == r { 0 } else if cur.cycle() == r { 1 } else { 2 };
+            run(c, async move {
+                for _ in 0..steps {
+                    p.cycle_repeat().await?;
+                }
+                Ok(())
+            });
+        }
+        SysCmd::Raise => raise(c),
+        SysCmd::ShowHide => show_hide(c),
+        SysCmd::OpenSpotifyWindow => login(c),
+        SysCmd::Quit => quit(),
+        SysCmd::Open(files) => {
+            let lib = c.svc.library.clone();
+            c.spawn(
+                async move {
+                    let tracks = tokio::task::spawn_blocking(move || {
+                        let l = lib.lock();
+                        files
+                            .iter()
+                            .filter_map(|f| {
+                                let t = l.track_by_path(f).ok().flatten().or_else(|| crate::core::library::read_track(std::path::Path::new(f)).ok())?;
+                                Some(pages::local_track(&t))
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .await
+                    .unwrap_or_default();
+                    if tracks.is_empty() {
+                        anyhow::bail!("Riffle can't play those files");
+                    }
+                    p.play_list(tracks, 0, None).await
+                },
+                |c, r| {
+                    if let Err(e) = r {
+                        c.error(e);
+                    }
+                },
+            );
+        }
+        SysCmd::OpenUri(uri) => open_link(c, uri),
+        SysCmd::Sleep(going) => {
+            if going {
+                if config::load_settings().pause_on_sleep && c.np.playing {
+                    run(c, async move { p.pause().await });
+                }
+            } else {
+                // After resume the Spotify session is usually dead: reconnect now
+                // instead of waiting for librespot's keep-alive to notice.
+                let (sp, e) = (c.svc.spotify.clone(), p.engine.clone());
+                if e.status().backend == "librespot" {
+                    c.spawn(
+                        async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                            crate::connect_engine(&sp, &e).await
+                        },
+                        |_, r| {
+                            if let Err(e) = r {
+                                log::warn!("reconnect after resume failed: {e}");
+                            }
+                        },
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Opening or playing a search result keeps the query in Recent searches.
+fn remember_current_search(c: &mut Ctx) {
+    let q = c.ui().map(|u| u.global::<State>().get_search_text().to_string()).unwrap_or_default();
+    pages::remember_search(c, &q);
+}
+
+#[cfg(test)]
+mod shuffle_tests {
+    use super::shuffle_start;
+    use crate::core::model::Track;
+
+    fn rows(n: usize) -> Vec<Track> {
+        (0..n).map(|i| Track { uri: format!("spotify:track:{i}"), ..Default::default() }).collect()
+    }
+
+    #[test]
+    fn shuffle_never_starts_on_the_song_playing_when_another_exists() {
+        let r = rows(3);
+        for _ in 0..200 {
+            assert_ne!(shuffle_start(&r, &[0, 1, 2], "spotify:track:1"), Some(1));
+        }
+        // the only candidate is the one playing: it's still the start
+        assert_eq!(shuffle_start(&r, &[1], "spotify:track:1"), Some(1));
+        assert_eq!(shuffle_start(&r, &[], "spotify:track:1"), None);
+        // nothing playing: any row
+        let seen: std::collections::HashSet<_> = (0..200).filter_map(|_| shuffle_start(&r, &[0, 1, 2], "")).collect();
+        assert_eq!(seen.len(), 3);
+    }
+}

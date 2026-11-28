@@ -1,0 +1,577 @@
+//! Local music library: SQLite catalogue of audio files the user owns,
+//! tag/artwork extraction with lofty, local playlists, and an
+//! "import & organize" step that copies files into Artist/Album folders.
+
+use anyhow::{Context, Result, bail};
+use lofty::file::{AudioFile, TaggedFileExt};
+use lofty::prelude::{Accessor, ItemKey};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+pub const AUDIO_EXT: &[&str] = &["flac", "mp3", "ogg", "oga", "opus", "m4a", "mp4", "aac", "wav", "aiff", "aif", "alac", "wv", "caf", "mka"];
+
+#[derive(Debug, Clone, Serialize, Default, PartialEq)]
+pub struct LocalTrack {
+    pub id: i64,
+    pub path: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub track_no: Option<u32>,
+    pub disc_no: Option<u32>,
+    pub year: Option<u32>,
+    pub genre: Option<String>,
+    pub duration_ms: u64,
+    pub codec: String,
+    pub sample_rate: Option<u32>,
+    pub bit_depth: Option<u8>,
+    pub bitrate_kbps: Option<u32>,
+    pub channels: Option<u8>,
+    pub has_art: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LocalPlaylist {
+    pub id: i64,
+    pub name: String,
+    pub track_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct ScanReport {
+    pub scanned: usize,
+    pub added_or_updated: usize,
+    pub removed: usize,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct HistoryEntry {
+    pub source: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub target: String,
+    pub played_at: i64,
+}
+
+pub struct Library {
+    conn: Connection,
+}
+
+pub fn is_audio(p: &Path) -> bool {
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| AUDIO_EXT.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+fn mtime(p: &Path) -> i64 {
+    std::fs::metadata(p)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// Read tags + audio properties. Falls back to the file name for the title.
+pub fn read_track(path: &Path) -> Result<LocalTrack> {
+    let tagged = lofty::read_from_path(path).with_context(|| format!("read tags: {}", path.display()))?;
+    let props = tagged.properties();
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let get = |k: ItemKey| tag.and_then(|t| t.get_string(k).map(str::to_string));
+    let artist = tag.and_then(|t| t.artist().map(|s| s.to_string())).unwrap_or_default();
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_uppercase();
+    Ok(LocalTrack {
+        id: 0,
+        path: path.to_string_lossy().into_owned(),
+        title: tag.and_then(|t| t.title().map(|s| s.to_string())).filter(|s| !s.is_empty()).unwrap_or(stem),
+        album_artist: get(ItemKey::AlbumArtist).unwrap_or_else(|| artist.clone()),
+        artist,
+        album: tag.and_then(|t| t.album().map(|s| s.to_string())).unwrap_or_default(),
+        track_no: tag.and_then(|t| t.track()),
+        disc_no: tag.and_then(|t| t.disk()),
+        year: tag.and_then(|t| t.date().map(|d| d.year as u32)),
+        genre: tag.and_then(|t| t.genre().map(|s| s.to_string())),
+        duration_ms: props.duration().as_millis() as u64,
+        codec: ext,
+        sample_rate: props.sample_rate(),
+        bit_depth: props.bit_depth(),
+        bitrate_kbps: props.audio_bitrate(),
+        channels: props.channels(),
+        has_art: tag.map(|t| !t.pictures().is_empty()).unwrap_or(false),
+    })
+}
+
+fn row_to_track(r: &rusqlite::Row) -> rusqlite::Result<LocalTrack> {
+    Ok(LocalTrack {
+        id: r.get("id")?,
+        path: r.get("path")?,
+        title: r.get("title")?,
+        artist: r.get("artist")?,
+        album: r.get("album")?,
+        album_artist: r.get("album_artist")?,
+        track_no: r.get("track_no")?,
+        disc_no: r.get("disc_no")?,
+        year: r.get("year")?,
+        genre: r.get("genre")?,
+        duration_ms: r.get::<_, i64>("duration_ms")? as u64,
+        codec: r.get("codec")?,
+        sample_rate: r.get("sample_rate")?,
+        bit_depth: r.get("bit_depth")?,
+        bitrate_kbps: r.get("bitrate_kbps")?,
+        channels: r.get("channels")?,
+        has_art: r.get("has_art")?,
+    })
+}
+
+/// Make a string safe as a single path component.
+pub fn sanitize(s: &str) -> String {
+    let cleaned: String = s
+        .chars()
+        .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0') || c.is_control() { '_' } else { c })
+        .collect();
+    let t = cleaned.trim().trim_matches('.').trim();
+    let t: String = t.chars().take(120).collect();
+    if t.is_empty() { "Unknown".into() } else { t }
+}
+
+/// `<root>/<Album Artist>/<Album>/<disc-track> - <Title>.<ext>`
+pub fn organized_path(root: &Path, t: &LocalTrack, ext: &str) -> PathBuf {
+    let artist = sanitize(if t.album_artist.is_empty() { &t.artist } else { &t.album_artist });
+    let album = sanitize(if t.album.is_empty() { "Singles" } else { &t.album });
+    let num = match (t.disc_no, t.track_no) {
+        (Some(d), Some(n)) if d > 1 => format!("{d}-{n:02} - "),
+        (_, Some(n)) => format!("{n:02} - "),
+        _ => String::new(),
+    };
+    root.join(artist).join(album).join(format!("{num}{}.{}", sanitize(&t.title), ext.to_ascii_lowercase()))
+}
+
+impl Library {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(p) = path.parent() {
+            std::fs::create_dir_all(p)?;
+        }
+        let conn = Connection::open(path)?;
+        Self::init(conn)
+    }
+
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+             CREATE TABLE IF NOT EXISTS tracks(
+               id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL, artist TEXT NOT NULL,
+               album TEXT NOT NULL, album_artist TEXT NOT NULL, track_no INTEGER, disc_no INTEGER, year INTEGER,
+               genre TEXT, duration_ms INTEGER NOT NULL, codec TEXT NOT NULL, sample_rate INTEGER, bit_depth INTEGER,
+               bitrate_kbps INTEGER, channels INTEGER, has_art INTEGER NOT NULL DEFAULT 0, mtime INTEGER NOT NULL,
+               added_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
+             CREATE INDEX IF NOT EXISTS tracks_album ON tracks(album_artist, album, disc_no, track_no);
+             CREATE TABLE IF NOT EXISTS playlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+               created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
+             CREATE TABLE IF NOT EXISTS playlist_tracks(
+               playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+               track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+               pos INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS lyrics_cache(key TEXT PRIMARY KEY, json TEXT NOT NULL,
+               fetched_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
+             CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, played_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+               source TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, target TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS history_time ON history(played_at);",
+        )?;
+        Ok(Self { conn })
+    }
+
+    pub fn upsert(&self, t: &LocalTrack, mtime: i64) -> Result<i64> {
+        self.conn.execute(
+            "INSERT INTO tracks(path,title,artist,album,album_artist,track_no,disc_no,year,genre,duration_ms,codec,
+                sample_rate,bit_depth,bitrate_kbps,channels,has_art,mtime)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+             ON CONFLICT(path) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,
+               album_artist=excluded.album_artist,track_no=excluded.track_no,disc_no=excluded.disc_no,year=excluded.year,
+               genre=excluded.genre,duration_ms=excluded.duration_ms,codec=excluded.codec,sample_rate=excluded.sample_rate,
+               bit_depth=excluded.bit_depth,bitrate_kbps=excluded.bitrate_kbps,channels=excluded.channels,
+               has_art=excluded.has_art,mtime=excluded.mtime",
+            params![
+                t.path, t.title, t.artist, t.album, t.album_artist, t.track_no, t.disc_no, t.year, t.genre,
+                t.duration_ms as i64, t.codec, t.sample_rate, t.bit_depth, t.bitrate_kbps, t.channels, t.has_art, mtime
+            ],
+        )?;
+        Ok(self.conn.query_row("SELECT id FROM tracks WHERE path=?1", [&t.path], |r| r.get(0))?)
+    }
+
+    /// Incremental scan: only re-reads files whose mtime changed; drops rows
+    /// for files that disappeared from the scanned folders.
+    pub fn scan(&mut self, dirs: &[String]) -> Result<ScanReport> {
+        let mut rep = ScanReport::default();
+        let known: std::collections::HashMap<String, i64> = {
+            let mut st = self.conn.prepare("SELECT path, mtime FROM tracks")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|r| r.ok()).collect()
+        };
+        let mut seen = std::collections::HashSet::new();
+        let tx = self.conn.transaction()?;
+        for dir in dirs {
+            let root = Path::new(dir);
+            if !root.is_dir() {
+                continue;
+            }
+            for e in walkdir::WalkDir::new(root).follow_links(true).into_iter().filter_map(|e| e.ok()) {
+                let p = e.path();
+                if !e.file_type().is_file() || !is_audio(p) {
+                    continue;
+                }
+                rep.scanned += 1;
+                let ps = p.to_string_lossy().into_owned();
+                seen.insert(ps.clone());
+                let mt = mtime(p);
+                if known.get(&ps) == Some(&mt) {
+                    continue;
+                }
+                match read_track(p) {
+                    Ok(t) => {
+                        tx.execute(
+                            "INSERT INTO tracks(path,title,artist,album,album_artist,track_no,disc_no,year,genre,duration_ms,codec,
+                                sample_rate,bit_depth,bitrate_kbps,channels,has_art,mtime)
+                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
+                             ON CONFLICT(path) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,
+                               album_artist=excluded.album_artist,track_no=excluded.track_no,disc_no=excluded.disc_no,year=excluded.year,
+                               genre=excluded.genre,duration_ms=excluded.duration_ms,codec=excluded.codec,sample_rate=excluded.sample_rate,
+                               bit_depth=excluded.bit_depth,bitrate_kbps=excluded.bitrate_kbps,channels=excluded.channels,
+                               has_art=excluded.has_art,mtime=excluded.mtime",
+                            params![
+                                t.path, t.title, t.artist, t.album, t.album_artist, t.track_no, t.disc_no, t.year, t.genre,
+                                t.duration_ms as i64, t.codec, t.sample_rate, t.bit_depth, t.bitrate_kbps, t.channels, t.has_art, mt
+                            ],
+                        )?;
+                        rep.added_or_updated += 1;
+                    }
+                    Err(e) => {
+                        if rep.errors.len() < 50 {
+                            rep.errors.push(e.to_string());
+                        }
+                    }
+                }
+            }
+        }
+        // Remove rows for vanished files that were inside the scanned roots.
+        for path in known.keys() {
+            let inside = dirs.iter().any(|d| Path::new(path).starts_with(d));
+            if inside && !seen.contains(path) {
+                tx.execute("DELETE FROM tracks WHERE path=?1", [path])?;
+                rep.removed += 1;
+            }
+        }
+        tx.commit()?;
+        Ok(rep)
+    }
+
+    pub fn tracks(&self, filter: Option<&str>) -> Result<Vec<LocalTrack>> {
+        let base = "SELECT * FROM tracks";
+        let order = " ORDER BY album_artist COLLATE NOCASE, album COLLATE NOCASE, disc_no, track_no, title COLLATE NOCASE";
+        let out = match filter.map(str::trim).filter(|f| !f.is_empty()) {
+            Some(f) => {
+                let like = format!("%{}%", f.replace('%', "\\%").replace('_', "\\_"));
+                let mut st = self.conn.prepare(&format!(
+                    "{base} WHERE title LIKE ?1 ESCAPE '\\' OR artist LIKE ?1 ESCAPE '\\' OR album LIKE ?1 ESCAPE '\\'{order}"
+                ))?;
+                st.query_map([like], row_to_track)?.collect::<rusqlite::Result<Vec<_>>>()?
+            }
+            None => {
+                let mut st = self.conn.prepare(&format!("{base}{order}"))?;
+                st.query_map([], row_to_track)?.collect::<rusqlite::Result<Vec<_>>>()?
+            }
+        };
+        Ok(out)
+    }
+
+    pub fn playlists(&self) -> Result<Vec<LocalPlaylist>> {
+        let mut st = self.conn.prepare(
+            "SELECT p.id, p.name, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id=p.id) FROM playlists p ORDER BY p.name COLLATE NOCASE",
+        )?;
+        Ok(st
+            .query_map([], |r| Ok(LocalPlaylist { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn create_playlist(&self, name: &str) -> Result<i64> {
+        let name = name.trim();
+        if name.is_empty() {
+            bail!("playlist name is empty");
+        }
+        self.conn.execute("INSERT INTO playlists(name) VALUES(?1)", [name])?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
+    pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
+        self.conn.execute("UPDATE playlists SET name=?2 WHERE id=?1", params![id, name.trim()])?;
+        Ok(())
+    }
+
+    pub fn delete_playlist(&self, id: i64) -> Result<()> {
+        self.conn.execute("DELETE FROM playlists WHERE id=?1", [id])?;
+        Ok(())
+    }
+
+    pub fn playlist_tracks(&self, id: i64) -> Result<Vec<LocalTrack>> {
+        let mut st = self.conn.prepare("SELECT t.* FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=?1 ORDER BY pt.pos")?;
+        Ok(st.query_map([id], row_to_track)?.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    pub fn playlist_add(&self, id: i64, track_ids: &[i64]) -> Result<()> {
+        let mut pos: i64 = self.conn.query_row("SELECT COALESCE(MAX(pos)+1,0) FROM playlist_tracks WHERE playlist_id=?1", [id], |r| r.get(0))?;
+        for t in track_ids {
+            self.conn.execute("INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES(?1,?2,?3)", params![id, t, pos])?;
+            pos += 1;
+        }
+        Ok(())
+    }
+
+    /// Remove the entry at `index` (0-based position in the ordered list).
+    pub fn playlist_remove_at(&self, id: i64, index: usize) -> Result<()> {
+        let rowid: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT rowid FROM playlist_tracks WHERE playlist_id=?1 ORDER BY pos LIMIT 1 OFFSET ?2",
+                params![id, index as i64],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(r) = rowid {
+            self.conn.execute("DELETE FROM playlist_tracks WHERE rowid=?1", [r])?;
+        }
+        Ok(())
+    }
+
+    /// Copy (or move) files into `<root>/Artist/Album/NN - Title.ext` and
+    /// register them. Existing files at the destination are never overwritten.
+    pub fn import(&self, files: &[String], root: &Path, move_files: bool) -> Result<ScanReport> {
+        let mut rep = ScanReport::default();
+        let mut queue: Vec<PathBuf> = Vec::new();
+        for f in files {
+            let p = PathBuf::from(f);
+            if p.is_dir() {
+                queue.extend(walkdir::WalkDir::new(&p).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file() && is_audio(e.path())).map(|e| e.into_path()));
+            } else if is_audio(&p) {
+                queue.push(p);
+            }
+        }
+        for src in queue {
+            rep.scanned += 1;
+            let res = (|| -> Result<()> {
+                let t = read_track(&src)?;
+                let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+                let mut dest = organized_path(root, &t, ext);
+                if dest == src {
+                    self.upsert(&t, mtime(&src))?;
+                    return Ok(());
+                }
+                let mut n = 2;
+                while dest.exists() {
+                    let stem = dest.file_stem().unwrap().to_string_lossy().into_owned();
+                    let stem = stem.rsplit_once(" (").map(|(a, _)| a.to_string()).unwrap_or(stem);
+                    dest.set_file_name(format!("{stem} ({n}).{}", ext.to_ascii_lowercase()));
+                    n += 1;
+                }
+                std::fs::create_dir_all(dest.parent().unwrap())?;
+                if move_files {
+                    if std::fs::rename(&src, &dest).is_err() {
+                        std::fs::copy(&src, &dest)?;
+                        std::fs::remove_file(&src)?;
+                    }
+                } else {
+                    std::fs::copy(&src, &dest)?;
+                }
+                let mut t2 = t;
+                t2.path = dest.to_string_lossy().into_owned();
+                self.upsert(&t2, mtime(&dest))?;
+                rep.added_or_updated += 1;
+                Ok(())
+            })();
+            if let Err(e) = res {
+                rep.errors.push(format!("{}: {e}", src.display()));
+            }
+        }
+        Ok(rep)
+    }
+
+    pub fn lyrics_get(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT json FROM lyrics_cache WHERE key=?1", [key], |r| r.get(0)).optional()?)
+    }
+    pub fn lyrics_put(&self, key: &str, json: &str) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO lyrics_cache(key,json) VALUES(?1,?2)", params![key, json])?;
+        Ok(())
+    }
+    /// Record a play (local file path or Spotify URI). Keeps the newest 2000.
+    pub fn history_add(&self, source: &str, title: &str, artist: &str, album: &str, target: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO history(source,title,artist,album,target) VALUES(?1,?2,?3,?4,?5)",
+            params![source, title, artist, album, target],
+        )?;
+        self.conn.execute("DELETE FROM history WHERE id <= (SELECT id FROM history ORDER BY id DESC LIMIT 1 OFFSET 2000)", [])?;
+        Ok(())
+    }
+    /// Most recent distinct plays, newest first: (source, title, artist, album, target, played_at).
+    pub fn history_recent(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
+        let mut st = self.conn.prepare(
+            "SELECT source,title,artist,album,target,MAX(played_at) AS t FROM history GROUP BY target ORDER BY t DESC, MAX(id) DESC LIMIT ?1",
+        )?;
+        let rows = st.query_map([limit as i64], |r| {
+            Ok(HistoryEntry { source: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, album: r.get(3)?, target: r.get(4)?, played_at: r.get(5)? })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+    pub fn track_by_path(&self, path: &str) -> Result<Option<LocalTrack>> {
+        Ok(self.conn.query_row("SELECT * FROM tracks WHERE path=?1", [path], row_to_track).optional()?)
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(title: &str) -> LocalTrack {
+        LocalTrack { path: format!("/m/{title}.flac"), title: title.into(), artist: "A".into(), album: "B".into(), album_artist: "A".into(), codec: "FLAC".into(), duration_ms: 1000, ..Default::default() }
+    }
+
+    #[test]
+    fn history_dedupes_and_orders() {
+        let l = Library::open_in_memory().unwrap();
+        l.history_add("local", "A", "x", "y", "/a.flac").unwrap();
+        l.history_add("spotify", "B", "x", "y", "spotify:track:b").unwrap();
+        l.history_add("local", "A", "x", "y", "/a.flac").unwrap();
+        let h = l.history_recent(10).unwrap();
+        assert_eq!(h.len(), 2);
+        assert_eq!(h[0].target, "/a.flac");
+        assert_eq!(h[1].source, "spotify");
+    }
+
+    #[test]
+    fn sanitize_strips_separators() {
+        assert_eq!(sanitize("AC/DC: Live?"), "AC_DC_ Live_");
+        assert_eq!(sanitize("  ..  "), "Unknown");
+        assert_eq!(sanitize("../../etc"), "_.._etc");
+    }
+
+    #[test]
+    fn organized_layout() {
+        let mut x = t("Song");
+        x.track_no = Some(3);
+        x.disc_no = Some(2);
+        assert_eq!(organized_path(Path::new("/r"), &x, "FLAC"), PathBuf::from("/r/A/B/2-03 - Song.flac"));
+        x.disc_no = Some(1);
+        x.album.clear();
+        assert_eq!(organized_path(Path::new("/r"), &x, "mp3"), PathBuf::from("/r/A/Singles/03 - Song.mp3"));
+    }
+
+    #[test]
+    fn playlists_crud_and_order() {
+        let l = Library::open_in_memory().unwrap();
+        let a = l.upsert(&t("one"), 1).unwrap();
+        let b = l.upsert(&t("two"), 1).unwrap();
+        // upsert is idempotent on path
+        assert_eq!(l.upsert(&t("one"), 2).unwrap(), a);
+        let p = l.create_playlist("Mix").unwrap();
+        l.playlist_add(p, &[b, a, b]).unwrap();
+        let names: Vec<_> = l.playlist_tracks(p).unwrap().into_iter().map(|t| t.title).collect();
+        assert_eq!(names, ["two", "one", "two"]);
+        l.playlist_remove_at(p, 1).unwrap();
+        let names: Vec<_> = l.playlist_tracks(p).unwrap().into_iter().map(|t| t.title).collect();
+        assert_eq!(names, ["two", "two"]);
+        assert_eq!(l.playlists().unwrap()[0].track_count, 2);
+        assert_eq!(l.tracks(Some("on")).unwrap().len(), 1);
+        assert_eq!(l.tracks(Some("100%")).unwrap().len(), 0);
+        l.delete_playlist(p).unwrap();
+        assert!(l.playlists().unwrap().is_empty());
+    }
+
+    #[test]
+    fn lyrics_cache_roundtrip() {
+        let l = Library::open_in_memory().unwrap();
+        assert!(l.lyrics_get("k").unwrap().is_none());
+        l.lyrics_put("k", "{}").unwrap();
+        assert_eq!(l.lyrics_get("k").unwrap().as_deref(), Some("{}"));
+    }
+    /// Minimal valid 16-bit PCM WAV (no tags -> title falls back to file stem).
+    fn write_wav(path: &Path, secs: u32) {
+        let rate = 8000u32;
+        let n = rate * secs;
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + n * 2).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&rate.to_le_bytes());
+        b.extend_from_slice(&(rate * 2).to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&(n * 2).to_le_bytes());
+        b.resize(b.len() + (n * 2) as usize, 0);
+        std::fs::write(path, b).unwrap();
+    }
+
+    #[test]
+    fn import_copy_move_and_never_overwrite() {
+        let base = std::env::temp_dir().join(format!("riffle-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src");
+        let lib_root = base.join("lib");
+        std::fs::create_dir_all(&src).unwrap();
+        write_wav(&src.join("Tune.wav"), 1);
+        write_wav(&src.join("Moved.wav"), 2);
+        let l = Library::open_in_memory().unwrap();
+
+        let r = l.import(&[src.join("Tune.wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
+        assert_eq!((r.scanned, r.added_or_updated, r.errors.len()), (1, 1, 0), "{:?}", r.errors);
+        let dest = lib_root.join("Unknown").join("Singles").join("Tune.wav");
+        assert!(dest.exists() && src.join("Tune.wav").exists(), "copy keeps source");
+
+        // Importing again must not overwrite: it gets a numbered sibling.
+        l.import(&[src.join("Tune.wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
+        assert!(lib_root.join("Unknown/Singles/Tune (2).wav").exists());
+
+        let r = l.import(&[src.join("Moved.wav").to_string_lossy().into_owned()], &lib_root, true).unwrap();
+        assert_eq!(r.added_or_updated, 1);
+        assert!(!src.join("Moved.wav").exists(), "move removes source");
+        let t = l.tracks(Some("Moved")).unwrap();
+        assert_eq!(t.len(), 1);
+        assert_eq!(t[0].duration_ms / 1000, 2);
+        assert_eq!(t[0].codec, "WAV");
+
+        // Scan picks everything up and prunes deleted files.
+        let mut l2 = Library::open_in_memory().unwrap();
+        let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!(rep.scanned, 3);
+        std::fs::remove_file(&dest).unwrap();
+        let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!((rep.scanned, rep.added_or_updated, rep.removed), (2, 0, 1));
+        std::fs::remove_dir_all(&base).ok();
+    }
+}
+
+/// Embedded cover of an audio file, else `cover.jpg`/`folder.jpg`/… next to it.
+pub fn artwork_for_path(path: &Path) -> Option<Vec<u8>> {
+    if let Ok(tagged) = lofty::read_from_path(path)
+        && let Some(p) = tagged.tags().iter().flat_map(|tag| tag.pictures().iter()).next()
+    {
+        return Some(p.data().to_vec());
+    }
+    let dir = path.parent()?;
+    ["cover.jpg", "cover.png", "folder.jpg", "front.jpg", "Cover.jpg", "Folder.jpg", "cover.webp"]
+        .iter()
+        .find_map(|n| std::fs::read(dir.join(n)).ok())
+}

@@ -1,0 +1,1004 @@
+//! Spotify playback engine: librespot running in-process as a Spotify
+//! Connect device ("Riffle (hostname)").
+//!
+//! The engine emits events on `engine://event` using the same small JSON
+//! vocabulary the frontend player understands (playback_state,
+//! track_changed, playback_changed, position_sync, volume_changed,
+//! options_changed, auth_state, error), and accepts commands of the form
+//! `{"command": "...", ...}` through [`Engine::send`].
+
+use super::webplayer::{Mode, WebPlayer, WebStatus};
+use super::widevine;
+use crate::core::config::{self, Settings};
+use anyhow::{Result, anyhow, bail};
+use librespot_connect::{ConnectConfig, LoadRequest, LoadRequestOptions, PlayingTrack, Spirc};
+use librespot_core::{
+    SpotifyUri, authentication::Credentials, cache::Cache, config::DeviceType, config::SessionConfig, session::Session,
+};
+use librespot_metadata::audio::{AudioItem, UniqueFields};
+use librespot_playback::{
+    audio_backend,
+    config::{AudioFormat, Bitrate, PlayerConfig},
+    mixer::{self, MixerConfig},
+    player::{Player, PlayerEvent},
+};
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// What the engine reports to the playback controller.
+#[derive(Debug, Clone)]
+pub enum EngineEvent {
+    /// Playback vocabulary shared by librespot and the web player
+    /// (playback_state, track_changed, playback_changed, position_sync,
+    /// volume_changed, options_changed, error).
+    Json(Value),
+    Status(EngineStatus),
+    /// The Spotify window asked to bring Riffle's window forward.
+    ShowRiffle,
+}
+
+pub type EngineListener = Arc<dyn Fn(EngineEvent) + Send + Sync>;
+
+pub fn creds_dir() -> PathBuf {
+    config::librespot_dir()
+}
+pub fn audio_cache_dir() -> PathBuf {
+    config::cache_dir().join("audio")
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+pub fn bitrate_of(kbps: u16) -> Bitrate {
+    match kbps {
+        0..=96 => Bitrate::Bitrate96,
+        97..=160 => Bitrate::Bitrate160,
+        _ => Bitrate::Bitrate320,
+    }
+}
+
+/// librespot volume (0..=65535) <-> percent.
+pub fn vol_to_pct(v: u16) -> u8 {
+    ((v as f64 / u16::MAX as f64) * 100.0).round() as u8
+}
+pub fn pct_to_vol(p: u8) -> u16 {
+    ((p.min(100) as f64 / 100.0) * u16::MAX as f64).round() as u16
+}
+
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct EngineStatus {
+    /// librespot has stored credentials (no browser needed to reconnect).
+    pub has_credentials: bool,
+    pub connecting: bool,
+    /// Ready to play (librespot connected, or the Spotify-app backend active).
+    pub connected: bool,
+    /// Account plan as reported by Spotify: "premium", "free", … (None = unknown yet).
+    pub tier: Option<String>,
+    /// "librespot" (in-process, Premium), "webplayer" (Spotify's web player inside Riffle, Free) or "none".
+    pub backend: String,
+    /// Built-in Spotify web player (Free route) state.
+    pub web: WebStatus,
+    /// Installed Widevine module version (needed by the web player).
+    pub widevine: Option<String>,
+    /// Widevine is being downloaded right now.
+    pub widevine_installing: bool,
+    pub username: Option<String>,
+    pub device_name: String,
+    pub bitrate: u16,
+    pub error: Option<String>,
+}
+
+#[derive(Default, Clone)]
+struct PlayState {
+    item: Option<Value>,
+    status: &'static str,
+    position_ms: u32,
+    ts: u64,
+    volume: u8,
+    shuffle: bool,
+    repeat_context: bool,
+    repeat_track: bool,
+}
+
+impl PlayState {
+    fn repeat(&self) -> &'static str {
+        if self.repeat_track {
+            "track"
+        } else if self.repeat_context {
+            "context"
+        } else {
+            "off"
+        }
+    }
+    fn position(&self) -> Value {
+        json!({"position_ms": self.position_ms, "timestamp_ms": self.ts, "speed": if self.status == "playing" { 1.0 } else { 0.0 }})
+    }
+    fn options(&self) -> Value {
+        json!({"shuffle": self.shuffle, "repeat": self.repeat(), "playback_speed": 1.0, "modes": {}})
+    }
+    fn snapshot(&self) -> Value {
+        json!({
+            "type": "playback_state",
+            "status": if self.item.is_some() { self.status } else { "idle" },
+            "item": self.item.clone().unwrap_or(Value::Null),
+            "context": Value::Null,
+            "position": self.position(),
+            "volume": self.volume,
+            "is_active": self.item.is_some(),
+            "options": self.options(),
+            "available_actions": {}
+        })
+    }
+}
+
+#[derive(Default)]
+struct Inner {
+    status: EngineStatus,
+    spirc: Option<Arc<Spirc>>,
+    session: Option<Session>,
+    state: PlayState,
+    generation: u64,
+    web: Option<WebPlayer>,
+    /// Last time the web player was playing (idle shutdown).
+    web_last_active: Option<Instant>,
+    /// Riffle's sign-in (the component in sign-in mode), while it runs.
+    signin: Option<WebPlayer>,
+}
+
+/// Where Riffle's sign-in is (see [`Engine::open_signin`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum SignIn {
+    /// Spotify's page is loading; no window yet.
+    Loading,
+    /// The window is up, waiting for the person.
+    Shown,
+    /// A silent check found no live session: the person is needed.
+    NeedsUser,
+    /// Spotify sent the authorisation on to Riffle's loopback listener.
+    Redirected,
+    /// The window was closed (or the component ended) before that.
+    Closed,
+    Failed(String),
+}
+
+/// Spotify's sign-in has saved a session in the component's profile.
+pub fn web_profile_has_session() -> bool {
+    config::data_dir().join("webplayer").join("Cookies").is_file()
+}
+
+pub fn tier_uses_librespot(tier: Option<&str>) -> bool {
+    matches!(tier, None | Some("") | Some("premium"))
+}
+
+#[derive(Clone)]
+pub struct Engine {
+    listener: EngineListener,
+    inner: Arc<Mutex<Inner>>,
+    /// Lost-session notifications (carry the generation that died). A separate
+    /// worker reconnects, which keeps `start` from recursing into itself.
+    reconnect_tx: tokio::sync::mpsc::UnboundedSender<u64>,
+    /// One process at a time on the component's profile: sign-in, the web
+    /// player and logout's cleanup take turns.
+    profile: Arc<tokio::sync::Mutex<()>>,
+}
+
+fn cache(settings: &Settings) -> Result<Cache> {
+    let limit = (settings.cache_size_mb > 0).then(|| settings.cache_size_mb as u64 * 1024 * 1024);
+    let audio = (settings.cache_size_mb > 0).then(audio_cache_dir);
+    Ok(Cache::new(Some(creds_dir()), Some(creds_dir()), audio, limit)?)
+}
+
+/// Map a librespot AudioItem to the entity shape used by the frontend.
+pub fn item_entity(a: &AudioItem, album_uri: Option<&str>) -> Value {
+    let size_rank = |w: i32| -(w - 300).abs();
+    let mut covers: Vec<_> = a.covers.iter().collect();
+    covers.sort_by_key(|c| std::cmp::Reverse(size_rank(c.width)));
+    let cover: Vec<Value> = covers.first().map(|c| json!({"url": c.url, "size": "large"})).into_iter().collect();
+    let (creators, album) = match &a.unique_fields {
+        UniqueFields::Track { artists, album, .. } => (
+            artists
+                .iter()
+                .map(|ar| json!({"entity": {"uri": ar.id.to_uri(), "entity_type": "artist", "decorations": {"identity": {"name": ar.name}}}}))
+                .collect::<Vec<_>>(),
+            album.clone(),
+        ),
+        UniqueFields::Local { artists, album, .. } => (
+            artists.iter().map(|n| json!({"entity": {"decorations": {"identity": {"name": n}}}})).collect(),
+            album.clone().unwrap_or_default(),
+        ),
+        UniqueFields::Episode { show_name, .. } => (vec![json!({"entity": {"decorations": {"identity": {"name": show_name}}}})], show_name.clone()),
+    };
+    json!({
+        "uri": a.uri,
+        "entity_type": if matches!(a.unique_fields, UniqueFields::Episode { .. }) { "episode" } else { "track" },
+        "decorations": {
+            "identity": {"name": a.name},
+            "visual_identity": {"cover": cover},
+            "parent": {"entity": {"uri": album_uri.unwrap_or(""), "entity_type": "album", "decorations": {"identity": {"name": album}}}},
+            "creators": creators,
+            "playback": {"duration_ms": a.duration_ms, "content_ratings": if a.is_explicit { vec!["explicit"] } else { vec![] }}
+        }
+    })
+}
+
+impl Engine {
+    /// Must be called inside the tokio runtime.
+    pub fn new(listener: EngineListener) -> Self {
+        let (reconnect_tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<u64>();
+        let e = Self { listener, inner: Arc::new(Mutex::new(Inner::default())), reconnect_tx, profile: Arc::new(tokio::sync::Mutex::new(())) };
+        let me = e.clone();
+        tokio::spawn(async move {
+            while let Some(mut dead) = rx.recv().await {
+                for delay in [2u64, 5, 10, 30, 60] {
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                    // Someone (user, settings change) restarted meanwhile.
+                    if me.inner.lock().generation != dead {
+                        break;
+                    }
+                    if me.start(None, None).await.is_ok() {
+                        break;
+                    }
+                    // A failed start() bumped the generation; keep retrying from there.
+                    dead = me.inner.lock().generation;
+                }
+            }
+        });
+        {
+            let s = config::load_settings();
+            let has = cache(&s).ok().and_then(|c| c.credentials()).is_some();
+            let mut i = e.inner.lock();
+            i.status.device_name = s.device_name;
+            i.status.bitrate = s.bitrate;
+            i.status.has_credentials = has;
+            i.status.tier = Some(s.last_tier.clone()).filter(|t| !t.is_empty());
+            i.status.backend = "none".into();
+            i.status.widevine = widevine::installed().map(|(v, _)| v);
+            i.state.volume = 70;
+        }
+        e
+    }
+
+    fn emit(&self, v: Value) {
+        if v["type"] == "playback_state" || v["type"] == "playback_changed" {
+            let mut i = self.inner.lock();
+            if i.status.backend == "webplayer" && v["status"] == "playing" {
+                i.web_last_active = Some(Instant::now());
+            }
+        }
+        (self.listener)(EngineEvent::Json(v));
+    }
+    /// Re-send the current status (also after a settings change it depends on).
+    pub fn emit_status(&self) {
+        let st = self.inner.lock().status.clone();
+        (self.listener)(EngineEvent::Status(st));
+    }
+
+    /// Free plan: close Spotify's web player after `minutes` without playback.
+    pub fn spawn_idle_reaper(&self, minutes: impl Fn() -> u32 + Send + 'static) {
+        let me = self.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            loop {
+                tick.tick().await;
+                let m = minutes();
+                if m == 0 {
+                    continue;
+                }
+                let idle = {
+                    let i = me.inner.lock();
+                    i.web.as_ref().is_some_and(|w| w.status().running)
+                        && i.state.status != "playing"
+                        && i.web_last_active.is_none_or(|t| t.elapsed() >= Duration::from_secs(m as u64 * 60))
+                };
+                if idle {
+                    log::info!("closing the idle Spotify web player after {m} min");
+                    me.stop_webplayer();
+                }
+            }
+        });
+    }
+
+    /// Close the web player and wait until it has exited (its profile is
+    /// free for the next process then).
+    pub async fn stop_webplayer_wait(&self) {
+        let web = self.inner.lock().web.take();
+        if let Some(w) = web {
+            w.stop_and_wait().await;
+            self.inner.lock().status.web = WebStatus::default();
+            self.emit_status();
+            self.emit(json!({"type": "playback_changed", "status": "idle"}));
+        }
+    }
+
+    /// Riffle's one sign-in: Spotify's own sign-in page at `url` (the
+    /// account authorisation Riffle asks for), in the Spotify component's
+    /// profile. Signing in there also signs the web player in, so Free
+    /// playback needs nothing more. The window appears only if Spotify
+    /// needs the person; a saved session goes straight through. `silent`:
+    /// never show a window (it reports [`SignIn::NeedsUser`] instead).
+    pub async fn open_signin(&self, url: &str, silent: bool) -> Result<tokio::sync::watch::Receiver<SignIn>> {
+        let _profile = self.profile.clone().lock_owned().await;
+        self.close_signin_now().await;
+        self.stop_webplayer_wait().await;
+        let (tx, rx) = tokio::sync::watch::channel(SignIn::Loading);
+        let tx = Arc::new(tx);
+        let (t1, t2) = (tx.clone(), tx.clone());
+        let show = !web_profile_has_session();
+        let me = self.clone();
+        let wp = WebPlayer::start(
+            None,
+            config::data_dir().join("webplayer"),
+            config::cache_dir().join("webplayer"),
+            Mode::SignIn { url: url.to_string(), show, hidden: silent },
+            false,
+            None,
+            Arc::new(move |v| {
+                if v["type"] != "signin" {
+                    return;
+                }
+                let next = match v["state"].as_str() {
+                    Some("shown") => SignIn::Shown,
+                    Some("needs_user") => SignIn::NeedsUser,
+                    Some("redirect") => SignIn::Redirected,
+                    Some("closed") => SignIn::Closed,
+                    _ => SignIn::Failed(v["message"].as_str().unwrap_or("Spotify's sign-in page failed").to_string()),
+                };
+                log::info!("sign-in: {next:?}");
+                t1.send_modify(|s| {
+                    // Nothing undoes the redirect (the authorisation is sent).
+                    if *s != SignIn::Redirected {
+                        *s = next;
+                    }
+                });
+            }),
+            Arc::new(move |ws: WebStatus| {
+                if !ws.running {
+                    t2.send_modify(|s| {
+                        if !matches!(s, SignIn::Redirected | SignIn::Failed(_)) {
+                            *s = SignIn::Closed;
+                        }
+                    });
+                }
+            }),
+        )?;
+        me.inner.lock().signin = Some(wp);
+        Ok(rx)
+    }
+
+    /// Bring the sign-in window forward (a second click on Sign in).
+    pub fn show_signin(&self) -> bool {
+        let w = self.inner.lock().signin.clone();
+        match w {
+            Some(w) if w.status().running => {
+                let _ = w.show();
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// End the sign-in component (done or cancelled), waiting for it to
+    /// exit so the profile it signed in is written out.
+    pub async fn close_signin(&self) {
+        let _profile = self.profile.clone().lock_owned().await;
+        self.close_signin_now().await;
+    }
+
+    async fn close_signin_now(&self) {
+        let w = self.inner.lock().signin.take();
+        if let Some(w) = w {
+            w.stop_and_wait().await;
+        }
+    }
+
+    /// Close the web player (Free route stays selected; it restarts on the next play).
+    pub fn stop_webplayer(&self) {
+        let web = self.inner.lock().web.take();
+        if let Some(w) = web {
+            w.stop();
+        }
+        self.inner.lock().status.web = WebStatus::default();
+        self.emit_status();
+        self.emit(json!({"type": "playback_changed", "status": "idle"}));
+    }
+
+    pub fn status(&self) -> EngineStatus {
+        self.inner.lock().status.clone()
+    }
+
+    fn remember_tier(&self, tier: &str) {
+        let mut s = config::load_settings();
+        if s.last_tier != tier {
+            s.last_tier = tier.to_string();
+            let _ = config::save_settings(&s);
+        }
+        self.inner.lock().status.tier = Some(tier.to_string());
+    }
+
+    /// Free plans: select the web-player route without starting it yet.
+    /// The player process starts on the first Spotify playback request.
+    fn select_webplayer(&self) {
+        self.stop_librespot();
+        {
+            let mut i = self.inner.lock();
+            i.status.backend = "webplayer".into();
+            i.status.connected = true;
+            i.status.connecting = false;
+            i.status.error = None;
+        }
+        self.emit_status();
+    }
+
+    /// Free plans: run Spotify's own web player inside Riffle, headless.
+    pub async fn use_webplayer(&self) -> Result<()> {
+        self.stop_librespot();
+        if self.inner.lock().web.as_ref().is_some_and(|w| w.status().running) {
+            self.inner.lock().status.backend = "webplayer".into();
+            self.emit_status();
+            return Ok(());
+        }
+        // Not while the sign-in (or logout's cleanup) has the profile.
+        let _profile = self.profile.clone().lock_owned().await;
+        if self.inner.lock().web.as_ref().is_some_and(|w| w.status().running) {
+            return Ok(());
+        }
+        {
+            let mut i = self.inner.lock();
+            i.status.backend = "webplayer".into();
+            i.status.connecting = true;
+            i.status.error = None;
+            i.status.widevine_installing = widevine::installed().is_none();
+        }
+        self.emit_status();
+        let res = async {
+            let http = reqwest::Client::builder().user_agent(concat!("Riffle/", env!("CARGO_PKG_VERSION"))).build()?;
+            let cdm = widevine::ensure(&http).await?;
+            self.inner.lock().status.widevine = widevine::version_of(&cdm);
+            let me = self.clone();
+            let me2 = self.clone();
+            let st = config::load_settings();
+            WebPlayer::start(
+                Some(&cdm),
+                config::data_dir().join("webplayer"),
+                config::cache_dir().join("webplayer"),
+                Mode::Headless,
+                st.block_ads,
+                st.effects.enabled.then(|| super::effects::SINK.to_string()),
+                Arc::new(move |v| {
+                    if v["type"] == "show_riffle" {
+                        (me.listener)(EngineEvent::ShowRiffle);
+                    } else {
+                        if v["type"] == "playback_state" {
+                            me.inner.lock().state.status = match v["status"].as_str() {
+                                Some("playing") => "playing",
+                                Some("paused") => "paused",
+                                _ => "idle",
+                            };
+                        }
+                        me.emit(v)
+                    }
+                }),
+                Arc::new(move |ws: WebStatus| {
+                    me2.inner.lock().status.web = ws;
+                    me2.emit_status();
+                }),
+            )
+        }
+        .await;
+        let mut i = self.inner.lock();
+        i.status.widevine_installing = false;
+        i.status.connecting = false;
+        match res {
+            Ok(w) => {
+                i.web = Some(w);
+                i.web_last_active = Some(Instant::now());
+                i.status.connected = true;
+                drop(i);
+                self.emit_status();
+                Ok(())
+            }
+            Err(e) => {
+                i.status.connected = false;
+                i.status.error = Some(format!("Couldn't start the Spotify web player: {e}"));
+                drop(i);
+                self.emit_status();
+                Err(e)
+            }
+        }
+    }
+
+    /// The running web player (Free route), if any.
+    pub fn web(&self) -> Option<WebPlayer> {
+        self.inner.lock().web.clone().filter(|w| w.status().running)
+    }
+
+    /// Search through Spotify's own search page in the web player (Free
+    /// route; started headless if it isn't running). Answers arrive on the
+    /// receiver: the overview, then the full songs tab.
+    pub async fn web_search(&self, q: &str) -> Result<tokio::sync::mpsc::UnboundedReceiver<Value>> {
+        if !self.is_webplayer() {
+            bail!("Spotify's web search runs only on the Free route");
+        }
+        let web = match self.web() {
+            Some(w) => w,
+            None => {
+                self.use_webplayer().await?;
+                self.web().ok_or_else(|| anyhow!("The Spotify web player didn't start"))?
+            }
+        };
+        let rx = web.search(q)?;
+        self.inner.lock().web_last_active = Some(Instant::now());
+        Ok(rx)
+    }
+
+    /// The Free route (Spotify's web player) is the one selected.
+    pub fn is_webplayer(&self) -> bool {
+        self.inner.lock().status.backend == "webplayer"
+    }
+
+    /// Connect using a fresh OAuth access token (after login) or the stored
+    /// reusable credentials (normal startup). `tier_hint` comes from the Web API
+    /// when Spotify reports it; otherwise the last known plan is used, and
+    /// librespot reports the real plan right after it logs in.
+    pub async fn start(&self, access_token: Option<String>, tier_hint: Option<String>) -> Result<()> {
+        if let Some(t) = tier_hint.as_deref().filter(|t| !t.is_empty()) {
+            self.remember_tier(t);
+        }
+        let settings = config::load_settings();
+        if !tier_uses_librespot(Some(settings.last_tier.as_str())) {
+            self.select_webplayer();
+            return Ok(());
+        }
+        self.stop();
+        let cache = cache(&settings)?;
+        let creds = match access_token {
+            Some(t) => Credentials::with_access_token(t),
+            None => cache.credentials().ok_or_else(|| anyhow!("Not logged in to Spotify"))?,
+        };
+        let generation = {
+            let mut i = self.inner.lock();
+            i.generation += 1;
+            i.status.connecting = true;
+            i.status.error = None;
+            i.status.device_name = settings.device_name.clone();
+            i.status.bitrate = settings.bitrate;
+            i.generation
+        };
+        self.emit_status();
+
+        let res = self.connect(&settings, cache, creds, generation).await;
+        if let Err(e) = &res {
+            let mut i = self.inner.lock();
+            i.status.connecting = false;
+            i.status.connected = false;
+            i.status.error = Some(e.to_string());
+            drop(i);
+            self.emit_status();
+        }
+        res
+    }
+
+    async fn connect(&self, settings: &Settings, cache: Cache, creds: Credentials, generation: u64) -> Result<()> {
+        let session = Session::new(SessionConfig::default(), Some(cache));
+        let player_config = PlayerConfig {
+            bitrate: bitrate_of(settings.bitrate),
+            normalisation: settings.normalisation,
+            gapless: true,
+            ..PlayerConfig::default()
+        };
+        let mixer_fn = mixer::find(Some("softvol")).ok_or_else(|| anyhow!("software mixer unavailable"))?;
+        let mixer = mixer_fn(MixerConfig::default()).map_err(|e| anyhow!("mixer: {e}"))?;
+        let backend = audio_backend::find(Some("pulseaudio".into())).ok_or_else(|| anyhow!("PulseAudio/PipeWire backend unavailable"))?;
+        // With effects on, librespot plays into the effects chain, which goes on to the device.
+        let device = if settings.effects.enabled { Some(super::effects::SINK.to_string()) } else { Some(settings.output_device.trim().to_string()).filter(|d| !d.is_empty()) };
+        let player = Player::new(player_config, session.clone(), mixer.get_soft_volume(), move || backend(device, AudioFormat::default()));
+        let mut events = player.get_player_event_channel();
+        let initial = pct_to_vol(self.inner.lock().state.volume.max(1));
+        let connect_config = ConnectConfig {
+            name: settings.device_name.clone(),
+            device_type: DeviceType::Computer,
+            initial_volume: initial,
+            ..ConnectConfig::default()
+        };
+        let (spirc, task) = match Spirc::new(connect_config, session.clone(), creds, player, mixer).await {
+            Ok(x) => x,
+            Err(e) => {
+                // A non-Premium login ends the session; that's a plan, not an error.
+                if let Some(t) = session.get_user_attribute("type").filter(|t| t != "premium") {
+                    self.remember_tier(&t);
+                    self.select_webplayer();
+                    return Ok(());
+                }
+                return Err(anyhow!("Spotify connection failed: {e}"));
+            }
+        };
+        let spirc = Arc::new(spirc);
+        {
+            let mut i = self.inner.lock();
+            if i.generation != generation {
+                let _ = spirc.shutdown();
+                return Ok(());
+            }
+            i.spirc = Some(spirc.clone());
+            i.session = Some(session.clone());
+            i.status.connecting = false;
+            i.status.connected = true;
+            i.status.has_credentials = true;
+            i.status.username = Some(session.username()).filter(|u| !u.is_empty());
+        }
+        self.inner.lock().status.backend = "librespot".into();
+        self.emit_status();
+        self.emit(json!({"type": "auth_state", "logged_in": true, "is_active": false, "device_name": settings.device_name}));
+
+        // Plan detection: Spotify sends the account attributes right after login.
+        let me = self.clone();
+        let sess = session.clone();
+        tokio::spawn(async move {
+            for _ in 0..50 {
+                if let Some(t) = sess.get_user_attribute("type") {
+                    me.remember_tier(&t);
+                    me.emit_status();
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        });
+
+        // Connect task: when it ends the session is gone; reconnect unless we stopped it.
+        let me = self.clone();
+        tokio::spawn(async move {
+            task.await;
+            if me.inner.lock().generation != generation {
+                return;
+            }
+            if let Some(t) = session.get_user_attribute("type").filter(|t| t != "premium") {
+                // Free/other plan: librespot ended the session by design. Switch routes.
+                me.remember_tier(&t);
+                me.select_webplayer();
+                return;
+            }
+            {
+                let mut i = me.inner.lock();
+                i.spirc = None;
+                i.session = None;
+                i.status.connected = false;
+                i.status.error = Some("Disconnected from Spotify; reconnecting…".into());
+            }
+            me.emit_status();
+            me.emit(json!({"type": "playback_changed", "status": "idle"}));
+            let _ = me.reconnect_tx.send(generation);
+        });
+
+        // Player events -> frontend vocabulary.
+        let me = self.clone();
+        tokio::spawn(async move {
+            while let Some(ev) = events.recv().await {
+                if me.inner.lock().generation != generation {
+                    break;
+                }
+                me.on_player_event(ev);
+            }
+        });
+        Ok(())
+    }
+
+    fn set_status(&self, status: &'static str, position_ms: u32) {
+        let pos = {
+            let mut i = self.inner.lock();
+            i.state.status = status;
+            i.state.position_ms = position_ms;
+            i.state.ts = now_ms();
+            i.state.position()
+        };
+        self.emit(json!({"type": "playback_changed", "status": status}));
+        self.emit(json!({"type": "position_sync", "position": pos}));
+    }
+
+    fn on_player_event(&self, ev: PlayerEvent) {
+        match ev {
+            PlayerEvent::TrackChanged { audio_item } => {
+                let entity = item_entity(&audio_item, None);
+                self.inner.lock().state.item = Some(entity.clone());
+                self.emit(json!({"type": "track_changed", "item": entity}));
+                // Album URI isn't part of AudioItem; look it up for "go to album".
+                let session = self.inner.lock().session.clone();
+                if let (Some(session), SpotifyUri::Track { .. }) = (session, &audio_item.track_id) {
+                    let me = self.clone();
+                    tokio::spawn(async move {
+                        use librespot_metadata::Metadata;
+                        if let Ok(t) = librespot_metadata::Track::get(&session, &audio_item.track_id).await
+                        {
+                            let album_uri = t.album.id.to_uri();
+                            let entity = item_entity(&audio_item, Some(&album_uri));
+                            let mut i = me.inner.lock();
+                            if i.state.item.as_ref().map(|x| x["uri"] == entity["uri"]).unwrap_or(false) {
+                                i.state.item = Some(entity.clone());
+                                drop(i);
+                                me.emit(json!({"type": "track_changed", "item": entity}));
+                            }
+                        }
+                    });
+                }
+            }
+            PlayerEvent::Loading { position_ms, .. } => self.set_status("buffering", position_ms),
+            PlayerEvent::Playing { position_ms, .. } => self.set_status("playing", position_ms),
+            PlayerEvent::Paused { position_ms, .. } => self.set_status("paused", position_ms),
+            PlayerEvent::Stopped { .. } => self.set_status("idle", 0),
+            PlayerEvent::Seeked { position_ms, .. } | PlayerEvent::PositionCorrection { position_ms, .. } | PlayerEvent::PositionChanged { position_ms, .. } => {
+                let pos = {
+                    let mut i = self.inner.lock();
+                    i.state.position_ms = position_ms;
+                    i.state.ts = now_ms();
+                    i.state.position()
+                };
+                self.emit(json!({"type": "position_sync", "position": pos}));
+            }
+            PlayerEvent::VolumeChanged { volume } => {
+                let pct = vol_to_pct(volume);
+                self.inner.lock().state.volume = pct;
+                self.emit(json!({"type": "volume_changed", "volume": pct}));
+            }
+            PlayerEvent::ShuffleChanged { shuffle } => {
+                let o = {
+                    let mut i = self.inner.lock();
+                    i.state.shuffle = shuffle;
+                    i.state.options()
+                };
+                self.emit(json!({"type": "options_changed", "options": o}));
+            }
+            PlayerEvent::RepeatChanged { context, track } => {
+                let o = {
+                    let mut i = self.inner.lock();
+                    i.state.repeat_context = context;
+                    i.state.repeat_track = track;
+                    i.state.options()
+                };
+                self.emit(json!({"type": "options_changed", "options": o}));
+            }
+            PlayerEvent::Unavailable { track_id, .. } => {
+                self.emit(json!({"type": "error", "message": format!("{} is not available", track_id.to_uri())}));
+            }
+            _ => {}
+        }
+    }
+
+    fn spirc(&self) -> Result<Arc<Spirc>> {
+        self.inner.lock().spirc.clone().ok_or_else(|| anyhow!("Not connected to Spotify"))
+    }
+
+    pub async fn send(&self, cmd: Value) -> Result<()> {
+        let name = cmd["command"].as_str().ok_or_else(|| anyhow!("missing command name"))?;
+        let (is_web, web) = {
+            let i = self.inner.lock();
+            (i.status.backend == "webplayer", i.web.clone().filter(|w| w.status().running))
+        };
+        if is_web {
+            let ahead = name == "prefetch";
+            let web = match web {
+                Some(w) => w,
+                // A list being looked at: the web player starts now, with it
+                // (Spotify's web app takes ~5 s to boot, so the first song
+                // picked from it then starts in ~2 s instead of ~7 s). Only
+                // when it can start without asking anything: Widevine is
+                // there and the web player has been signed in before.
+                None if ahead => {
+                    let can = {
+                        let i = self.inner.lock();
+                        i.signin.is_none() && i.status.web.logged_in != Some(false)
+                    } && widevine::installed().is_some()
+                        && web_profile_has_session();
+                    if !can {
+                        return Ok(());
+                    }
+                    log::info!("starting Spotify's web player for the list being looked at");
+                    self.use_webplayer().await?;
+                    self.inner.lock().web.clone().ok_or_else(|| anyhow!("The Spotify web player didn't start"))?
+                }
+                // Nothing to pause/seek in a player that isn't running.
+                None if !matches!(name, "play" | "load" | "open_page") => return Ok(()),
+                None => {
+                    self.use_webplayer().await?;
+                    self.inner.lock().web.clone().ok_or_else(|| anyhow!("The Spotify web player didn't start"))?
+                }
+            };
+            let r = tokio::task::spawn_blocking(move || web.send(&cmd)).await?;
+            // (Opening a list ahead of time isn't listening: it doesn't keep
+            // an idle web player running.)
+            if !ahead {
+                self.inner.lock().web_last_active = Some(Instant::now());
+            }
+            return r;
+        }
+        if name == "get_state" || name == "get_auth_state" {
+            let (snap, connected, dev) = {
+                let i = self.inner.lock();
+                (i.state.snapshot(), i.status.connected, i.status.device_name.clone())
+            };
+            if name == "get_state" {
+                self.emit(snap);
+            } else {
+                self.emit(json!({"type": "auth_state", "logged_in": connected, "is_active": false, "device_name": dev}));
+            }
+            return Ok(());
+        }
+        let spirc = self.spirc()?;
+        let enabled = || cmd["enabled"].as_bool().unwrap_or(false);
+        let r = match name {
+            "play" => match cmd["uri"].as_str() {
+                Some(uri) => return self.load(&spirc, Some(uri.to_string()), None, None, None),
+                None => {
+                    if self.inner.lock().state.item.is_none() {
+                        bail!("Nothing to resume — pick something to play");
+                    }
+                    spirc.play()
+                }
+            },
+            "load" => {
+                let uris = cmd["uris"].as_array().map(|a| a.iter().filter_map(|u| u.as_str().map(str::to_string)).collect::<Vec<_>>());
+                return self.load(
+                    &spirc,
+                    cmd["context_uri"].as_str().map(str::to_string),
+                    uris,
+                    cmd["offset_uri"].as_str().map(str::to_string),
+                    cmd["offset_index"].as_u64().map(|x| x as u32),
+                );
+            }
+            "pause" => spirc.pause(),
+            "skip_next" => spirc.next(),
+            "skip_prev" => spirc.prev(),
+            "seek" => spirc.set_position_ms(cmd["position_ms"].as_u64().unwrap_or(0) as u32),
+            "set_volume" => {
+                let pct = cmd["volume"].as_u64().unwrap_or(0).min(100) as u8;
+                self.inner.lock().state.volume = pct;
+                spirc.set_volume(pct_to_vol(pct))
+            }
+            "set_shuffle" => spirc.shuffle(enabled()),
+            "set_repeat_context" => spirc.repeat(enabled()),
+            "set_repeat_track" => spirc.repeat_track(enabled()),
+            "add_to_queue" => {
+                let uri = cmd["uri"].as_str().unwrap_or("");
+                let parsed = SpotifyUri::from_uri(uri).map_err(|e| anyhow!("bad URI {uri}: {e}"))?;
+                spirc.add_to_queue(parsed)
+            }
+            "clear_queue" => spirc.clear_queue(),
+            "activate" => spirc.activate(),
+            "get_queue" => Ok(()),
+            other => bail!("unknown command: {other}"),
+        };
+        r.map_err(|e| anyhow!("{name}: {e}"))
+    }
+
+    fn load(&self, spirc: &Spirc, context_uri: Option<String>, uris: Option<Vec<String>>, offset_uri: Option<String>, offset_index: Option<u32>) -> Result<()> {
+        let options = LoadRequestOptions {
+            start_playing: true,
+            seek_to: 0,
+            context_options: None,
+            // An index is exact (duplicates); a URI picks the first copy.
+            playing_track: offset_index.map(PlayingTrack::Index).or(offset_uri.map(PlayingTrack::Uri)),
+        };
+        let req = match (context_uri, uris) {
+            (Some(c), _) => LoadRequest::from_context_uri(c, options),
+            (None, Some(u)) if !u.is_empty() => LoadRequest::from_tracks(u, options),
+            _ => bail!("nothing to play"),
+        };
+        spirc.activate()?;
+        spirc.load(req)?;
+        Ok(())
+    }
+
+    /// Stop everything (librespot and the Spotify-app controller; the app itself keeps running).
+    /// Riffle is quitting: the Spotify component (and a sign-in) end
+    /// cleanly, so the session they saved is written out, before Riffle
+    /// exits (its exit would otherwise kill them at once).
+    pub fn shutdown(&self) {
+        let (web, signin) = {
+            let mut i = self.inner.lock();
+            (i.web.take(), i.signin.take())
+        };
+        for w in [web, signin].into_iter().flatten() {
+            w.stop_blocking(Duration::from_millis(2500));
+        }
+        self.stop();
+    }
+
+    pub fn stop(&self) {
+        if let Some(web) = self.inner.lock().web.take() {
+            web.stop();
+        }
+        self.inner.lock().status.backend = "none".into();
+        self.stop_librespot();
+    }
+
+    fn stop_librespot(&self) {
+        let spirc = {
+            let mut i = self.inner.lock();
+            i.generation += 1;
+            i.session = None;
+            i.status.connected = false;
+            i.status.connecting = false;
+            i.state.item = None;
+            i.state.status = "idle";
+            i.spirc.take()
+        };
+        if let Some(s) = spirc {
+            let _ = s.shutdown();
+        }
+        self.emit_status();
+    }
+
+    /// Forget stored playback credentials.
+    pub async fn logout(&self) {
+        self.stop();
+        {
+            // Sign Spotify's web player out too: the next account signs in
+            // fresh. Removed once the component has exited, and before any
+            // new sign-in can start on it.
+            let _profile = self.profile.clone().lock_owned().await;
+            self.close_signin_now().await;
+            self.stop_webplayer_wait().await;
+            let _ = std::fs::remove_dir_all(config::data_dir().join("webplayer"));
+        }
+        let _ = std::fs::remove_file(creds_dir().join("credentials.json"));
+        let mut s = config::load_settings();
+        s.last_tier.clear();
+        let _ = config::save_settings(&s);
+        {
+            let mut i = self.inner.lock();
+            i.status.has_credentials = false;
+            i.status.username = None;
+            i.status.error = None;
+            i.status.tier = None;
+        }
+        self.emit_status();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn volume_roundtrip() {
+        for p in 0..=100u8 {
+            assert_eq!(vol_to_pct(pct_to_vol(p)), p);
+        }
+        assert_eq!(pct_to_vol(100), u16::MAX);
+        assert_eq!(pct_to_vol(250), u16::MAX);
+    }
+
+    #[test]
+    fn plan_routing() {
+        assert!(tier_uses_librespot(None));
+        assert!(tier_uses_librespot(Some("")));
+        assert!(tier_uses_librespot(Some("premium")));
+        assert!(!tier_uses_librespot(Some("free")));
+        assert!(!tier_uses_librespot(Some("open")));
+        assert!(!tier_uses_librespot(Some("family_member_free")));
+    }
+
+    #[test]
+    fn bitrate_mapping() {
+        assert!(matches!(bitrate_of(96), Bitrate::Bitrate96));
+        assert!(matches!(bitrate_of(160), Bitrate::Bitrate160));
+        assert!(matches!(bitrate_of(320), Bitrate::Bitrate320));
+        assert!(matches!(bitrate_of(1000), Bitrate::Bitrate320));
+    }
+
+    #[test]
+    fn snapshot_shape() {
+        let mut s = PlayState { volume: 40, repeat_track: true, ..Default::default() };
+        let v = s.snapshot();
+        assert_eq!(v["status"], "idle");
+        assert_eq!(v["options"]["repeat"], "track");
+        s.item = Some(json!({"uri": "spotify:track:x"}));
+        s.status = "playing";
+        let v = s.snapshot();
+        assert_eq!(v["status"], "playing");
+        assert_eq!(v["position"]["speed"], 1.0);
+    }
+}
