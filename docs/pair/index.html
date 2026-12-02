@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Liquify · Set up your phone</title>
+<!-- "Set up your phone" (src/core/pairing.rs): Liquify on the computer shows a QR code for
+     https://abbas-ag.github.io/liquify/pair/#<session>. The part after # never reaches this
+     server (browsers don't send it); this page takes it out of the address and the history
+     at once, and hands it to Liquify on the phone (liquify://pair?s=…). Nothing is stored,
+     sent or loaded from anywhere else. -->
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden;
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #eef4ff; text-align: center;
+         background: radial-gradient(120% 80% at 70% 0%, #1e3e6e 0%, #0e2342 45%, #07131f 100%); }
+  main { position: relative; z-index: 1; padding: 34px 26px; max-width: 420px; margin: 20px; border-radius: 30px;
+         background: rgba(255,255,255,0.07); border: 1px solid rgba(255,255,255,0.16); backdrop-filter: blur(14px);
+         box-shadow: 0 20px 60px rgba(0,0,0,0.35); }
+  h1 { font-size: 28px; margin: 6px 0 8px; letter-spacing: -0.4px; }
+  p { color: rgba(238,244,255,0.78); line-height: 1.5; margin: 8px 0; }
+  .flake { font-size: 46px; }
+  a.go { display: inline-block; margin-top: 22px; padding: 16px 38px; border-radius: 999px; background: #eaf3ff;
+         color: #0b1730; font-weight: 750; font-size: 18px; text-decoration: none; box-shadow: 0 8px 30px rgba(140,190,255,0.35); }
+  .small { font-size: 13px; opacity: 0.7; margin-top: 18px; }
+  .snow { position: fixed; inset: 0; pointer-events: none; }
+  .snow i { position: absolute; top: -10px; width: 6px; height: 6px; border-radius: 50%; background: #fff; opacity: 0.8;
+            animation: fall linear infinite; }
+  @keyframes fall { to { transform: translate(var(--drift), 105vh); } }
+</style>
+</head>
+<body>
+<div class="snow" id="snow"></div>
+<main>
+  <div class="flake">❄️</div>
+  <h1>Liquify Frozen</h1>
+  <div id="ready" hidden>
+    <p>Sign Liquify on this phone in with your computer's Spotify account. No password.</p>
+    <a class="go" id="go" href="#">Open Liquify</a>
+    <p class="small">Nothing on this page is saved or sent anywhere: the sign-in goes straight to Liquify on this phone.</p>
+  </div>
+  <div id="none" hidden>
+    <p>This page opens from the code in Liquify on your computer: Settings → Account → Set up your phone.</p>
+    <p class="small">Already scanned it? The sign-in was handed to Liquify and isn't kept here. Scan a new code if you need it again.</p>
+  </div>
+</main>
+<script>
+  (function () {
+    var s = location.hash.slice(1);
+    // The sign-in is not left in the address bar or the history.
+    try { history.replaceState(null, "", location.pathname); } catch (e) {}
+    if (/^[A-Za-z0-9_-]{20,2000}$/.test(s)) {
+      var fallback = encodeURIComponent("https://github.com/Abbas-AG/liquify/releases");
+      document.getElementById("go").href = "intent://pair?s=" + s +
+        "#Intent;scheme=liquify;package=io.github.abbas_ag.liquify;S.browser_fallback_url=" + fallback + ";end";
+      document.getElementById("ready").hidden = false;
+    } else {
+      document.getElementById("none").hidden = false;
+    }
+    var snow = document.getElementById("snow");
+    for (var i = 0; i < 40; i++) {
+      var f = document.createElement("i");
+      var d = 3 + Math.random() * 6;
+      f.style.left = (Math.random() * 100) + "vw";
+      f.style.width = f.style.height = d + "px";
+      f.style.opacity = 0.35 + Math.random() * 0.55;
+      f.style.setProperty("--drift", ((Math.random() - 0.5) * 80) + "px");
+      f.style.animationDuration = (7 + Math.random() * 9) + "s";
+      f.style.animationDelay = (-Math.random() * 16) + "s";
+      snow.appendChild(f);
+    }
+  })();
+</script>
+</body>
+</html>

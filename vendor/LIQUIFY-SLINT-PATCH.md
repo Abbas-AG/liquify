@@ -1,6 +1,7 @@
 # Slint 1.19.0, patched for Liquify's Liquid Glass
 
-Three Slint crates are vendored unmodified from crates.io 1.19.0 except for
+Three Slint crates (four with the Android backend, see the end) are vendored
+unmodified from crates.io 1.19.0 except for
 the changes below. `Cargo.toml` at the Liquify root points `[patch.crates-io]`
 at them. Every change is marked `LIQUIFY-PATCH` in the source.
 
@@ -31,6 +32,13 @@ way to ask for it per element.
 ## i-slint-core
 
 - `items.rs`: `BackdropBlur` gets the nine fields.
+- `properties/properties_animations.rs`: an animation's value is computed from
+  the exact time elapsed, not from whole milliseconds (`sub_ms` added to
+  `time_progress` for easing curves and springs; `current_velocity` uses the
+  exact time). Rounded down, 120 Hz frames (8.33 ms) advanced animations by
+  8, 8, 9 ms and 240 Hz frames by 4, 4, 4, 5 ms: an uneven pace that reads as
+  judder. Delays, iterations and the end of an animation still count whole
+  milliseconds. The 70 animation tests of the crate pass.
 
 ## i-slint-renderer-femtovg
 
@@ -75,3 +83,67 @@ next to the vendored crates as `vendor/common/sharedfontique/`).
 `cargo test` in Liquify runs the UI interaction tests (`src/ui/ui_tests.rs`)
 against the patched compiler; `cargo test --lib` in `femtovg` covers the
 glass outline and the pass structure.
+
+## i-slint-backend-android-activity (Android port, branch `android`)
+
+Upstream's Android backend only draws with Skia, which would lose the glass.
+The vendored copy draws with the patched femtovg renderer instead:
+
+- `glcontext.rs` (new): an OpenGL ES context on the activity's native window
+  (glutin/EGL, GLES 3.0 with fallback, 8-bit stencil for femtovg's path
+  fills, vsync), implementing femtovg's `OpenGLInterface`. Modelled on Slint's
+  winit `renderer/femtovg/glcontext.rs`.
+- `androidwindowadapter.rs`: the renderer is `FemtoVGOpenGLRenderer`, created
+  suspended; `InitWindow` makes an `EglContext` and hands it over
+  (`set_opengl_context`); `TerminateWindow` calls `clear_graphics_context`,
+  which drops the EGL surface, context and window; `LowMemory` is a no-op
+  (femtovg has no cache flush). The Skia-only `DummyDisplayHandle` is gone.
+- `lib.rs`: `mod glcontext`, no Skia import.
+- `Cargo.toml`: `i-slint-renderer-femtovg` (`opengl`) and `glutin` (`egl`)
+  replace `i-slint-renderer-skia`; `unstable-wgpu-29/30` stay as empty
+  features so the slint crate's feature list resolves.
+- `build.rs`: the Java helper compiles with `--source/--target 11` (JDK 27
+  dropped 8).
+
+- Pointer hook (`lib.rs` `set_pointer_hook`, `PointerPhase`): sees every
+  touch (down, move, up, cancel) with its logical position before Slint routes
+  it, like the desktop's winit window-event hook. Liquify feeds the glass
+  highlights (`State.pointer-*`) from it, so they follow the finger while a
+  control holds the touch, and stay where it lifted.
+- Vsync-aligned clock (`lib.rs` `duration_since_start`, `vsync.rs`
+  `frame_callback`): the Choreographer's frame callback records each vsync's
+  time and the period between two; while vsyncs are recent (animating) the
+  platform clock reads as the start of the current vsync interval, so every
+  frame advances animations by exactly one refresh period; idle, it is the
+  plain monotonic clock, and it never goes backwards. Measured on the phone (a
+  2.5 s glide): animation time per frame went from 6-12 ms (p5 7, p95 9) to
+  8.25-8.29 ms for frames shown every 8.33 ms.
+- Frame-rate vote (`glcontext.rs` `vote_frame_rate`, `lib.rs` event loop,
+  `max_refresh_rate` in the Java helper): while Slint animates and for 1.5 s
+  after, the window votes for the display's top refresh rate
+  (`ANativeWindow_setFrameRateWithChangeStrategy`, looked up at run time);
+  idle, the vote is withdrawn so the panel can slow down. Stock Android follows
+  it. HONOR's MagicOS "Dynamic" refresh mode caps apps' render rate at 60 Hz
+  once no finger is down and follows the vote only sometimes (measured: 60.8
+  fps for touch-free animations 4-8 s after a touch without the vote; 60-119
+  fps with it). `preferredDisplayModeId` was tried too: MagicOS switches the
+  panel to 120 Hz but still renders apps at 60 (a separate render-rate cap), so
+  it only costs battery and is not used.
+
+- App services through the Java helper (`SlintAndroidJavaHelper`, its bindings in
+  `javahelper.rs`, entry points in `lib.rs`): `open_url` (an ACTION_VIEW intent),
+  `has_permission` / `request_permission` (runtime permissions; no callback reaches a
+  NativeActivity, so the app checks again when the window regains focus),
+  `move_task_to_back` (Back at the start of the history keeps the app running), and the
+  media session: `media_update(MediaInfo)` sets the session's metadata and playback state,
+  builds the media notification (channel "playback", the app's `ic_stat_media` drawable),
+  starts the app's foreground service with it (the service, a class of the app, is named in
+  `MediaInfo::service`; the notification travels in the start intent, as the two live in
+  different class loaders) and holds a partial wake lock while playing; the session's
+  transport controls come back through the native `mediaCommand` (bound as
+  `media_command`: the binding macro maps native names to camelCase) to
+  `set_media_command_hook` on the UI thread.
+
+Measured on an HONOR BKQ-N49 (Adreno, 120 Hz), `android/glass-check`: glass
+dragged over a busy backdrop holds 120 fps, femtovg draws a frame in about
+1 ms (worst 2.2 ms).

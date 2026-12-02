@@ -232,7 +232,7 @@ impl Engine {
             let p = Player::connect_new(self.sink.as_ref().unwrap().0.mixer());
             p.pause();
             p.set_volume(gain(self.volume));
-            p.append(o.dec);
+            p.append(super::dsp::FxSource::new(o.dec));
             if start_ms > 0 {
                 let _ = p.try_seek(Duration::from_millis(start_ms));
             }
@@ -288,7 +288,7 @@ impl Engine {
                     self.appended = Some((PathBuf::new(), 0)); // sentinel: don't retry
                     return;
                 }
-                p.append(o.dec);
+                p.append(super::dsp::FxSource::new(o.dec));
                 self.appended = Some((next.clone(), o.duration_ms));
             }
             Err(e) => {

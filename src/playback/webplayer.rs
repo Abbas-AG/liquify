@@ -21,10 +21,12 @@
 use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command};
+#[cfg(not(target_os = "android"))]
+use std::process::Stdio;
 use std::sync::Arc;
 
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
@@ -33,6 +35,10 @@ pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 /// offers Sign in with it, in Liquify's sign-in window). Spotify Free plays
 /// through this player, which keeps its own login.
 pub const SIGN_IN_AGAIN: &str = "Spotify's player needs you to sign in before it plays.";
+
+/// Spotify's page says protected content isn't enabled: the Widevine
+/// module Liquify gave it didn't load, so nothing can play.
+pub const DRM_FAILED: &str = "Spotify's player can't play protected songs here: the Widevine module didn't load. Restart Liquify; if it stays, send a problem report.";
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct WebStatus {
@@ -63,6 +69,7 @@ pub enum Mode {
 
 /// Where the player component lives: next to the Liquify binary (dev builds,
 /// `LIQUIFY_PLAYER_BIN`), else the packaged location.
+#[cfg(not(target_os = "android"))]
 pub fn player_binary() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("LIQUIFY_PLAYER_BIN") {
         return Some(PathBuf::from(p));
@@ -81,6 +88,7 @@ pub fn player_binary() -> Option<PathBuf> {
 /// Chromium switches for the web-player process. Besides Widevine, they cap
 /// Chromium to a single renderer process and trim background features
 /// that only cost memory for a single-site music player nobody sees.
+#[cfg(not(target_os = "android"))]
 pub fn chromium_flags(widevine: Option<&std::path::Path>) -> String {
     let extra = std::env::var("LIQUIFY_WEB_EXTRA_FLAGS").unwrap_or_default();
     [
@@ -228,6 +236,8 @@ pub fn state_to_playback(st: &Value, volume: u8, uri: &str) -> Value {
         "is_active": true,
         "options": {
             "shuffle": st["shuffle"].as_bool().unwrap_or(false),
+            "smart_shuffle": st["smart"].as_bool().unwrap_or(false),
+            "smart_ok": st["smart_ok"],
             "repeat": match st["repeat"].as_str() { Some("one") => "track", Some("all") => "context", _ => "off" },
             "playback_speed": 1.0,
             "modes": {},
@@ -267,9 +277,45 @@ impl Resume {
     }
 }
 
+/// The component itself: the desktop's process, or on Android the WebView host
+/// (src/android_web.rs), which takes the same commands and sends the same messages.
+enum Proc {
+    #[cfg(not(target_os = "android"))]
+    Child(Child),
+    #[cfg(target_os = "android")]
+    Android(crate::android_web::Host),
+}
+
+impl Proc {
+    /// Has it gone?
+    fn exited(&mut self) -> bool {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            Proc::Child(c) => matches!(c.try_wait(), Ok(Some(_))),
+            #[cfg(target_os = "android")]
+            Proc::Android(h) => h.exited(),
+        }
+    }
+
+    /// End it now (and reap the process).
+    fn kill(&mut self) {
+        match self {
+            #[cfg(not(target_os = "android"))]
+            Proc::Child(c) => {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            #[cfg(target_os = "android")]
+            Proc::Android(h) => h.kill(),
+        }
+    }
+}
+
 struct Inner {
-    child: Child,
-    stdin: ChildStdin,
+    proc_: Proc,
+    stdin: Box<dyn Write + Send>,
+    /// The process (its audio streams are found by it). Android: Liquify's own.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pid: u32,
     last_state: Value,
     /// Liquify's volume for the player's audio (the slider's).
@@ -277,9 +323,13 @@ struct Inner {
     /// Was playing at the last report (a new start sets the stream's volume).
     playing: bool,
     /// Audio streams already set to `volume` (PipeWire's sink-input ids).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     volume_set: std::collections::HashSet<u64>,
     /// The page's bridge has reported in (commands that run page script work).
     page_ready: bool,
+    /// Spotify's player has set up its media controls (it can play/pause).
+    /// Logged when it changes, so a problem report shows when it got ready.
+    controls_ready: bool,
     /// Page commands sent before the page was ready; flushed on first state.
     pending: Vec<Value>,
     /// The list Liquify started (uri, title) and where in it playback is,
@@ -354,52 +404,9 @@ impl WebPlayer {
     #[allow(clippy::too_many_arguments)]
     pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, no_images: bool, sink: Option<String>, volume: u8, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
         let headless = mode == Mode::Headless;
-        let bin = player_binary().ok_or_else(|| anyhow!("Liquify's web-player component (liquify-player) is missing; reinstall Liquify"))?;
-        std::fs::create_dir_all(&data)?;
-        std::fs::create_dir_all(&cache)?;
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
-        let mut cmd = Command::new(&bin);
-        cmd.env("LIQUIFY_WEB_DATA", &data)
-            .env("LIQUIFY_WEB_CACHE", &cache)
-            .env("QTWEBENGINE_CHROMIUM_FLAGS", chromium_flags(widevine))
-            .env_remove("PIPEWIRE_NODE")
-            .env_remove("LIQUIFY_WEB_SHOW")
-            .env_remove("LIQUIFY_WEB_SIGNIN_URL")
-            .env_remove("LIQUIFY_WEB_SIGNIN_SHOW")
-            .env_remove("LIQUIFY_WEB_SIGNIN_HIDDEN")
-            .env("LIQUIFY_ADBLOCK", if adblock { "1" } else { "0" })
-            .env("LIQUIFY_WEB_NO_IMAGES", if no_images { "1" } else { "0" })
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        match &sink {
-            Some(s) => cmd.env("PULSE_SINK", s),
-            None => cmd.env_remove("PULSE_SINK"),
-        };
-        match &mode {
-            Mode::Headless => {
-                // No window anywhere: Qt's offscreen platform, without the
-                // OpenGL it would set up through the X server (that loaded
-                // the whole graphics driver: ~22 MB, measured with NVIDIA's).
-                // The page is painted in software either way.
-                cmd.env("QT_QPA_PLATFORM", "offscreen").env("QT_QPA_OFFSCREEN_NO_GLX", "1").env("QT_QUICK_BACKEND", "software");
-            }
-            Mode::SignIn { url, show, hidden } => {
-                cmd.env("LIQUIFY_WEB_SIGNIN_URL", url);
-                if *hidden {
-                    cmd.env("LIQUIFY_WEB_SIGNIN_HIDDEN", "1");
-                } else if *show {
-                    cmd.env("LIQUIFY_WEB_SIGNIN_SHOW", "1");
-                }
-            }
-        }
-        let mut child = spawn_child(cmd).map_err(|e| anyhow!("couldn't start the web player ({}): {e}", bin.display()))?;
-        let stdin = child.stdin.take().unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let pid = child.id();
+        let (proc_, stdin, stdout, pid) = launch(widevine, data, cache, &mode, adblock, no_images, sink)?;
         let wp = Self {
-            inner: Arc::new(Mutex::new(Some(Inner { child, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
+            inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
             status: Arc::new(Mutex::new(WebStatus { running: true, headless, ..Default::default() })),
             emit: emit.clone(),
         };
@@ -424,7 +431,74 @@ impl WebPlayer {
         })?;
         Ok(wp)
     }
+}
 
+type Launched = (Proc, Box<dyn Write + Send>, Box<dyn Read + Send>, u32);
+
+/// Start the desktop's component process (see [`WebPlayer::start`]).
+#[cfg(not(target_os = "android"))]
+fn launch(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: &Mode, adblock: bool, no_images: bool, sink: Option<String>) -> Result<Launched> {
+    let bin = player_binary().ok_or_else(|| anyhow!("Liquify's web-player component (liquify-player) is missing; reinstall Liquify"))?;
+    std::fs::create_dir_all(&data)?;
+    std::fs::create_dir_all(&cache)?;
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
+    let mut cmd = Command::new(&bin);
+    cmd.env("LIQUIFY_WEB_DATA", &data)
+        .env("LIQUIFY_WEB_CACHE", &cache)
+        .env("QTWEBENGINE_CHROMIUM_FLAGS", chromium_flags(widevine))
+        .env_remove("PIPEWIRE_NODE")
+        .env_remove("LIQUIFY_WEB_SHOW")
+        .env_remove("LIQUIFY_WEB_SIGNIN_URL")
+        .env_remove("LIQUIFY_WEB_SIGNIN_SHOW")
+        .env_remove("LIQUIFY_WEB_SIGNIN_HIDDEN")
+        .env("LIQUIFY_ADBLOCK", if adblock { "1" } else { "0" })
+        .env("LIQUIFY_WEB_NO_IMAGES", if no_images { "1" } else { "0" })
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    match &sink {
+        Some(s) => cmd.env("PULSE_SINK", s),
+        None => cmd.env_remove("PULSE_SINK"),
+    };
+    match mode {
+        Mode::Headless => {
+            // No window anywhere: Qt's offscreen platform, without the
+            // OpenGL it would set up through the X server (that loaded
+            // the whole graphics driver: ~22 MB, measured with NVIDIA's).
+            // The page is painted in software either way.
+            cmd.env("QT_QPA_PLATFORM", "offscreen").env("QT_QPA_OFFSCREEN_NO_GLX", "1").env("QT_QUICK_BACKEND", "software");
+        }
+        Mode::SignIn { url, show, hidden } => {
+            cmd.env("LIQUIFY_WEB_SIGNIN_URL", url);
+            if *hidden {
+                cmd.env("LIQUIFY_WEB_SIGNIN_HIDDEN", "1");
+            } else if *show {
+                cmd.env("LIQUIFY_WEB_SIGNIN_SHOW", "1");
+            }
+        }
+    }
+    let mut child = spawn_child(cmd).map_err(|e| anyhow!("couldn't start the web player ({}): {e}", bin.display()))?;
+    let stdin = child.stdin.take().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let pid = child.id();
+    Ok((Proc::Child(child), Box::new(stdin), Box::new(stdout), pid))
+}
+
+/// Android: Spotify's web player in a WebView of Liquify's (src/android_web.rs). Widevine
+/// is the system's (MediaDrm); the WebView keeps its own profile (cookies, cache), and
+/// its audio is Liquify's.
+#[cfg(target_os = "android")]
+fn launch(_widevine: Option<&std::path::Path>, _data: PathBuf, _cache: PathBuf, mode: &Mode, adblock: bool, no_images: bool, _sink: Option<String>) -> Result<Launched> {
+    let config = match mode {
+        Mode::Headless => json!({"mode": "headless", "adblock": adblock, "no_images": no_images}),
+        Mode::SignIn { url, show, hidden } => json!({"mode": "signin", "url": url, "show": show, "hidden": hidden}),
+    };
+    let (host, writer, reader) = crate::android_web::start(&config)?;
+    Ok((Proc::Android(host), Box::new(writer), Box::new(reader), std::process::id()))
+}
+
+impl WebPlayer {
     fn on_message(&self, v: &Value, emit: &Emit, on_status: &Arc<dyn Fn(WebStatus) + Send + Sync>) {
         match v["type"].as_str() {
             Some("state") => {
@@ -450,13 +524,17 @@ impl WebPlayer {
                         }
                     }
                 }
-                let changed = {
+                let (changed, drm_new) = {
                     let mut s = self.status.lock();
                     let li = v["logged_in"].as_bool();
                     let drm = v["drm_error"].as_bool().unwrap_or(false);
                     let account = v["account"].as_str().filter(|a| !a.is_empty()).map(str::to_string);
                     let needs = s.headless && li == Some(false);
                     let ch = (li.is_some() && s.logged_in != li) || s.drm_error != drm || (account.is_some() && s.account != account) || (needs && !s.needs_login);
+                    if li.is_some() && s.logged_in != li {
+                        log::info!("Spotify's player: {}", if li == Some(true) { "signed in" } else { "signed out" });
+                    }
+                    let drm_new = drm && !s.drm_error;
                     if li.is_some() {
                         s.logged_in = li;
                     }
@@ -465,15 +543,24 @@ impl WebPlayer {
                     }
                     s.needs_login |= needs;
                     s.drm_error = drm;
-                    ch
+                    (ch, drm_new)
                 };
                 if changed {
                     on_status(self.status());
+                }
+                if drm_new {
+                    log::warn!("Spotify's player shows its protected-content notice (Widevine didn't load)");
+                    emit(json!({"type": "error", "message": DRM_FAILED}));
                 }
                 let (vol, uri) = {
                     let mut g = self.inner.lock();
                     let Some(i) = g.as_mut() else { return };
                     i.last_state = v.clone();
+                    let ready = v["actions"].as_array().is_some_and(|a| a.iter().any(|x| x == "play" || x == "pause"));
+                    if ready != i.controls_ready {
+                        i.controls_ready = ready;
+                        log::info!("Spotify's player controls {}", if ready { "ready" } else { "gone (nothing loaded in it)" });
+                    }
                     let page_uri = v["track_uri"].as_str().map(|u| i.relinked.get(u).cloned().unwrap_or_else(|| u.to_string()));
                     let uri = resolve_track(&mut i.context, &mut i.ctx_pos, page_uri.as_deref(), v["meta"]["title"].as_str());
                     (i.volume, uri)
@@ -514,19 +601,52 @@ impl WebPlayer {
             Some("blocked") => log::info!("ad blocker: blocked requests to {}", v["host"].as_str().unwrap_or("?")),
             Some("adblock") => log::info!("ad blocker {} ({} requests blocked so far)", if v["on"] == true { "on" } else { "off" }, v["blocked"]),
             Some("resumed") => log::info!("Spotify's player undid a start; the bridge pressed play again"),
+            Some("remote") => match v["device"].as_str() {
+                Some(d) => log::info!("Spotify is playing on another device ({d}); a play in Liquify brings it here"),
+                None => log::info!("Spotify plays on this player again"),
+            },
+            Some("took_over") => log::info!("brought the playback here from {} ({} ms)", v["from"].as_str().unwrap_or("?"), v["ms"]),
+            Some("take_over_failed") => log::warn!("couldn't bring the playback here from {}: {}", v["from"].as_str().unwrap_or("?"), v["why"].as_str().unwrap_or("?")),
             Some("control") => log::debug!("pressed Spotify's {} button: {}", v["what"].as_str().unwrap_or("?"), compact(v)),
             Some("window") => {
                 self.status.lock().visible = v["visible"].as_bool().unwrap_or(false);
                 on_status(self.status());
             }
-            Some("error") => emit(json!({"type": "error", "message": v["message"]})),
+            Some("error") => {
+                log::warn!("Spotify's player: {}{}", v["message"].as_str().unwrap_or("?"), v["code"].as_str().map(|c| format!(" ({c}, {})", compact(v))).unwrap_or_default());
+                emit(json!({"type": "error", "message": v["message"]}))
+            }
+            // The page's bass meter (~30 a second while it plays): only kept, never logged.
+            Some("bass") => super::dsp::publish(v["v"].as_f64().unwrap_or(0.0) as f32),
+            // Spotify's audio now goes through the page's Web Audio graph: on the desktop
+            // that is a new audio stream, which gets Liquify's volume and joins the effects.
+            Some("fx_graph") => {
+                log::info!("Spotify's audio goes through Liquify's sound graph in the page ({})", v["why"].as_str().unwrap_or("?"));
+                #[cfg(not(target_os = "android"))]
+                {
+                    let me = self.clone();
+                    std::thread::spawn(move || {
+                        me.volume_to_new_streams();
+                        if crate::core::config::load_settings().effects.enabled {
+                            me.route(Some(super::effects::SINK));
+                        }
+                    });
+                }
+            }
+            Some("fx_failed") => log::warn!("Liquify's sound graph in Spotify's page didn't start: {}", v["why"].as_str().unwrap_or("?")),
+            Some("play_again") => log::info!("Spotify ignored a play; pressed it again"),
+            Some("play_waiting") => log::info!("play pressed before Spotify's player was ready; waiting for it (up to 15 s)"),
+            Some("play_ready") => log::info!("Spotify's player got ready after {} ms; playing (via its {})", v["waited_ms"], v["via"].as_str().unwrap_or("?")),
             // Something the listener should know that isn't a failure (the
             // start goes on), shown the same way.
             Some("notice") => emit(json!({"type": "error", "message": v["message"]})),
             Some("show_liquify") | Some("signin") => emit(v.clone()),
             Some("open_external") => {
                 if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
+                    #[cfg(not(target_os = "android"))]
                     let _ = Command::new("xdg-open").arg(u).spawn();
+                    #[cfg(target_os = "android")]
+                    crate::open_url(u);
                 }
             }
             _ => {}
@@ -550,7 +670,7 @@ impl WebPlayer {
             i.last_start = Some(msg.clone());
         }
         // Page-script commands are queued until the web player's page has loaded.
-        if !i.page_ready && matches!(msg["cmd"].as_str(), Some("open") | Some("media") | Some("shuffle") | Some("repeat") | Some("search") | Some("adblock") | Some("resume")) {
+        if !i.page_ready && matches!(msg["cmd"].as_str(), Some("open") | Some("media") | Some("shuffle") | Some("repeat") | Some("search") | Some("adblock") | Some("resume") | Some("fx") | Some("viz")) {
             i.pending.retain(|m| m["cmd"] != msg["cmd"]);
             i.pending.push(msg);
             return Ok(());
@@ -641,7 +761,7 @@ impl WebPlayer {
             }
             "activate" | "get_queue" | "get_auth_state" => Ok(()),
             // The player's own shuffle and repeat buttons, pressed by the page bridge.
-            "set_shuffle" => self.write(json!({"cmd": "shuffle", "on": cmd["enabled"].as_bool().unwrap_or(false)})),
+            "set_shuffle" => self.write(json!({"cmd": "shuffle", "on": cmd["enabled"].as_bool().unwrap_or(false), "smart": cmd["smart"].as_bool().unwrap_or(false)})),
             "set_repeat" => {
                 let mode = match cmd["mode"].as_str() {
                     Some("one") => "one",
@@ -656,6 +776,33 @@ impl WebPlayer {
             "add_to_queue" | "clear_queue" => bail!("Adding to the queue isn't available with Spotify Free playback in Liquify yet."),
             other => bail!("unknown command: {other}"),
         }
+    }
+
+    /// Spotify's player has its controls up: a play goes through at once
+    /// (else the page waits for them, up to 15 s).
+    /// The equaliser, bass boost and width inside Spotify's page (Android, where they
+    /// don't run in PipeWire). Off: the page's chain goes flat.
+    pub fn set_fx(&self, fx: &super::effects::EffectsSettings) -> Result<()> {
+        if !super::dsp::IN_APP_EFFECTS {
+            return Ok(());
+        }
+        let fx = fx.clone().sanitized();
+        let v = if fx.enabled {
+            json!({"pre": fx.preamp_db(), "bass": fx.bass, "eq": fx.eq, "bands": super::effects::BANDS, "width": fx.width})
+        } else {
+            Value::Null
+        };
+        self.write(json!({"cmd": "fx", "fx": v}))
+    }
+
+    /// The bass meter in Spotify's page, for the visualizer: it reports only while on
+    /// and playing.
+    pub fn set_viz(&self, on: bool) -> Result<()> {
+        self.write(json!({"cmd": "viz", "on": on}))
+    }
+
+    pub fn controls_ready(&self) -> bool {
+        self.inner.lock().as_ref().is_some_and(|i| i.controls_ready)
     }
 
     /// Where playback is, to play on from there in a later player (see
@@ -722,8 +869,23 @@ impl WebPlayer {
         Ok(rx)
     }
 
+    /// Android: the WebView's audio is Liquify's own; there's no stream to move or
+    /// set apart (the phone's volume is the volume).
+    #[cfg(target_os = "android")]
+    pub fn route(&self, _sink: Option<&str>) {}
+
+    #[cfg(target_os = "android")]
+    fn volume_to_new_streams(&self) {}
+
+    #[cfg(target_os = "android")]
+    fn set_volume(&self, pct: u8) -> Result<()> {
+        self.inner.lock().as_mut().ok_or_else(|| anyhow!("The Spotify web player isn't running"))?.volume = pct;
+        Ok(())
+    }
+
     /// Move the player's audio to `sink` (None: the system default), e.g.
     /// into the effects chain and back.
+    #[cfg(not(target_os = "android"))]
     pub fn route(&self, sink: Option<&str>) {
         let Some(root) = self.inner.lock().as_ref().map(|i| i.pid) else { return };
         let Ok(out) = crate::system::sandbox::command("pactl").args(["-f", "json", "list", "sink-inputs"]).output() else { return };
@@ -739,6 +901,7 @@ impl WebPlayer {
 
     /// The player's audio streams that aren't at Liquify's volume yet get it
     /// (checked a few times as the stream appears just after a start).
+    #[cfg(not(target_os = "android"))]
     fn volume_to_new_streams(&self) {
         for _ in 0..8 {
             std::thread::sleep(std::time::Duration::from_millis(250));
@@ -758,6 +921,7 @@ impl WebPlayer {
     }
 
     /// PipeWire's sink inputs (audio streams) of the player's process tree.
+    #[cfg(not(target_os = "android"))]
     fn streams(&self, root: u32) -> Vec<u64> {
         let Ok(out) = crate::system::sandbox::command("pactl").args(["-f", "json", "list", "sink-inputs"]).output() else { return vec![] };
         let list: Value = serde_json::from_slice(&out.stdout).unwrap_or(Value::Null);
@@ -770,6 +934,7 @@ impl WebPlayer {
     }
 
     /// Per-stream volume through PipeWire/PulseAudio, for the player's audio only.
+    #[cfg(not(target_os = "android"))]
     fn set_volume(&self, pct: u8) -> Result<()> {
         let root = self.inner.lock().as_ref().map(|i| i.pid).ok_or_else(|| anyhow!("The Spotify web player isn't running"))?;
         if let Some(i) = self.inner.lock().as_mut() {
@@ -793,8 +958,7 @@ impl WebPlayer {
             let _ = writeln!(i.stdin, "{}", json!({"cmd": "quit"}));
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(3));
-                let _ = i.child.kill();
-                let _ = i.child.wait();
+                i.proc_.kill();
             });
         }
     }
@@ -806,13 +970,12 @@ impl WebPlayer {
         let _ = writeln!(i.stdin, "{}", json!({"cmd": "quit"}));
         let until = std::time::Instant::now() + timeout;
         while std::time::Instant::now() < until {
-            if matches!(i.child.try_wait(), Ok(Some(_))) {
+            if i.proc_.exited() {
                 return;
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
-        let _ = i.child.kill();
-        let _ = i.child.wait();
+        i.proc_.kill();
     }
 
     /// Quit it and wait until it has exited (3 s at most, then it's
@@ -822,14 +985,13 @@ impl WebPlayer {
         let Some(mut i) = self.inner.lock().take() else { return };
         let _ = writeln!(i.stdin, "{}", json!({"cmd": "quit"}));
         for _ in 0..60 {
-            if matches!(i.child.try_wait(), Ok(Some(_))) {
+            if i.proc_.exited() {
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         log::warn!("the Spotify component didn't quit in 3 s; stopping it");
-        let _ = i.child.kill();
-        let _ = tokio::task::spawn_blocking(move || i.child.wait()).await;
+        let _ = tokio::task::spawn_blocking(move || i.proc_.kill()).await;
     }
 }
 
@@ -904,6 +1066,7 @@ pub fn page_path(page: &str) -> Option<&'static str> {
     })
 }
 
+#[cfg(not(target_os = "android"))]
 fn descends_from(mut pid: u32, root: u32) -> bool {
     for _ in 0..16 {
         if pid == root {

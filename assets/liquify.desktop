@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Liquify
+Name=Liquify Frozen
 GenericName=Music Player
 Comment=Native music player for local files and Spotify
 Exec=liquify %U

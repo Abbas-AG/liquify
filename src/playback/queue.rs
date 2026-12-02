@@ -1,6 +1,7 @@
 //! Play queue for local files: the list being played (album, playlist,
 //! search results …), an "up next" list of manually queued tracks, shuffle
-//! (a stable random order that keeps the current track first) and repeat.
+//! (a stable random order that keeps the current track first), Smart
+//! Shuffle (recommended songs mixed into the shuffled order) and repeat.
 
 use crate::core::model::Track;
 use rand::seq::SliceRandom;
@@ -35,28 +36,94 @@ pub struct Queue {
     /// Currently playing a manually queued track (not from `items`).
     playing_up_next: Option<Track>,
     pub shuffle: bool,
+    /// Smart Shuffle: the last `picks` entries of `items` are recommended
+    /// songs, one played after every three of the list's own.
+    pub smart: bool,
+    picks: usize,
     pub repeat: Repeat,
 }
 
+/// Smart Shuffle plays one recommended song after this many of the list's.
+pub const SMART_EVERY: usize = 3;
+
 impl Queue {
     /// Replace the list and start at `start`.
+    /// (Smart Shuffle's picks go with the old list: [`Queue::set_smart`] adds new ones.)
     pub fn set(&mut self, items: Vec<Track>, start: usize) {
         self.items = items;
+        self.picks = 0;
         self.playing_up_next = None;
         self.rebuild_order(start.min(self.items.len().saturating_sub(1)));
     }
 
     fn rebuild_order(&mut self, current_item: usize) {
         let n = self.items.len();
-        self.order = (0..n).collect();
+        let base = n - self.picks;
+        self.order = (0..base).collect();
         if self.shuffle && n > 1 {
-            let mut rest: Vec<usize> = (0..n).filter(|&i| i != current_item).collect();
+            let mut rest: Vec<usize> = (0..base).filter(|&i| i != current_item).collect();
             rest.shuffle(&mut rand::rng());
-            self.order = std::iter::once(current_item).chain(rest).collect();
+            let mut picks: Vec<usize> = if self.smart { (base..n).filter(|&i| i != current_item).collect() } else { vec![] };
+            picks.shuffle(&mut rand::rng());
+            let mut order = Vec::with_capacity(n);
+            order.push(current_item);
+            let mut picks = picks.into_iter();
+            for (k, i) in rest.into_iter().enumerate() {
+                order.push(i);
+                if (k + 1) % SMART_EVERY == 0 && let Some(p) = picks.next() {
+                    order.push(p);
+                }
+            }
+            order.extend(picks);
+            self.order = order;
             self.pos = 0;
         } else {
-            self.pos = current_item;
+            self.pos = current_item.min(base.saturating_sub(1));
         }
+    }
+
+    /// Smart Shuffle on (with `picks`, the recommended songs to mix in;
+    /// shuffle comes on with it) or off (the picks leave the order). The
+    /// song playing stays, even a pick.
+    pub fn set_smart(&mut self, on: bool, picks: Vec<Track>) {
+        let cur = self.order.get(self.pos).copied();
+        let base = self.items.len() - self.picks;
+        let playing_pick = cur.filter(|&i| i >= base).map(|i| self.items[i].clone());
+        self.items.truncate(base);
+        let mut kept = 0;
+        if let Some(p) = playing_pick.clone() {
+            self.items.push(p);
+            kept = 1;
+        }
+        if on {
+            let have: std::collections::HashSet<String> = self.items.iter().map(|t| t.target().to_string()).collect();
+            let mut fresh: Vec<Track> = picks.into_iter().filter(|t| !have.contains(t.target())).collect();
+            fresh.dedup_by(|a, b| a.target() == b.target());
+            self.items.extend(fresh);
+        }
+        self.picks = self.items.len() - base;
+        self.smart = on && self.picks > kept;
+        if on {
+            self.shuffle = true;
+        }
+        let cur_item = match (playing_pick, cur) {
+            (Some(_), _) => base,
+            (None, Some(i)) => i,
+            (None, None) => 0,
+        };
+        if !self.items.is_empty() {
+            self.rebuild_order(cur_item.min(self.items.len() - 1));
+        }
+    }
+
+    /// A recommended song Smart Shuffle added (not one of the list's).
+    pub fn is_pick(&self, t: &Track) -> bool {
+        self.items[self.items.len() - self.picks..].iter().any(|p| p.target() == t.target())
+    }
+
+    /// The list's own songs (without Smart Shuffle's picks).
+    pub fn list(&self) -> &[Track] {
+        &self.items[..self.items.len() - self.picks]
     }
 
     pub fn current(&self) -> Option<&Track> {
@@ -71,6 +138,11 @@ impl Queue {
             return;
         }
         self.shuffle = on;
+        if !on && self.smart {
+            // Smart Shuffle goes with shuffle.
+            self.set_smart(false, vec![]);
+            return;
+        }
         let cur = self.order.get(self.pos).copied().unwrap_or(0);
         if !self.items.is_empty() {
             self.rebuild_order(cur);
@@ -92,6 +164,18 @@ impl Queue {
         match self.order.get(self.pos + 1) {
             Some(&i) => self.items.get(i),
             None if self.repeat == Repeat::All => self.order.first().and_then(|&i| self.items.get(i)),
+            None => None,
+        }
+    }
+
+    /// Track a step back would play (what [`Queue::prev`] goes to), without moving.
+    pub fn peek_prev(&self) -> Option<&Track> {
+        if self.playing_up_next.is_some() {
+            return self.order.get(self.pos).and_then(|&i| self.items.get(i));
+        }
+        match self.pos.checked_sub(1) {
+            Some(p) => self.order.get(p).and_then(|&i| self.items.get(i)),
+            None if self.repeat == Repeat::All => self.order.last().and_then(|&i| self.items.get(i)),
             None => None,
         }
     }
@@ -155,6 +239,9 @@ impl Queue {
         let k = self.pos + 1 + (upcoming_index - self.up_next.len());
         if k < self.order.len() {
             let item = self.order.remove(k);
+            if item >= self.items.len() - self.picks {
+                self.picks -= 1;
+            }
             self.items.remove(item);
             for o in &mut self.order {
                 if *o > item {
@@ -171,6 +258,9 @@ impl Queue {
         let mut sorted = removed;
         sorted.sort_unstable_by(|a, b| b.cmp(a));
         for item in sorted {
+            if item >= self.items.len() - self.picks {
+                self.picks -= 1;
+            }
             self.items.remove(item);
             for o in &mut self.order {
                 if *o > item {
@@ -198,6 +288,42 @@ mod tests {
     }
     fn title(t: Option<&Track>) -> String {
         t.map(|t| t.title.clone()).unwrap_or_else(|| "-".into())
+    }
+
+    #[test]
+    fn smart_shuffle_mixes_picks_in_and_out() {
+        let mut q = Queue::default();
+        q.set(tracks(9), 0);
+        let picks: Vec<Track> = (0..5).map(|i| Track { title: format!("p{i}"), path: format!("/r/{i}.flac"), ..Default::default() }).collect();
+        q.set_smart(true, picks.clone());
+        assert!(q.shuffle && q.smart);
+        assert_eq!(title(q.current()), "t0", "the song playing stays");
+        let up: Vec<String> = q.upcoming(100).iter().map(|t| t.title.clone()).collect();
+        assert_eq!(up.len(), 8 + 5);
+        // One pick after every three of the list's songs.
+        let kinds: String = up.iter().map(|t| if t.starts_with('p') { 'p' } else { 't' }).collect();
+        assert_eq!(kinds, "tttptttpttppp", "{up:?}");
+        assert!(q.is_pick(&picks[0]) && !q.is_pick(&tracks(1)[0]));
+        assert_eq!(q.list().len(), 9);
+        // On to a pick, then Smart Shuffle off: the pick keeps playing, the rest go.
+        while !title(q.current()).starts_with('p') {
+            q.next(false);
+        }
+        let playing = title(q.current());
+        q.set_smart(false, vec![]);
+        assert!(!q.smart && q.shuffle, "plain shuffle stays on");
+        assert_eq!(title(q.current()), playing);
+        assert!(q.upcoming(100).iter().all(|t| t.title.starts_with('t')));
+        // Shuffle off ends Smart Shuffle too.
+        q.set_smart(true, picks.clone());
+        q.set_shuffle(false);
+        assert!(!q.smart && !q.shuffle);
+        assert!(q.upcoming(100).iter().all(|t| t.title.starts_with('t')));
+        // A new list starts without the old picks.
+        q.set_smart(true, picks);
+        q.set(tracks(4), 0);
+        assert_eq!(q.list().len(), 4);
+        assert!(q.upcoming(100).iter().all(|t| t.title.starts_with('t')));
     }
 
     #[test]

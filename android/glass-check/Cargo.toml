@@ -1,0 +1,39 @@
+# Phase 0 of the Android port: does Liquify's patched Slint + femtovg Liquid Glass
+# compile for Android and render on a real phone? Uses the real ui/glass.slint.
+[package]
+name = "liquify-glass-check"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+slint = { version = "=1.19.0", default-features = false, features = ["std", "compat-1-2", "backend-android-activity-06"] }
+log = "0.4"
+
+# The Android backend directly: Liquify's pointer hook (vendor patch) lives there.
+[target.'cfg(target_os = "android")'.dependencies]
+i-slint-backend-android-activity = { version = "=1.19.0", features = ["aa-06", "native-activity"] }
+
+[build-dependencies]
+slint-build = "=1.19.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# The same vendored crates as Liquify itself (see ../../Cargo.toml), plus the Android
+# backend switched from Skia to femtovg (vendor/i-slint-backend-android-activity).
+[patch.crates-io]
+femtovg = { path = "../../vendor/femtovg" }
+i-slint-compiler = { path = "../../vendor/i-slint-compiler" }
+i-slint-core = { path = "../../vendor/i-slint-core" }
+i-slint-renderer-femtovg = { path = "../../vendor/i-slint-renderer-femtovg" }
+i-slint-backend-android-activity = { path = "../../vendor/i-slint-backend-android-activity" }

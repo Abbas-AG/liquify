@@ -14,8 +14,67 @@ async fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     let dir = dirs::data_dir().unwrap().join("liquify/librespot");
     let t = Instant::now();
-    let b = native::Browse::connect(&dir, None, std::env::var("STORE").ok().map(|p| std::sync::Arc::new(metastore::Store::open(std::path::Path::new(&p))))).await.expect("connect");
+    let config = librespot_core::config::SessionConfig { metadata_only: true, ..Default::default() };
+    let b = native::Browse::connect(&dir, None, std::env::var("STORE").ok().map(|p| std::sync::Arc::new(metastore::Store::open(std::path::Path::new(&p)))), config).await.expect("connect");
     println!("connect {:?} product={:?}", t.elapsed(), b.product());
+    // NEWEST=1: the three songs liked last (uri, when).
+    if std::env::var("NEWEST").is_ok() {
+        let mut c = b.raw_collection("collection").await.expect("collection");
+        c.sort_by_key(|(_, at)| -at);
+        for (u, at) in c.iter().filter(|(u, _)| u.starts_with("spotify:track:")).take(3) {
+            println!("{u} added {at}");
+        }
+        b.shutdown();
+        return;
+    }
+    // PLAYLIST_EDIT=1: the playlist protocol end to end on a playlist made for it (made,
+    // renamed, a song in and out, then removed from the account's list again).
+    if std::env::var("PLAYLIST_EDIT").is_ok() {
+        let t = Instant::now();
+        let uri = b.playlist_create("Liquify Frozen test").await.expect("create");
+        let id = uri.rsplit(':').next().unwrap().to_string();
+        async fn listed(b: &native::Browse, id: String) -> bool {
+            b.get("/me/playlists?limit=50", None).await.unwrap().unwrap()["items"].as_array().unwrap().iter().any(|p| p["id"] == id.as_str())
+        }
+        println!("created in {:?}; in the account's list: {}", t.elapsed(), listed(&b, id.clone()).await);
+        b.playlist_rename(&id, "Liquify Frozen test (renamed)").await.expect("rename");
+        b.invalidate_playlist(&id);
+        println!("renamed: {:?}", b.playlist_snapshot(&id).await.expect("snap").header["name"]);
+        let song = b.raw_collection("collection").await.expect("col").into_iter().map(|(u, _)| u).find(|u| u.starts_with("spotify:track:")).unwrap();
+        b.playlist_add(&id, &[song.clone()]).await.expect("add");
+        println!("after add: {} song(s), right one: {}", b.playlist_snapshot(&id).await.unwrap().uris.len(), b.playlist_snapshot(&id).await.unwrap().uris.first() == Some(&song));
+        b.playlist_remove(&id, &song).await.expect("remove");
+        b.invalidate_playlist(&id);
+        println!("after remove: {} song(s)", b.playlist_snapshot(&id).await.unwrap().uris.len());
+        b.rootlist_remove(&uri).await.expect("unfollow");
+        println!("removed from the account's list: {}", !listed(&b, id.clone()).await);
+        b.shutdown();
+        return;
+    }
+    // WRITE=1: a like and an unlike through Spotify's collection (Browse::collection_write)
+    // of a song in one of the account's playlists that isn't liked (so nothing it had
+    // changes: a song liked again would move to the top). Prints no names.
+    if std::env::var("WRITE").is_ok() {
+        let contains = |u: String| { let b = &b; async move { b.get(&format!("/me/library/contains?uris={u}"), None).await.unwrap().unwrap()[0].as_bool() } };
+        let lists = b.get("/me/playlists?limit=50", None).await.unwrap().unwrap();
+        let mut pick = None;
+        'find: for l in lists["items"].as_array().into_iter().flatten() {
+            let Some(id) = l["id"].as_str() else { continue };
+            let snap = b.playlist_snapshot(id).await.expect("snapshot");
+            for u in snap.uris.iter().filter(|u| u.starts_with("spotify:track:")).take(30) {
+                if contains(u.clone()).await == Some(false) { pick = Some(u.clone()); break 'find; }
+            }
+        }
+        let uri = pick.expect("no unliked song found");
+        let t = Instant::now();
+        b.collection_write(&uri, true).await.unwrap().expect("like");
+        println!("like written in {:?}; liked now: {:?}", t.elapsed(), contains(uri.clone()).await);
+        let t = Instant::now();
+        b.collection_write(&uri, false).await.unwrap().expect("unlike");
+        println!("unlike written in {:?}; liked now: {:?}", t.elapsed(), contains(uri.clone()).await);
+        b.shutdown();
+        return;
+    }
     // AVAIL=<playlist ids>: how many songs Spotify's availability rules
     // keep from this account here (counts only).
     if let Ok(ids) = std::env::var("AVAIL") {

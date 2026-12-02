@@ -1,0 +1,231 @@
+//! Android: Spotify's web player in an Android WebView, hosted by
+//! `packaging/android/java/io/github/abbas_ag/liquify/WebPlayerHost.java`, in place of the
+//! desktop's `liquify-player` process. It speaks the same protocol, so
+//! `playback/webplayer.rs` drives it exactly as it drives the process: a command is a JSON
+//! line written to [`Writer`] (each line becomes a call to `WebPlayerHost.send`), and the
+//! host's messages come back as JSON lines on a pipe (`WebPlayerHost.nativeEvent` writes
+//! them), read where the process's stdout is read. The host going away (quit, the sign-in
+//! cancelled) closes the pipe, as a process's exit closes its stdout.
+//!
+//! Every host gets a number (`id`) that each call between the two sides carries: a host
+//! that's replaced can't talk into its successor's pipe.
+
+use anyhow::{Result, anyhow};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
+use jni::sys::jlong;
+use jni::{JNIEnv, JavaVM, NativeMethod};
+use parking_lot::Mutex;
+use std::collections::HashMap;
+use std::io::Write;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock, OnceLock};
+
+/// The page's bridge, as the desktop's player builds it in (player/resources.qrc).
+const BRIDGE: &str = include_str!("../player/bridge.js");
+const CLASS_NAME: &str = "io.github.abbas_ag.liquify.WebPlayerHost";
+
+static APP: Mutex<Option<slint::android::AndroidApp>> = Mutex::new(None);
+static CLASS: OnceLock<GlobalRef> = OnceLock::new();
+static NEXT: AtomicU64 = AtomicU64::new(1);
+/// Each live host's end of its pipe.
+static SINKS: LazyLock<Mutex<HashMap<u64, Sink>>> = LazyLock::new(Default::default);
+
+struct Sink {
+    out: std::io::PipeWriter,
+    closed: Arc<AtomicBool>,
+}
+
+/// The activity the host's windows belong to (set at every `android_main`).
+pub fn set_app(app: &slint::android::AndroidApp) {
+    *APP.lock() = Some(app.clone());
+}
+
+/// A host, as the web player holds it (where the desktop holds its child process).
+pub struct Host {
+    id: u64,
+    closed: Arc<AtomicBool>,
+}
+
+impl Host {
+    /// Gone (quit, closed, or it never started).
+    pub fn exited(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
+
+    /// Ask it to go (what a quit command does).
+    pub fn kill(&self) {
+        if !self.exited() {
+            let _ = send(self.id, r#"{"cmd":"quit"}"#);
+        }
+    }
+}
+
+/// Commands to a host: complete lines go to `WebPlayerHost.send`.
+pub struct Writer {
+    id: u64,
+    buf: Vec<u8>,
+}
+
+impl Write for Writer {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        self.buf.extend_from_slice(b);
+        while let Some(nl) = self.buf.iter().position(|&c| c == b'\n') {
+            let line: Vec<u8> = self.buf.drain(..=nl).collect();
+            let line = String::from_utf8_lossy(&line[..nl]);
+            let line = line.trim();
+            if !line.is_empty() {
+                send(self.id, line).map_err(std::io::Error::other)?;
+            }
+        }
+        Ok(b.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Start a host (see `WebPlayerHost.start` for `config`): the host, the writer for its
+/// commands, and the reader of its messages.
+pub fn start(config: &serde_json::Value) -> Result<(Host, Writer, std::io::PipeReader)> {
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let (reader, writer) = std::io::pipe()?;
+    let closed = Arc::new(AtomicBool::new(false));
+    SINKS.lock().insert(id, Sink { out: writer, closed: closed.clone() });
+    let res = with_env(|env, activity| {
+        let class = host_class(env, activity)?;
+        let bridge = env.new_string(BRIDGE)?;
+        let config = env.new_string(config.to_string())?;
+        env.call_static_method(
+            <&JClass>::from(class.as_obj()),
+            "start",
+            "(Landroid/app/Activity;JLjava/lang/String;Ljava/lang/String;)V",
+            &[JValue::Object(activity), JValue::Long(id as jlong), JValue::Object(&bridge), JValue::Object(&config)],
+        )?;
+        Ok(())
+    });
+    if let Err(e) = res {
+        SINKS.lock().remove(&id);
+        return Err(e);
+    }
+    Ok((Host { id, closed }, Writer { id, buf: Vec::new() }, reader))
+}
+
+/// Liquify's logout: the web player's cookies and site data go (`WebPlayerHost.forget`).
+pub fn forget() {
+    let res = with_env(|env, activity| {
+        let class = host_class(env, activity)?;
+        env.call_static_method(<&JClass>::from(class.as_obj()), "forget", "()V", &[])?;
+        Ok(())
+    });
+    if let Err(e) = res {
+        log::warn!("couldn't sign Spotify's player out: {e:#}");
+    }
+}
+
+/// "Sign in with your computer": the computer's Spotify session (its player's cookies)
+/// into the WebView's cookie store (`WebPlayerHost.importSession`). Not on the main thread.
+pub fn import_session(cookies: &serde_json::Value) -> Result<()> {
+    let json = cookies.to_string();
+    let ok = with_env(|env, activity| {
+        let class = host_class(env, activity)?;
+        let s = env.new_string(&json)?;
+        env.call_static_method(<&JClass>::from(class.as_obj()), "importSession", "(Ljava/lang/String;)Z", &[JValue::Object(&s)])?.z()
+    })?;
+    if !ok {
+        return Err(anyhow!("couldn't hand the sign-in to Spotify's player"));
+    }
+    Ok(())
+}
+
+/// The pairing link `PairActivity` holds for Liquify (the computer's code opened it), once.
+pub fn take_pair_link() -> Option<String> {
+    let r = with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.abbas_ag.liquify.PairActivity")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        let link = env.call_static_method(&JClass::from(class), "take", "()Ljava/lang/String;", &[])?.l()?;
+        if link.is_null() {
+            return Ok(None);
+        }
+        let link = JString::from(link);
+        let text: String = env.get_string(&link)?.into();
+        Ok(Some(text))
+    });
+    match r {
+        Ok(link) => link,
+        Err(e) => {
+            log::warn!("pairing link: {e:#}");
+            None
+        }
+    }
+}
+
+/// Whether the WebView has a cookie store (it has been used, so a Spotify session may be
+/// saved there), as the desktop checks its profile's.
+pub fn has_cookies() -> bool {
+    let files = crate::android::files_dir();
+    files.parent().is_some_and(|data| data.join("app_webview/Default/Cookies").is_file())
+}
+
+fn send(id: u64, line: &str) -> Result<()> {
+    with_env(|env, activity| {
+        let class = host_class(env, activity)?;
+        let line = env.new_string(line)?;
+        env.call_static_method(<&JClass>::from(class.as_obj()), "send", "(JLjava/lang/String;)V", &[JValue::Long(id as jlong), JValue::Object(&line)])?;
+        Ok(())
+    })
+}
+
+/// Run `f` with this thread's JNI environment and the activity.
+fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) -> Result<T> {
+    let app = APP.lock().clone().ok_or_else(|| anyhow!("Android's activity isn't there"))?;
+    // SAFETY: the pointers are the process's JavaVM and the activity's global reference,
+    // from android-activity, valid while the app runs.
+    let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
+    let mut env = vm.attach_current_thread_permanently()?;
+    let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
+    let res = f(&mut env, &activity);
+    if env.exception_check().unwrap_or(false) {
+        let _ = env.exception_describe();
+        let _ = env.exception_clear();
+    }
+    res.map_err(|e| anyhow!("Spotify's player host: {e}"))
+}
+
+/// The host's class, from the app's own class loader (a native thread's FindClass only
+/// sees the system's), with its native methods registered: once.
+fn host_class(env: &mut JNIEnv, activity: &JObject) -> jni::errors::Result<&'static GlobalRef> {
+    if let Some(c) = CLASS.get() {
+        return Ok(c);
+    }
+    let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string(CLASS_NAME)?;
+    let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+    let class = JClass::from(class);
+    env.register_native_methods(
+        &class,
+        &[
+            NativeMethod { name: "nativeEvent".into(), sig: "(JLjava/lang/String;)V".into(), fn_ptr: native_event as *mut std::ffi::c_void },
+            NativeMethod { name: "nativeClosed".into(), sig: "(J)V".into(), fn_ptr: native_closed as *mut std::ffi::c_void },
+        ],
+    )?;
+    let global = env.new_global_ref(class)?;
+    Ok(CLASS.get_or_init(|| global))
+}
+
+/// `WebPlayerHost.nativeEvent`: a message, onto the host's pipe.
+extern "system" fn native_event(mut env: JNIEnv, _class: JClass, id: jlong, line: JString) {
+    let Ok(line) = env.get_string(&line) else { return };
+    let line: String = line.into();
+    if let Some(s) = SINKS.lock().get_mut(&(id as u64)) {
+        let _ = writeln!(s.out, "{line}");
+    }
+}
+
+/// `WebPlayerHost.nativeClosed`: the host is gone; its pipe closes (the reader ends).
+extern "system" fn native_closed(_env: JNIEnv, _class: JClass, id: jlong) {
+    if let Some(s) = SINKS.lock().remove(&(id as u64)) {
+        s.closed.store(true, Ordering::Release);
+    }
+}

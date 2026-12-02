@@ -17,10 +17,16 @@ export component TickerText inherits Rectangle {
     in property <int> font-weight: 400;
     in property <string> font-family;
     in property <length> letter-spacing;
-    min-height: now.preferred-height;
-    preferred-height: now.preferred-height;
-    max-height: now.preferred-height;
+    // Two: a long title wraps onto a second line (the block keeps two lines'
+    // height, the text at its foot, so nothing below moves from song to song).
+    in property <int> lines: 1;
+    property <length> line-h: root.font-size * 1.22;
+    min-height: root.lines > 1 ? root.line-h * root.lines : now.preferred-height;
+    preferred-height: self.min-height;
+    max-height: self.min-height;
     clip: true;
+    // Only a real change rolls (the same name rolling out and back in showed it twice).
+    property <bool> rolling: root.entering && root.previous != root.text;
     property <length> travel: Motion.full ? root.height * 0.9 * root.dir : 0;
     old := Text {
         width: parent.width;
@@ -31,10 +37,13 @@ export component TickerText inherits Rectangle {
         font-family: root.font-family;
         letter-spacing: root.letter-spacing;
         overflow: elide;
-        y: root.entering ? 0 : -root.travel;
-        opacity: root.entering ? 1 : 0;
-        animate y { duration: root.entering ? 0ms : Motion.layout; easing: cubic-bezier(0.55, 0, 0.75, 0.4); }
-        animate opacity { duration: root.entering ? 0ms : Motion.fade; easing: ease-in; }
+        wrap: root.lines > 1 ? word-wrap : no-wrap;
+        height: parent.height;
+        vertical-alignment: bottom;
+        y: root.rolling ? 0 : -root.travel;
+        opacity: root.rolling ? 1 : 0;
+        animate y { duration: root.rolling ? 0ms : Motion.layout; easing: cubic-bezier(0.55, 0, 0.75, 0.4); }
+        animate opacity { duration: root.rolling ? 0ms : Motion.fade; easing: ease-in; }
         visible: self.opacity > 0.01;
     }
     now := Text {
@@ -46,10 +55,13 @@ export component TickerText inherits Rectangle {
         font-family: root.font-family;
         letter-spacing: root.letter-spacing;
         overflow: elide;
-        y: root.entering ? root.travel : 0;
-        opacity: root.entering ? 0 : 1;
-        animate y { duration: root.entering ? 0ms : Motion.sheet; easing: spring(0.22); }
-        animate opacity { duration: root.entering ? 0ms : Motion.layout; easing: ease-out; }
+        wrap: root.lines > 1 ? word-wrap : no-wrap;
+        height: parent.height;
+        vertical-alignment: bottom;
+        y: root.rolling ? root.travel : 0;
+        opacity: root.rolling ? 0 : 1;
+        animate y { duration: root.rolling ? 0ms : Motion.sheet; easing: spring(0.22); }
+        animate opacity { duration: root.rolling ? 0ms : Motion.layout; easing: ease-out; }
     }
 }
 
@@ -466,21 +478,63 @@ export component TrackRow inherits Rectangle {
     in property <Row> data;
     in property <bool> show-art: true;
     in property <bool> show-album: true;
+    // "Recommended songs": an Add button puts the song in the open list.
+    in property <bool> add-button;
+    callback add();
     property <bool> selected: State.sel-list == root.data.list && State.sel-index == root.data.index;
     property <bool> hot: ta.has-hover;
     height: 56px;
     init => { if root.show-art && !data.has-image { State.row-art(data.list, data.index); } }
     changed data => { if root.show-art && !data.has-image { State.row-art(data.list, data.index); } }
 
+    // Under a finger: a tap plays (there's no double tap to learn), and a
+    // long press opens the menu a right click opens with a mouse.
+    property <bool> long-pressed;
+    hold := Timer {
+        interval: 480ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if ta.pressed {
+                root.long-pressed = true;
+                State.haptic(2);
+                State.sel-list = root.data.list;
+                State.sel-index = root.data.index;
+                State.row-menu(root.data.list, root.data.index, ta.absolute-position.x + ta.mouse-x, ta.absolute-position.y + ta.mouse-y);
+            }
+        }
+    }
     ta := Tap {
         accessible-role: list-item;
         accessible-label: root.data.title;
+        // `clicked` comes before the release's pointer event: a long press
+        // that opened the menu is not also a tap.
         clicked => {
-            State.sel-list = root.data.list;
-            State.sel-index = root.data.index;
+            if root.long-pressed {
+                root.long-pressed = false;
+            } else if Motion.touch {
+                State.sel-list = root.data.list;
+                State.sel-index = root.data.index;
+                State.play-row(root.data.list, root.data.index);
+            } else {
+                State.sel-list = root.data.list;
+                State.sel-index = root.data.index;
+            }
         }
-        double-clicked => { State.play-row(root.data.list, root.data.index); }
+        double-clicked => { if !Motion.touch { State.play-row(root.data.list, root.data.index); } }
+        moved => {
+            // A finger that moves is scrolling, not holding.
+            if abs(self.mouse-x - self.pressed-x) > 10px || abs(self.mouse-y - self.pressed-y) > 10px { hold.running = false; }
+        }
         pointer-event(e) => {
+            if Motion.touch && e.kind == PointerEventKind.down {
+                root.long-pressed = false;
+                hold.running = true;
+            }
+            if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                hold.running = false;
+                if e.kind == PointerEventKind.cancel { root.long-pressed = false; }
+            }
             if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
                 State.sel-list = root.data.list;
                 State.sel-index = root.data.index;
@@ -578,6 +632,7 @@ export component TrackRow inherits Rectangle {
                 }
                 HorizontalLayout {
                     spacing: 6px;
+                    if root.data.pick: Icon { y: 1px; source: Icons.sparkle; width: 14px; height: 14px; tint: Theme.accent; }
                     if root.data.explicit: Rectangle {
                         width: 15px;
                         height: 15px;
@@ -604,19 +659,46 @@ export component TrackRow inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if !root.data.local: ToolbarButton {
-                label: (root.data.liked ? "Unlike " : "Like ") + root.data.title;
+            // Add to a playlist: the song's playlist picker, right under the button. (Rows
+            // that already offer "Add" to the list on screen don't need a second one.)
+            if !root.add-button: ToolbarButton {
+                label: "Add " + root.data.title + " to a playlist";
                 y: (parent.height - self.height) / 2;
-                size: 32px;
-                icon-size: 16px;
-                icon: root.data.liked ? Icons.heart-fill : Icons.heart;
-                tint: root.data.liked ? Theme.accent : Theme.text-2;
-                opacity: root.data.liked || root.hot ? 1 : 0;
-                animate opacity { duration: Motion.fade; }
-                visible: self.opacity > 0;
-                clicked => { State.like-row(root.data.list, root.data.index); }
+                size: Motion.touch ? 40px : 32px;
+                icon-size: Motion.touch ? 18px : 16px;
+                icon: Icons.plus;
+                tint: root.hot ? Theme.text-2 : Theme.text-3;
+                clicked => {
+                    State.haptic(0);
+                    State.add-row-to-playlist(root.data.list, root.data.index, self.absolute-position.x, self.absolute-position.y + self.height);
+                }
             }
-            Text {
+            // Liked Songs: always there on a Spotify song (no hunting for it under the
+            // pointer, and a finger has nothing to hover), quiet until the song is liked.
+            if !root.data.local: ToolbarButton {
+                label: root.data.liked ? "Remove " + root.data.title + " from Liked Songs" : "Add " + root.data.title + " to Liked Songs";
+                y: (parent.height - self.height) / 2;
+                size: Motion.touch ? 40px : 32px;
+                icon-size: Motion.touch ? 18px : 16px;
+                icon: root.data.liked ? Icons.heart-fill : Icons.heart;
+                active: root.data.liked;
+                burst: true;
+                tint: root.data.liked ? Theme.accent : root.hot ? Theme.text-2 : Theme.text-3;
+                clicked => { State.haptic(0); State.like-row(root.data.list, root.data.index); }
+            }
+            if root.add-button: ToolbarButton {
+                y: (parent.height - self.height) / 2;
+                label: "Add " + root.data.title + " to this list";
+                text: "Add";
+                icon: Icons.plus;
+                size: 32px;
+                icon-size: 14px;
+                tint: Theme.text;
+                clicked => { State.haptic(1); root.add(); }
+            }
+            // (A phone's narrow row keeps its room for the title and the buttons, as
+            // Spotify's own phone app does: no duration there.)
+            if (!root.add-button || State.width-class > 0) && !(Motion.touch && State.width-class == 0): Text {
                 width: 44px;
                 text: root.data.duration;
                 color: Theme.text-3;
@@ -624,7 +706,8 @@ export component TrackRow inherits Rectangle {
                 horizontal-alignment: right;
                 vertical-alignment: center;
             }
-            ToolbarButton {
+            // (A finger long-presses the row for these: no hidden button taking up room.)
+            if !Motion.touch: ToolbarButton {
                 y: (parent.height - self.height) / 2;
                 size: 32px;
                 icon-size: 16px;

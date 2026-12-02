@@ -121,3 +121,26 @@ Tests: `recently_used_transients_outlive_idle_flushes`,
   ±0.75 of an 8-bit level (scaled by the glass's alpha) to its result. The
   frost is a slow, dark gradient of the backdrop, and rounded straight to
   8 bits it showed visible bands inside the sidebar and player panels.
+
+## Phones (tiled GPUs): fewer screen copies, smaller blurs
+
+Measured on an HONOR BKQ-N49 (Adreno, 1256×2808, 120 Hz) with GPU timer queries
+(`debug.liquify.gputime`, see Liquify's `src/android.rs`), scrolling Home:
+
+- `glass.rs` `blur_scale`: a glass blur's copy is made at the scale the blur
+  runs at. At a half, a dense screen's frost (7.33 CSS px × 2.975) exceeded the
+  shader's per-pass bound, so the chain halved it again, blurred and scaled it
+  back up: three more passes, each switching the render target. Now a quarter
+  (an eighth for wide progressive blurs), the skipped columns averaged by a short
+  blur along x in the copy; the frost already came from quarter-resolution data.
+  Desktops at 1–2× keep the half. Test: `a_dense_screen_blurs_glass_at_the_scale_the_blur_runs_at`.
+- `GlassMaterial::Rim` (Slint `glass-material: 5`, shader `rimOnly`, `FinishBlur::over`):
+  Clear glass's rim light, side shade, glow and specular over a faint veil (or its
+  tint), drawn source-over without reading the backdrop. Every screen read makes
+  a tiled GPU write out and reload the frame drawn so far; glass over glass (a
+  lens on a bar, a button on the player bar) cost one each, for a refraction of
+  frost that barely shows. Liquify uses it for Clear glass on touch screens:
+  full-screen copies went from 5 to 2–3 a frame.
+- With Liquify's backdrop drawn once into a layer (`cache-rendering-hint` in
+  `ui/app.slint`), GPU time per frame went from p50 ≈ 4.0 / p90 8–9 / max 10.4 ms
+  to p50 2.0–2.5 / p90 5–5.9 / max 6.2 ms: every frame inside 120 Hz's 8.33 ms.

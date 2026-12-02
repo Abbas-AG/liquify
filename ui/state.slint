@@ -29,6 +29,7 @@ export struct Row {
     active: bool,      // this row is the playing track
     liked: bool,
     local: bool,
+    pick: bool,        // Smart Shuffle added it (a recommendation)
 }
 
 export struct Section {
@@ -56,6 +57,9 @@ export global State {
     in property <length> pointer-x: -10000px;
     in property <length> pointer-y: -10000px;
     in property <bool> pointer-in;
+    // A touch screen (Android): what follows a drag tracks the finger
+    // directly; a spring trailing under a finger reads as lag (Motion.touch).
+    in property <bool> touch;
     // Track selection: a single click selects a row, a double click plays it.
     in-out property <string> sel-list;
     in-out property <int> sel-index: -1;
@@ -85,6 +89,15 @@ export global State {
     in-out property <string> library-tab: "playlists"; // playlists|albums|artists
     in-out property <string> local-tab: "albums";      // albums|tracks|playlists
     in-out property <int> width-class: 2;   // 0 compact, 1 medium, 2 wide (set by window)
+    // A phone: a touch screen at the compact width. Navigation moves to a
+    // bar along the bottom and the pages take the whole width.
+    out property <bool> phone: root.touch && root.width-class == 0;
+    // Room the system keeps at the window's edges (Android's status bar and
+    // gesture bar), set by the window from its safe-area insets.
+    // A phone's Settings: the list of sections (true), or one open.
+    in-out property <bool> settings-list: true;
+    in-out property <length> safe-top;
+    in-out property <length> safe-bottom;
 
     // ------------------------------------------------------------ account
     in property <bool> logged-in;
@@ -95,7 +108,7 @@ export global State {
     in property <string> login-stage;
     // What every Sign in button says, following the sign-in.
     out property <string> login-label: !logging-in ? "Sign in with Spotify"
-        : login-stage == "window" ? "Continue in the Spotify window"
+        : login-stage == "window" ? (phone ? "Continue on Spotify's page" : "Continue in the Spotify window")
         : login-stage == "browser" ? "Continue in your browser"
         : login-stage == "opening" ? "Opening Spotify…"
         : "Signing in…";
@@ -105,6 +118,8 @@ export global State {
     in property <bool> has-user-avatar;
     in property <string> plan;              // "Premium" | "Free" | ""
     in property <bool> free-plan;
+    // Spotify plays through its web player here, which has yet to be signed in.
+    in property <bool> player-needs-login;
     in property <string> engine-state;      // short human status
     in property <bool> webplayer-running;
 
@@ -157,6 +172,15 @@ export global State {
     in property <string> d-rows-title;
     in property <[Card]> d-cards;
     in property <string> d-cards-title;
+    // "Recommended songs" under the list (pages.rs load_reco): Spotify's
+    // picks for a Spotify list, the library's for local music.
+    in property <[Row]> d-reco;
+    in property <string> d-reco-title;      // "" = no section
+    in property <string> d-reco-sub;
+    in property <bool> d-reco-add;          // the open list takes songs (Add)
+    in property <bool> d-reco-loading;
+    // The open list can start in Smart Shuffle.
+    in property <bool> d-can-smart;
     in property <color> d-tint: #3a3f6a;
     // Light from the page's artwork: a glow behind the cover.
     in property <color> d-glow: #5b64c8;
@@ -164,6 +188,8 @@ export global State {
     // ------------------------------------------------------------ now playing
     in property <bool> np-active;
     in property <bool> np-playing;
+    // The bass visualizer's pulse, 0…1, following the music's bass (src/ui/visualizer.rs).
+    in property <float> bass;
     in property <bool> np-buffering;
     in property <string> np-title;
     in property <string> np-artist;
@@ -201,6 +227,11 @@ export global State {
     in property <bool> np-has-artist;
     in-out property <int> volume: 70;
     in property <bool> shuffle;
+    // Smart Shuffle (shuffle with recommended songs mixed in) is on.
+    in property <bool> smart-shuffle;
+    // The playing list allows Smart Shuffle (the shuffle button goes
+    // off → shuffle → Smart Shuffle → off there).
+    in property <bool> can-smart-shuffle;
     in property <string> repeat: "off";     // off|all|one
 
     // ------------------------------------------------------------ dynamic backdrop
@@ -209,6 +240,12 @@ export global State {
     in property <bool> bg-show-a: true;
     in property <bool> bg-has-art;
     in property <color> accent: #8b9cff;
+    // Liquify Frozen's winter look (Settings → Display) and its snowfall.
+    in property <bool> frozen: true;
+    in property <bool> snowfall: true;
+    // The winter clock (seconds) the snowfall's timer moves on: the Christmas lights
+    // twinkle with it (and stay still when it doesn't run).
+    in-out property <float> winter-t;
     in property <color> base: #161826;
     in property <bool> translucent;
     // Faint grain tiled over the backdrop (dithers its gradients; art.rs).
@@ -289,6 +326,7 @@ export global State {
     in property <[string]> bitrate-labels;
     in property <int> bitrate-index;
     in property <bool> s-normalisation;
+    in property <bool> s-bass-viz;
     in property <bool> s-close-to-tray;
     in property <bool> s-notifications;
     in property <bool> s-match-rate;
@@ -298,6 +336,8 @@ export global State {
     in property <int> s-cache-mb;
     in property <int> s-idle-minutes;
     in property <[string]> s-music-dirs;
+    // Their names as a phone shows them (Music, Download).
+    in property <[string]> s-music-dir-labels;
     in property <string> s-import-dir;
     in property <string> s-scan-status;
     in property <string> version;
@@ -314,10 +354,16 @@ export global State {
     callback play-row(string, int);
     callback row-menu(string, int, length, length);
     callback like-row(string, int);
+    // The song's "+": its playlist picker, opened under the button at (x, y).
+    callback add-row-to-playlist(string, int, length, length);
+    callback add-current-to-playlist(length, length);
     callback menu-pick(string);
     callback search(string);
     callback detail-play();
     callback detail-shuffle();
+    callback detail-smart();
+    callback reco-add(int);
+    callback reco-refresh();
     callback detail-save();
     callback detail-rename();
     callback detail-delete();
@@ -325,6 +371,19 @@ export global State {
     callback set-local-tab(string);
 
     callback toggle-play();
+    // A light haptic tap on a phone: 0 tick, 1 confirm, 2 press, 3 reject, 4 a drag
+    // passing the point where letting go acts, 5 back under it (desktop: nothing).
+    callback haptic(int);
+    // A swipe on the playing song: 1 next, -1 previous (the song it showed plays).
+    callback swipe(int);
+    // The covers either side of the playing song, loaded ahead for a swipe.
+    in property <image> np-prev-art;
+    in property <image> np-next-art;
+    in property <bool> np-has-prev-art;
+    in property <bool> np-has-next-art;
+    // Swiping the Now Playing sheet down: how far it follows the finger.
+    in-out property <length> np-drag;
+    in-out property <bool> np-dragging;
     callback next();
     callback prev();
     callback seek(int);                     // ms
@@ -349,6 +408,15 @@ export global State {
     callback save-log();
     // Spotify Free's player: its own sign-in, in Liquify's sign-in window.
     callback login-player();
+    // "Set up your phone" (desktop): a QR code the phone's camera opens; Liquify on the
+    // phone then signs in with this computer's Spotify session (core/pairing.rs).
+    in-out property <bool> pair-open;
+    in property <string> pair-stage;        // making | ready | error
+    in property <string> pair-error;
+    in property <image> pair-qr;
+    in property <int> pair-seconds;          // left before the code hides itself
+    callback pair-phone();
+    callback pair-close();
     callback logout();
     callback recheck-plan();
     callback prompt-accept(string);

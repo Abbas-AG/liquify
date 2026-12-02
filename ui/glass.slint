@@ -37,8 +37,10 @@ export global GlassMath {
     // The axis of the specular highlights for glass centred at (x, y) in the
     // window: toward the pointer, else top left / bottom right at rest
     // (dom/specular.ts lightAngle). Reduce Motion keeps them at rest.
+    // A touch screen keeps them at rest: under a finger the light turning
+    // with every touch reads as flicker, not as a light.
     public pure function light(x: length, y: length) -> angle {
-        if !State.pointer-in || !Motion.full {
+        if Motion.touch || !State.pointer-in || !Motion.full {
             return -135deg;
         }
         let dx = State.pointer-x - x;
@@ -64,9 +66,18 @@ export component GlassMaterial inherits Rectangle {
     in property <length> glow-x;
     in property <length> glow-y;
     border-radius: radius;
-    glass-material: State.reduce-transparency ? 0 : material;
+    // On a touch screen (a phone's tiled GPU), Clear glass is rim glass (5):
+    // the same rim, light and tint without reading what's beneath, which
+    // would cost a copy of the whole frame each (see vendor/femtovg glass.rs).
+    glass-material: State.reduce-transparency ? 0 : State.touch && material == 1 ? 5 : material;
     glass-dark: Theme.dark;
-    glass-refraction: refraction;
+    // The bass visualizer: with each beat the glass swells a little wider than
+    // tall and its lens bends the light more, then settles (State.bass rises
+    // fast and falls back slower). What's on the glass stays still.
+    property <float> beat: State.s-bass-viz && Motion.full ? State.bass : 0;
+    transform-scale-x: 1 + 0.012 * root.beat;
+    transform-scale-y: 1 + 0.005 * root.beat;
+    glass-refraction: refraction * (1 + 0.7 * root.beat);
     glass-tint: tint;
     // The light glides to where it's asked (a direction, so it turns the
     // short way round) with a soft settle instead of snapping to the
@@ -77,13 +88,13 @@ export component GlassMaterial inherits Rectangle {
     animate lx, ly { duration: Motion.full ? 420ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
     property <length> gx: root.glow-x;
     property <length> gy: root.glow-y;
-    animate gx, gy { duration: Motion.full ? 160ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-    property <length> near-d: !State.pointer-in ? 1000px : sqrt(
+    animate gx, gy { duration: Motion.full && !Motion.touch ? 160ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    property <length> near-d: Motion.touch || !State.pointer-in ? 1000px : sqrt(
         pow(max(0px, abs(State.pointer-x - self.absolute-position.x - self.width / 2) - self.width / 2) / 1px, 2)
         + pow(max(0px, abs(State.pointer-y - self.absolute-position.y - self.height / 2) - self.height / 2) / 1px, 2)) * 1px;
     property <float> near: Motion.full ? clamp(1 - root.near-d / 260px, 0, 1) : 0;
     animate near { duration: 320ms; easing: ease-out; }
-    glass-specular: specular ? 0.86 + 0.14 * root.near : 0.0;
+    glass-specular: specular ? min(1.0, 0.86 + 0.14 * root.near + 0.14 * root.beat) : 0.0;
     glass-light-angle: atan2(root.ly, root.lx);
     glass-glow: glow;
     glass-glow-x: gx;
@@ -136,6 +147,15 @@ export component GlassSurface inherits Rectangle {
         glow-x: hover.mouse-x;
         glow-y: hover.mouse-y;
         opacity: root.fade;
+    }
+    // Liquify Frozen: frost along the glass's top edge, a cold light settling on it.
+    if State.frozen && root.height > 24px: Rectangle {
+        y: 0;
+        height: min(26px, root.height * 0.4);
+        border-top-left-radius: root.radius;
+        border-top-right-radius: root.radius;
+        opacity: root.fade;
+        background: @linear-gradient(180deg, #e8f4ff26 0%, #e8f4ff0d 55%, #e8f4ff00 100%);
     }
     // An ancestor of the children: it follows the pointer over them
     // without taking their input (TouchArea hovers before its children).
@@ -234,18 +254,22 @@ export component GlassButton inherits Rectangle {
     animate glow { duration: root.down ? Motion.press : Motion.glow; easing: spring(0.0); }
     property <length> big: max(self.width, self.height);
     property <bool> small: big <= 72px;
+    // Held and dragged, the button gives: it follows the pointer with a
+    // rubber band (a small one from the press point, a big one past its
+    // edges). Under a finger every size follows from the press point.
+    property <bool> follow: small || Motion.touch;
     property <length> ox: !root.down || !Motion.full ? 0px
-        : small ? ta.mouse-x - ta.pressed-x : ta.mouse-x - clamp(ta.mouse-x, 0px, self.width);
+        : follow ? ta.mouse-x - ta.pressed-x : ta.mouse-x - clamp(ta.mouse-x, 0px, self.width);
     property <length> oy: !root.down || !Motion.full ? 0px
-        : small ? ta.mouse-y - ta.pressed-y : ta.mouse-y - clamp(ta.mouse-y, 0px, self.height);
-    property <length> limit: small ? 4px + 0.15 * big : min(10px, 3px + 0.04 * big);
+        : follow ? ta.mouse-y - ta.pressed-y : ta.mouse-y - clamp(ta.mouse-y, 0px, self.height);
+    property <length> limit: small ? 6px + 0.2 * big : min(16px, 5px + 0.07 * big);
     property <length> tx: GlassMath.rubber(ox, limit);
     property <length> ty: GlassMath.rubber(oy, limit);
     animate tx, ty { duration: root.down ? Motion.track : Motion.release; easing: spring(0.2); }
-    property <float> grow: Motion.full ? min(0.16, 8px / big) * press : 0;
-    property <float> cap: small ? 0.2 : 0.12;
-    property <float> ex: min(cap, 0.5 * abs(tx) / max(1px, self.width));
-    property <float> ey: min(cap, 0.5 * abs(ty) / max(1px, self.height));
+    property <float> grow: Motion.full ? min(0.18, 10px / big) * press : 0;
+    property <float> cap: small ? 0.24 : 0.16;
+    property <float> ex: min(cap, 0.6 * abs(tx) / max(1px, self.width));
+    property <float> ey: min(cap, 0.6 * abs(ty) / max(1px, self.height));
     property <angle> light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
 
     if root.ok-prime: Rectangle {
@@ -491,6 +515,11 @@ export component GlassTabs inherits Rectangle {
     in property <[string]> values;
     in property <string> current;
     in property <length> item-min: 76px;
+    // Icons instead of the labels (which stay the accessible names); a
+    // shadow under the bar for one that floats (the phone's navigation).
+    in property <[image]> icons;
+    in property <length> icon-size: 22px;
+    in property <bool> elevated;
     callback picked(string);
     height: 40px;
     min-width: max(1, root.labels.length) * root.item-min + 8px;
@@ -503,36 +532,91 @@ export component GlassTabs inherits Rectangle {
         if root.values.length > 4 && root.values[4] == v { return 4; }
         if root.values.length > 5 && root.values[5] == v { return 5; }
         if root.values.length > 6 && root.values[6] == v { return 6; }
-        return 0;
+        // None of them (the phone's navigation on an album page): no lens.
+        return -1;
     }
     property <length> seg: (self.width - 8px) / max(1, root.labels.length);
     property <length> left-target: 4px + root.seg * root.idx;
-    property <length> lens-left: left-target;
-    property <length> lens-right: left-target + root.seg;
+    // Hold a tab and drag: the lens comes off its place and follows the
+    // finger (or the mouse), the tab under it lights up, and letting go
+    // there picks it. A tap still picks the tab tapped. The lens catches
+    // the finger on a short spring (no jump), then tracks it.
+    property <bool> held;
+    property <bool> dragging;
+    property <bool> caught;
+    property <length> finger;
+    property <bool> drag-right;
+    property <int> under: max(0, min(root.labels.length - 1, floor((root.finger - 4px) / max(1px, root.seg))));
+    property <int> lit: root.dragging ? root.under : root.idx;
+    // Past the first or last tab the lens follows with a rubber band.
+    property <length> lo: 4px + root.seg / 2;
+    property <length> hi: root.width - 4px - root.seg / 2;
+    property <length> past: root.finger < root.lo ? root.finger - root.lo : root.finger > root.hi ? root.finger - root.hi : 0px;
+    property <length> lens-c: clamp(root.finger, root.lo, root.hi) + GlassMath.rubber(root.past, 18px);
+    property <length> lens-left: root.dragging ? root.lens-c - root.seg / 2 : root.left-target;
+    property <length> lens-right: root.dragging ? root.lens-c + root.seg / 2 : root.left-target + root.seg;
     property <bool> forward;
     property <length> last: left-target;
     changed left-target => {
         self.forward = root.left-target > root.last;
         self.last = root.left-target;
     }
-    animate lens-left { duration: root.forward ? Motion.release : Motion.layout * 0.85; easing: spring(0.3); }
-    animate lens-right { duration: root.forward ? Motion.layout * 0.85 : Motion.release; easing: spring(0.3); }
+    // Jelly: while dragged, the edge in front stays under the finger and the
+    // edge behind chases it, so a quick drag pulls the lens long and thin and
+    // it draws back together when the finger stops. The chase is an ease-out,
+    // not a spring: its target moves every frame, and a spring restarted each
+    // frame starts from rest each time (it stutters, then bounces back when
+    // the finger stops); an ease-out starts fast, so the restarts blend into
+    // one glide. Let go, the lens settles on a spring.
+    property <duration> lead: root.caught ? Motion.track : root.trail;
+    property <duration> trail: Motion.full ? 90ms : 0ms;
+    animate lens-left {
+        duration: root.dragging ? (root.drag-right ? root.trail : root.lead) : root.forward ? Motion.release : Motion.layout * 0.85;
+        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.32);
+    }
+    animate lens-right {
+        duration: root.dragging ? (root.drag-right ? root.lead : root.trail) : root.forward ? Motion.layout * 0.85 : Motion.release;
+        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.32);
+    }
+    catch := Timer {
+        interval: max(1ms, root.trail);
+        running: false;
+        triggered => { root.caught = true; self.running = false; }
+    }
+    // Held, the lens is picked up: it pops out taller than the bar and wider
+    // than its tab with an overshoot, and magnifies more, then drops back
+    // in with a wobble when let go.
+    property <float> lift: root.held ? 1 : 0;
+    animate lift { duration: Motion.full ? (root.held ? 420ms : Motion.release) : 0ms; easing: spring(0.45); }
+    function release(up: bool) {
+        if up && root.dragging && root.under < root.values.length && root.values[root.under] != root.current {
+            State.haptic(0);
+            root.picked(root.values[root.under]);
+        }
+        root.held = false;
+        root.dragging = false;
+        catch.running = false;
+    }
     // Stretched between two tabs it thins, like a drop pulled long.
     property <float> stretch: max(0, (root.lens-right - root.lens-left - root.seg) / max(1px, root.seg));
+    property <length> grow: 9px * root.lift;
     GlassSurface {
         material: 2;
         radius: root.height / 2;
         interactive: true;
         blocks: false;
+        elevated: root.elevated;
     }
     GlassMaterial {
-        x: root.lens-left;
-        width: max(24px, root.lens-right - root.lens-left);
-        height: (root.height - 8px) * (1 - 0.18 * min(1, root.stretch));
+        opacity: root.idx >= 0 || root.dragging ? 1 : 0;
+        animate opacity { duration: Motion.fade; }
+        x: root.lens-left - root.grow;
+        width: max(24px, root.lens-right - root.lens-left + 2 * root.grow);
+        height: (root.height - 8px + 16px * root.lift) * (1 - 0.26 * min(1, root.stretch));
         y: (root.height - self.height) / 2;
         material: 1;
         radius: self.height / 2;
-        refraction: 10px;
+        refraction: 10px + 10px * root.lift;
         specular: true;
         light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
     }
@@ -543,12 +627,47 @@ export component GlassTabs inherits Rectangle {
         y: 4px;
         width: root.seg;
         height: root.height - 8px;
-        clicked => { if root.values[i] != root.current { root.picked(root.values[i]); } }
-        Text {
+        // A pressed TouchArea keeps the pointer while it's dragged past its
+        // edges, so the tab first held follows the whole drag.
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.held = true;
+                root.finger = self.x + self.mouse-x;
+            } else if e.kind == PointerEventKind.up {
+                root.release(true);
+            } else if e.kind == PointerEventKind.cancel {
+                root.release(false);
+            }
+        }
+        moved => {
+            if self.pressed {
+                let f = self.x + self.mouse-x;
+                if f > root.finger + 0.5px { root.drag-right = true; }
+                if f < root.finger - 0.5px { root.drag-right = false; }
+                root.finger = f;
+                if !root.dragging && abs(self.mouse-x - self.pressed-x) > 6px {
+                    root.caught = false;
+                    root.dragging = true;
+                    catch.running = true;
+                }
+            }
+        }
+        clicked => { if root.values[i] != root.current { State.haptic(0); root.picked(root.values[i]); } }
+        if root.icons.length > i: Image {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            width: root.icon-size;
+            height: root.icon-size;
+            source: root.icons[i];
+            colorize: i == root.lit ? Theme.accent : Theme.text;
+            opacity: i == root.lit ? 1 : 0.72;
+            animate opacity { duration: Motion.fade; }
+        }
+        if root.icons.length <= i: Text {
             text: label;
             font-size: 13.5px;
-            font-weight: i == root.idx ? 650 : 520;
-            color: i == root.idx ? Theme.text : Theme.text-2;
+            font-weight: i == root.lit ? 650 : 520;
+            color: i == root.lit ? Theme.text : Theme.text-2;
             horizontal-alignment: center;
             vertical-alignment: center;
             animate color { duration: Motion.fade; }
@@ -642,7 +761,7 @@ export component GlassSlider inherits Rectangle {
     // quick spring: a hair behind while dragged, a little past when it stops.
     property <length> th: root.track-height * (1 + 0.38 * root.swell) * (1 - 0.32 * root.pull) * (1 - 0.14 * root.stretch);
     property <length> fill-end: root.at(root.shown);
-    animate fill-end { duration: (ta.pressed || root.glide) && Motion.full ? 240ms : 0ms; easing: spring(0.42); }
+    animate fill-end { duration: ((ta.pressed && !Motion.touch) || root.glide) && Motion.full ? 240ms : 0ms; easing: spring(0.42); }
     property <length> track-left: min(0px, root.over);
     Rectangle {
         x: root.track-left;
@@ -760,24 +879,60 @@ export component GlassSwitch inherits Rectangle {
     // A press lifts the thumb into a glass lens (with a little overshoot).
     property <float> lift: ta.pressed ? 1 : 0;
     animate lift { duration: Motion.full ? 380ms : 0ms; easing: spring(0.4); }
+
+    // Hold and drag: the lens follows the finger (or the mouse) across the
+    // track, the track's colour follows how far across it is, and letting
+    // go past the middle switches; short of it, it drops back with a
+    // wobble. Past either end it follows on a rubber band. A tap still
+    // toggles.
+    property <length> off-c: 18px;          // the thumb's centre when off / on
+    property <length> on-c: 36px;
+    property <bool> dragging;
+    property <bool> swallow;                // a drag's release is not a click
+    property <bool> drag-right;
+    property <length> grab;                 // finger's offset from the thumb's centre
+    property <length> finger;
+    property <length> c: root.finger - root.grab;
+    property <length> past: root.c < root.off-c ? root.c - root.off-c : root.c > root.on-c ? root.c - root.on-c : 0px;
+    property <length> cc: clamp(root.c, root.off-c, root.on-c) + GlassMath.rubber(root.past, 8px);
+    property <float> pos: !root.dragging ? (root.checked ? 1 : 0) : (clamp(root.c, root.off-c, root.on-c) - root.off-c) / (root.on-c - root.off-c);
+    function release(up: bool) {
+        if up && root.dragging {
+            root.swallow = true;
+            if (root.pos > 0.5) != root.checked { State.haptic(0); root.toggled(root.pos > 0.5); }
+        }
+        root.dragging = false;
+    }
+
     Rectangle {
         border-radius: self.height / 2;
-        background: root.checked ? Theme.accent : (Theme.dark ? #80808066 : #80808059);
-        animate background { duration: 200ms; easing: ease-in-out; }
+        property <color> off: Theme.dark ? #80808066 : #80808059;
+        background: root.dragging ? Theme.accent.mix(self.off, root.pos) : root.checked ? Theme.accent : self.off;
+        animate background { duration: root.dragging ? 0ms : 200ms; easing: ease-in-out; }
     }
     // Liquid travel: the thumb's leading edge goes on a quick spring and its
     // trailing edge on a slower one, so it stretches toward where it's
     // going, thins a little while stretched, and snaps back into shape.
-    property <length> left-edge: root.checked ? 20px : 2px;
-    property <length> right-edge: root.checked ? 52px : 34px;
-    animate left-edge { duration: root.checked ? Motion.release : Motion.layout * 0.8; easing: spring(0.34); }
-    animate right-edge { duration: root.checked ? Motion.layout * 0.8 : Motion.release; easing: spring(0.34); }
+    // Dragged, the edge in front stays under the finger and the one behind
+    // chases it: a flick pulls it long like jelly.
+    property <length> left-edge: root.dragging ? root.cc - 16px : root.checked ? 20px : 2px;
+    property <length> right-edge: root.dragging ? root.cc + 16px : root.checked ? 52px : 34px;
+    // The chase is an ease-out while dragged (see GlassTabs), a spring after.
+    property <duration> trail: Motion.full ? 90ms : 0ms;
+    animate left-edge {
+        duration: root.dragging ? (root.drag-right ? root.trail : Motion.track) : root.checked ? Motion.release : Motion.layout * 0.8;
+        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.34);
+    }
+    animate right-edge {
+        duration: root.dragging ? (root.drag-right ? Motion.track : root.trail) : root.checked ? Motion.layout * 0.8 : Motion.release;
+        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.34);
+    }
     property <float> stretch: max(0, (root.right-edge - root.left-edge - 32px) / 32px);
     Rectangle {
         property <length> gx: 9px * root.lift;
         property <length> gy: 5.5px * root.lift;
         width: root.right-edge - root.left-edge + 2 * gx;
-        height: (20px + 2 * gy) * (1 - 0.22 * root.stretch);
+        height: (20px + 2 * gy) * (1 - 0.26 * min(1, root.stretch));
         x: root.left-edge - gx;
         y: (parent.height - self.height) / 2;
         Rectangle {
@@ -802,7 +957,36 @@ export component GlassSwitch inherits Rectangle {
         accessible-role: switch;
         accessible-checked: root.checked;
         accessible-label: root.label;
-        clicked => { root.toggled(!root.checked); }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.swallow = false;
+                root.dragging = false;
+                root.finger = self.mouse-x;
+                root.grab = self.mouse-x - (root.checked ? root.on-c : root.off-c);
+            } else if e.kind == PointerEventKind.up {
+                root.release(true);
+            } else if e.kind == PointerEventKind.cancel {
+                root.release(false);
+            }
+        }
+        moved => {
+            if self.pressed && root.enabled {
+                if self.mouse-x > root.finger + 0.5px { root.drag-right = true; }
+                if self.mouse-x < root.finger - 0.5px { root.drag-right = false; }
+                root.finger = self.mouse-x;
+                if !root.dragging && abs(self.mouse-x - self.pressed-x) > 4px { root.dragging = true; }
+            }
+        }
+        // Released after a drag: the drag decided (whichever of the two
+        // events Slint sends first), so the click does nothing.
+        clicked => {
+            if root.dragging || root.swallow {
+                root.swallow = false;
+            } else {
+                State.haptic(0);
+                root.toggled(!root.checked);
+            }
+        }
     }
 }
 

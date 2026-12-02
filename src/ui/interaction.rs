@@ -36,6 +36,7 @@ pub(crate) struct Intents {
     volume: Option<Held<u8>>,
     seek: Option<Held<u64>>,
     shuffle: Option<Held<bool>>,
+    smart: Option<Held<bool>>,
     repeat: Option<Held<Repeat>>,
 }
 
@@ -70,6 +71,9 @@ impl Intents {
     pub fn want_shuffle(&mut self, v: bool, now: Instant) {
         self.shuffle = Some(Held { value: v, since: now });
     }
+    pub fn want_smart(&mut self, v: bool, now: Instant) {
+        self.smart = Some(Held { value: v, since: now });
+    }
     pub fn want_repeat(&mut self, v: Repeat, now: Instant) {
         self.repeat = Some(Held { value: v, since: now });
     }
@@ -87,6 +91,9 @@ impl Intents {
     }
     pub fn shuffle(&mut self, reported: bool, now: Instant) -> bool {
         resolve(&mut self.shuffle, reported, now, HOLD, |a, b| a == b)
+    }
+    pub fn smart(&mut self, reported: bool, now: Instant) -> bool {
+        resolve(&mut self.smart, reported, now, HOLD, |a, b| a == b)
     }
     pub fn repeat(&mut self, reported: Repeat, now: Instant) -> Repeat {
         resolve(&mut self.repeat, reported, now, HOLD, |a, b| a == b)
@@ -136,11 +143,20 @@ const MENU_MARGIN: f32 = 10.0;
 /// Where a menu of `entries` asked for at (`x`, `y`) goes in a window of
 /// `win_w` x `win_h`: inside the window, flipped above the point when it
 /// would run off the bottom. Must match `ContextMenu` in app.slint.
+#[cfg(test)]
 pub(crate) fn menu_rect(x: f32, y: f32, entries: usize, win_w: f32, win_h: f32) -> Rect {
+    menu_rect_in(x, y, entries, win_w, 0.0, win_h)
+}
+
+/// The menu opened at (`x`, `y`): inside the window across, and down between `top` and
+/// `bottom` (on a phone, the band the status bar and the gesture bar leave), flipped up
+/// above the point when it would run past the bottom.
+pub(crate) fn menu_rect_in(x: f32, y: f32, entries: usize, win_w: f32, top: f32, bottom: f32) -> Rect {
     let w = MENU_W;
     let h = entries as f32 * MENU_ITEM_H + MENU_PAD;
     let mx = x.min(win_w - w - MENU_MARGIN).max(MENU_MARGIN);
-    let my = if y + h > win_h - MENU_MARGIN { (y - h).max(MENU_MARGIN) } else { y };
+    let (lo, hi) = (top + MENU_MARGIN, bottom - MENU_MARGIN);
+    let my = if y + h > hi { (y - h).max(lo) } else { y.max(lo) };
     Rect { x: mx, y: my, w, h }
 }
 
@@ -153,9 +169,11 @@ pub(crate) fn press_dismisses_menu(menu: Rect, px: f32, py: f32) -> bool {
 /// Pointer moves below this (logical px) don't move the specular light:
 /// slow drifts would otherwise redraw the window every frame for a change
 /// nobody can see.
+#[cfg(not(target_os = "android"))]
 pub(crate) const POINTER_STEP: f32 = 3.0;
 
 /// KDE's "Animation speed" slider at its far end writes 0 here.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn kde_animations_off(kdeglobals: &str) -> bool {
     let mut in_kde = false;
     for line in kdeglobals.lines() {
@@ -258,6 +276,15 @@ mod tests {
         let r = menu_rect(-50.0, 10.0, 30, 1280.0, 400.0);
         assert_eq!(r.x, 10.0);
         assert_eq!(r.y, 10.0);
+    }
+
+    #[test]
+    fn a_menu_stays_clear_of_a_phones_status_and_gesture_bars() {
+        // 46 px of status bar, the gesture bar from 900 px down.
+        let r = menu_rect_in(100.0, 20.0, 3, 422.0, 46.0, 900.0);
+        assert_eq!(r.y, 56.0, "below the status bar");
+        let r = menu_rect_in(100.0, 860.0, 3, 422.0, 46.0, 900.0);
+        assert_eq!(r.y, 860.0 - r.h, "flipped up above the gesture bar");
     }
 
     #[test]

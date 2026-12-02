@@ -139,6 +139,11 @@ pub fn fmt_duration(ms: u64) -> String {
     if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
 }
 
+/// `1 song`, `12 songs`.
+pub fn songs<N: std::fmt::Display + PartialEq + From<u8>>(n: N) -> String {
+    if n == N::from(1) { "1 song".into() } else { format!("{n} songs") }
+}
+
 /// `1 hr 4 min`, `38 min`.
 pub fn fmt_total(ms: u64) -> String {
     let min = (ms + 30_000) / 60_000;
@@ -288,9 +293,9 @@ pub fn playlist_card(v: &Value) -> Option<Card> {
     let owner = v["owner"]["display_name"].as_str().or(v["owner"]["id"].as_str()).unwrap_or("");
     let total = playlist_total(v);
     let subtitle = match (owner.is_empty(), total) {
-        (false, Some(n)) => format!("{owner} · {n} songs"),
+        (false, Some(n)) => format!("{owner} · {}", songs(n)),
         (false, None) => owner.to_string(),
-        (true, Some(n)) => format!("{n} songs"),
+        (true, Some(n)) => songs(n),
         (true, None) => "Playlist".into(),
     };
     Some(Card { kind: CardKind::Playlist, id: id.into(), uri: s(v, "uri"), title: s(v, "name"), subtitle, art: pick_image(&v["images"], 220) })
@@ -326,6 +331,7 @@ pub fn split_uri(uri: &str) -> Option<(&str, &str)> {
 
 /// `spotify:album:ID` or `https://open.spotify.com/album/ID?si=…` →
 /// canonical `spotify:<kind>:<id>` for playable kinds.
+#[cfg_attr(target_os = "android", allow(dead_code))] // Android: links from intents, later
 pub fn parse_spotify_link(s: &str) -> Option<String> {
     // Liked Songs: spotify:collection[:tracks], spotify:user:<id>:collection,
     // open.spotify.com/collection/tracks
@@ -355,6 +361,17 @@ pub fn parse_spotify_link(s: &str) -> Option<String> {
 }
 
 /// "Good morning" etc. for the local hour.
+/// Home's greeting with Liquify Frozen's winter look: the season's on its days.
+pub fn winter_greeting(month: u32, day: u32, hour: u32) -> &'static str {
+    match (month, day) {
+        (12, 24..=26) => "Merry Christmas",
+        (12, 31) => "Happy New Year's Eve",
+        (1, 1) => "Happy New Year",
+        (12, _) => "Happy holidays",
+        _ => greeting(hour),
+    }
+}
+
 pub fn greeting(hour: u32) -> &'static str {
     match hour {
         5..=11 => "Good morning",
@@ -365,6 +382,15 @@ pub fn greeting(hour: u32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn winter_greetings_follow_the_season() {
+        use super::winter_greeting as g;
+        assert_eq!(g(12, 25, 9), "Merry Christmas");
+        assert_eq!(g(12, 2, 15), "Happy holidays");
+        assert_eq!(g(1, 1, 0), "Happy New Year");
+        assert_eq!(g(3, 4, 9), "Good morning");
+    }
+
     #[test]
     fn sharper_images() {
         let small = "https://i.scdn.co/image/ab67616d000048511e81bff9807a9e629fce5ade";

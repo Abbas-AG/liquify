@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The media notification's Liked Songs button (liked): ui/icons/heart-fill.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,20.8S3,15.8 3,9.2a5,5 0,0 1,9 -3a5,5 0,0 1,9 3c0,6.6 -9,11.6 -9,11.6z" />
+</vector>

@@ -1,0 +1,145 @@
+// Phase 0 of the Android port: Liquify's real Liquid Glass components (ui/glass.slint,
+// drawn by the vendored femtovg glass pass) over a busy backdrop, so refraction, the
+// specular rim and the glow are easy to judge on a phone. Drag the lens around.
+
+import { GlassSurface, GlassButton, GlassSlider, GlassSwitch, GlassTabs } from "../../../ui/glass.slint";
+import { Theme } from "../../../ui/theme.slint";
+export { State } from "../../../ui/state.slint";
+
+export component GlassCheck inherits Window {
+    callback toggle-dark();
+    in property <string> renderer: "starting…";
+    property <float> volume: 0.62;
+    property <bool> wifi: true;
+    property <string> tab: "songs";
+    property <int> taps;
+    // ⏭ sends a glass pill across the screen for 2.5 s: a hands-free animation, to
+    // measure frame pacing with no finger down.
+    property <bool> far;
+    // The glide pill's x, read every frame by the animation-step meter (src/lib.rs).
+    out property <length> pill-x: pill.x;
+    // ▶ toggles an auto-glide every 4 s, started by a timer: animations with no touch at all.
+    property <bool> auto;
+    Timer { interval: 4s; running: root.auto; triggered => { root.far = !root.far; } }
+    property <length> lens-x: root.width / 2 - 70px;
+    property <length> lens-y: root.height * 0.66;
+
+    background: Theme.base;
+
+    // ---- backdrop: colour, stripes and big type for the glass to bend
+    Rectangle {
+        background: @linear-gradient(150deg, #ff3d7f 0%, #ffb800 30%, #00d4ff 62%, #7c4dff 100%);
+    }
+    for i in 18: Rectangle {
+        y: i * root.height / 18;
+        height: root.height / 36;
+        background: mod(i, 3) == 0 ? #ffffff38 : mod(i, 3) == 1 ? #0000002e : #ffffff14;
+    }
+    for i in 7: Rectangle {
+        x: mod(i * 137, 300) * root.width / 340 - 40px;
+        y: mod(i * 211, 700) * root.height / 760;
+        width: 90px + mod(i * 53, 110) * 1px;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: mod(i, 2) == 0 ? #ffffffaa : #12121288;
+    }
+    for i in 5: Text {
+        x: 12px;
+        y: 60px + i * root.height / 5.4;
+        text: "LIQUIFY LIQUIFY";
+        font-size: 64px;
+        font-weight: 900;
+        color: mod(i, 2) == 0 ? #ffffffcc : #0b0b14aa;
+    }
+
+    // ---- the touch layer drags the lens (the highlights follow every touch through
+    // the backend's pointer hook, src/lib.rs)
+    touch := TouchArea {
+        moved => {
+            if self.pressed {
+                root.lens-x = self.mouse-x - 70px;
+                root.lens-y = self.mouse-y - 70px;
+            }
+        }
+    }
+
+    // ---- a glass card with real controls
+    GlassSurface {
+        x: 16px;
+        y: 72px;
+        width: root.width - 32px;
+        height: 300px;
+        radius: Theme.r-xl;
+        elevated: true;
+        interactive: true;
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            Text { text: "Liquid Glass · Android"; color: Theme.text; font-size: 22px; font-weight: 800; }
+            Text { text: "renderer: " + root.renderer + "   ·   taps: " + root.taps; color: Theme.text-2; font-size: 13px; }
+            GlassTabs {
+                height: 40px;
+                labels: ["Songs", "Albums", "Artists"];
+                values: ["songs", "albums", "artists"];
+                current: root.tab;
+                picked(v) => { root.tab = v; }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Volume"; color: Theme.text; font-size: 15px; vertical-alignment: center; width: 70px; }
+                GlassSlider {
+                    value: root.volume;
+                    moved(v) => { root.volume = v; }
+                    changed(v) => { root.volume = v; }
+                }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: "Dark appearance"; color: Theme.text; font-size: 15px; vertical-alignment: center; horizontal-stretch: 1; }
+                GlassSwitch {
+                    checked: Theme.dark;
+                    toggled(on) => { root.toggle-dark(); }
+                }
+            }
+        }
+    }
+
+    // ---- glass buttons, like the player bar
+    HorizontalLayout {
+        x: 16px;
+        y: 392px;
+        width: root.width - 32px;
+        height: 64px;
+        spacing: 12px;
+        GlassButton { text: "⏮"; font-size: 22px; clicked => { root.taps += 1; } }
+        GlassButton { text: root.auto ? "Auto ●" : "Play"; font-size: 17px; tint: Theme.accent; elevated: true; clicked => { root.taps += 1; root.auto = !root.auto; } }
+        GlassButton { text: "⏭"; font-size: 22px; clicked => { root.taps += 1; root.far = !root.far; } }
+    }
+
+    // ---- the hands-free glide (⏭)
+    pill := GlassSurface {
+        x: root.far ? root.width - 196px : 16px;
+        animate x { duration: 2500ms; easing: ease-in-out; }
+        y: 476px;
+        width: 180px;
+        height: 60px;
+        radius: 30px;
+        material: 1;
+        refraction: 40px;
+        blocks: false;
+        Text { text: "120 Hz?"; color: Theme.text; font-size: 18px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+    }
+
+    // ---- a clear lens that follows the finger: the clearest test of refraction
+    GlassSurface {
+        x: root.lens-x;
+        y: root.lens-y;
+        width: 140px;
+        height: 140px;
+        radius: 70px;
+        material: 1;
+        refraction: 70px;
+        blocks: false;
+    }
+}

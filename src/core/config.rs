@@ -12,17 +12,56 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+// On Android, everything lives in the app's private storage (`dirs` knows no folders
+// there): files/config, files/data and the app's cache folder.
 pub fn config_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    return crate::android::files_dir().join("config");
+    #[cfg(not(target_os = "android"))]
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 pub fn data_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    return crate::android::files_dir().join("data");
+    #[cfg(not(target_os = "android"))]
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 /// librespot's stored reusable credentials (shared by playback and browsing).
 pub fn librespot_dir() -> PathBuf {
     data_dir().join("librespot")
 }
+
+/// The device id every librespot session presents (browsing and playback): one id,
+/// kept with the credentials, for good, instead of librespot's default of a new random
+/// one per session (as librespot's own player keeps one per device name).
+pub fn librespot_device_id() -> String {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| {
+        let path = librespot_dir().join("device_id");
+        if let Ok(id) = fs::read_to_string(&path) {
+            let id = id.trim();
+            if id.len() >= 16 && id.chars().all(|c| c.is_ascii_hexdigit()) {
+                return id.to_string();
+            }
+        }
+        let id: String = rand::random::<[u8; 20]>().iter().map(|b| format!("{b:02x}")).collect();
+        let _ = fs::create_dir_all(librespot_dir());
+        let _ = fs::write(&path, &id);
+        id
+    })
+    .clone()
+}
+
+/// Whether Spotify refused a login's credentials (saved ones it no longer takes, such as
+/// those issued under another client ID, or revoked): the account's token then signs in.
+pub fn credentials_refused(e: &impl std::fmt::Display) -> bool {
+    let e = e.to_string();
+    e.contains("INVALID_CREDENTIALS") || e.contains("BadCredentials")
+}
 pub fn cache_dir() -> PathBuf {
+    #[cfg(target_os = "android")]
+    return crate::android::cache_dir();
+    #[cfg(not(target_os = "android"))]
     dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 
@@ -72,6 +111,13 @@ pub struct Settings {
     pub reduce_transparency: bool,
     /// Accessibility: no springs or slides; changes happen instantly.
     pub reduce_motion: bool,
+    /// The light behind the window and the glass pulse with the music's bass.
+    pub bass_visualizer: bool,
+    /// Liquify Frozen's winter look: a winter-night backdrop, frost and snow on the glass,
+    /// Christmas lights on Home.
+    pub frozen_theme: bool,
+    /// Snow falling behind the glass (with the Frozen look).
+    pub snowfall: bool,
     /// Appearance: 0 dark (the default), 1 light, 2 follow the system.
     pub appearance: u8,
     /// Last window size (logical px).
@@ -95,10 +141,23 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
+        // The name Spotify Connect shows and the music folder: the phone's model and its
+        // shared Music folder on Android.
+        #[cfg(target_os = "android")]
+        let (host, music_dirs) = (crate::android::device_name(), crate::android::music_dirs());
+        #[cfg(target_os = "android")]
+        let import_dir = music_dirs[0].clone();
+        #[cfg(not(target_os = "android"))]
         let host = fs::read_to_string("/etc/hostname")
             .map(|s| s.trim().to_string())
             .unwrap_or_else(|_| "Linux".into());
-        let music = dirs::audio_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Music"));
+        #[cfg(not(target_os = "android"))]
+        let music_dirs = vec![
+            dirs::audio_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Music")).to_string_lossy().into_owned(),
+        ];
+        // Imports land in the (first) music folder.
+        #[cfg(not(target_os = "android"))]
+        let import_dir = music_dirs[0].clone();
         Self {
             device_name: format!("Liquify ({host})"),
             bitrate: 320,
@@ -106,8 +165,8 @@ impl Default for Settings {
             output_device: String::new(),
             cache_size_mb: 1024,
             close_to_tray: true,
-            music_dirs: vec![music.to_string_lossy().into_owned()],
-            import_dir: music.to_string_lossy().into_owned(),
+            music_dirs,
+            import_dir,
             match_sample_rate: true,
             local_volume: 70,
             last_tier: String::new(),
@@ -119,6 +178,11 @@ impl Default for Settings {
             pause_on_sleep: true,
             reduce_transparency: false,
             reduce_motion: false,
+            // It redraws the whole window with the beat: on a phone that is heat and
+            // battery (measured ~45 % of a core and half the GPU), so it's asked for there.
+            bass_visualizer: !cfg!(target_os = "android"),
+            frozen_theme: true,
+            snowfall: true,
             appearance: 0,
             window_width: 1280,
             window_height: 820,

@@ -10,15 +10,17 @@
 use super::webplayer::{Mode, Resume, WebPlayer, WebStatus};
 use super::widevine;
 use crate::core::config::{self, Settings};
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use librespot_connect::{ConnectConfig, LoadRequest, LoadRequestOptions, PlayingTrack, Spirc};
 use librespot_core::{
-    SpotifyUri, authentication::Credentials, cache::Cache, config::DeviceType, config::SessionConfig, session::Session,
+    SpotifyUri, authentication::Credentials, cache::Cache, config::DeviceType, session::Session,
 };
 use librespot_metadata::audio::{AudioItem, UniqueFields};
+#[cfg(not(target_os = "android"))]
+use librespot_playback::config::AudioFormat;
 use librespot_playback::{
     audio_backend,
-    config::{AudioFormat, Bitrate, PlayerConfig},
+    config::{Bitrate, PlayerConfig},
     mixer::{self, MixerConfig},
     player::{Player, PlayerEvent},
 };
@@ -250,7 +252,45 @@ pub enum SignIn {
 }
 
 /// Spotify's sign-in has saved a session in the component's profile.
+/// See `Engine::export_session`. Never logged.
+fn profile_session() -> Result<Value> {
+    let src = config::data_dir().join("webplayer").join("Cookies");
+    if !src.is_file() {
+        bail!("Spotify's player on this computer isn't signed in");
+    }
+    let copy = config::cache_dir().join("pair-session.tmp");
+    std::fs::copy(&src, &copy).context("reading the player's sign-in")?;
+    let read = || -> Result<Vec<Value>> {
+        let db = rusqlite::Connection::open_with_flags(&copy, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut q = db.prepare("SELECT host_key, name, value, path, is_secure, is_httponly, has_expires, expires_utc FROM cookies WHERE host_key LIKE '%spotify.com' AND value != ''")?;
+        let rows = q.query_map([], |r| {
+            let host: String = r.get(0)?;
+            let expires = if r.get::<_, i64>(6)? != 0 {
+                // Chromium's time: microseconds since 1601.
+                (r.get::<_, i64>(7)? / 1_000_000 - 11_644_473_600).max(0)
+            } else {
+                0
+            };
+            Ok(json!({
+                "domain": host, "name": r.get::<_, String>(1)?, "value": r.get::<_, String>(2)?, "path": r.get::<_, String>(3)?,
+                "secure": r.get::<_, i64>(4)? != 0, "http_only": r.get::<_, i64>(5)? != 0, "expires": expires,
+            }))
+        })?;
+        Ok(rows.filter_map(|r| r.ok()).filter(|c| c["domain"].as_str().is_some_and(|d| d == "spotify.com" || d.ends_with(".spotify.com"))).collect())
+    };
+    let cookies = read();
+    let _ = std::fs::remove_file(&copy);
+    let cookies = cookies?;
+    if !cookies.iter().any(|c| c["name"] == "sp_dc") {
+        bail!("Spotify's player on this computer isn't signed in");
+    }
+    Ok(Value::Array(cookies))
+}
+
 pub fn web_profile_has_session() -> bool {
+    #[cfg(target_os = "android")]
+    return crate::android_web::has_cookies();
+    #[cfg(not(target_os = "android"))]
     config::data_dir().join("webplayer").join("Cookies").is_file()
 }
 
@@ -600,9 +640,9 @@ impl Engine {
         }
         self.emit_status();
         let res = async {
-            let http = reqwest::Client::builder().user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION"))).build()?;
+            let http = crate::http_client_builder().user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION"))).build()?;
             let cdm = widevine::ensure(&http).await?;
-            self.inner.lock().status.widevine = widevine::version_of(&cdm);
+            self.inner.lock().status.widevine = widevine::version_of(&cdm).or_else(|| widevine::installed().map(|(v, _)| v));
             let me = self.clone();
             let me2 = self.clone();
             let st = config::load_settings();
@@ -652,6 +692,9 @@ impl Engine {
         i.status.connecting = false;
         match res {
             Ok(w) => {
+                // The page's own sound: the phone's effects and the visualizer's meter.
+                let _ = w.set_fx(&super::dsp::effects());
+                let _ = w.set_viz(super::dsp::viz_wanted());
                 i.web = Some(w);
                 i.web_last_active = Some(Instant::now());
                 i.status.connected = true;
@@ -672,6 +715,15 @@ impl Engine {
     /// The running web player (Free route), if any.
     pub fn web(&self) -> Option<WebPlayer> {
         self.inner.lock().web.clone().filter(|w| w.status().running)
+    }
+
+    /// The player's signed-in Spotify session: its profile's spotify.com cookies (name,
+    /// value, domain, path, secure, http_only, expires in Unix seconds), to sign Liquify in
+    /// on the person's other device. Read from the profile's own cookie file (a copy, so it
+    /// works while the player runs): Qt's cookie store doesn't report cookies it loaded
+    /// from disk (seen: only the page's new ones came back, never the sign-in).
+    pub async fn export_session(&self) -> Result<Value> {
+        tokio::task::spawn_blocking(profile_session).await?
     }
 
     /// Search through Spotify's own search page in the web player (Free
@@ -699,6 +751,14 @@ impl Engine {
     pub fn resume_wakes(&self) -> bool {
         let i = self.inner.lock();
         i.status.backend == "webplayer" && i.web_resume.is_some()
+    }
+
+    /// Spotify plays through its web player, which runs, but its page
+    /// hasn't set up its controls yet (seconds after it loads): a play
+    /// waits for them.
+    pub fn web_play_waits(&self) -> bool {
+        let i = self.inner.lock();
+        i.status.backend == "webplayer" && i.web.as_ref().is_some_and(|w| w.status().running && !w.controls_ready())
     }
 
     /// Spotify plays through its web player and that isn't running: the
@@ -809,7 +869,7 @@ impl Engine {
     }
 
     async fn connect(&self, settings: &Settings, cache: Cache, creds: Credentials, generation: u64) -> Result<()> {
-        let session = Session::new(SessionConfig::default(), Some(cache));
+        let session = Session::new(crate::core::spotify_api::session_config(false), Some(cache));
         let player_config = PlayerConfig {
             bitrate: bitrate_of(settings.bitrate),
             normalisation: settings.normalisation,
@@ -818,15 +878,22 @@ impl Engine {
         };
         let mixer_fn = mixer::find(Some("softvol")).ok_or_else(|| anyhow!("software mixer unavailable"))?;
         let mixer = mixer_fn(MixerConfig::default()).map_err(|e| anyhow!("mixer: {e}"))?;
-        let backend = audio_backend::find(Some("pulseaudio".into())).ok_or_else(|| anyhow!("PulseAudio/PipeWire backend unavailable"))?;
-        // With effects on, librespot plays into the effects chain, which goes on to the device.
-        let device = if settings.effects.enabled { Some(super::effects::SINK.to_string()) } else { Some(settings.output_device.trim().to_string()).filter(|d| !d.is_empty()) };
-        let player = Player::new(player_config, session.clone(), mixer.get_soft_volume(), move || backend(device, AudioFormat::default()));
+        #[cfg(not(target_os = "android"))]
+        let make_sink = {
+            let backend = audio_backend::find(Some("pulseaudio".into())).ok_or_else(|| anyhow!("PulseAudio/PipeWire backend unavailable"))?;
+            // With effects on, librespot plays into the effects chain, which goes on to the device.
+            let device = if settings.effects.enabled { Some(super::effects::SINK.to_string()) } else { Some(settings.output_device.trim().to_string()).filter(|d| !d.is_empty()) };
+            move || backend(device, AudioFormat::default())
+        };
+        // Android: Liquify's own output (rodio, AAudio), see android_sink.rs.
+        #[cfg(target_os = "android")]
+        let make_sink = || -> Box<dyn audio_backend::Sink> { Box::new(super::android_sink::AndroidSink::new()) };
+        let player = Player::new(player_config, session.clone(), mixer.get_soft_volume(), make_sink);
         let mut events = player.get_player_event_channel();
         let initial = pct_to_vol(self.inner.lock().state.volume.max(1));
         let connect_config = ConnectConfig {
             name: settings.device_name.clone(),
-            device_type: DeviceType::Computer,
+            device_type: if cfg!(target_os = "android") { DeviceType::Smartphone } else { DeviceType::Computer },
             initial_volume: initial,
             ..ConnectConfig::default()
         };
@@ -1260,6 +1327,8 @@ impl Engine {
             self.close_signin_now().await;
             self.stop_webplayer_wait().await;
             let _ = std::fs::remove_dir_all(config::data_dir().join("webplayer"));
+            #[cfg(target_os = "android")]
+            crate::android_web::forget();
         }
         let _ = std::fs::remove_file(creds_dir().join("credentials.json"));
         let mut s = config::load_settings();

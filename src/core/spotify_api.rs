@@ -11,7 +11,7 @@
 
 use crate::core::config;
 use crate::core::metastore::Store;
-use crate::core::writes::Writes;
+use crate::core::writes::{Edit, Writes};
 use crate::core::native::Browse;
 use crate::core::webcache::{self, WebCache};
 use anyhow::{Result, anyhow, bail};
@@ -38,6 +38,20 @@ const TOKEN_URL: &str = "https://accounts.spotify.com/api/token";
 
 /// Spotify desktop client ID (the same one librespot, spotifyd, ncspot use).
 pub const CLIENT_ID: &str = "65b708073fc0480ea92a077233ca87bd";
+
+/// The configuration every librespot session of Liquify's uses (browsing, `metadata_only`,
+/// and playback). The client ID is the one Liquify signs in with ([`CLIENT_ID`]), which its
+/// access tokens and the credentials saved from them belong to: librespot's default on
+/// Android is the Android app's ID, and Spotify refuses a login under another client's ID
+/// (INVALID_CREDENTIALS). The device ID is Liquify's own, kept for good.
+pub fn session_config(metadata_only: bool) -> librespot_core::config::SessionConfig {
+    librespot_core::config::SessionConfig {
+        client_id: CLIENT_ID.to_string(),
+        device_id: config::librespot_device_id(),
+        metadata_only,
+        ..Default::default()
+    }
+}
 pub const REDIRECT_PORT: u16 = 8898;
 
 pub const SCOPES: &[&str] = &[
@@ -326,9 +340,21 @@ pub fn parse_callback(request: &str) -> Option<Vec<(String, String)>> {
     Some(url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect())
 }
 
+#[cfg(not(target_os = "android"))]
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Liquify</title>\
 <body style='font-family:sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:90vh'>\
 <div><h2>MSG</h2><p>You can close this tab and return to Liquify.</p></div>";
+
+/// Android: the page hands the person back to Liquify (the app opens
+/// liquify://signed-in, see packaging/android/AndroidManifest.xml), by itself
+/// when the browser lets a page do that, else with the button.
+#[cfg(target_os = "android")]
+const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>\
+<title>Liquify</title>\
+<body style='font-family:sans-serif;background:#111;color:#eee;display:grid;place-items:center;height:90vh;text-align:center'>\
+<div><h2>MSG</h2><p><a href='liquify://signed-in' style='display:inline-block;margin-top:12px;padding:14px 26px;border-radius:26px;\
+background:#7c8cff;color:#0b0c12;font-weight:700;text-decoration:none'>Open Liquify</a></p></div>\
+<script>setTimeout(function(){location.href='liquify://signed-in'},300)</script>";
 
 #[derive(Debug, Clone)]
 enum Fail {
@@ -380,7 +406,7 @@ impl Spotify {
             token_url,
             auth_url: parking_lot::Mutex::new(AUTH_URL.to_string()),
             secrets_file,
-            http: reqwest::Client::builder()
+            http: crate::http_client_builder()
                 .user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION")))
                 .timeout(Duration::from_secs(20))
                 .pool_max_idle_per_host(2)
@@ -564,10 +590,52 @@ impl Spotify {
         }
     }
 
+    /// A like or unlike, the way Spotify's own apps save one (see
+    /// `Browse::collection_write`); the Web API without a browse session, for what the
+    /// collection doesn't hold, or when that write fails.
+    pub async fn library_write(&self, uri: &str, saved: bool) -> Result<(), WriteFail> {
+        if let Some(b) = self.browse().await
+            && let Some(r) = b.collection_write(uri, saved).await
+        {
+            match r {
+                Ok(()) => {
+                    self.cache.invalidate(&webcache::invalidated_by("/me/library"));
+                    return Ok(());
+                }
+                Err(e) => log::info!("Spotify's collection didn't take the change ({e:#}); trying the Web API"),
+            }
+        }
+        self.write(if saved { "PUT" } else { "DELETE" }, "/me/library", Some(vec![("uris".into(), uri.to_string())]), None).await
+    }
+
+    /// A playlist edit the way Spotify's own apps send one (`Browse::playlist_add` /
+    /// `playlist_remove`): no Web API limits. The Web API without a browse session or when
+    /// that fails.
+    pub async fn playlist_write(&self, edit: &Edit) -> Result<(), WriteFail> {
+        if let Some(b) = self.browse().await {
+            let r = match edit {
+                Edit::PlaylistAdd { playlist, uris } => Some(b.playlist_add(playlist, uris).await),
+                Edit::PlaylistRemove { playlist, uri, .. } => Some(b.playlist_remove(playlist, uri).await),
+                Edit::Library { .. } => None,
+            };
+            match r {
+                Some(Ok(())) => return Ok(()),
+                Some(Err(e)) => log::info!("Spotify's playlist didn't take the change ({e:#}); trying the Web API"),
+                None => {}
+            }
+        }
+        let (method, path, query, body) = edit.request();
+        self.write(method, &path, query, body).await
+    }
+
     /// An edit reached Spotify: forget what it made stale.
     pub async fn edited(&self, playlist: Option<&str>, library: bool) {
         if let Some(id) = playlist {
             self.meta.forget_playlist(id);
+            self.cache.invalidate(&webcache::invalidated_by(&format!("/playlists/{id}")));
+        }
+        if library {
+            self.cache.invalidate(&webcache::invalidated_by("/me/library"));
         }
         if let Some(b) = self.native.lock().await.as_ref() {
             if let Some(id) = playlist {
@@ -703,6 +771,9 @@ impl Spotify {
                 req = req.header("Content-Length", "0");
             }
             self.stats.network.fetch_add(1, Ordering::Relaxed);
+            // Everything normally goes through Spotify's own protocols (the browse session);
+            // a Web API call is a fallback, and the per-app limits live here: each is logged.
+            log::info!("Web API {method} {}", rel.split('?').next().unwrap_or(&rel));
             let resp = req.send().await;
             // Arm the cooldown before releasing the probe so waiters see it.
             if let Ok(r) = &resp
@@ -789,7 +860,18 @@ impl Inner {
             return None;
         }
         let token = if stored { None } else { self.access_token(false).await.ok() };
-        match Browse::connect(&dir, token, Some(self.meta.clone())).await {
+        let mut result = Browse::connect(&dir, token, Some(self.meta.clone()), session_config(true)).await;
+        // Saved credentials Spotify refuses (see config::credentials_refused): the
+        // account's token signs the session in, which saves fresh ones.
+        if stored
+            && result.as_ref().is_err_and(|e| config::credentials_refused(&format!("{e:#}")))
+            && let Ok(t) = self.access_token(false).await
+        {
+            log::info!("Spotify refused the saved login; signing in with the account's token");
+            let _ = std::fs::remove_file(dir.join("credentials.json"));
+            result = Browse::connect(&dir, Some(t), Some(self.meta.clone()), session_config(true)).await;
+        }
+        match result {
             Ok(b) => {
                 *self.native_failed.lock() = None;
                 let b = Arc::new(b);
@@ -879,7 +961,8 @@ impl Inner {
     pub async fn finish_login(&self, pending: PendingLogin, cancelled: impl std::future::Future<Output = String>) -> Result<String> {
         let PendingLogin { listener, verifier, state, _guard, .. } = pending;
         let redirect = redirect_uri();
-        let wait = tokio::time::timeout(Duration::from_secs(300), async {
+        // Ten minutes: a sign-in by email waits for a code from the mailbox.
+        let wait = tokio::time::timeout(Duration::from_secs(600), async {
             loop {
                 let (mut sock, _) = listener.accept().await?;
                 let mut buf = vec![0u8; 8192];
@@ -922,7 +1005,11 @@ impl Inner {
             }
         });
         let code = tokio::select! {
-            r = wait => r.map_err(|_| anyhow!("Spotify's sign-in timed out; try again"))??,
+            r = wait => {
+                let code = r.map_err(|_| anyhow!("Spotify's sign-in timed out; try again"))??;
+                log::info!("sign-in: Spotify answered; exchanging the code");
+                code
+            }
             why = cancelled => bail!("{why}"),
         };
 
@@ -939,6 +1026,7 @@ impl Inner {
             .send()
             .await?;
         self.store_token_response(resp).await?;
+        log::info!("sign-in: signed in (token stored)");
         self.net_tx.send_if_modified(|n| std::mem::replace(&mut n.signed_out, false));
         // A new login may be a different account: the next request opens a
         // fresh native session.

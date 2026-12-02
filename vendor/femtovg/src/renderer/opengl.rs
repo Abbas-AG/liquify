@@ -1631,6 +1631,7 @@ impl Renderer for OpenGl {
                 CommandType::FinishBlur {
                     ref stencil_params,
                     screen_src,
+                    over,
                     ..
                 } => {
                     // Its source is the first draw's image, or that image run
@@ -1638,6 +1639,8 @@ impl Renderer for OpenGl {
                     // whatever the image held before. Glass reading the
                     // screen copies it here instead.
                     let draw = match screen_src {
+                        // Rim glass reads nothing (LIQUIFY-PATCH).
+                        _ if over => true,
                         Some(src) if self.current_render_target == RenderTarget::Screen => {
                             self.glass_screen = self.copy_screen(src);
                             self.glass_screen.is_some()

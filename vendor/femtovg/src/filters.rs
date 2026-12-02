@@ -983,6 +983,7 @@ where
             stencil_params,
             fill_params,
             erase,
+            over: false,
             screen_src: None,
         });
         cmd.image = Some(source);

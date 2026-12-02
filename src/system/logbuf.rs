@@ -8,6 +8,24 @@ use std::sync::Mutex;
 
 const KEEP: usize = 4000;
 static LINES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+/// A file the log also goes to (Android: stderr goes nowhere there, and some phones
+/// scramble apps' lines in logcat).
+static FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+/// Also write every line to `path` (truncated first). Android's log (see android.rs).
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+pub fn also_to_file(path: &std::path::Path) {
+    // The run before stays beside it (`<name>.1`): when something went wrong and the
+    // listener restarted Liquify to get past it, that run's log is the one that tells why.
+    let mut previous = path.as_os_str().to_owned();
+    previous.push(".1");
+    let _ = std::fs::rename(path, &previous);
+    if let Ok(f) = std::fs::File::create(path)
+        && let Ok(mut slot) = FILE.lock()
+    {
+        *slot = Some(f);
+    }
+}
 
 struct Tee(env_logger::Logger);
 
@@ -21,6 +39,11 @@ impl log::Log for Tee {
         }
         self.0.log(r);
         let line = redact(&format!("{} {:<5} {}] {}", clock(), r.level(), r.target(), r.args()));
+        if let Ok(mut f) = FILE.lock()
+            && let Some(f) = f.as_mut()
+        {
+            let _ = writeln!(f, "{line}");
+        }
         if let Ok(mut l) = LINES.lock() {
             if l.len() >= KEEP {
                 l.pop_front();

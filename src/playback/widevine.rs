@@ -7,6 +7,10 @@
 //! checks it against the SHA-512 hash from that update service. Nothing
 //! about Widevine is bypassed or modified; the module is used as shipped.
 
+// Android plays protected media through the system's Widevine (MediaDrm) in the WebView:
+// nothing is downloaded there, and the downloader is unused.
+#![cfg_attr(target_os = "android", allow(dead_code, unused_imports))]
+
 use crate::core::config;
 use anyhow::{Context, Result, anyhow, bail};
 use sha2::{Digest, Sha512};
@@ -80,6 +84,18 @@ pub fn crx3_payload(crx: &[u8]) -> Result<&[u8]> {
 }
 
 /// Installed module path (newest version), if any.
+/// Android: the system's Widevine (MediaDrm), always there.
+#[cfg(target_os = "android")]
+pub fn installed() -> Option<(String, PathBuf)> {
+    Some(("Android".into(), PathBuf::new()))
+}
+
+#[cfg(target_os = "android")]
+pub async fn ensure(_http: &reqwest::Client) -> Result<PathBuf> {
+    Ok(PathBuf::new())
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn installed() -> Option<(String, PathBuf)> {
     let mut versions: Vec<_> = std::fs::read_dir(root())
         .ok()?
@@ -98,6 +114,7 @@ fn version_key(v: &str) -> Vec<u64> {
 }
 
 /// Make sure a Widevine module is installed; download it if not.
+#[cfg(not(target_os = "android"))]
 pub async fn ensure(http: &reqwest::Client) -> Result<PathBuf> {
     if let Some((_, so)) = installed() {
         return Ok(so);
@@ -227,7 +244,7 @@ mod live {
         // SAFETY: test-only, before other threads use XDG paths.
         unsafe { std::env::set_var("XDG_DATA_HOME", &dir) };
         crate::install_crypto_provider();
-        let http = reqwest::Client::new();
+        let http = crate::http_client_builder().build().unwrap_or_default();
         let so = super::install(&http).await.expect("install");
         assert!(so.is_file(), "{}", so.display());
         assert!(so.starts_with(&dir));

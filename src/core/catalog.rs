@@ -263,7 +263,7 @@ pub async fn album(sp: &Spotify, id: &str) -> Result<(Header, Vec<Track>)> {
             kind: kind.into(),
             title: card.title,
             subtitle: card.subtitle,
-            meta: format!("{} songs · {}", tracks.len(), model::fmt_total(total)),
+            meta: format!("{} · {}", crate::core::model::songs(tracks.len()), model::fmt_total(total)),
             art: model::pick_image(&v["images"], 600),
             uri: card.uri,
             own: false,
@@ -296,8 +296,8 @@ fn playlist_header(v: &Value, my_id: &str, total_ms: Option<u64>, count: usize) 
         title: v["name"].as_str().unwrap_or("").into(),
         subtitle: if desc.is_empty() { owner.to_string() } else { format!("{owner} · {}", strip_tags(desc)) },
         meta: match total_ms {
-            Some(ms) => format!("{count} songs · {}", model::fmt_total(ms)),
-            None => format!("{count} songs"),
+            Some(ms) => format!("{} · {}", crate::core::model::songs(count), model::fmt_total(ms)),
+            None => crate::core::model::songs(count),
         },
         art: model::pick_image(&v["images"], 600),
         uri: v["uri"].as_str().unwrap_or("").into(),
@@ -361,7 +361,7 @@ pub async fn playlist(sp: &Spotify, id: &str, my_id: &str) -> Result<(Header, Ve
             kind: "Playlist".into(),
             title: v["name"].as_str().unwrap_or("").into(),
             subtitle: if desc.is_empty() { owner.to_string() } else { format!("{owner} · {}", strip_tags(desc)) },
-            meta: format!("{} songs · {}", tracks.len(), model::fmt_total(total)),
+            meta: format!("{} · {}", crate::core::model::songs(tracks.len()), model::fmt_total(total)),
             art: model::pick_image(&v["images"], 600),
             uri: v["uri"].as_str().unwrap_or("").into(),
             own: !my_id.is_empty() && v["owner"]["id"].as_str() == Some(my_id),
@@ -442,21 +442,47 @@ pub async fn playlist_remove(sp: &Spotify, playlist_id: &str, uri: &str, snapsho
 }
 
 pub async fn create_playlist(sp: &Spotify, name: &str) -> Result<Card> {
+    // The way Spotify's own apps make one (no Web API limits); the Web API as a fallback.
+    if let Some(b) = sp.browse().await {
+        match b.playlist_create(name).await {
+            Ok(uri) => {
+                let id = uri.rsplit(':').next().unwrap_or("").to_string();
+                sp.edited(Some(&id), false).await;
+                let v = json!({"id": id, "uri": uri, "name": name, "images": [], "owner": {"id": b.username()}, "items": {"total": 0}});
+                return model::playlist_card(&v).ok_or_else(|| anyhow::anyhow!("Spotify didn't return the new playlist"));
+            }
+            Err(e) => log::info!("Spotify's playlists didn't take the new one ({e:#}); trying the Web API"),
+        }
+    }
     let v = sp.request("POST", "/me/playlists", None, Some(json!({"name": name, "public": false}))).await?;
     model::playlist_card(&v).ok_or_else(|| anyhow::anyhow!("Spotify didn't return the new playlist"))
 }
 
 pub async fn rename_playlist(sp: &Spotify, id: &str, name: &str) -> Result<()> {
+    if let Some(b) = sp.browse().await {
+        match b.playlist_rename(id, name).await {
+            Ok(()) => {
+                sp.edited(Some(id), false).await;
+                return Ok(());
+            }
+            Err(e) => log::info!("Spotify's playlist didn't take the new name ({e:#}); trying the Web API"),
+        }
+    }
     sp.request("PUT", &format!("/playlists/{id}"), None, Some(json!({"name": name}))).await?;
     Ok(())
 }
 
-/// Spotify Connect queue (Premium / librespot only).
-pub async fn queue(sp: &Spotify) -> Result<Vec<Track>> {
-    let v = sp.request("GET", "/me/player/queue", None, None).await?;
-    Ok(v["queue"].as_array().map(|a| a.iter().filter_map(|t| model::track(t, None)).collect()).unwrap_or_default())
+/// Songs Spotify recommends for a list (see [`crate::core::native::Browse::recommended`]):
+/// `context_uri` the playlist, `seeds` songs of the list, `skip` songs not
+/// to suggest. Needs the native session (empty without it). Unplayable
+/// songs are left out.
+pub async fn recommended(sp: &Spotify, context_uri: &str, seeds: &[String], skip: &[String], n: usize) -> Result<Vec<Track>> {
+    let Some(b) = sp.browse().await else { return Ok(vec![]) };
+    let items = b.recommended(context_uri, seeds, skip, n).await?;
+    Ok(items.iter().filter_map(|x| model::track(x, None)).filter(|t| t.playable).collect())
 }
 
+/// Spotify Connect queue (Premium / librespot only).
 fn strip_tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut in_tag = false;

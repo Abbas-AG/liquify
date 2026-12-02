@@ -54,12 +54,16 @@ export global Theme {
 // zero and only short fades remain.
 export global Motion {
     out property <bool> full: !State.reduce-motion;
-    out property <duration> press: full ? 240ms : 0ms;
-    out property <duration> release: full ? 500ms : 0ms;
+    // Under a finger the material sits where the finger is: no trailing.
+    // A phone also moves a little quicker: the same springs, ~20 % shorter
+    // (a finger expects the screen to keep up with it).
+    out property <bool> touch: State.touch;
+    out property <duration> press: full ? (touch ? 200ms : 240ms) : 0ms;
+    out property <duration> release: full ? (touch ? 420ms : 500ms) : 0ms;
     out property <duration> glow: full ? 420ms : 0ms;
-    out property <duration> layout: full ? 400ms : 0ms;
-    out property <duration> track: full ? 180ms : 0ms;
-    out property <duration> sheet: full ? 560ms : 0ms;
+    out property <duration> layout: full ? (touch ? 330ms : 400ms) : 0ms;
+    out property <duration> track: full && !touch ? 180ms : 0ms;
+    out property <duration> sheet: full ? (touch ? 450ms : 560ms) : 0ms;
     out property <duration> fade: full ? 200ms : 120ms;
     out property <duration> slow-fade: full ? 900ms : 200ms;
     out property <duration> stagger: full ? 30ms : 0ms;
@@ -107,6 +111,7 @@ export global Icons {
     out property <image> speaker: @image-url("icons/speaker.svg");
     out property <image> check: @image-url("icons/check.svg");
     out property <image> sparkle: @image-url("icons/sparkle.svg");
+    out property <image> shuffle-smart: @image-url("icons/shuffle-smart.svg");
     out property <image> bars: @image-url("icons/bars.svg");
     out property <image> sidebar: @image-url("icons/sidebar.svg");
     out property <image> cloud-off: @image-url("icons/cloud-off.svg");

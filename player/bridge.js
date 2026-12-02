@@ -82,9 +82,33 @@
         if (el.__liquifyMuted) { el.muted = false; el.__liquifyMuted = false; }
         R.media.delete(el);
       }
+      try { if (R.fxAttach) R.fxAttach(this); } catch (e) {}
       return play.apply(this, arguments);
     };
   } catch (e) {}
+  // Android's WebView has no Media Session API, and without one Spotify's
+  // player publishes neither its controls nor the song (seen live: every
+  // play, next and seek failed and nothing showed as playing). A stand-in
+  // keeps what Spotify gives it, for the bridge; nothing reaches the system
+  // (Liquify has its own media session). Only where the browser has none.
+  if (!("mediaSession" in navigator)) {
+    try {
+      const session = { metadata: null, playbackState: "none", setActionHandler() {}, setPositionState() {}, setCameraActive() {}, setMicrophoneActive() {} };
+      Object.defineProperty(Navigator.prototype, "mediaSession", { configurable: true, enumerable: true, get: () => session });
+      if (!window.MediaMetadata) {
+        window.MediaMetadata = class MediaMetadata {
+          constructor(init) {
+            const o = init || {};
+            this.title = o.title || "";
+            this.artist = o.artist || "";
+            this.album = o.album || "";
+            this.artwork = Array.isArray(o.artwork) ? o.artwork : [];
+          }
+        };
+      }
+      R.mediaSessionStandIn = true;
+    } catch (e) {}
+  }
   const ms = navigator.mediaSession;
   if (ms) {
     const setAction = ms.setActionHandler.bind(ms);
@@ -101,6 +125,126 @@
     }
   }
   const send = (o) => console.log("LIQUIFY:" + JSON.stringify(o));
+
+  // ------------------------------------------------------------- sound graph
+  // Liquify's own sound inside the page, through Web Audio: the equaliser,
+  // bass boost and stereo width on Android (where PipeWire isn't), and the
+  // bass meter the visualizer follows (everywhere). Built only once one of
+  // them is asked for. A playing element joins it, and only while the audio
+  // context runs (joining a suspended one would silence the song). Seen live
+  // on Android (Nov 2026): Spotify's decrypted audio reaches Web Audio, and
+  // the bass of a kick drum stands out clearly.
+  const BANDS = [60, 150, 400, 1000, 2500, 6000, 14000];
+  const FX = { ctx: null, want: null, viz: false, n: null, joined: new WeakSet(), timer: 0, failed: false };
+  // Only what does something is in the chain: the filters that boost or cut
+  // (a preset uses a few of the nine), the width stage only when the width
+  // isn't as recorded, the analyser only while the visualizer wants it.
+  // Every node costs the page's audio thread at each 128-sample block.
+  const fxApply = () => {
+    const n = FX.n, s = FX.want;
+    if (!n) return;
+    const t = FX.ctx.currentTime, set = (p, v) => p.setTargetAtTime(Number.isFinite(v) ? v : 0, t, 0.03);
+    set(n.input.gain, s ? Math.pow(10, (s.pre || 0) / 20) : 1);
+    const stages = [];
+    const bass = s ? s.bass || 0 : 0;
+    set(n.bass.gain, bass);
+    if (Math.abs(bass) > 0.05) stages.push(n.bass);
+    n.eq.forEach((b, i) => {
+      const g = s && Array.isArray(s.eq) ? s.eq[i] || 0 : 0;
+      set(b.gain, g);
+      if (Math.abs(g) > 0.05) stages.push(b);
+    });
+    const w = s && Number.isFinite(s.width) ? s.width : 1;
+    const wide = Math.abs(w - 1) > 0.01;
+    set(n.ll.gain, (1 + w) / 2); set(n.rr.gain, (1 + w) / 2); set(n.lr.gain, (1 - w) / 2); set(n.rl.gain, (1 - w) / 2);
+    const key = stages.map((x) => x.__lq).join(",") + (wide ? "|w" : "") + (FX.viz ? "|a" : "");
+    if (key === FX.key) return;
+    FX.key = key;
+    for (const x of [n.input, n.bass, ...n.eq, n.merge, n.out]) { try { x.disconnect(); } catch (e) {} }
+    let last = n.input;
+    for (const st of stages) { last.connect(st); last = st; }
+    if (wide) { last.connect(n.split); last = n.merge; }
+    last.connect(n.out);
+    n.out.connect(FX.ctx.destination);
+    if (FX.viz) n.out.connect(n.an);
+  };
+  const fxBuild = () => {
+    if (FX.ctx || FX.failed) return FX.ctx;
+    try {
+      const ctx = new AudioContext({ latencyHint: "playback" });
+      const g = () => ctx.createGain();
+      const n = { input: g(), out: g(), bass: ctx.createBiquadFilter(), eq: [], split: ctx.createChannelSplitter(2), merge: ctx.createChannelMerger(2), ll: g(), lr: g(), rl: g(), rr: g(), an: ctx.createAnalyser() };
+      // Mono comes out on both sides.
+      n.input.channelCount = 2; n.input.channelCountMode = "explicit"; n.input.channelInterpretation = "speakers";
+      n.bass.type = "lowshelf"; n.bass.frequency.value = 90; n.bass.__lq = "b";
+      BANDS.forEach((f, i) => {
+        const b = ctx.createBiquadFilter();
+        b.type = i === 0 ? "lowshelf" : i === BANDS.length - 1 ? "highshelf" : "peaking";
+        b.frequency.value = f; b.Q.value = 1; b.__lq = String(i);
+        n.eq.push(b);
+      });
+      // Width as mid/side: L' = a·L + b·R, R' = a·R + b·L (wired in when used).
+      n.split.connect(n.ll, 0); n.split.connect(n.lr, 1); n.split.connect(n.rr, 1); n.split.connect(n.rl, 0);
+      n.ll.connect(n.merge, 0, 0); n.lr.connect(n.merge, 0, 0); n.rr.connect(n.merge, 0, 1); n.rl.connect(n.merge, 0, 1);
+      n.an.fftSize = 2048; n.an.smoothingTimeConstant = 0;
+      FX.ctx = ctx; FX.n = n; FX.key = null;
+      fxApply();
+      ctx.onstatechange = () => { if (ctx.state === "suspended") ctx.resume().catch(() => {}); };
+      ctx.resume().catch(() => {});
+      return ctx;
+    } catch (e) {
+      FX.failed = true;
+      send({ type: "fx_failed", why: String(e) });
+      return null;
+    }
+  };
+  // An element joins once (Web Audio takes its sound for good), through a
+  // gain of its own that follows `muted`: the ad blocker mutes an ad that
+  // got through that way, and not every browser carries muted into Web Audio.
+  R.fxAttach = (el) => {
+    if ((!FX.want && !FX.viz) || FX.joined.has(el)) return;
+    const ctx = fxBuild();
+    if (!ctx) return;
+    const join = () => {
+      if (FX.joined.has(el) || ctx.state !== "running") return;
+      FX.joined.add(el);
+      try {
+        const src = ctx.createMediaElementSource(el), gain = ctx.createGain();
+        const sync = () => { gain.gain.value = el.muted ? 0 : 1; };
+        sync();
+        el.addEventListener("volumechange", sync);
+        src.connect(gain); gain.connect(FX.n.input);
+        send({ type: "fx_graph", why: FX.want ? "effects" : "visualizer" });
+      } catch (e) { send({ type: "fx_failed", why: String(e) }); }
+    };
+    if (ctx.state === "running") join(); else ctx.resume().then(join, () => {});
+  };
+  const fxJoinPlaying = () => { for (const el of R.media) if (!el.paused) R.fxAttach(el); };
+  // The bass meter: the energy under 150 Hz, about 30 times a second while
+  // something plays (Liquify turns it into the visualizer's pulse).
+  const fxMeter = () => {
+    if (FX.timer || !FX.n) return;
+    const bins = new Float32Array(FX.n.an.frequencyBinCount);
+    FX.timer = setInterval(() => {
+      if (!FX.viz || !FX.n) { clearInterval(FX.timer); FX.timer = 0; return; }
+      if (![...R.media].some((el) => !el.paused && FX.joined.has(el))) return;
+      FX.n.an.getFloatFrequencyData(bins);
+      const hz = FX.ctx.sampleRate / FX.n.an.fftSize;
+      let e = 0;
+      for (let i = 1; i * hz <= 150 && i < bins.length; i++) { const a = Math.pow(10, bins[i] / 20); e += a * a; }
+      send({ type: "bass", v: Math.round(Math.sqrt(e) * 1e5) / 1e5 });
+    }, 33);
+  };
+  R.setFx = (s) => {
+    FX.want = s && typeof s === "object" ? s : null;
+    if (FX.want && fxBuild()) fxJoinPlaying();
+    fxApply();
+  };
+  R.setViz = (on) => {
+    FX.viz = !!on;
+    if (FX.n) fxApply();
+    if (FX.viz && fxBuild()) { fxJoinPlaying(); fxMeter(); }
+  };
   const $ = (sel, root) => (root || document).querySelector(sel);
   const idOf = (href, kind) => {
     const m = (href || "").match(new RegExp("/" + kind + "/([A-Za-z0-9]{22})"));
@@ -210,7 +354,70 @@
     return had;
   };
 
-  R.act = (action, extra) => {
+  // ------------------------------------------------------- another device
+  // An account plays on one device at a time. While another one plays
+  // (Spotify's app, another Liquify, a browser), this page is only a remote
+  // for it: its player bar says "Playing on <device>", and a play or a row
+  // pressed here plays over there. Seen live (Dec 2026): the phone's Liquify
+  // showed a song as playing while the PC's Liquify played it. Liquify is
+  // the player on its own device, so a play or a start asked for here first
+  // brings the playback here, the way a listener picks "This web browser"
+  // in Spotify's device list. Pause, skip and seek still go wherever it
+  // plays (that is what Liquify shows), and getting ready ahead of play
+  // (`resume` with `prime`) leaves another device's playback alone.
+  const remoteDevice = () => {
+    for (const b of document.querySelectorAll('[data-testid="now-playing-bar"] button')) {
+      const m = (b.textContent || "").trim().match(/^Playing on (.+)$/);
+      if (m) return m[1];
+    }
+    return null;
+  };
+  const hereButton = () => {
+    const row = [...document.querySelectorAll('[data-testid^="device-picker-row"]')].find((r) => /this web browser/i.test(r.textContent || ""));
+    return row ? row.querySelector('[role="button"], button') : null;
+  };
+  let takingOver = null;
+  R.takeOverFailedAt = 0;
+  // After a failed attempt, starts go ahead (over there) for 20 s rather
+  // than wait for a device list that isn't coming.
+  const takeOverGaveUp = () => Date.now() - R.takeOverFailedAt < 20000;
+  // Resolves true once the playback is here (or already was).
+  const takeOver = () => {
+    const from = remoteDevice();
+    if (!from) return Promise.resolve(true);
+    if (takingOver) return takingOver;
+    takingOver = (async () => {
+      const t0 = Date.now();
+      let b = hereButton();
+      if (!b) {
+        const open = $('button[aria-label="Connect to a device"]');
+        if (open) open.click();
+        b = await waitFor(hereButton, 3000);
+      }
+      if (!b) {
+        R.takeOverFailedAt = Date.now();
+        send({ type: "take_over_failed", from, why: "Spotify's device list didn't show this player" });
+        return false;
+      }
+      b.click();
+      const ok = !!(await waitFor(() => !remoteDevice(), 8000));
+      if (!ok) R.takeOverFailedAt = Date.now();
+      send(ok ? { type: "took_over", from, ms: Date.now() - t0 } : { type: "take_over_failed", from, why: "still playing over there after 8 s" });
+      return ok;
+    })().finally(() => { takingOver = null; });
+    return takingOver;
+  };
+  R.remoteDevice = remoteDevice;
+
+  R.act = (action, extra, here) => {
+    // Play brings the playback here first when another device has it.
+    if (action === "play" && !here && remoteDevice() && !takeOverGaveUp()) {
+      R.userPaused = false;
+      R.pausedAt = 0;
+      R.waitingPlay = null;
+      takeOver().then(() => R.act("play", extra, true));
+      return true;
+    }
     if (action === "seekto" && !R.handlers.seekto && extra && typeof extra.seekTime === "number") {
       if (R.seekViaSlider(extra.seekTime)) return true;
     }
@@ -221,16 +428,65 @@
       cancelPending();
       R.verify = null;   // a pause asked for is never undone
       R.resuming = null; R.seekOnStart = null;   // nor a resume on its way
+      R.waitingPlay = null;   // nor a play waiting for Spotify's player
       R.userPaused = true;   // nor resumed by the ad blocker's recovery
       R.pausedAt = Date.now();
       if (!R.handlers.pause) return true;
     }
     if (action === "play" || action === "nexttrack" || action === "previoustrack") { R.userPaused = false; R.pausedAt = 0; }
     if (action === "nexttrack" || action === "previoustrack") R.seekOnStart = null;
+    R.waitingPlay = null;   // any newer press replaces a play still waiting
     const h = R.handlers[action];
+    // Spotify's player sets up its controls a few seconds after the page
+    // loads (right after sign-in, or a start of the web player): a play
+    // pressed before that waits for it instead of failing.
+    if (!h && action === "play") return playWhenReady();
     if (!h) { send({ type: "error", message: `Spotify doesn't allow "${action}" right now.` }); return false; }
+    // Spotify can ignore a play that comes just as its page finishes loading (seen
+    // live on Android): if nothing plays 1.5 s later and no pause came meanwhile, once more.
+    if (action === "play") {
+      const asked = Date.now();
+      setTimeout(() => {
+        if (R.userPaused || (R.pausedAt || 0) > asked || playback() === "playing" || !R.handlers.play) return;
+        try { R.handlers.play({ action: "play" }); send({ type: "play_again" }); } catch (e) {}
+      }, 1500);
+    }
     try { h(Object.assign({ action }, extra || {})); return true; }
     catch (e) { send({ type: "error", message: `${action} failed: ${e}` }); return false; }
+  };
+
+  // Play once Spotify's player can (its media handler, or its own Play
+  // button once that's enabled), for up to 15 s. A pause, another start
+  // or another press meanwhile replaces it. After that it is an error that
+  // says why: Spotify's protected-content notice, or nothing to play on.
+  const playWhenReady = () => {
+    const w = {};
+    R.waitingPlay = w;
+    const t0 = Date.now();
+    send({ type: "play_waiting" });
+    const tick = setInterval(() => {
+      if (R.waitingPlay !== w) { clearInterval(tick); return; }
+      if (playback() === "playing") { clearInterval(tick); R.waitingPlay = null; return; }
+      const b = playButton();
+      const button = !!b && !b.disabled && b.getAttribute("aria-disabled") !== "true" && /^play/i.test(b.getAttribute("aria-label") || "");
+      if (R.handlers.play || (button && Date.now() - t0 > 1500)) {
+        clearInterval(tick);
+        R.waitingPlay = null;
+        try { if (R.handlers.play) R.handlers.play({ action: "play" }); else b.click(); }
+        catch (e) { send({ type: "error", message: `play failed: ${e}` }); return; }
+        send({ type: "play_ready", waited_ms: Date.now() - t0, via: R.handlers.play ? "handler" : "button" });
+        return;
+      }
+      if (Date.now() - t0 < 15000) return;
+      clearInterval(tick);
+      R.waitingPlay = null;
+      const text = document.body ? document.body.innerText.slice(0, 4000) : "";
+      const message = /protected content is not enabled|enable the Widevine/i.test(text)
+        ? "Spotify's player can't play protected songs here: the Widevine module didn't load. Restart Liquify; if it stays, send a problem report."
+        : "Spotify's player has nothing to play on yet. Pick a song or a list to start it.";
+      send({ type: "error", message, code: "play_not_ready", button: !!b, label: b ? b.getAttribute("aria-label") : null });
+    }, 100);
+    return true;
   };
 
   // Open a page inside the single-page app (no reload; playback continues),
@@ -243,6 +499,7 @@
     if (play) {
       R.userPaused = false;
       R.pausedAt = 0;
+      R.waitingPlay = null;   // a start replaces a play still waiting
       R.resuming = null;
       if (R.seekOnStart && R.seekOnStart.uri !== (uri || null)) R.seekOnStart = null;
     }
@@ -405,6 +662,9 @@
     if (!p.play) { done(); return; }
     if (!pageFresh(p)) return;
     if (!settled()) return;
+    // Another device has the playback: it comes here first (a click now
+    // would start the song over there).
+    if (remoteDevice() && !takeOverGaveUp()) { takeOver(); return; }
     // What was loaded before the click (a click can change it at once).
     const before = now();
     if (p.index != null) {
@@ -491,6 +751,7 @@
   // `primed` with whether Spotify restored that song.
   R.resume = (w, prime) => {
     if (!prime) R.userPaused = false;
+    if (!prime) R.waitingPlay = null;
     R.resuming = w;
     const t0 = Date.now();
     let readyAt = 0;
@@ -499,6 +760,19 @@
       const b = playButton();
       const ready = !!(R.handlers.play && b && !b.disabled);
       if (ready && !readyAt) readyAt = Date.now();
+      // Another device plays: getting ready never seeks its song; a play
+      // brings the playback here first.
+      const remote = remoteDevice();
+      if (remote && prime) {
+        clearInterval(tick);
+        R.resuming = null;
+        send({ type: "primed", same: null, title: null, remote });
+        return;
+      }
+      if (remote && !takeOverGaveUp()) { takeOver(); return; }
+      // The device bar comes with the player's controls, not always in the
+      // same report: getting ready waits a moment more for it.
+      if (prime && ready && Date.now() - readyAt < 1500) return;
       const title = ms && ms.metadata ? ms.metadata.title : null;
       const same = !!title && norm(title) === norm(w.title);
       // The player (up to 15 s), then the song it restores (up to 4 s more).
@@ -552,12 +826,26 @@
   // ------------------------------------------------------- shuffle, repeat
   // Read from and set with the player's own buttons, the way a listener
   // presses them. Shuffle may cycle through Smart Shuffle (counted as on).
+  // Spotify's cookie notice (OneTrust) lies over the player's buttons and
+  // swallows their presses, scripted ones included (seen live on the phone,
+  // Dec 2026: shuffle presses did nothing until it was gone). Nobody sees
+  // this page: the notice is hidden, as if closed (nothing is accepted).
+  const hideNotice = () => {
+    if (document.getElementById("liquify-notice")) return;
+    const st = document.createElement("style");
+    st.id = "liquify-notice";
+    st.textContent = "#onetrust-consent-sdk{display:none!important}";
+    (document.head || document.documentElement).appendChild(st);
+  };
+  if (document.documentElement) hideNotice(); else document.addEventListener("DOMContentLoaded", hideNotice);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const control = (id) => $('[data-testid="' + id + '"]');
   // Logged in, the shuffle button has no test id and names the list
   // ("Enable Shuffle for Liked Songs"). Its label says what the next press
-  // does: "Enable Shuffle" = off, "Enable Smart Shuffle" = shuffle on,
-  // "Disable Shuffle" = (smart) shuffle on.
+  // does (live, Dec 2026): "Enable Shuffle" = off; "Enable Smart Shuffle" =
+  // shuffle on, where the list offers Smart Shuffle; "Disable Smart Shuffle"
+  // = Smart Shuffle on; "Disable Shuffle" = shuffle on where it doesn't (also
+  // for a moment while a list loads).
   const shuffleButton = () => control("control-button-shuffle")
     || [...document.querySelectorAll('[data-testid="player-controls"] button, footer button')].find((b) => /shuffle/i.test(b.getAttribute("aria-label") || ""));
   const shuffleState = () => {
@@ -568,6 +856,15 @@
     if (/^disable/.test(l)) return /smart/.test(l) ? "smart" : "on";
     if (/^enable shuffle/.test(l)) return "off";
     return b.getAttribute("aria-checked") === "true" ? "on" : "off";
+  };
+  // Whether the list playing allows Smart Shuffle: known while shuffle is
+  // on (the button then offers it, or offers to turn shuffle off).
+  const smartOk = () => {
+    const b = shuffleButton();
+    const l = ((b && b.getAttribute("aria-label")) || "").toLowerCase();
+    if (/smart shuffle/.test(l)) return true;
+    if (/^disable shuffle/.test(l)) return false;
+    return null;
   };
   const repeatState = () => {
     const b = control("control-button-repeat");
@@ -600,7 +897,8 @@
     }
   };
   const CONTROLS = {
-    shuffle: { key: shortcut("s", "KeyS", 83), find: () => shuffleButton(), read: () => shuffleState(), done: (st, w) => (st !== "off") === w },
+    // want: false | true (plain shuffle) | "smart" (Smart Shuffle).
+    shuffle: { key: shortcut("s", "KeyS", 83), find: () => shuffleButton(), read: () => shuffleState(), done: (st, w) => (w === "smart" ? st === "smart" : w ? st === "on" : st === "off") },
     repeat: { find: () => control("control-button-repeat"), read: () => repeatState(), done: (st, w) => st === w },
   };
   const applyControls = async () => {
@@ -614,6 +912,16 @@
         while (what in want && presses < 6) {
           const st = c.read();
           if (st == null) { send({ type: "error", message: `Spotify's ${what} button isn't there right now.` }); delete want[what]; break; }
+          // Smart Shuffle asked for on a list Spotify doesn't offer it on
+          // (its button goes shuffle → off there): plain shuffle it is.
+          // (A list still loading reads so for a moment: only a reading that
+          // stays counts.)
+          if (what === "shuffle" && want.shuffle === "smart" && st === "on" && smartOk() === false) {
+            if (await waitFor(() => smartOk() !== false || want.shuffle !== "smart", 3000)) continue;
+            want.shuffle = true;
+            send({ type: "notice", message: "Smart Shuffle isn't available for this list, so it's shuffled instead." });
+            continue;
+          }
           if (c.done(st, want[what])) {
             // Spotify can still undo the last press a moment later (its
             // player state lags the label; seen live with Smart Shuffle):
@@ -631,7 +939,10 @@
           const before = label();
           presses++;
           let moved = false;
-          if (c.key && !c.keyFailed) {
+          // (Spotify's shortcut only turns plain shuffle on and off: on to Smart
+          // Shuffle takes the button.)
+          const viaKey = c.key && !c.keyFailed && !(what === "shuffle" && want.shuffle === "smart" && st === "on");
+          if (viaKey) {
             c.key();
             moved = !!(await waitFor(() => label() !== before, 1500));
             if (!moved) c.keyFailed = true;   // the button from now on
@@ -658,7 +969,7 @@
       if (Object.keys(want).length) applyControls();
     }
   };
-  R.setShuffle = (on) => { want.shuffle = !!on; applyControls(); };
+  R.setShuffle = (on, smart) => { want.shuffle = smart ? "smart" : !!on; applyControls(); };
   R.setRepeat = (mode) => { want.repeat = mode; applyControls(); };
 
   // ------------------------------------------------------------ ad blocker
@@ -998,11 +1309,15 @@
       drm_error: drm,
       // While a change asked for is on its way (Smart Shuffle can lie in
       // between), what was asked for; else what the buttons say.
-      shuffle: "shuffle" in want ? want.shuffle : (shuffleState() || "off") !== "off",
+      shuffle: "shuffle" in want ? !!want.shuffle : (shuffleState() || "off") !== "off",
+      smart: "shuffle" in want ? want.shuffle === "smart" : shuffleState() === "smart",
+      smart_ok: smartOk(),
       repeat: "repeat" in want ? want.repeat : repeatState() || "off",
     };
     adGuard(state.ad, pb, np);
     stallGuard(pb, state.ad);
+    const remote = remoteDevice();
+    if (remote !== (R.remote || null)) { R.remote = remote; send({ type: "remote", device: remote }); }
     // Only a change in the implied start time (seek, pause, track change)
     // or a 5 s heartbeat sends a message; Liquify interpolates in between.
     let posKey = null;

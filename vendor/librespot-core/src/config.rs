@@ -11,7 +11,14 @@ pub(crate) const IOS_CLIENT_ID: &str = "58bd3c95768941ea9eb4350aaa033eb3";
 // android or ios needs to be mocked, the `os_version` has to be set to a valid version.
 // Otherwise, client-token or login5 requests will fail with a generic invalid-credential error.
 /// See [std::env::consts::OS]
-pub const OS: &str = std::env::consts::OS;
+///
+/// Liquify: on Android, "linux". Liquify signs in as the desktop client (Keymaster's ID,
+/// its OAuth tokens and the credentials saved from them belong to it), and the AP
+/// handshake already reports Android as Linux; with the mobile identity for the rest
+/// (Android client ID, mobile user agent and version, Android client-token data) Spotify
+/// refused those logins (INVALID_CREDENTIALS, then BAD_REQUEST from login5). So the whole
+/// session is Liquify for Linux (ARM), as on the desktop.
+pub const OS: &str = if cfg!(target_os = "android") { "linux" } else { std::env::consts::OS };
 
 // valid versions for some os:
 // 'android': 30

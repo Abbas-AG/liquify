@@ -76,6 +76,7 @@ impl ArtCache {
     }
 
     /// Disk-cache file of a remote cover, if it has been downloaded.
+    #[cfg(not(target_os = "android"))]
     pub fn disk_file(&self, art: &Art) -> Option<PathBuf> {
         match art {
             Art::Url(u) => Some(self.disk_path(u)).filter(|p| p.exists()),

@@ -163,9 +163,9 @@ impl<T: InterpolatedPropertyValue + Clone> PropertyValueAnimationData<T> {
             return None;
         }
         let spring = self.spring.as_ref()?;
+        // LIQUIFY-PATCH: exact elapsed time, not whole milliseconds (see below).
         let elapsed_secs =
-            crate::animations::current_tick().duration_since(self.start_time).as_millis() as f32
-                / 1000.0;
+            crate::animations::current_tick().duration_since(self.start_time).as_secs_f32();
         let (_, rel_vel) = spring.evaluate(elapsed_secs);
         let to_value = self.to_value.as_ref().expect("The animation should have a to_value");
         Some(rel_vel * self.from_value.scalar_delta(to_value))
@@ -181,6 +181,15 @@ impl<T: InterpolatedPropertyValue + Clone> PropertyValueAnimationData<T> {
 
         let new_tick = crate::animations::current_tick();
         let mut time_progress = new_tick.duration_since(self.start_time).as_millis() as u64;
+        // LIQUIFY-PATCH: the part of a millisecond `time_progress` drops. The value is
+        // computed from whole milliseconds plus this, so a frame advances an animation by
+        // exactly the time between frames: rounded down to a millisecond, 120 Hz frames
+        // (8.33 ms) stepped 8, 8, 9 ms and 240 Hz ones 4, 4, 4, 5 ms, an uneven pace
+        // that reads as judder. The whole milliseconds still drive delays, iterations and
+        // the end of the animation; `start_time` only ever moves by whole milliseconds, so
+        // the fraction stays valid after a wrap-around.
+        let sub_ms = (new_tick.duration_since(self.start_time).as_nanos() % 1_000_000) as f32
+            / 1_000_000.0;
         let reversed = |iteration: u64| -> bool {
             #[allow(clippy::manual_is_multiple_of)] // keep symmetry
             match self.details.direction {
@@ -255,7 +264,7 @@ impl<T: InterpolatedPropertyValue + Clone> PropertyValueAnimationData<T> {
                                 AnimationState::Animating { current_iteration: next_iteration };
                             self.compute_interpolated_value()
                         } else {
-                            let elapsed_secs = time_progress as f32 / 1000.0;
+                            let elapsed_secs = (time_progress as f32 + sub_ms) / 1000.0; // LIQUIFY-PATCH
                             let (t, settled) =
                                 crate::animations::spring_settle_progress(spring, elapsed_secs);
                             if !settled
@@ -322,8 +331,10 @@ impl<T: InterpolatedPropertyValue + Clone> PropertyValueAnimationData<T> {
                     self.state = AnimationState::Animating { current_iteration };
 
                     let progress = {
-                        let progress =
-                            (time_progress as f32 / self.details.duration as f32).clamp(0., 1.);
+                        // LIQUIFY-PATCH: + sub_ms (exact elapsed time)
+                        let progress = ((time_progress as f32 + sub_ms)
+                            / self.details.duration as f32)
+                            .clamp(0., 1.);
                         if reversed(current_iteration) { 1. - progress } else { progress }
                     };
                     let t = crate::animations::easing_curve(&self.details.easing, progress);

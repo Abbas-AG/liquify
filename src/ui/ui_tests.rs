@@ -38,6 +38,12 @@ fn app() -> (AppWindow, Log) {
     record!(on_menu_pick, |id| "menu-pick {id}");
     record!(on_like_row, |l, i| "like {l} {i}");
     record!(on_set_volume, |v| "volume {v}");
+    record!(on_like_current, | | "like-current");
+    {
+        // Where the menu opens doesn't matter here.
+        let log = log.clone();
+        s.on_row_menu(move |l, i, _x, _y| log.borrow_mut().push(format!("row-menu {l} {i}")));
+    }
     settle();
     (ui, log)
 }
@@ -220,6 +226,23 @@ fn glass_buttons_answer_a_click_at_their_edge() {
 }
 
 #[test]
+fn touch_tap_plays_a_song_once_and_a_long_press_opens_its_menu() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    s.set_page("local".into());
+    s.set_local_tab("tracks".into());
+    s.set_grid_rows(ModelRc::new(VecModel::from(vec![row("grid-rows", 0, "First"), row("grid-rows", 1, "Second"), row("grid-rows", 2, "Third")])));
+    settle();
+    let (x, y) = center(&find(&ui, "Second"));
+    click(&ui, x - 200.0, y, 60);
+    assert_eq!(taken(&log), ["play-row grid-rows 1"], "under a finger a tap plays, once");
+    // Held past the long-press time: the menu, and the release doesn't play too.
+    click(&ui, x - 200.0, y, 700);
+    assert_eq!(taken(&log), ["row-menu grid-rows 1"], "a long press opens the row's menu only");
+}
+
+#[test]
 fn one_click_selects_a_song_and_a_double_click_plays_it_once() {
     let (ui, log) = app();
     let s = ui.global::<State>();
@@ -267,6 +290,99 @@ fn tabs_pick_once_and_ignore_the_current_tab() {
     let (x, y) = center(&tab.expect("Playlists tab"));
     click(&ui, x, y, 80);
     assert!(taken(&log).is_empty(), "the selected tab doesn't fire again");
+}
+
+fn library_tab(ui: &AppWindow, label: &str) -> (f32, f32) {
+    let tab = ElementHandle::find_by_accessible_label(ui, label).find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab));
+    center(&tab.unwrap_or_else(|| panic!("{label} tab")))
+}
+
+#[test]
+fn tabs_follow_a_hold_and_drag_and_pick_where_it_is_let_go() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_page("library".into());
+    s.set_library_tab("playlists".into());
+    settle();
+    let (px, py) = library_tab(&ui, "Playlists");
+    let (ax, _) = library_tab(&ui, "Albums");
+    drag(&ui, px, py, ax, py);
+    assert_eq!(taken(&log), ["library-tab albums"], "picked once, where the drag ended");
+}
+
+#[test]
+fn a_tab_drag_back_to_the_current_tab_picks_nothing() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_page("library".into());
+    s.set_library_tab("playlists".into());
+    settle();
+    let (px, py) = library_tab(&ui, "Playlists");
+    let (ax, _) = library_tab(&ui, "Albums");
+    pointer(&ui, px, py, |position| WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    for x in [px + (ax - px) / 2.0, ax, px + (ax - px) / 2.0, px] {
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, py) });
+        mock_elapsed_time(Duration::from_millis(16));
+    }
+    pointer(&ui, px, py, |position| WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    mock_elapsed_time(Duration::from_millis(16));
+    assert!(taken(&log).is_empty(), "let go on the current tab: nothing changes");
+}
+
+/// The "Reduce transparency" switch on Settings → Desktop: (left, centre y) of its track.
+fn transparency_switch(ui: &AppWindow) -> (f32, f32) {
+    let s = ui.global::<State>();
+    s.set_page("settings".into());
+    s.set_settings_section("desktop".into());
+    settle();
+    // The switch itself (its row carries the same label and toggles on a click too).
+    let sw = ElementHandle::find_by_accessible_label(ui, "Reduce transparency")
+        .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Switch))
+        .expect("Reduce transparency switch");
+    let (x, y, w, h) = rect(&sw);
+    assert_eq!(w.round(), 54.0, "the switch's track");
+    (x, y + h / 2.0)
+}
+
+/// Hold the pointer down at `x0`, then slide through `xs` (16 ms apart) and let go at the
+/// last one. The hold first, as a finger does: a scrolling page holds a press back for a
+/// moment to see whether it starts a scroll, and moves inside that moment are not a drag.
+fn hold_and_slide(ui: &AppWindow, x0: f32, y: f32, xs: &[f32]) {
+    pointer(ui, x0, y, |position| WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+    mock_elapsed_time(Duration::from_millis(150));
+    for &x in xs {
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+        mock_elapsed_time(Duration::from_millis(16));
+    }
+    let last = *xs.last().unwrap_or(&x0);
+    pointer(ui, last, y, |position| WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+    mock_elapsed_time(Duration::from_millis(16));
+}
+
+#[test]
+fn a_switch_held_and_dragged_past_its_end_toggles() {
+    let (ui, log) = app();
+    let (x, y) = transparency_switch(&ui);
+    // Let go beyond the track: no click can come from there, so the drag decided.
+    hold_and_slide(&ui, x + 18.0, y, &[x + 28.0, x + 40.0, x + 52.0, x + 66.0, x + 74.0]);
+    assert_eq!(taken(&log), ["toggle reduce-transparency true"]);
+}
+
+#[test]
+fn a_switch_dragged_across_toggles_once() {
+    let (ui, log) = app();
+    let (x, y) = transparency_switch(&ui);
+    // Let go on the switch: the click that comes with the release must not toggle again.
+    hold_and_slide(&ui, x + 18.0, y, &[x + 26.0, x + 34.0, x + 42.0, x + 48.0]);
+    assert_eq!(taken(&log), ["toggle reduce-transparency true"]);
+}
+
+#[test]
+fn a_switch_dragged_and_brought_back_does_not_toggle() {
+    let (ui, log) = app();
+    let (x, y) = transparency_switch(&ui);
+    hold_and_slide(&ui, x + 18.0, y, &[x + 26.0, x + 34.0, x + 42.0, x + 30.0, x + 20.0, x + 16.0]);
+    assert_eq!(taken(&log), Vec::<String>::new(), "let go on the side it started: no change, and no click");
 }
 
 #[test]
@@ -318,10 +434,66 @@ fn a_slider_dragged_to_its_end_is_at_100_percent() {
     assert!(got.iter().any(|e| e == "volume 100"), "{got:?}");
 }
 
+/// The vertical centre of the visible control labelled `label` nearest to `y`.
+fn centre_near(ui: &AppWindow, label: &str, y: f32) -> f32 {
+    use i_slint_backend_testing::AccessibleRole as R;
+    ElementHandle::find_by_accessible_label(ui, label)
+        .filter(|e| matches!(e.accessible_role(), Some(R::Button | R::Slider)))
+        .filter(visible)
+        .map(|e| {
+            let (_, ey, _, eh) = rect(&e);
+            ey + eh / 2.0
+        })
+        .min_by(|a, b| (a - y).abs().total_cmp(&(b - y).abs()))
+        .unwrap_or_else(|| panic!("no visible control labelled {label:?}"))
+}
+
+#[test]
+fn sliders_sit_on_their_buttons_line() {
+    // A slider beside buttons is centred on them (seen: the full player's volume sat
+    // higher than the lyrics and queue buttons next to it).
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_np_active(true);
+    s.set_np_title("Song".into());
+    settle();
+    let mute = centre_near(&ui, "Mute", 0.0);
+    let vol = centre_near(&ui, "Volume", mute);
+    assert!((vol - mute).abs() < 1.0, "player bar: volume at {vol}, mute at {mute}");
+    s.set_np_expanded(true);
+    settle();
+    let lyrics = centre_near(&ui, "Lyrics", 0.0);
+    let vol = centre_near(&ui, "Volume", lyrics);
+    assert!((vol - lyrics).abs() < 1.0, "full player: volume at {vol}, lyrics at {lyrics}");
+}
+
+#[test]
+fn player_bar_has_the_heart_at_every_width() {
+    // Liked Songs for the song playing, in the bar at every width (the phone's
+    // mini player is the compact one), one click each.
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_np_active(true);
+    s.set_np_title("Song".into());
+    s.set_np_can_like(true);
+    for w in [1280.0, 900.0, 600.0] {
+        ui.window().set_size(slint::LogicalSize::new(w, 820.0));
+        settle();
+        let (x, y) = center(&find(&ui, "Add to Liked Songs"));
+        click(&ui, x, y, 60);
+        assert_eq!(taken(&log), ["like-current"], "window {w} px wide");
+    }
+    // Liked: it says so, and the other way.
+    s.set_np_liked(true);
+    settle();
+    find(&ui, "Remove from Liked Songs");
+}
+
 #[test]
 fn hover_controls_take_no_clicks_while_hidden() {
-    // A row's like button is hidden until the row is hovered. Hidden, it
-    // must not exist for input; shown, one click on it likes the song.
+    // A row's ⋯ button is hidden until the row is hovered. Hidden, it must
+    // not exist for input; shown, one click on it opens the row's menu. Its
+    // Liked Songs heart is always there (no hover needed) and takes one click.
     let (ui, log) = app();
     let s = ui.global::<State>();
     s.set_page("local".into());
@@ -330,17 +502,20 @@ fn hover_controls_take_no_clicks_while_hidden() {
     r.local = false;
     s.set_grid_rows(ModelRc::new(VecModel::from(vec![r])));
     settle();
+    let (hx, hy) = center(&find(&ui, "Add Only to Liked Songs"));
+    click(&ui, hx, hy, 60);
+    assert_eq!(taken(&log), ["like grid-rows 0"]);
     let (x, y) = center(&find(&ui, "Only"));
     ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
     settle();
-    let (lx, ly) = center(&find(&ui, "Like Only"));
-    // Away: the button fades out and leaves the input tree.
+    let (mx, my) = center(&find(&ui, "More for Only"));
+    // Away: the ⋯ button fades out and leaves the input tree.
     ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(5.0, 5.0) });
     settle();
-    assert!(ElementHandle::find_by_accessible_label(&ui, "Like Only").all(|e| !visible(&e)));
+    assert!(ElementHandle::find_by_accessible_label(&ui, "More for Only").all(|e| !visible(&e)));
     // Hovered again, it takes exactly one click.
-    ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(lx, ly) });
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(mx, my) });
     settle();
-    click(&ui, lx, ly, 60);
-    assert_eq!(taken(&log), ["like grid-rows 0"]);
+    click(&ui, mx, my, 60);
+    assert_eq!(taken(&log), ["row-menu grid-rows 0"]);
 }

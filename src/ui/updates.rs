@@ -16,7 +16,7 @@ fn now() -> u64 {
 }
 
 fn http() -> reqwest::Client {
-    reqwest::Client::builder().user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION"))).build().unwrap_or_default()
+    crate::http_client_builder().user_agent(concat!("Liquify/", env!("CARGO_PKG_VERSION"))).build().unwrap_or_default()
 }
 
 fn set_state(c: &Ctx, state: &str) {

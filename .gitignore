@@ -22,3 +22,8 @@
 
 # private notes
 /docs/REPORT-5.1.md
+
+# Android port: per-crate build output
+/android/*/target
+# Android: Inter 4.1 (fetched by android/fetch-fonts.sh, like the Flatpak)
+/packaging/android/assets/fonts/Inter.ttc

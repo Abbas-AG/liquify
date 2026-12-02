@@ -431,6 +431,12 @@ impl Library {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+    /// How often each song was played (by path or URI), for recommendations.
+    pub fn play_counts(&self) -> Result<std::collections::HashMap<String, u32>> {
+        let mut st = self.conn.prepare("SELECT target, COUNT(*) FROM history GROUP BY target")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
     pub fn track_by_path(&self, path: &str) -> Result<Option<LocalTrack>> {
         Ok(self.conn.query_row("SELECT * FROM tracks WHERE path=?1", [path], row_to_track).optional()?)
     }
@@ -574,4 +580,49 @@ pub fn artwork_for_path(path: &Path) -> Option<Vec<u8>> {
     ["cover.jpg", "cover.png", "folder.jpg", "front.jpg", "Cover.jpg", "Folder.jpg", "cover.webp"]
         .iter()
         .find_map(|n| std::fs::read(dir.join(n)).ok())
+}
+
+impl LocalTrack {
+    /// As a playable list row.
+    pub fn to_track(&self) -> crate::core::model::Track {
+        let t = self;
+        let mut q = t.codec.clone();
+        match (t.bit_depth, t.sample_rate) {
+            (Some(b), Some(r)) => q.push_str(&format!(" · {b}-bit / {} kHz", fmt_khz(r))),
+            (None, Some(r)) => {
+                if let Some(k) = t.bitrate_kbps {
+                    q.push_str(&format!(" · {k} kbps"));
+                }
+                q.push_str(&format!(" · {} kHz", fmt_khz(r)));
+            }
+            _ => {}
+        }
+        crate::core::model::Track {
+            id: t.id.to_string(),
+            uri: String::new(),
+            path: t.path.clone(),
+            title: t.title.clone(),
+            artists: if t.artist.is_empty() { vec![] } else { vec![(t.artist.clone(), String::new())] },
+            album: t.album.clone(),
+            album_id: album_key(t),
+            album_uri: String::new(),
+            duration_ms: t.duration_ms,
+            explicit: false,
+            playable: true,
+            number: t.track_no,
+            art: crate::core::model::Art::File(t.path.clone()),
+            quality: q,
+            position: None,
+            linked: vec![],
+        }
+    }
+}
+
+fn fmt_khz(r: u32) -> String {
+    if r.is_multiple_of(1000) { (r / 1000).to_string() } else { format!("{:.1}", r as f32 / 1000.0) }
+}
+
+pub fn album_key(t: &LocalTrack) -> String {
+    let artist = if t.album_artist.is_empty() { &t.artist } else { &t.album_artist };
+    format!("{}\u{1f}{}", artist, t.album)
 }

@@ -17,6 +17,7 @@ pub fn in_flatpak() -> bool {
 }
 
 /// "liquify" (the package's desktop file and icon), or the Flatpak's ID.
+#[cfg(not(target_os = "android"))]
 pub fn app_id() -> &'static str {
     flatpak_id().unwrap_or("liquify")
 }

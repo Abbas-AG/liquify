@@ -11,6 +11,11 @@ use std::time::Duration;
 /// Where releases are published.
 pub const REPO: &str = "Abbas-AG/liquify";
 
+/// Liquify Frozen is a release line of its own, which started again at 0.1.0: its releases
+/// are tagged `frozen-v<version>`. The classic line's `v6.x` tags are never offered to it
+/// (they would look newer and take Frozen back).
+const TAG_PREFIX: &str = "frozen-v";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Release {
     pub version: String,
@@ -37,24 +42,25 @@ pub fn release_of(v: &Value) -> Option<Release> {
     if v["draft"] == true || v["prerelease"] == true {
         return None;
     }
-    let tag = v["tag_name"].as_str()?;
+    let tag = v["tag_name"].as_str()?.strip_prefix(TAG_PREFIX)?;
     let bundle = v["assets"].as_array().into_iter().flatten().find_map(|a| {
         let name = a["name"].as_str()?;
         name.ends_with(".flatpak").then(|| a["browser_download_url"].as_str()).flatten().map(str::to_string)
     });
     let summary = v["body"].as_str().unwrap_or("").lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', ' '])).find(|l| !l.is_empty()).unwrap_or("").chars().take(140).collect();
     Some(Release {
-        version: tag.trim_start_matches(['v', 'V']).to_string(),
+        version: tag.to_string(),
         summary,
         page: v["html_url"].as_str().map(str::to_string).unwrap_or_else(|| format!("https://github.com/{REPO}/releases")),
         bundle,
     })
 }
 
-/// The latest release, when it's newer than this Liquify.
+/// The newest Frozen release, when it's newer than this Liquify. (Not `releases/latest`:
+/// that is the newest of either line.)
 pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
     let resp = http
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .get(format!("https://api.github.com/repos/{REPO}/releases?per_page=30"))
         .header("Accept", "application/vnd.github+json")
         .timeout(Duration::from_secs(20))
         .send()
@@ -67,7 +73,11 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
         bail!("GitHub answered {}", resp.status());
     }
     let v: Value = resp.json().await?;
-    Ok(release_of(&v).filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
+    let newest = v.as_array().into_iter().flatten().filter_map(release_of).fold(None::<Release>, |best, r| match best {
+        Some(b) if !newer(&r.version, &b.version) => Some(b),
+        _ => Some(r),
+    });
+    Ok(newest.filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
 }
 
 /// Inside the Flatpak, and able to install over it.
@@ -141,10 +151,12 @@ mod tests {
     }
     #[test]
     fn release_json_is_read() {
-        let v = serde_json::json!({"tag_name": "v5.7.0", "html_url": "https://github.com/x/y/releases/tag/v5.7.0", "body": "## Smoother sliders\nmore",
+        // A classic-line release isn't Frozen's.
+        assert!(release_of(&serde_json::json!({"tag_name": "v6.2.0"})).is_none());
+        let v = serde_json::json!({"tag_name": "frozen-v5.7.0", "html_url": "https://github.com/x/y/releases/tag/frozen-v5.7.0", "body": "## Smoother sliders\nmore",
             "assets": [{"name": "liquify.flatpak", "browser_download_url": "https://example/liquify.flatpak"}, {"name": "x.zst", "browser_download_url": "z"}]});
         let r = release_of(&v).unwrap();
         assert_eq!((r.version.as_str(), r.summary.as_str(), r.bundle.as_deref()), ("5.7.0", "Smoother sliders", Some("https://example/liquify.flatpak")));
-        assert!(release_of(&serde_json::json!({"tag_name": "v9", "draft": true})).is_none());
+        assert!(release_of(&serde_json::json!({"tag_name": "frozen-v9", "draft": true})).is_none());
     }
 }

@@ -11,6 +11,7 @@ mod net;
 mod nowplaying;
 mod pages;
 mod updates;
+pub(crate) mod visualizer;
 #[cfg(test)]
 mod ui_tests;
 
@@ -22,7 +23,7 @@ use crate::core::catalog::{self, Me};
 use crate::core::library::Library;
 use crate::core::model::{self, Art, Card, CardKind, Track};
 use crate::core::spotify_api::Spotify;
-use crate::playback::{NowPlaying, Player};
+use crate::playback::{NowPlaying, Player, Source};
 use parking_lot::Mutex;
 use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
@@ -39,8 +40,23 @@ pub struct Services {
     pub player: Player,
     pub library: Arc<Mutex<Library>>,
     pub art: Arc<ArtCache>,
+    #[cfg(not(target_os = "android"))]
     pub session_bus: Arc<tokio::sync::OnceCell<zbus::Connection>>,
+    #[cfg(not(target_os = "android"))]
     pub tray: Arc<std::sync::OnceLock<ksni::Handle<crate::system::tray::LiquifyTray>>>,
+}
+
+/// Hand freed heap back to the OS. glibc keeps it mapped until asked; Android's allocator
+/// returns freed pages by itself.
+pub(crate) fn trim_heap() -> i32 {
+    #[cfg(target_env = "gnu")]
+    {
+        unsafe { libc::malloc_trim(0) }
+    }
+    #[cfg(not(target_env = "gnu"))]
+    {
+        0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -88,6 +104,11 @@ pub(crate) fn show_starting(c: &mut Ctx) {
     ui.global::<State>().set_d_starting(ss(shown));
 }
 
+/// Artwork loads at once, and the most kept waiting (older ones are dropped:
+/// a row scrolled back to asks again).
+const ART_PARALLEL: usize = 6;
+const ART_QUEUE_MAX: usize = 400;
+
 #[derive(Default)]
 pub(crate) struct DetailCtx {
     /// Album page: rows show the album's own track numbers.
@@ -97,6 +118,11 @@ pub(crate) struct DetailCtx {
     pub snapshot: String,
     pub editable: bool,
     pub local_playlist: Option<i64>,
+    /// "Recommended songs": the list they were loaded for, every song shown
+    /// so far (a refresh skips them), and spares that replace added ones.
+    pub reco_key: String,
+    pub reco_shown: Vec<String>,
+    pub reco_spare: Vec<Track>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -117,6 +143,12 @@ pub(crate) struct Ctx {
     pub nav_gen: u64,
     lists: HashMap<String, ListData>,
     art_inflight: HashSet<(String, usize)>,
+    /// Artwork waiting to load, newest last: rows load newest first, so after
+    /// a fast scroll the rows on screen get theirs first, not the ones
+    /// scrolled past (a fling through Liked Songs queued hundreds: the rows
+    /// it stopped at waited ~40 s on the phone).
+    art_queue: Vec<(String, usize, Art, u32)>,
+    art_running: usize,
     images: ImageCache,
     pub me: Option<Me>,
     pub detail: DetailCtx,
@@ -137,6 +169,8 @@ pub(crate) struct Ctx {
     /// Playlists, Artists, Saved albums.
     pub home_spotify: [Option<UiSection>; 7],
     pub home_local: Vec<UiSection>,
+    /// Songs in the queue that Smart Shuffle added (marked there).
+    pub queue_picks: std::collections::HashSet<String>,
     pub home_pending: usize,
     pub home_failures: Vec<String>,
     pub np_slot_a: bool,
@@ -323,6 +357,9 @@ impl Ctx {
     }
 
     pub fn error(&mut self, e: impl std::fmt::Display) {
+        // In the log too: a toast is gone in seconds, and Save log is how a
+        // problem reaches someone.
+        log::warn!("{e}");
         self.toast(e.to_string(), true);
     }
 
@@ -445,6 +482,7 @@ impl Ctx {
             active,
             liked: self.liked_cache.get(&t.uri).copied().unwrap_or(false),
             local: t.is_local(),
+            pick: list == "queue" && self.queue_picks.contains(t.target()),
         }
     }
 
@@ -473,24 +511,51 @@ impl Ctx {
             return;
         }
         self.art_inflight.insert(key);
-        let cache = self.svc.art.clone();
-        let list_s = list.to_string();
-        // Fetched at a rendition at least as large as it's drawn.
-        let a2 = art.for_px(size);
-        self.spawn(async move { cache.load(&a2, size).await }, move |c, res| {
-            match res {
-                Ok(p) => {
-                    let img = to_image(&p);
-                    c.images.put((art.key(), size), img.clone());
-                    // The list may have been replaced or patched while this
-                    // loaded: only paint the row if it still shows this art.
-                    if c.art_at(&list_s, idx).as_ref() == Some(&art) {
-                        c.apply_art(&list_s, idx, img);
-                    }
-                }
-                Err(e) => log::debug!("artwork: {e}"),
+        self.art_queue.push((list.to_string(), idx, art, size));
+        if self.art_queue.len() > ART_QUEUE_MAX {
+            for (l, i, _, _) in self.art_queue.drain(..self.art_queue.len() - ART_QUEUE_MAX) {
+                self.art_inflight.remove(&(l, i));
             }
-        });
+        }
+        self.pump_art();
+    }
+
+    /// Start queued artwork loads, newest first, up to ART_PARALLEL at once.
+    fn pump_art(&mut self) {
+        while self.art_running < ART_PARALLEL {
+            let Some((list_s, idx, art, size)) = self.art_queue.pop() else { return };
+            // The list was replaced meanwhile: the row shows something else now.
+            if self.art_at(&list_s, idx).as_ref() != Some(&art) {
+                self.art_inflight.remove(&(list_s, idx));
+                continue;
+            }
+            if let Some(img) = self.images.get(&(art.key(), size)) {
+                self.art_inflight.remove(&(list_s.clone(), idx));
+                self.apply_art(&list_s, idx, img);
+                continue;
+            }
+            self.art_running += 1;
+            let cache = self.svc.art.clone();
+            // Fetched at a rendition at least as large as it's drawn.
+            let a2 = art.for_px(size);
+            self.spawn(async move { cache.load(&a2, size).await }, move |c, res| {
+                c.art_running = c.art_running.saturating_sub(1);
+                c.art_inflight.remove(&(list_s.clone(), idx));
+                match res {
+                    Ok(p) => {
+                        let img = to_image(&p);
+                        c.images.put((art.key(), size), img.clone());
+                        // The list may have been replaced or patched while this
+                        // loaded: only paint the row if it still shows this art.
+                        if c.art_at(&list_s, idx).as_ref() == Some(&art) {
+                            c.apply_art(&list_s, idx, img);
+                        }
+                    }
+                    Err(e) => log::debug!("artwork: {e}"),
+                }
+                c.pump_art();
+            });
+        }
     }
 
     fn art_at(&self, list: &str, idx: usize) -> Option<Art> {
@@ -520,8 +585,24 @@ impl Ctx {
         }
     }
 
+    /// Now Playing's heart (the player bar, the full player, the mini player and, on
+    /// Android, the media notification) from the like cache: every change of the cache
+    /// passes through here (via `refresh_rows`), so they never disagree with the rows.
+    pub fn sync_np_liked(&mut self) {
+        let can = self.np.active() && self.np.source == Source::Spotify && self.np.target.starts_with("spotify:track:") && self.svc.spotify.has_refresh_token();
+        let liked = can && self.liked_cache.get(&self.np.target).copied().unwrap_or(false);
+        if let Some(ui) = self.ui() {
+            let s = ui.global::<State>();
+            s.set_np_can_like(can);
+            s.set_np_liked(liked);
+        }
+        #[cfg(target_os = "android")]
+        crate::android::media_like(can, liked);
+    }
+
     /// Refresh the "playing" highlight and like flags in every row list.
     pub fn refresh_rows(&mut self) {
+        self.sync_np_liked();
         let target = if self.np.active() { self.np.target.clone() } else { String::new() };
         for data in self.lists.values() {
             if let ListData::Rows { model, items, .. } = data {
@@ -595,7 +676,7 @@ impl Ctx {
         let rt = self.svc.rt.clone();
         TRIM.with(|t| {
             t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(4), move || {
-                rt.spawn_blocking(|| unsafe { libc::malloc_trim(0) });
+                rt.spawn_blocking(trim_heap);
             })
         });
     }
@@ -671,6 +752,9 @@ impl Ctx {
 pub(crate) const SPOTIFY_SIGNIN: &str = "liquify:spotify-signin";
 /// Toast link: sign in Spotify's player (Free) in Liquify's sign-in window.
 pub(crate) const SPOTIFY_PLAYER_SIGNIN: &str = "liquify:spotify-player-signin";
+/// Toast link: sign in through the person's browser instead (when Spotify's check
+/// wouldn't let them through in Liquify's window).
+pub(crate) const SPOTIFY_BROWSER_SIGNIN: &str = "liquify:spotify-browser-signin";
 
 /// Gradient cover for "Liked Songs".
 fn liked_cover() -> slint::Image {
@@ -690,11 +774,11 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
     let settings = crate::core::config::load_settings();
     {
         let s = ui.global::<State>();
-        s.set_version(ss(env!("CARGO_PKG_VERSION")));
+        s.set_version(ss(env!("CARGO_PKG_VERSION").replace("-beta", " beta")));
         s.set_translucent(settings.window_blur);
         s.set_grain(to_image(&crate::core::art::grain_tile()));
         s.set_volume(settings.local_volume as i32);
-        s.set_greeting(ss(model::greeting(local_hour())));
+        s.set_greeting(ss(home_greeting()));
         s.set_logged_in(svc.spotify.has_refresh_token());
         if !settings.last_tier.is_empty() {
             s.set_plan(ss(plan_label(&settings.last_tier)));
@@ -710,6 +794,8 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         nav_gen: 0,
         lists: HashMap::new(),
         art_inflight: HashSet::new(),
+        art_queue: Vec::new(),
+        art_running: 0,
         images: ImageCache::default(),
         me: None,
         detail: DetailCtx::default(),
@@ -726,6 +812,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         page_failed: false,
         home_spotify: Default::default(),
         home_local: vec![],
+        queue_picks: Default::default(),
         home_pending: 0,
         home_failures: vec![],
         np_slot_a: true,
@@ -833,6 +920,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
 /// LIQUIFY_TEST_QUIT=1 to quit after it. LIQUIFY_TEST_APPEARANCE is read by
 /// apply_appearance.
 fn test_hooks(c: &mut Ctx) {
+    #[cfg(not(target_os = "android"))]
     crate::record::set_epoch();
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     if let Some((w, h)) = var("LIQUIFY_TEST_SIZE").and_then(|v| {
@@ -1049,6 +1137,8 @@ fn test_hooks(c: &mut Ctx) {
                             }
                             "expand" => s.set_np_expanded(true),
                             "collapse" => s.set_np_expanded(false),
+                            // Settings → Account → Set up your phone → Show code.
+                            "pair" => s.invoke_pair_phone(),
                             // The loading state of a song on its way (spinners).
                             "busy" => {
                                 s.set_np_active(true);
@@ -1133,7 +1223,7 @@ fn test_hooks(c: &mut Ctx) {
     // LIQUIFY_TEST_TRIM=<ms>: hand freed heap back to the OS then (measuring).
     if let Some(ms) = var("LIQUIFY_TEST_TRIM").and_then(|v| v.parse::<u64>().ok()) {
         slint::Timer::single_shot(std::time::Duration::from_millis(ms), || {
-            let r = unsafe { libc::malloc_trim(0) };
+            let r = trim_heap();
             log::info!("test trim: {r}");
         });
     }
@@ -1338,12 +1428,19 @@ pub(crate) fn date_text() -> String {
     format!("{}, {} {}", DAYS[tm.tm_wday.clamp(0, 6) as usize], tm.tm_mday, MONTHS[tm.tm_mon.clamp(0, 11) as usize])
 }
 
-fn local_hour() -> u32 {
+/// (month 1-12, day, hour) here and now.
+fn local_time() -> (u32, u32, u32) {
     // localtime_r via libc: no timezone crate needed.
     let t = unsafe { libc::time(std::ptr::null_mut()) };
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe { libc::localtime_r(&t, &mut tm) };
-    tm.tm_hour as u32
+    (tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_hour as u32)
+}
+
+/// Home's greeting: the season's with the Frozen look.
+pub(crate) fn home_greeting() -> &'static str {
+    let (m, d, h) = local_time();
+    if crate::core::config::load_settings().frozen_theme { model::winter_greeting(m, d, h) } else { model::greeting(h) }
 }
 
 pub fn shutdown() {
@@ -1365,6 +1462,7 @@ pub(crate) fn menu_choice(id: &str, label: &str, icon: slint::Image, checked: bo
 /// The window's input hook (see interaction.rs): follows the pointer for
 /// the glass's specular light, and closes an open menu on a press outside
 /// it while letting that press go on to what's beneath.
+#[cfg(not(target_os = "android"))]
 fn install_input_hook(ui: &AppWindow) {
     use slint::winit_030::winit::event::{ElementState, WindowEvent};
     use slint::winit_030::{EventResult, WinitWindowAccessor};
@@ -1424,8 +1522,47 @@ fn install_input_hook(ui: &AppWindow) {
     });
 }
 
+/// Android: touches come through the vendored Android backend's pointer hook, which sees
+/// each one before a control does. A touch screen gets the touch motion (Motion.touch:
+/// drags track the finger, highlights stay at rest), and a press outside an open menu
+/// closes it, as a click does on the desktop.
+#[cfg(target_os = "android")]
+fn install_input_hook(ui: &AppWindow) {
+    use i_slint_backend_android_activity::PointerPhase;
+    ui.global::<State>().set_touch(true);
+    let weak = ui.as_weak();
+    i_slint_backend_android_activity::set_pointer_hook(move |p, phase| {
+        let Some(ui) = weak.upgrade() else { return };
+        let s = ui.global::<State>();
+        if phase == PointerPhase::Down && s.get_menu_open() {
+            let menu = interaction::Rect {
+                x: s.get_menu_x(),
+                y: s.get_menu_y(),
+                w: interaction::MENU_W,
+                h: s.get_menu_entries().row_count() as f32 * interaction::MENU_ITEM_H + 12.0,
+            };
+            if interaction::press_dismisses_menu(menu, p.x, p.y) {
+                s.set_menu_open(false);
+            }
+        }
+    });
+}
+
+/// Android: the phone's dark theme (its night mode, read at start by `android_main`).
+#[cfg(target_os = "android")]
+fn watch_system_preferences() {
+    let dark = crate::android::night_mode();
+    on(move |c| {
+        if let Some(d) = dark {
+            c.system_dark = d;
+        }
+        actions::apply_appearance(c);
+    });
+}
+
 /// Follows the desktop's light/dark preference and its "no animations"
 /// setting through the XDG settings portal, at start and as they change.
+#[cfg(not(target_os = "android"))]
 fn watch_system_preferences() {
     let Some(rt) = with(|c| c.svc.rt.clone()) else { return };
     rt.spawn(async move {
@@ -1487,6 +1624,24 @@ pub(crate) fn art_of(t: &Track) -> Art {
     t.art.clone()
 }
 
+/// Read the music folders again (Android: once the app may read the phone's music).
+#[cfg(target_os = "android")]
+pub fn rescan_library() {
+    on(actions::rescan);
+}
+
+/// Android: Liquify was opened by the computer's "Set up your phone" code; sign in with
+/// it. Taken only once the UI is up (a cold start runs this again on first focus).
+#[cfg(target_os = "android")]
+pub fn take_pair_link() {
+    with_ctx(|c| {
+        if let Some(link) = crate::android_web::take_pair_link() {
+            log::info!("opened by the computer's \"Set up your phone\" code");
+            actions::pair_from_link(c, link);
+        }
+    });
+}
+
 pub fn with_ctx(f: impl FnOnce(&mut Ctx) + 'static) {
     on(f);
 }
@@ -1497,6 +1652,7 @@ pub fn sys_command(c: &mut Ctx, cmd: crate::system::SysCmd) {
 
 
 /// Position ticks since the last call (frame statistics).
+#[cfg(not(target_os = "android"))]
 pub fn nowplaying_ticks() -> u32 {
     nowplaying::TICKS.swap(0, std::sync::atomic::Ordering::Relaxed)
 }

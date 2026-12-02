@@ -72,6 +72,10 @@ fn on_notice(c: &mut Ctx, n: Notice) {
             }
             let free = st.backend == "webplayer";
             s.set_free_plan(free);
+            s.set_player_needs_login(
+                free && st.web.logged_in != Some(true)
+                    && (st.web.needs_login || st.web.logged_in == Some(false) || !crate::playback::spotify_engine::web_profile_has_session()),
+            );
             s.set_webplayer_running(st.web.running);
             let state = if let Some(e) = &st.error {
                 e.clone()
@@ -101,7 +105,13 @@ fn on_notice(c: &mut Ctx, n: Notice) {
             static STARTUP_WARM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
             if free && !st.connecting && !st.web.running && ui.window().is_visible() && super::actions::window_focused(&ui) && !STARTUP_WARM.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 let player = c.svc.player.clone();
-                c.svc.rt.spawn(async move { player.prewarm().await });
+                c.svc.rt.spawn(async move {
+                    // Android builds the WebView on the thread that also brings Liquify's
+                    // window up: after the first screen, not in its way.
+                    #[cfg(target_os = "android")]
+                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    player.prewarm().await
+                });
             }
             // Spotify signed its player out (its session ended): offer the
             // sign-in once.
@@ -170,7 +180,7 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
         // the way the user went: back for Previous, onward otherwise.
         if np.active() && c.np.active() {
             s.set_np_title_prev(ss(&c.np.title));
-            s.set_np_artist_prev(ss(&c.np.artist));
+            s.set_np_artist_prev(ss(&artists_once(&c.np.artist)));
             s.set_np_dir(change_dir(c, now));
             entering(&s, |s, v| s.set_np_text_entering(v));
         }
@@ -184,13 +194,15 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_playing(playing);
     s.set_np_buffering(np.buffering);
     s.set_np_title(ss(&np.title));
-    s.set_np_artist(ss(&np.artist));
+    s.set_np_artist(ss(&artists_once(&np.artist)));
     s.set_np_album(ss(&np.album));
     s.set_np_quality(ss(&np.quality));
     s.set_np_duration_ms(np.duration_ms.min(i32::MAX as u64) as i32);
     set_position(&s, c.intents.position(np.position_now(), playing, now));
     s.set_volume(c.intents.volume(np.volume, now) as i32);
     s.set_shuffle(c.intents.shuffle(np.shuffle, now));
+    s.set_smart_shuffle(c.intents.smart(np.smart, now));
+    s.set_can_smart_shuffle(np.smart_ok != Some(false));
     s.set_repeat(ss(match c.intents.repeat(np.repeat, now) {
         Repeat::Off => "off",
         Repeat::All => "all",
@@ -202,14 +214,11 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_can_prev(np.can_prev);
     s.set_np_can_seek(np.can_seek);
     let spotify_track = np.source == Source::Spotify && np.target.starts_with("spotify:track:");
-    s.set_np_can_like(spotify_track && c.svc.spotify.has_refresh_token());
     s.set_np_has_album(!np.album_uri.is_empty());
     s.set_np_has_artist(np.artist_uri.starts_with("spotify:artist:"));
-    if spotify_track {
-        s.set_np_liked(c.liked_cache.get(&np.target).copied().unwrap_or(false));
-    }
     let was_target = c.np.target.clone();
     c.np = np.clone();
+    c.sync_np_liked();
 
     if art_changed {
         load_np_art(c, np.art.clone());
@@ -227,11 +236,7 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
                     }
                     let liked = v.first().copied().unwrap_or(false);
                     c.liked_cache.insert(uri.clone(), liked);
-                    if c.np.target == uri
-                        && let Some(ui) = c.ui()
-                    {
-                        ui.global::<State>().set_np_liked(liked);
-                    }
+                    c.refresh_rows();
                 }
             });
         }
@@ -245,6 +250,8 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     }
     super::actions::update_tray(c, None);
     restart_ticker(playing && ui.window().is_visible(), current_interval(c, &ui));
+    super::visualizer::refresh(c);
+    load_neighbors(c);
     tick();
     settle_starting(c);
 }
@@ -291,8 +298,13 @@ fn schedule_next_tick(pos_ms: u64, interval: Duration) {
 /// The interval for what the window shows now.
 fn current_interval(c: &Ctx, ui: &AppWindow) -> Duration {
     let s = ui.global::<State>();
-    let synced = !c.lyrics.is_empty() && s.get_lyrics_synced();
-    ticker_interval(c.np.duration_ms, synced, s.get_progress_width() * ui.window().scale_factor())
+    // Lyrics follow the song closely only while they're on screen.
+    let synced = !c.lyrics.is_empty() && s.get_lyrics_synced() && s.get_np_expanded() && s.get_np_panel() == "lyrics";
+    // Every tick redraws the window. A phone's screen has ~3 pixels to a point: a
+    // tick per point moves the bar as smoothly to the eye, with a third of the
+    // frames (measured: drawing is most of what Liquify costs a phone while it plays).
+    let scale = if cfg!(target_os = "android") { 1.0 } else { ui.window().scale_factor() };
+    ticker_interval(c.np.duration_ms, synced, s.get_progress_width() * scale)
 }
 
 /// Restarts the position ticker for the play state the UI shows (an
@@ -301,6 +313,7 @@ pub(crate) fn retick(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let playing = ui.global::<State>().get_np_playing() && ui.window().is_visible();
     restart_ticker(playing, current_interval(c, &ui));
+    super::visualizer::refresh(c);
 }
 
 /// The shown position: the bar's milliseconds, and the labels' seconds
@@ -440,6 +453,79 @@ fn load_np_art(c: &mut Ctx, art: Art) {
     );
 }
 
+/// Artist names as shown: each once ("A, B, A" from a player's report is "A, B").
+pub(crate) fn artists_once(s: &str) -> String {
+    let mut seen: Vec<&str> = Vec::new();
+    for name in s.split(", ").map(str::trim).filter(|n| !n.is_empty()) {
+        if !seen.iter().any(|x| x.eq_ignore_ascii_case(name)) {
+            seen.push(name);
+        }
+    }
+    seen.join(", ")
+}
+
+thread_local! {
+    /// The covers loaded for the songs either side: (previous, next).
+    static NEIGHBORS: std::cell::RefCell<[Option<Art>; 2]> = const { std::cell::RefCell::new([None, None]) };
+}
+
+/// The covers either side of the playing song, loaded ahead so a swipe shows them as the
+/// finger moves (and the switch then finds the cover in the art cache). Only when they
+/// change: a song change, a new queue, shuffle.
+fn load_neighbors(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let (prev, next) = c.svc.player.neighbors();
+    // As Now Playing asks for a Spotify cover (Player::show_now): the same rendition.
+    let art_of = |t: Option<crate::core::model::Track>| {
+        t.map(|t| match t.art {
+            Art::Url(u) => Art::Url(crate::core::model::sharper_url(&u, 640)),
+            a => a,
+        })
+        .filter(|a| !a.is_none())
+    };
+    let want = [art_of(prev), art_of(next)];
+    let changed = NEIGHBORS.with(|n| {
+        let mut n = n.borrow_mut();
+        let ch = *n != want;
+        *n = want.clone();
+        ch
+    });
+    if !changed {
+        return;
+    }
+    let s = ui.global::<State>();
+    let size = super::px(&ui, 560.0);
+    let small = super::px(&ui, 340.0);
+    for (i, art) in want.into_iter().enumerate() {
+        let Some(art) = art else {
+            if i == 0 { s.set_np_has_prev_art(false) } else { s.set_np_has_next_art(false) }
+            continue;
+        };
+        let cache = c.svc.art.clone();
+        let a2 = art.for_px(size);
+        c.spawn(
+            async move {
+                let img = cache.load(&a2, size).await.ok()?;
+                tokio::task::spawn_blocking(move || crate::core::art::shrink(&img, small)).await.ok()
+            },
+            move |c, img| {
+                // Still the cover wanted there?
+                if NEIGHBORS.with(|n| n.borrow()[i].as_ref() != Some(&art)) {
+                    return;
+                }
+                let Some(ui) = c.ui() else { return };
+                let s = ui.global::<State>();
+                match (i, img) {
+                    (0, Some(p)) => { s.set_np_prev_art(super::to_image(&p)); s.set_np_has_prev_art(true); }
+                    (_, Some(p)) => { s.set_np_next_art(super::to_image(&p)); s.set_np_has_next_art(true); }
+                    (0, None) => s.set_np_has_prev_art(false),
+                    (_, None) => s.set_np_has_next_art(false),
+                }
+            },
+        );
+    }
+}
+
 // ------------------------------------------------------------------ lyrics
 
 pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
@@ -535,35 +621,28 @@ pub(crate) fn load_queue(c: &mut Ctx) {
     let s = ui.global::<State>();
     match c.np.source {
         Source::Local | Source::None => {
-            let up = c.svc.player.local_upcoming(200);
-            s.set_queue_note(ss(if up.is_empty() { "Nothing queued. Use “Add to queue” from a song's ⋯ menu." } else { "" }));
+            let marked = c.svc.player.local_upcoming_marked(200);
+            c.queue_picks = marked.iter().filter(|(_, p)| *p).map(|(t, _)| t.target().to_string()).collect();
+            let up: Vec<_> = marked.into_iter().map(|(t, _)| t).collect();
+            s.set_queue_note(ss(if up.is_empty() {
+                "Nothing queued. Use “Add to queue” from a song's ⋯ menu."
+            } else if c.np.smart {
+                "Smart Shuffle: songs with a sparkle are recommended for this list"
+            } else {
+                ""
+            }));
             let m = c.set_rows("queue", up, None);
             s.set_queue_rows(m);
+            c.load_liked_flags("queue", None);
         }
         Source::Spotify => {
-            if c.svc.player.engine.is_webplayer() {
-                // What Spotify's player plays next: the rest of the list it was
-                // started from (ads and Spotify's own picks can come in between).
-                let up = c.svc.player.web_upcoming(200);
-                s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else { "Next from the list you started" }));
-                let m = c.set_rows("queue", up, None);
-                s.set_queue_rows(m);
-                return;
-            }
-            s.set_queue_note(ss("Loading…"));
-            let sp = c.svc.spotify.clone();
-            c.spawn(async move { catalog::queue(&sp).await }, |c, r| {
-                let Some(ui) = c.ui() else { return };
-                let s = ui.global::<State>();
-                match r {
-                    Ok(q) => {
-                        s.set_queue_note(ss(if q.is_empty() { "Nothing queued." } else { "" }));
-                        let m = c.set_rows("queue", q, None);
-                        s.set_queue_rows(m);
-                    }
-                    Err(e) => s.set_queue_note(ss(e.to_string())),
-                }
-            });
+            // What Spotify plays next: the rest of the list it was started from (ads and
+            // Spotify's own picks can come in between). Known here, so no Web API call.
+            let up = c.svc.player.web_upcoming(200);
+            s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else { "Next from the list you started" }));
+            let m = c.set_rows("queue", up, None);
+            s.set_queue_rows(m);
+            c.load_liked_flags("queue", None);
         }
     }
 }
@@ -572,6 +651,11 @@ pub(crate) fn load_queue(c: &mut Ctx) {
 
 /// The song that just started (`np`, carried by the notice itself: the
 /// UI's own copy may still be the song before). Not for ads.
+/// Android: the media notification (MediaSession) will show the song; no separate one.
+#[cfg(target_os = "android")]
+fn notify(_c: &mut Ctx, _np: NowPlaying) {}
+
+#[cfg(not(target_os = "android"))]
 fn notify(c: &mut Ctx, np: NowPlaying) {
     if !np.active() || np.ad || np.title.is_empty() || !crate::core::config::load_settings().notifications {
         return;
@@ -612,6 +696,7 @@ fn notify(c: &mut Ctx, np: NowPlaying) {
 
 /// A local song's cover for its notification: one small file per song in
 /// the cache (the 8 newest kept).
+#[cfg(not(target_os = "android"))]
 fn notify_cover(path: &str, bytes: &[u8]) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let dir = crate::core::config::cache_dir().join("notify");

@@ -1,6 +1,6 @@
 import { State, Card, Row, Section, LyricLine, MenuEntry, Choice } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
-import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur } from "glass.slint";
+import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText } from "components.slint";
 import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage } from "pages.slint";
 
@@ -49,6 +49,129 @@ component Glow inherits Rectangle {
     background: Light.glow(c, strength);
 }
 
+// The bass visualizer's light: the artwork's colour swelling with the bass,
+// over the backdrop (outside its cached layer: only this redraws per beat).
+component BassLight inherits Rectangle {
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> size;
+    in property <float> strength: 1.0;
+    property <float> b: State.s-bass-viz && Motion.full ? State.bass : 0;
+    visible: b > 0.01;
+    Glow {
+        cx: root.cx;
+        cy: root.cy;
+        size: root.size * (0.82 + 0.34 * root.b);
+        light: State.accent;
+        strength: (Theme.dark ? 0.34 : 0.24) * root.b * root.strength;
+        fade: 0ms;
+    }
+}
+
+// ------------------------------------------------------------------ Snow
+// Liquify Frozen: snow falling behind the glass, in three depths (far flakes small, dim
+// and slow; near ones bigger, softer and quicker), each swaying on its own. One clock
+// drives it (`t`, seconds) from a timer: 60 frames a second on a desktop, 30 on a phone
+// (heat and battery), and nothing at all with Reduce Motion or the snowfall off. Every
+// flake's place is a function of the clock and its index (no state per flake).
+component Snowfall inherits Rectangle {
+    in property <int> count: State.phone ? 46 : 84;
+    property <bool> on: State.frozen && State.snowfall && Motion.full;
+    property <float> t;
+    clip: true;
+    visible: on;
+    tick := Timer {
+        interval: State.phone ? 33ms : 16ms;
+        running: root.on;
+        triggered => { root.t = animation-tick() / 1ms / 1000; State.winter-t = root.t; }
+    }
+    for i in root.count: Rectangle {
+        // Fixed per flake: fractions spread evenly (golden-ratio steps) and depth 0..2.
+        property <float> a: Math.mod(i * 0.6180339, 1);
+        property <float> b: Math.mod(i * 0.7548777 + 0.31, 1);
+        property <float> c: Math.mod(i * 0.5698403 + 0.67, 1);
+        property <int> depth: Math.mod(i, 7) < 4 ? 0 : Math.mod(i, 7) < 6 ? 1 : 2;
+        property <length> d: (depth == 0 ? 2.8px : depth == 1 ? 4.4px : 8px) * (0.75 + 0.5 * b);
+        property <float> speed: (depth == 0 ? 18 : depth == 1 ? 32 : 52) * (0.8 + 0.4 * c);   // px per second
+        property <length> span: root.height + 40px;
+        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 20px;
+        property <length> sway: (depth == 0 ? 8px : depth == 1 ? 16px : 26px) * Math.sin((root.t * (0.35 + 0.4 * b) * 360 + a * 360) * 1deg);
+        x: a * (root.width + 40px) - 20px + sway;
+        y: fall;
+        width: d;
+        height: d;
+        border-radius: d / 2;
+        opacity: (depth == 0 ? 0.45 : depth == 1 ? 0.7 : 0.85) * (Theme.dark ? 1 : 0.9);
+        background: depth == 2
+            ? @radial-gradient(circle, #ffffff 0%, #ffffffcc 35%, #ffffff00 100%)
+            : (Theme.dark ? #f4f9ff : #ffffff);
+        drop-shadow-blur: Theme.dark ? 0px : 3px;
+        drop-shadow-color: #7fa6cc66;
+    }
+}
+
+// Liquify Frozen: a drift of snow settled along a glass card's top edge. Soft mounds
+// of uneven height, overlapping into one ridge over the straight part of the edge (lower
+// towards the ends, none on the rounded corners), white on top and shaded blue-grey
+// underneath, a faint shadow on the glass, and a couple of glints that catch the light.
+// Each mound is a smooth filled curve drawn at its own pixel size: it looks the same at
+// any width.
+export component SnowCap inherits Rectangle {
+    in property <length> radius: 26px;
+    property <length> inset: root.radius * 0.8;
+    property <length> span: max(0px, root.width - root.inset * 2);
+    property <int> n: max(3, round(root.span / 105px));
+    property <length> step: root.span / root.n;
+    visible: State.frozen && root.span > 80px;
+    height: 0px;
+    // shadows first (so mounds never darken one another), then the snow
+    for i in root.n: Path {
+        property <float> f: Math.mod(i * 0.6180339 + 0.2, 1);
+        property <float> taper: i == 0 || i == root.n - 1 ? 0.5 : 1.0;
+        // the end mounds stay inside the straight part of the edge
+        property <length> w: i == 0 || i == root.n - 1 ? root.step : root.step * 1.75;
+        property <length> hh: (6px + 6px * f) * taper + 2px;
+        x: root.inset + (i + 0.5) * root.step - self.w / 2;
+        y: -self.hh + 3px;
+        width: self.w;
+        height: self.hh;
+        viewbox-width: self.w / 1px;
+        viewbox-height: self.hh / 1px;
+        fill: #0b173038;
+        commands: "M 0 " + self.hh / 1px + " C " + self.w * 0.18 / 1px + " " + self.hh / 1px + " " + self.w * 0.24 / 1px + " 0 " + self.w * 0.5 / 1px + " 0 C " + self.w * 0.76 / 1px + " 0 " + self.w * 0.82 / 1px + " " + self.hh / 1px + " " + self.w / 1px + " " + self.hh / 1px + " Z";
+    }
+    for i in root.n: Path {
+        property <float> f: Math.mod(i * 0.6180339 + 0.2, 1);
+        property <float> taper: i == 0 || i == root.n - 1 ? 0.5 : 1.0;
+        // the end mounds stay inside the straight part of the edge
+        property <length> w: i == 0 || i == root.n - 1 ? root.step : root.step * 1.75;
+        property <length> hh: (6px + 6px * f) * taper + 2px;
+        x: root.inset + (i + 0.5) * root.step - self.w / 2;
+        y: -self.hh + 2px;
+        width: self.w;
+        height: self.hh;
+        viewbox-width: self.w / 1px;
+        viewbox-height: self.hh / 1px;
+        fill: @linear-gradient(180deg, #ffffff 0%, #f7fbff 45%, #e2edf8 80%, #cfdeee 100%);
+        commands: "M 0 " + self.hh / 1px + " C " + self.w * 0.18 / 1px + " " + self.hh / 1px + " " + self.w * 0.24 / 1px + " 0 " + self.w * 0.5 / 1px + " 0 C " + self.w * 0.76 / 1px + " 0 " + self.w * 0.82 / 1px + " " + self.hh / 1px + " " + self.w / 1px + " " + self.hh / 1px + " Z";
+    }
+    // glints: light catching the snow's crust, twinkling with the winter clock
+    for g in 3: Rectangle {
+        property <int> at: Math.mod(g * 2 + 1, root.n);
+        property <float> f: Math.mod(at * 0.6180339 + 0.2, 1);
+        property <float> beat: 0.5 + 0.5 * Math.sin((State.winter-t * (90 + g * 35) + g * 120) * 1deg);
+        x: root.inset + (at + 0.38 + 0.2 * f) * root.step;
+        y: -(6px + 6px * f) + 3px;
+        width: 2.5px;
+        height: 2.5px;
+        border-radius: 1.25px;
+        background: #ffffff;
+        opacity: 0.35 + 0.65 * self.beat;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #ffffffcc;
+    }
+}
+
 // ------------------------------------------------------------------ Backdrop
 // Light from the artwork: two pre-blurred 256 px textures cross-faded and
 // scaled by the GPU, an accent glow, a legibility veil and a faint grain
@@ -57,6 +180,11 @@ component Glow inherits Rectangle {
 component Backdrop inherits Rectangle {
     in property <float> intensity: 1.0;
     property <length> big: max(self.width, self.height);
+    // Drawn once into a layer and reused: its six or seven window-sized
+    // fills (gradients, glows, the artwork, the veil, the grain) were
+    // redrawn every frame anything moved, most of a phone's GPU time. The
+    // layer is drawn again only when something in it changes.
+    cache-rendering-hint: true;
     background: State.translucent ? Theme.base.with-alpha(0.55) : Theme.base;
     animate background { duration: Motion.slow-fade; }
     // default light when nothing is playing
@@ -64,11 +192,17 @@ component Backdrop inherits Rectangle {
         opacity: State.bg-has-art ? 0 : 1;
         visible: self.opacity > 0;
         animate opacity { duration: Motion.slow-fade; }
-        background: Theme.dark
+        background: State.frozen
+            ? (Theme.dark
+                ? @linear-gradient(165deg, #0a1730 0%, #10294f 42%, #0b2236 78%, #07131f 100%)
+                : @linear-gradient(165deg, #e6f1ff 0%, #f3f8ff 45%, #e2f1fb 100%))
+            : Theme.dark
             ? @linear-gradient(135deg, #1b2250 0%, #2b1742 48%, #0d2a3b 100%)
             : @linear-gradient(135deg, #dfe4ff 0%, #f1e3ff 48%, #dff3fb 100%);
-        Glow { cx: parent.width * 0.25; cy: parent.height * 0.15; size: root.big * 0.8; light: Theme.dark ? #6d7dff : #8b9cff; strength: 0.33; }
-        Glow { cx: parent.width * 0.85; cy: parent.height * 0.8; size: root.big * 0.74; light: #c05cff; strength: 0.2; }
+        Glow { cx: parent.width * 0.25; cy: parent.height * 0.15; size: root.big * 0.8; light: State.frozen ? (Theme.dark ? #5fb4ff : #9fd4ff) : Theme.dark ? #6d7dff : #8b9cff; strength: 0.33; }
+        Glow { cx: parent.width * 0.85; cy: parent.height * 0.8; size: root.big * 0.74; light: State.frozen ? #7ff0d6 : #c05cff; strength: State.frozen ? 0.14 : 0.2; }
+        // (Frozen) a low moon of cold light behind it all
+        if State.frozen: Glow { cx: parent.width * 0.72; cy: parent.height * 0.12; size: root.big * 0.42; light: #eaf6ff; strength: Theme.dark ? 0.16 : 0.1; }
     }
     Image {
         width: parent.width;
@@ -190,6 +324,24 @@ component NavItem inherits Rectangle {
                 visible: self.opacity > 0;
             }
         }
+    }
+}
+
+// A phone's navigation: the sidebar's places in a floating glass bar along
+// the bottom. It is the glass tabs with icons, so it behaves like them: a
+// tap goes there, and holding and dragging slides the lens across with a
+// jelly trail, landing where it's let go.
+component PhoneNav inherits GlassTabs {
+    labels: ["Home", "Search", "Library", "Local Music", "Settings"];
+    values: ["home", "search", "library", "local", "settings"];
+    icons: [Icons.home, Icons.search, Icons.library, Icons.local, Icons.settings];
+    current: State.page;
+    item-min: 56px;
+    icon-size: 22px;
+    elevated: true;
+    picked(v) => {
+        if v == "settings" { State.settings-list = true; }
+        State.navigate(v);
     }
 }
 
@@ -377,16 +529,113 @@ component PlayerBar inherits Rectangle {
         specular: true;
         interactive: true;
     }
+    // (Frozen) snow settled on the card
+    SnowCap { x: 0; y: 0; width: parent.width; radius: min(Theme.r-xl, root.height / 2); }
+    // On a touch screen the whole card is the target (its buttons, above, keep
+    // their own taps): a tap opens Now Playing; a gesture, locked to the first
+    // direction the finger goes, changes the song sideways (left next, right
+    // previous; the song slides with the finger) or opens Now Playing upward.
+    card := TouchArea {
+        property <int> axis;   // 0 a tap so far, 1 sideways, 2 up
+        property <length> dx;
+        property <bool> held;
+        property <float> v;    // the finger's sideways speed, px/ms
+        property <length> last;
+        property <float> last-t;
+        property <bool> past;  // beyond the point where letting go changes the song
+        // A change: the song slides off the way the finger went and fades (out),
+        // the next comes in from the other side (in: placed there, then home).
+        property <int> leave;  // 1 next, -1 previous, while the old song slides off
+        property <int> come;   // ... the new one placed on the other side
+        property <bool> ok: self.dx < 0 ? State.np-can-next : State.np-can-prev;
+        out property <length> shift: self.held && self.axis == 1 ? (self.ok ? self.dx : self.dx * 0.45 / (1 + abs(self.dx) / 120px))
+            : self.leave != 0 ? -self.leave * 90px
+            : self.come != 0 ? self.come * 60px
+            : 0px;
+        out property <float> fade: self.leave != 0 || self.come != 0 ? 0 : 1;
+        animate shift {
+            duration: self.held || self.come != 0 ? 0ms : self.leave != 0 ? 150ms : Motion.full ? 420ms : 0ms;
+            easing: self.leave != 0 ? ease-in : cubic-bezier(0.22, 1.18, 0.4, 1);
+        }
+        animate fade { duration: self.come != 0 ? 0ms : self.leave != 0 ? 150ms : 260ms; easing: ease-out; }
+        leave-timer := Timer { interval: 150ms; running: false; triggered => { self.running = false; card.come = card.leave; card.leave = 0; come-timer.running = true; } }
+        come-timer := Timer { interval: 34ms; running: false; triggered => { self.running = false; card.come = 0; } }
+        enabled: State.touch;
+        // (Called before the pointer's up event: a gesture is still known here.)
+        clicked => { if self.axis == 0 { State.haptic(0); State.np-expanded = true; } }
+        moved => {
+            let x = self.mouse-x - self.pressed-x;
+            let y = self.mouse-y - self.pressed-y;
+            if self.axis == 0 && (abs(x) > 10px || abs(y) > 10px) {
+                self.axis = abs(x) > abs(y) ? 1 : y < 0 ? 2 : 1;
+                self.v = 0;
+                self.last = x;
+                self.last-t = animation-tick() / 1ms;
+            }
+            self.dx = x;
+            if self.axis == 1 {
+                let t = animation-tick() / 1ms;
+                if t - self.last-t >= 4 {
+                    let inst = (x - self.last) / 1px / (t - self.last-t);
+                    self.v = t - self.last-t > 50 ? inst : self.v * 0.35 + inst * 0.65;
+                    self.last = x;
+                    self.last-t = t;
+                }
+                let p = self.ok && abs(x) > 70px;
+                if p != self.past { self.past = p; State.haptic(p ? 4 : 5); }
+            }
+            if self.axis == 2 && y < -30px && self.held {
+                self.held = false;
+                State.haptic(0);
+                State.np-expanded = true;
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                self.axis = 0;
+                self.dx = 0px;
+                self.v = 0;
+                self.past = false;
+                self.held = true;
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                let v = animation-tick() / 1ms - self.last-t > 70 ? 0 : self.v;
+                let flick = abs(v) > 0.4 && (v < 0) == (self.dx < 0) && abs(self.dx) > 14px;
+                let far = abs(self.dx / 1px + v * 120) > 70;
+                let towards = (v < 0) == (self.dx < 0) || abs(v) < 0.2;
+                if e.kind == PointerEventKind.up && self.held && self.axis == 1 && towards && (flick || far) {
+                    if self.ok {
+                        let dir = self.dx < 0 ? 1 : -1;
+                        State.haptic(1);
+                        State.swipe(dir);
+                        self.leave = dir;
+                        leave-timer.running = false;
+                        leave-timer.running = true;
+                    } else {
+                        State.haptic(3);
+                    }
+                }
+                self.held = false;
+                self.past = false;
+                self.dx = 0px;
+                self.axis = 0;
+            }
+        }
+    }
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 14px;
         spacing: 14px;
-        // track → opens Now Playing
+        // track → opens Now Playing (with a mouse; on a touch screen the whole
+        // card does, see `card` above)
         info := Tap {
+            active: !State.touch;
             accessible-label: "Open Now Playing";
-            width: root.size-class == 0 ? root.width * 0.5 : min(330px, root.width * 0.3);
+            // (Compact: a little narrower when the heart is in the bar beside it.)
+            width: root.size-class == 0 ? root.width * (State.np-can-like ? 0.46 : 0.5) : min(330px, root.width * 0.3);
             clicked => { State.np-expanded = true; }
             HorizontalLayout {
+                x: card.shift;
+                opacity: card.fade * (1 - min(0.6, abs(card.shift) / 160px));
                 spacing: 12px;
                 Rectangle {
                     width: 54px;
@@ -434,10 +683,29 @@ component PlayerBar inherits Rectangle {
             HorizontalLayout {
                 alignment: root.size-class == 0 ? end : center;
                 spacing: 8px;
-                if root.size-class > 0: ToolbarButton { y: 5px; label: "Shuffle"; icon: Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
+                if root.size-class > 0: ToolbarButton { y: 5px; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
                 if root.size-class > 0: ToolbarButton { y: 2px; label: "Previous"; icon: Icons.prev; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-prev; clicked => { State.prev(); } }
-                PlayButton { size: 44px; playing: State.np-playing; busy: State.np-buffering; enabled: State.np-active; clicked => { State.toggle-play(); } }
-                ToolbarButton { y: 2px; label: "Next"; icon: Icons.next; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-next; clicked => { State.next(); } }
+                // Compact (the phone's mini player too): Liked Songs before play.
+                if root.size-class == 0 && State.np-can-like: ToolbarButton {
+                    y: State.touch ? 0px : 2px;
+                    label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs";
+                    icon: State.np-liked ? Icons.heart-fill : Icons.heart;
+                    active: State.np-liked;
+                    burst: true;
+                    tint: State.np-liked ? Theme.accent : Theme.text-2;
+                    size: State.touch ? 44px : 40px;
+                    icon-size: 19px;
+                    clicked => { State.haptic(0); State.like-current(); }
+                }
+                // On a touch screen a tap just beside the button still plays or pauses
+                // (it stays the same size), and Next has a finger's width around its icon.
+                Rectangle {
+                    width: State.touch ? 58px : 44px;
+                    height: 44px;
+                    if State.touch: TouchArea { y: -8px; height: 60px; enabled: State.np-active; clicked => { State.haptic(2); State.toggle-play(); } }
+                    PlayButton { x: (parent.width - self.width) / 2; size: 44px; playing: State.np-playing; busy: State.np-buffering; enabled: State.np-active; clicked => { State.haptic(2); State.toggle-play(); } }
+                }
+                ToolbarButton { y: State.touch ? -4px : 2px; label: "Next"; icon: Icons.next; size: State.touch ? 52px : 40px; icon-size: 20px; enabled: State.np-active && State.np-can-next; clicked => { State.haptic(0); State.next(); } }
                 if root.size-class > 0: ToolbarButton { y: 5px; label: "Repeat"; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; size: 34px; icon-size: 17px; active: State.repeat != "off"; dot: State.repeat != "off"; enabled: State.np-active; clicked => { State.cycle-repeat(); } }
             }
             if root.size-class > 0: HorizontalLayout {
@@ -481,6 +749,7 @@ component PlayerBar inherits Rectangle {
         if root.size-class == 1: HorizontalLayout {
             spacing: 2px;
             alignment: end;
+            if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.haptic(0); State.like-current(); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Lyrics"; icon: Icons.lyrics; size: 34px; icon-size: 17px; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Queue"; icon: Icons.queue; size: 34px; icon-size: 17px; clicked => { State.set-panel("queue"); } }
             ToolbarButton { y: (parent.height - self.height) / 2; icon: State.volume == 0 ? Icons.mute : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
@@ -584,11 +853,131 @@ component QueuePanel inherits Rectangle {
 component NowPlaying inherits Rectangle {
     property <bool> panel: State.np-panel != "";
     property <bool> narrow: self.width < 900px;
-    property <length> ctl-h: 264px;
+    // The controls panel (on a phone its real height: the title's block keeps two
+    // lines' height, so it doesn't change from song to song).
+    property <length> ctl-h: State.phone ? ctl.preferred-height : 264px;
     property <length> art-size: max(140px, narrow
         ? min(self.width - 80px, self.height - 80px - ctl-h - 60px)
         : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px));
     property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+    // Swiping the cover (touch): left for the next song, right for the previous.
+    // The covers sit on a strip a cover's width + 28 px apart; the ones either
+    // side (loaded ahead: State.np-prev-art, np-next-art) slide in with the
+    // finger, a little smaller and dimmer until they reach the middle. Let go
+    // and the strip carries on at the finger's speed: past 40 % of the way
+    // (counting where the flick would carry it) or flicked, on to the next
+    // cover while that song starts; else back, landing with a little give.
+    // A tick under the finger marks the point past which letting go changes
+    // the song. Where the song that comes isn't known (Spotify shuffles),
+    // the cover flies off and the new one comes in from the other side.
+    // When the song's own cover arrives, the strip goes back to rest in the
+    // same frame, under the same picture.
+    property <length> swipe-dx;
+    property <bool> swipe-held;
+    property <int> swipe-commit;   // after a swipe: 1 on to the next cover, -1 the previous
+    property <bool> swipe-blind;   // ... whose cover isn't known: fly off, come in from the other side
+    property <bool> swipe-enter;   // that arrival: placed on the other side (no animation), then in
+    property <bool> swipe-snap;    // the hand-over: back to rest at once, nothing animates
+    property <bool> swipe-back;    // let go without a change: back with a little give
+    property <duration> swipe-ms: 340ms;   // the release's glide, matched to the finger's speed
+    property <bool> swipe-past;    // held beyond the point where letting go acts
+    property <length> pitch: root.art-size + 28px;
+    property <bool> swipe-ok: root.swipe-dx < 0 ? State.np-can-next : State.np-can-prev;
+    // Held: 1:1 where there's a song to go to, a rubber band where there isn't.
+    property <length> swipe-band: root.swipe-ok ? root.swipe-dx : root.swipe-dx * 0.45 / (1 + abs(root.swipe-dx) / 180px);
+    property <length> swipe-shift: root.swipe-held ? root.swipe-band
+        : root.swipe-enter ? root.swipe-commit * root.pitch * 0.32
+        : root.swipe-commit != 0 ? -root.swipe-commit * root.pitch * (root.swipe-blind ? 0.6 : 1)
+        : 0px;
+    // The cover flying off blind fades as it goes; the one coming in fades in.
+    property <float> swipe-alpha: (root.swipe-blind && root.swipe-commit != 0) || root.swipe-enter ? 0 : 1;
+    property <int> art-dir: State.np-dir;
+    // How far the strip is from rest right now (its animated position), and how
+    // close each cover is to the middle: a cover grows to full size and full
+    // light as it comes to the middle.
+    property <length> moved: art.x - (main.width - root.art-size) / 2;
+    property <float> mid-now: 1 - min(1, abs(root.moved) / root.pitch);
+    property <float> mid-next: max(0, 1 - abs(root.moved + root.pitch) / root.pitch);
+    property <float> mid-prev: max(0, 1 - abs(root.moved - root.pitch) / root.pitch);
+    // The covers either side as the strip shows them: held still while a swipe
+    // glides (the song it starts brings its own neighbours at once, and the one
+    // gliding into the middle must not change under it), taken up after.
+    property <image> next-img;
+    property <image> prev-img;
+    property <bool> next-has;
+    property <bool> prev-has;
+    property <image> next-src: State.np-next-art;
+    property <image> prev-src: State.np-prev-art;
+    property <bool> next-src-has: State.np-has-next-art;
+    property <bool> prev-src-has: State.np-has-prev-art;
+    function take-neighbours() {
+        if root.swipe-commit == 0 && !root.swipe-held {
+            root.next-img = root.next-src;
+            root.prev-img = root.prev-src;
+            root.next-has = root.next-src-has;
+            root.prev-has = root.prev-src-has;
+        }
+    }
+    changed next-src => { root.take-neighbours(); }
+    changed prev-src => { root.take-neighbours(); }
+    changed next-src-has => { root.take-neighbours(); }
+    changed prev-src-has => { root.take-neighbours(); }
+    init => { root.take-neighbours(); }
+    function end-swipe() {
+        if root.swipe-commit != 0 {
+            if root.swipe-blind && !root.swipe-enter {
+                // The new cover is here: placed on the other side, then in.
+                root.swipe-enter = true;
+                enter-timer.running = true;
+                return;
+            }
+            root.swipe-snap = true;
+            root.swipe-commit = 0;
+            root.swipe-blind = false;
+            root.swipe-enter = false;
+            snap-timer.running = true;
+        }
+    }
+    // A swipe that changes the song: the strip glides on to the cover coming in;
+    // the hand-over waits for both the glide and that song's own cover.
+    property <bool> glide-done;
+    property <bool> art-came;
+    function commit(d: int, has: bool, ms: duration) {
+        root.swipe-ms = ms;
+        root.swipe-back = false;
+        root.swipe-blind = !has;
+        root.swipe-enter = false;
+        root.swipe-commit = d;
+        root.glide-done = false;
+        root.art-came = false;
+        glide.interval = ms;
+        glide.running = false;
+        glide.running = true;
+    }
+    glide := Timer { interval: 340ms; running: false; triggered => { self.running = false; root.glide-done = true; if root.art-came { root.end-swipe(); } } }
+    property <bool> art-flip: State.np-art-show-a;
+    changed art-flip => {
+        if root.swipe-commit != 0 {
+            root.art-came = true;
+            if root.glide-done { root.end-swipe(); }
+        }
+    }
+    snap-timer := Timer { interval: 60ms; running: false; triggered => { self.running = false; root.swipe-snap = false; root.take-neighbours(); } }
+    // The arrival from the other side: one frame placed there, then in.
+    enter-timer := Timer {
+        interval: 34ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.swipe-ms = 420ms;
+            root.swipe-back = true;
+            root.swipe-enter = false;
+            root.swipe-commit = 0;
+            root.swipe-blind = false;
+            root.take-neighbours();
+        }
+    }
+    Timer { interval: 2500ms; running: root.swipe-commit != 0; triggered => { root.end-swipe(); } }
 
     TouchArea { }   // the sheet takes clicks on its backdrop
     Backdrop {
@@ -596,10 +985,12 @@ component NowPlaying inherits Rectangle {
         // a deeper wash of the artwork's colour behind the cover
         Glow { cx: parent.width / 2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.8; light: State.accent; strength: Theme.dark ? 0.28 : 0.22; }
     }
+    // The bass visualizer: the cover's light swells with the beat.
+    BassLight { cx: parent.width / 2; cy: main.y + art.y + art.height / 2; size: max(root.art-size * 2.4, min(parent.width, parent.height)); strength: 1.25; }
 
-    // header
+    // header (on a phone, beneath the status bar)
     HorizontalLayout {
-        y: 16px;
+        y: 16px + State.safe-top;
         height: 44px;
         padding-left: 18px;
         padding-right: 18px;
@@ -611,14 +1002,17 @@ component NowPlaying inherits Rectangle {
             Text { text: "PLAYING FROM"; color: Theme.text-3; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
             Text { text: State.np-album != "" ? State.np-album : "Liquify"; color: Theme.text; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
         }
-        GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
+        // The mini player is a small desktop window: on a phone, an empty place
+        // keeps the title centred.
+        if !State.phone: GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
+        if State.phone: Rectangle { width: 44px; height: 44px; }
     }
 
     main := Rectangle {
         x: 0;
-        y: 70px;
+        y: 70px + State.safe-top;
         width: root.panel && !root.narrow ? parent.width - 450px : parent.width;
-        height: parent.height - 70px;
+        height: parent.height - self.y - State.safe-bottom;
         animate width { duration: Motion.sheet; easing: spring(0.12); }
 
         // Artwork: two layers; a new cover slides in the way the song went
@@ -627,29 +1021,41 @@ component NowPlaying inherits Rectangle {
         art := Rectangle {
             width: root.art-size;
             height: root.art-size;
-            x: (parent.width - self.width) / 2;
             y: max(8px, (parent.height - self.height - 24px - root.ctl-h) / 2);
+            // (A swipe moves it, see swipe-shift: held, it follows the finger with a
+            // little tilt; let go, it glides on to the next cover or springs back.)
+            x: (parent.width - self.width) / 2 + root.swipe-shift;
             transform-scale: State.np-playing ? 1.0 : 0.88;
             animate transform-scale { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
-            animate x, y { duration: Motion.sheet; easing: spring(0.12); }
+            // Let go: on at the finger's speed (ease-out whose start matches it), or
+            // back with a little give; the hand-over and the arrival's first pose jump.
+            animate x {
+                duration: root.swipe-held || root.swipe-snap || root.swipe-enter ? 0ms : Motion.full ? root.swipe-ms : 0ms;
+                easing: root.swipe-back ? cubic-bezier(0.22, 1.18, 0.4, 1) : cubic-bezier(0.33, 1, 0.68, 1);
+            }
+            animate y { duration: Motion.sheet; easing: spring(0.12); }
+            opacity: root.swipe-alpha;
+            animate opacity { duration: root.swipe-enter || root.swipe-snap ? 0ms : root.swipe-blind ? root.swipe-ms * 0.8 : 300ms; easing: ease-out; }
             Rectangle {
                 border-radius: Theme.r-xl;
                 drop-shadow-blur: 60px;
                 drop-shadow-offset-y: 26px;
                 drop-shadow-color: Theme.dark ? #000000a6 : #1b1e2a52;
                 background: Theme.base;
+                transform-scale: 0.86 + 0.14 * root.mid-now;
             }
             Rectangle {
                 border-radius: Theme.r-xl;
                 clip: true;
+                transform-scale: 0.86 + 0.14 * root.mid-now;
                 if !State.np-has-art: Icon { source: Icons.note; width: parent.width * 0.3; height: self.width; tint: Theme.text-4; }
                 Image {
                     // The new cover slides in the way the song went (Next from
                     // the right, Previous from the left) on a soft spring while
                     // the old one drifts the other way and fades.
                     property <bool> current: State.np-art-show-a;
-                    property <bool> jump: self.current && State.np-art-entering;
-                    property <length> slide: Motion.full ? parent.width * 0.22 * State.np-dir : 0;
+                    property <bool> jump: self.current && State.np-art-entering && root.swipe-commit == 0 && !root.swipe-snap;
+                    property <length> slide: Motion.full ? parent.width * 0.22 * root.art-dir : 0;
                     width: parent.width;
                     height: parent.height;
                     source: State.np-art-a;
@@ -657,17 +1063,19 @@ component NowPlaying inherits Rectangle {
                     x: self.jump ? self.slide : self.current ? 0 : -self.slide * 0.45;
                     opacity: State.np-has-art && self.current && !self.jump ? 1 : 0;
                     transform-scale: self.jump ? 0.9 : self.current ? 1.0 : 1.05;
-                    animate x { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.18); }
-                    animate opacity { duration: self.jump ? 0ms : 420ms; easing: ease-in-out; }
-                    animate transform-scale { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.2); }
+                    // (Off to the side in a swipe, the new cover takes over at once: no
+                    // cross-fade still running when the strip hands over.)
+                    animate x { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.18); }
+                    animate opacity { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : 420ms; easing: ease-in-out; }
+                    animate transform-scale { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.2); }
                 }
                 Image {
                     // The new cover slides in the way the song went (Next from
                     // the right, Previous from the left) on a soft spring while
                     // the old one drifts the other way and fades.
                     property <bool> current: !State.np-art-show-a;
-                    property <bool> jump: self.current && State.np-art-entering;
-                    property <length> slide: Motion.full ? parent.width * 0.22 * State.np-dir : 0;
+                    property <bool> jump: self.current && State.np-art-entering && root.swipe-commit == 0 && !root.swipe-snap;
+                    property <length> slide: Motion.full ? parent.width * 0.22 * root.art-dir : 0;
                     width: parent.width;
                     height: parent.height;
                     source: State.np-art-b;
@@ -675,47 +1083,183 @@ component NowPlaying inherits Rectangle {
                     x: self.jump ? self.slide : self.current ? 0 : -self.slide * 0.45;
                     opacity: State.np-has-art && self.current && !self.jump ? 1 : 0;
                     transform-scale: self.jump ? 0.9 : self.current ? 1.0 : 1.05;
-                    animate x { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.18); }
-                    animate opacity { duration: self.jump ? 0ms : 420ms; easing: ease-in-out; }
-                    animate transform-scale { duration: self.jump ? 0ms : Motion.sheet; easing: spring(0.2); }
+                    // (Off to the side in a swipe, the new cover takes over at once: no
+                    // cross-fade still running when the strip hands over.)
+                    animate x { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.18); }
+                    animate opacity { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : 420ms; easing: ease-in-out; }
+                    animate transform-scale { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.2); }
                 }
             }
             Rectangle {
                 border-radius: Theme.r-xl;
                 border-width: 1px;
                 border-color: #ffffff21;
+                transform-scale: 0.86 + 0.14 * root.mid-now;
+            }
+            // The covers either side, riding along with a swipe: invisible at rest,
+            // they fade and grow in as they come toward the middle.
+            // (Only while the strip is off rest: at rest the next one would peek in.)
+            if State.touch && root.next-has && !root.swipe-blind: Rectangle {
+                x: root.pitch;
+                border-radius: Theme.r-xl;
+                clip: true;
+                opacity: 0.55 + 0.45 * root.mid-next;
+                transform-scale: 0.86 + 0.14 * root.mid-next;
+                visible: abs(root.moved) > 0.5px;
+                Image { width: parent.width; height: parent.height; source: root.next-img; image-fit: cover; }
+            }
+            if State.touch && root.prev-has && !root.swipe-blind: Rectangle {
+                x: -root.pitch;
+                border-radius: Theme.r-xl;
+                clip: true;
+                opacity: 0.55 + 0.45 * root.mid-prev;
+                transform-scale: 0.86 + 0.14 * root.mid-prev;
+                visible: abs(root.moved) > 0.5px;
+                Image { width: parent.width; height: parent.height; source: root.prev-img; image-fit: cover; }
             }
         }
 
-        // controls on layered glass
+        // The cover's gestures (touch), locked to the first direction the finger
+        // goes: sideways changes the song (see swipe-shift), down drags the whole
+        // sheet (it follows the finger; let go past 110 px, or flick it down, and
+        // it closes). The finger's speed is followed as it moves (px per ms,
+        // smoothed over the last frames; a finger that rested before letting go
+        // has none). The area sits on the cover's resting place, not on the
+        // moving cover.
+        if State.touch: TouchArea {
+            property <int> axis;    // 0 not yet, 1 sideways, 2 down
+            property <float> v;     // the finger's speed along that axis, px/ms
+            property <length> last;
+            property <float> last-t;
+            x: (parent.width - root.art-size) / 2;
+            y: art.y;
+            width: root.art-size;
+            height: root.art-size;
+            function track(pos: length) {
+                let t = animation-tick() / 1ms;
+                let dt = t - self.last-t;
+                if dt >= 4 {
+                    let inst = (pos - self.last) / 1px / dt;
+                    self.v = dt > 50 ? inst : self.v * 0.35 + inst * 0.65;
+                    self.last = pos;
+                    self.last-t = t;
+                }
+            }
+            moved => {
+                // (The sheet moves with a down drag, so its offset is added back.)
+                let dx = self.mouse-x - self.pressed-x;
+                let dy = self.mouse-y - self.pressed-y;
+                if self.axis == 0 && (abs(dx) > 10px || abs(dy) > 10px) {
+                    self.axis = abs(dx) > abs(dy) ? 1 : dy > 0 ? 2 : 1;
+                    self.v = 0;
+                    self.last = self.axis == 1 ? dx : 0px;
+                    self.last-t = animation-tick() / 1ms;
+                }
+                if self.axis == 1 {
+                    self.track(dx);
+                    root.swipe-dx = dx;
+                    // A tick as the finger passes the point where letting go changes the song.
+                    let past = root.swipe-ok && abs(dx) > root.pitch * 0.4;
+                    if past != root.swipe-past {
+                        root.swipe-past = past;
+                        State.haptic(past ? 4 : 5);
+                    }
+                }
+                if self.axis == 2 {
+                    self.track(State.np-drag + dy);
+                    State.np-dragging = true;
+                    State.np-drag = max(0px, State.np-drag + dy);
+                }
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root.end-swipe();
+                    self.axis = 0;
+                    self.v = 0;
+                    root.swipe-dx = 0px;
+                    root.swipe-past = false;
+                    root.swipe-back = false;
+                    root.swipe-held = true;
+                } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                    // A finger that rested before letting go isn't flicking.
+                    let v = animation-tick() / 1ms - self.last-t > 70 ? 0 : self.v;
+                    let up = e.kind == PointerEventKind.up;
+                    if self.axis == 1 {
+                        let dx = root.swipe-dx;
+                        let dir = dx < 0 ? 1 : -1;   // 1 next, -1 previous
+                        // Where the flick would carry the strip, and a real flick: fast,
+                        // the way the drag went.
+                        let carried = abs(dx / 1px + v * 140) * 1px;
+                        let flick = abs(v) > 0.42 && (v < 0) == (dx < 0) && abs(dx) > 14px;
+                        let towards = (v < 0) == (dx < 0) || abs(v) < 0.2;
+                        if up && root.swipe-ok && towards && (flick || carried > root.pitch * 0.4) {
+                            let has = dir > 0 ? root.next-has : root.prev-has;
+                            let left = (has ? root.pitch : root.pitch * 0.6) - abs(dx);
+                            let speed = max(abs(v), 0.05);
+                            // An ease-out starting at the finger's speed: duration = 3 × distance ÷ speed.
+                            root.commit(dir, has, max(170, min(400, 3 * max(left, 20px) / 1px / speed)) * 1ms);
+                            State.haptic(1);
+                            State.swipe(dir);
+                        } else {
+                            root.swipe-ms = 440ms;
+                            root.swipe-back = true;
+                            if up && !root.swipe-ok && abs(dx) > 40px { State.haptic(3); }
+                        }
+                    }
+                    if self.axis == 2 {
+                        if up && (State.np-drag > 110px || (v > 0.5 && State.np-drag > 30px)) {
+                            State.haptic(0);
+                            State.np-expanded = false;
+                        }
+                        State.np-dragging = false;
+                        State.np-drag = 0px;
+                    }
+                    self.axis = 0;
+                    root.swipe-past = false;
+                    root.swipe-held = false;
+                    root.swipe-dx = 0px;
+                }
+            }
+        }
+
+        // controls on layered glass. On a phone: the title gets two lines, every
+        // button a touch area of 52–60 px around an icon of the same size as before,
+        // the transport spreads across the panel, the volume has a row of its own
+        // (clear of the play button) and lyrics, queue and album sit along the foot.
         GlassSurface {
             x: (parent.width - self.width) / 2;
-            y: art.y + art.height * (State.np-playing ? 1 : 0.94) + 26px;
+            y: art.y + art.height * (State.np-playing ? 1 : 0.94) + (State.phone ? 22px : 26px);
             animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
-            width: min(parent.width - 48px, 640px);
+            width: min(parent.width - (State.phone ? 28px : 48px), 640px);
             height: ctl.preferred-height;
             radius: Theme.r-xl;
             material: 2;
             elevated: true;
             interactive: true;
             ctl := VerticalLayout {
-                padding: 22px;
-                padding-top: 18px;
-                padding-bottom: 16px;
-                spacing: 10px;
+                padding: State.phone ? 18px : 22px;
+                padding-top: State.phone ? 14px : 18px;
+                padding-bottom: State.phone ? 6px : 16px;
+                spacing: State.phone ? 6px : 10px;
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: State.phone ? 4px : 10px;
                     VerticalLayout {
                         spacing: 3px;
-                        TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-family: Theme.display-font; font-size: 24px; font-weight: 800; letter-spacing: -0.3px; }
+                        alignment: end;
+                        TickerText { lines: State.phone ? 2 : 1; text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: root.art-dir; fg: Theme.text; font-family: Theme.display-font; font-size: State.phone ? 22px : 24px; font-weight: 800; letter-spacing: -0.3px; }
                         artist := Tap {
                             height: artist-t.preferred-height;
                             active: State.np-has-artist;
                             clicked => { State.np-expanded = false; State.open-np-artist(); }
-                            artist-t := TickerText { x: 0; width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: artist.has-hover ? Theme.text : Theme.text-2; font-size: 15px; }
+                            artist-t := TickerText { x: 0; width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: root.art-dir; fg: artist.has-hover ? Theme.text : Theme.text-2; font-size: 15px; }
                         }
                     }
-                    if State.np-can-like: ToolbarButton { y: 4px; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text; size: 40px; icon-size: 20px; clicked => { State.like-current(); } }
+                    if State.np-can-like: HorizontalLayout {
+                        alignment: end;
+                        spacing: 0px;
+                        ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
+                        ToolbarButton { y: parent.height - self.height; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.like-current(); } }
+                    }
                 }
                 VerticalLayout {
                     spacing: 0px;
@@ -734,18 +1278,25 @@ component NowPlaying inherits Rectangle {
                     }
                 }
                 HorizontalLayout {
-                    alignment: center;
-                    spacing: 16px;
-                    ToolbarButton { y: 14px; icon: Icons.shuffle; size: 40px; icon-size: 20px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
-                    ToolbarButton { y: 8px; icon: Icons.prev; size: 52px; icon-size: 27px; enabled: State.np-can-prev; clicked => { State.prev(); } }
-                    PlayButton { size: 68px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.toggle-play(); } }
-                    ToolbarButton { y: 8px; icon: Icons.next; size: 52px; icon-size: 27px; enabled: State.np-can-next; clicked => { State.next(); } }
-                    ToolbarButton { y: 14px; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; size: 40px; icon-size: 20px; active: State.repeat != "off"; dot: State.repeat != "off"; enabled: State.np-active; clicked => { State.cycle-repeat(); } }
+                    alignment: State.phone ? space-between : center;
+                    spacing: State.phone ? 0px : 16px;
+                    property <length> big: State.phone ? 72px : 68px;
+                    property <length> mid: State.phone ? 60px : 52px;
+                    property <length> small: State.phone ? 52px : 40px;
+                    ToolbarButton { y: (parent.big - self.height) / 2; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: parent.small; icon-size: 20px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
+                    ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.prev; size: parent.mid; icon-size: 27px; enabled: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
+                    PlayButton { size: parent.big; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } }
+                    ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.next; size: parent.mid; icon-size: 27px; enabled: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+                    ToolbarButton { y: (parent.big - self.height) / 2; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; size: parent.small; icon-size: 20px; active: State.repeat != "off"; dot: State.repeat != "off"; enabled: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
                 }
+                if State.phone: Rectangle { height: 8px; }
                 HorizontalLayout {
                     spacing: 10px;
                     Icon { y: (parent.height - self.height) / 2; source: Icons.volume-low; width: 16px; height: 16px; tint: Theme.text-3; }
+                    // (Fixed height: centred on the row's buttons like everything beside it.)
                     GlassSlider {
+                        label: "Volume";
+                        y: (parent.height - self.height) / 2;
                         value: State.volume / 100;
                         fill: Theme.text;
                         track-height: 5px;
@@ -753,10 +1304,16 @@ component NowPlaying inherits Rectangle {
                         changed(v) => { State.set-volume(round(v * 100)); }
                     }
                     Icon { y: (parent.height - self.height) / 2; source: Icons.volume; width: 16px; height: 16px; tint: Theme.text-3; }
-                    Rectangle { width: 8px; }
-                    ToolbarButton { icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
-                    ToolbarButton { icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
-                    if State.np-has-album: ToolbarButton { icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
+                    if !State.phone: Rectangle { width: 8px; }
+                    if !State.phone: ToolbarButton { label: "Lyrics"; y: (parent.height - self.height) / 2; icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
+                    if !State.phone: ToolbarButton { label: "Queue"; y: (parent.height - self.height) / 2; icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
+                    if !State.phone && State.np-has-album: ToolbarButton { label: "Album"; y: (parent.height - self.height) / 2; icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
+                }
+                if State.phone: HorizontalLayout {
+                    alignment: space-around;
+                    ToolbarButton { label: "Lyrics"; icon: Icons.lyrics; size: 52px; icon-size: 19px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.haptic(0); State.set-panel("lyrics"); } }
+                    ToolbarButton { label: "Queue"; icon: Icons.queue; size: 52px; icon-size: 19px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.haptic(0); State.set-panel("queue"); } }
+                    if State.np-has-album: ToolbarButton { label: "Album"; icon: Icons.album; size: 52px; icon-size: 19px; clicked => { State.np-expanded = false; State.open-np-album(); } }
                 }
             }
         }
@@ -765,8 +1322,8 @@ component NowPlaying inherits Rectangle {
     // side panel: lyrics / queue, sliding in on a spring
     side := GlassSurface {
         width: root.narrow ? parent.width - 32px : 420px;
-        height: parent.height - 96px;
-        y: 78px;
+        height: parent.height - 96px - State.safe-top - State.safe-bottom;
+        y: 78px + State.safe-top;
         x: root.panel ? parent.width - self.width - 16px : parent.width + 40px;
         animate x { duration: Motion.sheet; easing: spring(0.14); }
         radius: Theme.r-xl;
@@ -801,6 +1358,8 @@ component MiniPlayer inherits Rectangle {
     property <bool> shown;
     init => { shown = true; }
     Backdrop { }
+    BassLight { cx: parent.width / 2; cy: parent.height * 0.4; size: max(parent.width, parent.height) * 1.1; }
+    Snowfall { count: 24; }
     GlassSurface {
         x: 8px;
         y: 8px;
@@ -838,6 +1397,7 @@ component MiniPlayer inherits Rectangle {
                     PlayButton { size: 38px; playing: State.np-playing; clicked => { State.toggle-play(); } }
                     ToolbarButton { icon: Icons.next; size: 34px; icon-size: 18px; enabled: State.np-can-next; clicked => { State.next(); } }
                     Rectangle { horizontal-stretch: 1; }
+                    if State.np-can-like: ToolbarButton { label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.like-current(); } }
                     ToolbarButton { icon: Icons.expand; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
                 }
             }
@@ -901,7 +1461,7 @@ component ContextMenu inherits Rectangle {
 
 // ------------------------------------------------------------------ Window
 export component AppWindow inherits Window {
-    title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Liquify";
+    title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Liquify Frozen";
     icon: @image-url("../assets/128x128.png");
     preferred-width: 1280px;
     preferred-height: 820px;
@@ -914,7 +1474,21 @@ export component AppWindow inherits Window {
     public function focus-root() { keys.focus(); }
 
     changed width => { State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2; }
-    init => { State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2; keys.focus(); }
+    init => {
+        State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
+        State.safe-top = self.safe-area-insets.top;
+        State.safe-bottom = self.safe-area-insets.bottom;
+        keys.focus();
+    }
+    changed safe-area-insets => {
+        State.safe-top = self.safe-area-insets.top;
+        State.safe-bottom = self.safe-area-insets.bottom;
+    }
+    // A phone: pages full width beneath the status bar; navigation in a bar
+    // along the bottom, above the gesture bar, with the player bar over it.
+    property <bool> phone: State.phone;
+    property <length> nav-h: 62px;
+    property <length> nav-y: self.height - State.safe-bottom - root.nav-h - 8px;
     // Switching to or from the mini player destroys the other layout, and
     // with it whatever had focus: hand focus back to the shortcut scope.
     property <bool> mini: State.mini-mode;
@@ -926,8 +1500,8 @@ export component AppWindow inherits Window {
     property <int> bar-class: self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
     property <bool> np-covers: State.np-expanded && np-y <= 0.5px;
     // Mirrors the sheet's position (its animated y), read by np-covers.
-    property <length> np-y: State.np-expanded ? 0px : self.height + 40px;
-    animate np-y { duration: Motion.sheet; easing: spring(0.1); }
+    property <length> np-y: State.np-expanded ? State.np-drag : self.height + 40px;
+    animate np-y { duration: State.np-dragging ? 0ms : Motion.sheet; easing: spring(0.1); }
 
     keys := FocusScope {
         key-pressed(e) => {
@@ -944,13 +1518,17 @@ export component AppWindow inherits Window {
             Backdrop {
                 DetailLight { page-x: content.x; shown: State.page == "detail" && !State.entering; }
             }
+            // The bass visualizer: the light the glass picks up, and one by the player.
+            BassLight { cx: parent.width * 0.2; cy: parent.height * 0.05; size: max(parent.width, parent.height) * 0.85; }
+            BassLight { cx: parent.width * 0.75; cy: parent.height; size: max(parent.width, parent.height) * 0.7; strength: 0.7; }
+            Snowfall { }
 
             // ----- pages (beneath the floating glass, which refracts them)
             content := Rectangle {
-                x: root.side-w + 12px;
-                y: 0px;
+                x: root.phone ? 0px : root.side-w + 12px;
+                y: root.phone ? State.safe-top : 0px;
                 width: parent.width - self.x;
-                height: parent.height;
+                height: parent.height - self.y;
                 clip: true;
                 page := Rectangle {
                     // direction-aware page transition: a short travel on the
@@ -971,7 +1549,7 @@ export component AppWindow inherits Window {
                 }
             }
 
-            Sidebar {
+            if !root.phone: Sidebar {
                 x: 12px;
                 y: 12px;
                 width: root.side-w;
@@ -979,13 +1557,21 @@ export component AppWindow inherits Window {
                 collapsed: root.collapsed;
             }
 
-            PlayerBar {
-                x: root.bar-class == 0 ? 12px : content.x + 14px;
-                width: root.bar-class == 0 ? parent.width - 24px : content.width - 30px;
-                height: 76px;
+            if root.phone: PhoneNav {
+                x: 10px;
+                y: root.nav-y;
+                width: parent.width - 20px;
+                height: root.nav-h;
+            }
+
+            player-bar := PlayerBar {
+                x: root.phone || root.bar-class == 0 ? 10px : content.x + 14px;
+                width: root.phone || root.bar-class == 0 ? parent.width - 20px : content.width - 30px;
+                height: root.phone ? 70px : 76px;
                 // Always fully in the window (it used to wait below the edge
-                // until the first song, and looked cut off).
-                y: parent.height - self.height - 14px;
+                // until the first song, and looked cut off). On a phone it
+                // floats above the navigation bar.
+                y: root.phone ? root.nav-y - self.height - 8px : parent.height - self.height - 14px;
                 animate y { duration: Motion.sheet; easing: spring(0.2); }
                 size-class: root.bar-class;
             }
@@ -993,10 +1579,12 @@ export component AppWindow inherits Window {
             // toast
             GlassSurface {
                 property <bool> show: State.toast-visible;
-                width: min(parent.width - 60px, tl.preferred-width + 16px);
-                height: 46px;
+                // A phone gives a message the screen's width and a second line
+                // rather than cutting it short.
+                width: State.phone ? parent.width - 32px : min(parent.width - 60px, tl.preferred-width + 16px);
+                height: State.phone ? max(46px, tl.preferred-height) : 46px;
                 x: (parent.width - self.width) / 2;
-                y: show ? parent.height - 76px - 14px - self.height - 14px : parent.height + 10px;
+                y: show ? player-bar.y - self.height - 14px : parent.height + 10px;
                 fade: show ? 1 : 0;
                 transform-scale: show ? 1.0 : 0.9;
                 animate y, transform-scale { duration: Motion.release; easing: spring(0.25); }
@@ -1007,9 +1595,16 @@ export component AppWindow inherits Window {
                 tl := HorizontalLayout {
                     padding-left: 18px;
                     padding-right: 6px;
+                    padding-top: State.phone ? 7px : 0px;
+                    padding-bottom: State.phone ? 7px : 0px;
                     spacing: 8px;
                     Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: State.toast-error ? Theme.danger : Theme.accent; }
-                    Text { text: State.toast; color: Theme.text; font-size: 13.5px; vertical-alignment: center; overflow: elide; }
+                    Text {
+                        text: State.toast; color: Theme.text; font-size: 13.5px; vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: State.phone ? TextWrap.word-wrap : TextWrap.no-wrap;
+                        overflow: State.phone ? TextOverflow.clip : TextOverflow.elide;
+                    }
                     if State.toast-action != "": ActionButton { y: (parent.height - self.height) / 2; height: 34px; text: State.toast-action; primary: true; clicked => { State.toast-act(); } }
                     ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; size: 34px; icon-size: 13px; clicked => { State.dismiss-toast(); } }
                 }
@@ -1025,6 +1620,61 @@ export component AppWindow inherits Window {
 
             // ----- context menu (no overlay: see ContextMenu)
             if State.menu-open: ContextMenu { }
+
+            // ----- "Set up your phone": the code the phone's camera opens
+            if State.pair-open: Rectangle {
+                property <bool> shown;
+                init => { shown = true; }
+                background: shown ? Theme.scrim : #00000000;
+                animate background { duration: Motion.fade; }
+                TouchArea { clicked => { State.pair-close(); } }
+                GlassSurface {
+                    width: min(parent.width - 40px, 440px);
+                    height: pair-col.preferred-height;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    radius: 30px;
+                    material: 2;
+                    elevated: true;
+                    transform-scale: parent.shown ? 1.0 : 0.9;
+                    animate transform-scale { duration: Motion.release; easing: spring(0.28); }
+                    TouchArea { }   // a click on the card doesn't close it
+                    pair-col := VerticalLayout {
+                        padding: 24px;
+                        spacing: 14px;
+                        Text { text: "Set up Liquify on your phone"; color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; }
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 300px;
+                                height: 300px;
+                                border-radius: 24px;
+                                background: #ffffff;
+                                if State.pair-stage == "ready": Image {
+                                    width: 276px;
+                                    height: 276px;
+                                    source: State.pair-qr;
+                                    image-rendering: pixelated;
+                                }
+                                if State.pair-stage == "making": BusyRing { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 40px; height: 40px; ink: #2a4f84; }
+                                if State.pair-stage == "error": Text { text: "!"; color: #c0392b; font-size: 96px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                            }
+                        }
+                        Text {
+                            wrap: word-wrap;
+                            color: Theme.text-2;
+                            font-size: 14px;
+                            text: State.pair-stage == "making" ? "Getting your sign-in ready…"
+                                : State.pair-stage == "error" ? State.pair-error
+                                : "1. Point your phone's camera at the code and open its link.\n2. Tap Open Liquify.\nThe code is your sign-in: anyone who scans it signs in as you, so only your phone. It hides itself in " + State.pair-seconds + " s.";
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            ActionButton { text: "Done"; primary: true; height: 40px; clicked => { State.pair-close(); } }
+                        }
+                    }
+                }
+            }
 
             // ----- prompt dialog (modal: the scrim cancels)
             if State.prompt-open: Rectangle {

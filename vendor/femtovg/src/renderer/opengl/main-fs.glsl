@@ -513,7 +513,9 @@ vec4 renderGlass() {
 
     // Progressive blur: sharp, to the blurred level, to that level widened
     // by the ring toward the strongest edge.
-    if (material > 2.5) {
+    // LIQUIFY-PATCH: rim glass (5) is Clear glass reading no backdrop.
+    bool rimOnly = material > 4.5;
+    if (material > 2.5 && !rimOnly) {
         float y = (fpos.y - glassOrigin.y) / max(glassSize.y, 1.0);
         float strength = glassSat(material > 3.5 ? y : 1.0 - y);
         strength = strength * strength * (3.0 - 2.0 * strength);
@@ -542,7 +544,12 @@ vec4 renderGlass() {
     bool dispersive = edge > 0.02;
 
     vec4 backdrop;
-    if (material > 1.5) {
+    if (rimOnly) {
+        // Rim: a faint veil, which the overlays below light, drawn over what
+        // is there; tinted, an opaque body of the pigment as a tinted lens
+        // over a mid-tone shows.
+        backdrop = glassTinted > 0.5 ? vec4(vec3(0.25), 1.0) : vec4(vec3(1.0), dark > 0.5 ? 0.05 : 0.09);
+    } else if (material > 1.5) {
         // Regular: the frost lightened (darkened in dark appearance) by the
         // wider fill blur, then mixed back.
         vec4 frost = glassTap(tex, at);
@@ -578,7 +585,7 @@ vec4 renderGlass() {
 
     // Colored glass transmits luminance through the pigment.
     if (glassTinted > 0.5) {
-        float body = material > 1.5 ? 0.78 : 0.68;
+        float body = (material > 1.5 && !rimOnly) ? 0.78 : 0.68;
         float lum = dot(backdrop.rgb, vec3(0.213, 0.715, 0.072));
         backdrop.rgb = innerCol.rgb * (body + (1.0 - body) * lum);
         backdrop.a = body + (1.0 - body) * backdrop.a;

@@ -174,8 +174,27 @@ try:
     pump(2.5)   # (the bridge watches a while for Spotify undoing it)
     ev("shuffleMode = 1; document.getElementById('shuf').click(); 1"); pump(1.2)
     check("Smart Shuffle counts as on", state.get("shuffle") is True)
+    check("Smart Shuffle reported as such", state.get("smart") is True and state.get("smart_ok") is True)
     cmd({"cmd": "shuffle", "on": False}); pump(1.5)
     check("off from Smart Shuffle in one press", state.get("shuffle") is False and ev("shuffleMode") == 0)
+    # Smart Shuffle asked for: from off, the shortcut to shuffle, then the
+    # button on to Smart Shuffle (the shortcut only toggles plain shuffle).
+    pump(2.5)
+    cmd({"cmd": "shuffle", "on": True, "smart": True}); pump(6)
+    seen = (state.get("shuffle"), state.get("smart"), ev("shuffleMode"))
+    check("Smart Shuffle on from off" + ("" if seen == (True, True, 2) else f" (saw {seen})"), seen == (True, True, 2))
+    cmd({"cmd": "shuffle", "on": True, "smart": False}); pump(6)
+    seen = (state.get("shuffle"), state.get("smart"), ev("shuffleMode"))
+    check("back to plain shuffle from Smart Shuffle" + ("" if seen == (True, False, 1) else f" (saw {seen})"), seen == (True, False, 1))
+    # A list without Smart Shuffle: shuffled instead, and said so.
+    cmd({"cmd": "shuffle", "on": False}); pump(3)
+    ev("noSmart = true; 1")
+    n_notice = count("notice")
+    cmd({"cmd": "shuffle", "on": True, "smart": True}); pump(8)
+    seen = (state.get("shuffle"), state.get("smart"), state.get("smart_ok"), count("notice") - n_notice)
+    check("no Smart Shuffle on this list: plain shuffle, said once" + ("" if seen == (True, False, False, 1) else f" (saw {seen})"), seen == (True, False, False, 1))
+    cmd({"cmd": "shuffle", "on": False}); pump(3)
+    ev("noSmart = false; 1")
     # A player that ignores the shortcut: the button still does it (here
     # through Smart Shuffle, a press settling at a time).
     ev("noKeys = true; 1")
@@ -308,6 +327,42 @@ try:
     seen = json.loads(log() or "[]")
     order = [x.split("@")[0] for x in seen if x.startswith("restored") or x.startswith("row:3")]
     check("a start right after loading waits for the session restore" + ("" if order[:2] == ["restored", "row:3"] and (state.get("meta") or {}).get("title") == "Row 3" else f" (saw {order} {(state.get('meta') or {}).get('title')})"), order[:2] == ["restored", "row:3"] and (state.get("meta") or {}).get("title") == "Row 3")
+    # Another device plays (this page is only a remote for it): a play here
+    # brings the playback here first, then plays here (live, Dec 2026: the
+    # phone's Liquify "played" a song while the PC's played it).
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("setRemote('Web Player (Chrome)'); 1"); pump(1)
+    check("another device playing is noticed", any(e.get("type") == "remote" and e.get("device") == "Web Player (Chrome)" for e in events))
+    n0 = len(json.loads(log() or "[]"))
+    cmd({"cmd": "media", "action": "play"}); pump(3)
+    seen = [x.split("@")[0] for x in json.loads(log() or "[]")[n0:]]
+    good = "transfer" in seen and "remote:play" not in seen and state.get("playback") == "playing" and ev("a.paused") is False and count("took_over") == 1
+    check("play brings the playback here, then plays here" + ("" if good else f" (saw {seen} {state.get('playback')} {count('took_over')})"), good)
+    # Getting ready ahead of play never touches another device's song.
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    ev("setRemote('Phone'); 1"); pump(0.6)
+    t0 = ev("a.currentTime") or 0
+    n0 = len(json.loads(log() or "[]"))
+    n_pr = count("primed")
+    cmd({"cmd": "resume", "prime": True, "title": (state.get("meta") or {}).get("title") or "", "pos": 25, "linked": []}); pump(3)
+    seen = [x.split("@")[0] for x in json.loads(log() or "[]")[n0:]]
+    pr = [e for e in events if e.get("type") == "primed"]
+    good = count("primed") - n_pr == 1 and pr[-1].get("remote") == "Phone" and pr[-1].get("same") is None and not seen and abs((ev("a.currentTime") or 0) - t0) < 1
+    check("getting ready leaves another device's song alone" + ("" if good else f" (saw {seen} {pr[-1:]} {t0} {ev('a.currentTime')})"), good)
+    # A start of a row while another device plays: brought here, then the row.
+    n0 = len(json.loads(log() or "[]"))
+    row2 = "spotify:track:" + "T2".ljust(22, "x")
+    cmd({"cmd": "open", "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "play": True, "index": 2, "uri": row2}); pump(5)
+    seen = [x.split("@")[0] for x in json.loads(log() or "[]")[n0:]]
+    good = seen[-2:] == ["transfer", "row:2"] and not any(x.startswith("remote:") for x in seen) and (state.get("meta") or {}).get("title") == "Row 2" and state.get("playback") == "playing"
+    check("a start brings the playback here, then starts here" + ("" if good else f" (saw {seen} {(state.get('meta') or {}).get('title')})"), good)
+    # Pause goes wherever it plays (what Liquify shows).
+    ev("setRemote('Phone'); 1"); pump(0.6)
+    n0 = len(json.loads(log() or "[]"))
+    cmd({"cmd": "media", "action": "pause"}); pump(1)
+    seen = [x.split("@")[0] for x in json.loads(log() or "[]")[n0:]]
+    check("pause goes to the device that plays" + ("" if seen == ["remote:pause"] else f" (saw {seen})"), seen == ["remote:pause"])
+    ev("setRemote(null); 1"); pump(0.6)
     errs = [e.get("message") for e in events if e.get("type") == "bridge_error"]
     check("no bridge errors" + ("" if not errs else f" ({errs})"), not errs)
     cmd({"cmd": "open", "path": "/../../etc/passwd", "play": True}); pump(1)

@@ -41,6 +41,13 @@ pub enum GlassMaterial {
     ProgressiveTop,
     /// A progressive blur, strongest at the bottom edge and clear at the top.
     ProgressiveBottom,
+    /// LIQUIFY-PATCH: rim glass. Clear glass's rim light, side shade, glow
+    /// and specular over a faint veil (or its tint), drawn over what is there
+    /// without reading it: no screen copy and no offscreen pass. On a tiled
+    /// mobile GPU every screen copy makes it write out and reload the whole
+    /// frame drawn so far; glass over glass (a lens on a bar) cost one each,
+    /// for a refraction of frost that barely shows.
+    Rim,
 }
 
 impl GlassMaterial {
@@ -50,6 +57,7 @@ impl GlassMaterial {
             Self::Regular => 2.0,
             Self::ProgressiveTop => 3.0,
             Self::ProgressiveBottom => 4.0,
+            Self::Rim => 5.0,
         }
     }
 
@@ -224,14 +232,15 @@ impl<T: Renderer> Canvas<T> {
         //   one blurred level (half its strongest sigma), widened by the
         //   same ring toward its strongest edge.
         let on_screen = self.current_render_target == crate::RenderTarget::Screen;
+        let rim = glass.material == GlassMaterial::Rim;
         let blur_sigma = match glass.material {
-            GlassMaterial::Clear => 0.0,
+            GlassMaterial::Clear | GlassMaterial::Rim => 0.0,
             GlassMaterial::Regular => 7.33 * css,
             GlassMaterial::ProgressiveTop | GlassMaterial::ProgressiveBottom => 0.5 * (glass.blur * k).clamp(0.0, 64.0 * css),
         };
         // The ring reaches about twice the blur beyond it.
         let ring = match glass.material {
-            GlassMaterial::Clear => 0.0,
+            GlassMaterial::Clear | GlassMaterial::Rim => 0.0,
             GlassMaterial::Regular => (if glass.dark { 21.8 } else { 23.0 }) * css,
             _ => 2.0 * blur_sigma,
         };
@@ -256,13 +265,25 @@ impl<T: Renderer> Canvas<T> {
         }
         let src = [left as u32, top as u32, (right - left) as u32, (bottom - top) as u32];
 
-        // Scratches are read upright under the FLIP_Y convention; the half
+        // Scratches are read upright under the FLIP_Y convention; a reduced
         // resolution one spans the same footprint as a full one would, so
         // the shader samples every image with one normalized coordinate.
+        //
+        // LIQUIFY-PATCH (phones): the blur runs on a copy reduced by `down`,
+        // normally a half. When the blur at a half would exceed the shader's
+        // bound (a dense screen: 7.33 CSS px at 3 device px each), the chain
+        // would halve it again, blur, and scale it back up: three more
+        // passes, and every pass switches the render target, which a tiled
+        // mobile GPU pays for in memory traffic (heat). Copying straight at
+        // the scale the blur runs at reads the same quarter (or eighth) of
+        // the pixels with no halving or upscaling pass; the copy averages
+        // the columns it skips (a short blur along x, the rows being left to
+        // the wide vertical blur that follows).
         let flags = ImageFlags::PREMULTIPLIED | ImageFlags::FLIP_Y;
-        let (hw, hh) = (iw / 2, ih / 2);
+        let (down, prefilter) = blur_scale(blur_sigma);
+        let (hw, hh) = (iw / down, ih / down);
         let mut taken = Vec::with_capacity(3);
-        let copy = |canvas: &mut Self, w: u32, h: u32, scale: f32, taken: &mut Vec<ImageId>| -> Result<ImageId, ErrorKind> {
+        let copy = |canvas: &mut Self, w: u32, h: u32, scale: f32, sigma: f32, taken: &mut Vec<ImageId>| -> Result<ImageId, ErrorKind> {
             let work = filter_work(&blur_passes(0.0, 0.0), w as usize, h as usize);
             if !canvas.reserve_filter_work(work) {
                 return Err(ErrorKind::FilterWorkBudgetExceeded);
@@ -274,7 +295,7 @@ impl<T: Renderer> Canvas<T> {
             let mut cmd = Command::new(CommandType::StartBlur {
                 target_image: image,
                 src,
-                sigma: 0.0,
+                sigma,
                 sample_transform: Transform2D([scale, 0.0, 0.0, scale, fx as f32, fy as f32]),
             });
             cmd.triangles_verts = Some(canvas.push_device_quad([0, 0, w, h]));
@@ -285,17 +306,17 @@ impl<T: Renderer> Canvas<T> {
             // The image slot: the frost (Regular), else a sharp copy unless
             // the screen itself is read.
             let sharp = match glass.material {
-                GlassMaterial::Regular => None,
+                GlassMaterial::Regular | GlassMaterial::Rim => None,
                 _ if on_screen => None,
-                _ => Some(copy(self, iw, ih, 1.0, &mut taken)?),
+                _ => Some(copy(self, iw, ih, 1.0, 0.0, &mut taken)?),
             };
             if blur_sigma <= 0.0 {
                 return Ok((sharp, None));
             }
-            let small = copy(self, hw, hh, 2.0, &mut taken)?;
+            let small = copy(self, hw, hh, down as f32, prefilter, &mut taken)?;
             let blurred = self.acquire_transient_image(hw as usize, hh as usize, flags)?;
             taken.push(blurred);
-            self.filter_image_chain(blurred, &[ImageFilter::gaussian_blur(blur_sigma * 0.5)], small)?;
+            self.filter_image_chain(blurred, &[ImageFilter::gaussian_blur(blur_sigma / down as f32)], small)?;
             Ok(match glass.material {
                 GlassMaterial::Regular => (Some(blurred), None),
                 _ => (sharp, Some(blurred)),
@@ -311,7 +332,7 @@ impl<T: Renderer> Canvas<T> {
             }
         };
         // Clear glass and a progressive blur's sharp end read the screen.
-        let screen_src = (first.is_none() && glass.material != GlassMaterial::Regular).then_some(src);
+        let screen_src = (first.is_none() && glass.material != GlassMaterial::Regular && !rim).then_some(src);
 
         // Fragments sample the scratches where they lie on screen, read the
         // FLIP_Y way up.
@@ -352,8 +373,9 @@ impl<T: Renderer> Canvas<T> {
             stencil_params,
             fill_params,
             // Glass replaces what it covers by its coverage, translucent
-            // backdrop or not: erase first, then add.
-            erase: true,
+            // backdrop or not: erase first, then add. Rim glass is drawn over.
+            erase: !rim,
+            over: rim,
             screen_src,
         });
         cmd.image = first;
@@ -370,9 +392,37 @@ impl<T: Renderer> Canvas<T> {
 }
 
 
+/// LIQUIFY-PATCH: how far a glass blur's copy is reduced, and the blur along x (source
+/// pixels) the copy averages the skipped columns with. A half normally; on a dense screen,
+/// where the blur at a half would exceed the shader's per-pass bound and the chain would
+/// halve it again (and scale it back up), the copy is made at the scale the blur runs at,
+/// up to an eighth.
+fn blur_scale(blur_sigma: f32) -> (u32, f32) {
+    let mut down = 2u32;
+    while blur_sigma / down as f32 > crate::renderer::MAX_BLUR_SIGMA && down < 8 {
+        down *= 2;
+    }
+    (down, if down > 2 { 0.4 * down as f32 } else { 0.0 })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_dense_screen_blurs_glass_at_the_scale_the_blur_runs_at() {
+        // Regular's frost (7.33 CSS px): a half at 1x and 2x, as before.
+        assert_eq!(blur_scale(7.33), (2, 0.0));
+        assert_eq!(blur_scale(7.33 * 2.0), (2, 0.0));
+        // A phone at 2.975 device px per CSS px: a quarter, the columns averaged.
+        assert_eq!(blur_scale(7.33 * 2.975), (4, 1.6));
+        assert!(7.33 * 2.975 / 4.0 <= crate::renderer::MAX_BLUR_SIGMA);
+        // A wide progressive blur: an eighth, and no further.
+        assert_eq!(blur_scale(47.6), (8, 3.2));
+        assert_eq!(blur_scale(500.0).0, 8);
+        // Clear glass blurs nothing.
+        assert_eq!(blur_scale(0.0), (2, 0.0));
+    }
 
     #[test]
     fn corner_keeps_the_circular_45_degree_point() {

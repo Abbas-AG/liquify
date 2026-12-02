@@ -7,6 +7,7 @@
 //! moves to another monitor. This is for diagnostics: the log, Settings →
 //! About, and measuring missed refreshes in the frame statistics.
 
+#[cfg(not(target_os = "android"))]
 use slint::winit_030::WinitWindowAccessor;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,6 +17,7 @@ pub struct Display {
     pub refresh_mhz: u32,
 }
 
+#[cfg_attr(target_os = "android", allow(dead_code))]
 impl Display {
     pub fn hz(&self) -> f64 {
         f64::from(self.refresh_mhz) / 1000.0
@@ -45,6 +47,7 @@ impl std::fmt::Display for Display {
 }
 
 /// The display the window is on now, once the compositor has said so.
+#[cfg(not(target_os = "android"))]
 pub fn current(window: &slint::Window) -> Option<Display> {
     window
         .with_winit_window(|w| {
@@ -53,6 +56,13 @@ pub fn current(window: &slint::Window) -> Option<Display> {
             Some(Display { name: m.name().unwrap_or_default(), refresh_mhz })
         })
         .flatten()
+}
+
+/// Android: the panel's refresh rate isn't known here yet (the backend votes for its top
+/// rate while animating); Settings shows the generic text.
+#[cfg(target_os = "android")]
+pub fn current(_window: &slint::Window) -> Option<Display> {
+    None
 }
 
 #[cfg(test)]

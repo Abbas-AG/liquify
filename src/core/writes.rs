@@ -148,8 +148,12 @@ impl Writes {
                 self.wake.notified().await;
                 continue;
             };
-            let (method, path, query, body) = edit.request();
-            match sp.write(method, &path, query, body).await {
+            // Both the way Spotify's own apps send them (the Web API only as a fallback).
+            let sent = match &edit {
+                Edit::Library { uri, saved } => sp.library_write(uri, *saved).await,
+                _ => sp.playlist_write(&edit).await,
+            };
+            match sent {
                 Ok(()) => {
                     attempt = 0;
                     self.store.remove_edit(id);

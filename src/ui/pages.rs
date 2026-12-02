@@ -8,45 +8,10 @@ use crate::core::model::{self, Art, Card, CardKind, Track};
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 pub(crate) fn local_track(t: &LocalTrack) -> Track {
-    let mut q = t.codec.clone();
-    match (t.bit_depth, t.sample_rate) {
-        (Some(b), Some(r)) => q.push_str(&format!(" · {b}-bit / {} kHz", fmt_khz(r))),
-        (None, Some(r)) => {
-            if let Some(k) = t.bitrate_kbps {
-                q.push_str(&format!(" · {k} kbps"));
-            }
-            q.push_str(&format!(" · {} kHz", fmt_khz(r)));
-        }
-        _ => {}
-    }
-    Track {
-        id: t.id.to_string(),
-        uri: String::new(),
-        path: t.path.clone(),
-        title: t.title.clone(),
-        artists: if t.artist.is_empty() { vec![] } else { vec![(t.artist.clone(), String::new())] },
-        album: t.album.clone(),
-        album_id: album_key(t),
-        album_uri: String::new(),
-        duration_ms: t.duration_ms,
-        explicit: false,
-        playable: true,
-        number: t.track_no,
-        art: Art::File(t.path.clone()),
-        quality: q,
-        position: None,
-        linked: vec![],
-    }
+    t.to_track()
 }
 
-fn fmt_khz(r: u32) -> String {
-    if r.is_multiple_of(1000) { (r / 1000).to_string() } else { format!("{:.1}", r as f32 / 1000.0) }
-}
-
-pub(crate) fn album_key(t: &LocalTrack) -> String {
-    let artist = if t.album_artist.is_empty() { &t.artist } else { &t.album_artist };
-    format!("{}\u{1f}{}", artist, t.album)
-}
+pub(crate) use crate::core::library::album_key;
 
 /// Group local tracks into album cards (input is sorted by album artist/album).
 pub(crate) fn local_albums(tracks: &[LocalTrack]) -> Vec<Card> {
@@ -113,6 +78,10 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
         Page::LocalAlbum(key) => local_album(c, key),
         Page::LocalPlaylist(id) => local_playlist(c, id),
     }
+}
+
+fn premium(c: &Ctx) -> bool {
+    c.me.as_ref().is_some_and(|m| m.product == "premium")
 }
 
 fn not_logged_in(c: &Ctx) -> bool {
@@ -269,7 +238,7 @@ fn album_cards_of(tracks: &[Track]) -> Vec<Card> {
 fn home(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
-    s.set_greeting(ss(model::greeting(super::local_hour())));
+    s.set_greeting(ss(super::home_greeting()));
     s.set_date_text(ss(super::date_text()));
     let logged_in = !not_logged_in(c);
     s.set_spotify_loading(logged_in && c.home_spotify.iter().all(|x| x.is_none()));
@@ -312,7 +281,7 @@ fn home_local(c: &mut Ctx) {
             }
             if !albums.is_empty() {
                 let m = c.set_cards("home:local", albums.into_iter().take(20).collect());
-                c.home_local.push(UiSection { title: ss("On this computer"), list: ss("home:local"), style: ss("cards"), cards: m, rows: empty_rows() });
+                c.home_local.push(UiSection { title: ss(if cfg!(target_os = "android") { "On this phone" } else { "On this computer" }), list: ss("home:local"), style: ss("cards"), cards: m, rows: empty_rows() });
             }
             render_home(c);
         },
@@ -700,7 +669,7 @@ pub(crate) fn local(c: &mut Ctx) {
                         l.playlists()
                             .unwrap_or_default()
                             .into_iter()
-                            .map(|p| Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), title: p.name, subtitle: format!("{} songs", p.track_count), ..Default::default() })
+                            .map(|p| Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), title: p.name, subtitle: crate::core::model::songs(p.track_count), ..Default::default() })
                             .collect(),
                         vec![],
                         false,
@@ -757,13 +726,169 @@ fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     s.set_d_can_delete(false);
     s.set_d_rows_title(ss(""));
     s.set_d_cards_title(ss(""));
+    s.set_d_reco_title(ss(""));
+    s.set_d_reco_loading(false);
+    s.set_d_can_smart(matches!(kind, "Local album" | "Local playlist"));
     s.set_d_tint(slint::Color::from_rgb_u8(58, 63, 106));
     s.set_d_glow(slint::Color::from_rgb_u8(91, 100, 200));
     let m = c.set_rows("detail", vec![], None);
     s.set_d_rows(m);
     let m = c.set_cards("detail-cards", vec![]);
     s.set_d_cards(m);
+    let m = c.set_rows("reco", vec![], None);
+    s.set_d_reco(m);
     c.detail = Default::default();
+}
+
+// ------------------------------------------------------------------ recommended songs
+
+/// Recommendations shown at a time under a list; as many again are kept to
+/// replace songs that get added.
+const RECO_SHOWN: usize = 10;
+
+/// "Recommended songs" under the open list: Spotify's own picks for a
+/// Spotify list (as its apps show under a playlist), songs from the library
+/// for local music. Once per visit; Refresh (`refresh`) brings others, the
+/// ones already shown are skipped.
+pub(crate) fn load_reco(c: &mut Ctx, refresh: bool) {
+    let key = super::actions::detail_key(c);
+    if key.is_empty() || key.starts_with("artist:") || (!refresh && c.detail.reco_key == key) {
+        return;
+    }
+    let rows = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
+    if rows.is_empty() {
+        return;
+    }
+    let local = rows.iter().all(|t| t.is_local());
+    if !local && not_logged_in(c) {
+        return;
+    }
+    c.detail.reco_key = key.clone();
+    if !refresh {
+        c.detail.reco_shown.clear();
+    }
+    let mut skip: Vec<String> = rows.iter().map(|t| t.target().to_string()).collect();
+    skip.extend(c.detail.reco_shown.iter().cloned());
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let sub = match key.split(':').next().unwrap_or("") {
+        "playlist" => "Based on what's in this playlist",
+        "liked" => "Based on your liked songs",
+        "album" => "Based on this album",
+        "local-album" => "From your music, based on this album",
+        _ => "From your music, based on this playlist",
+    };
+    s.set_d_reco_title(ss("Recommended songs"));
+    s.set_d_reco_sub(ss(sub));
+    s.set_d_reco_add(c.detail.editable && (c.detail.local_playlist.is_some() || !c.detail.playlist_id.is_empty()));
+    s.set_d_reco_loading(true);
+    let n = RECO_SHOWN * 2;
+    if local {
+        let lib = c.svc.library.clone();
+        c.spawn_page(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let (all, plays) = {
+                        let l = lib.lock();
+                        (l.tracks(None).unwrap_or_default(), l.play_counts().unwrap_or_default())
+                    };
+                    let paths: std::collections::HashSet<&str> = rows.iter().map(|t| t.path.as_str()).collect();
+                    let seeds: Vec<LocalTrack> = all.iter().filter(|t| paths.contains(t.path.as_str())).cloned().collect();
+                    let skip = skip.into_iter().collect();
+                    crate::core::recommend::local_picks(&all, &seeds, &skip, &plays, n, rand::random()).iter().map(local_track).collect::<Vec<Track>>()
+                })
+                .await
+                .unwrap_or_default()
+            },
+            move |c, picks| show_reco(c, &key, Ok(picks)),
+        );
+        return;
+    }
+    let sp = c.svc.spotify.clone();
+    let ctx = c.detail.uri.clone();
+    let ctx = if ctx.starts_with("spotify:playlist:") { ctx } else { String::new() };
+    // Liked Songs: the newest likes say most about taste now.
+    let seeds: Vec<String> = rows.iter().filter(|t| t.uri.starts_with("spotify:track:")).map(|t| t.uri.clone()).take(50).collect();
+    c.spawn_page(async move { catalog::recommended(&sp, &ctx, &seeds, &skip, n).await }, move |c, r| show_reco(c, &key, r));
+}
+
+fn show_reco(c: &mut Ctx, key: &str, r: anyhow::Result<Vec<Track>>) {
+    if super::actions::detail_key(c) != key {
+        return;
+    }
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    s.set_d_reco_loading(false);
+    let mut picks = match r {
+        Ok(p) => p,
+        Err(e) => {
+            log::info!("recommended songs unavailable: {e:#}");
+            vec![]
+        }
+    };
+    if picks.is_empty() {
+        // Nothing new: what's shown stays (a refresh); none at all, no section.
+        if c.rows("reco").is_none_or(|(r, _)| r.is_empty()) {
+            s.set_d_reco_title(ss(""));
+        } else {
+            c.toast("No other recommendations right now", false);
+        }
+        return;
+    }
+    c.detail.reco_spare = picks.split_off(picks.len().min(RECO_SHOWN));
+    c.detail.reco_shown.extend(picks.iter().map(|t| t.target().to_string()));
+    let m = c.set_rows("reco", picks, None);
+    s.set_d_reco(m);
+    c.load_liked_flags("reco", None);
+}
+
+/// "Add" on a recommended song: into the open list (at its end), shown at
+/// once; a spare recommendation takes its place.
+pub(crate) fn reco_add(c: &mut Ctx, i: usize) {
+    let Some((reco, _)) = c.rows("reco") else { return };
+    let mut reco = reco.to_vec();
+    if i >= reco.len() {
+        return;
+    }
+    let mut t = reco.remove(i);
+    if !c.detail.reco_spare.is_empty() {
+        let spare = c.detail.reco_spare.remove(0);
+        c.detail.reco_shown.push(spare.target().to_string());
+        reco.push(spare);
+    }
+    let (mut rows, ctx) = c.rows("detail").map(|(r, x)| (r.to_vec(), x.cloned())).unwrap_or_default();
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let name = s.get_d_title().to_string();
+    if let Some(id) = c.detail.local_playlist {
+        let Ok(track_id) = t.id.parse::<i64>() else { return };
+        let lib = c.svc.library.clone();
+        c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlist_add(id, &[track_id])).await? }, |c, r| {
+            if let Err(e) = r {
+                c.toast(format!("Couldn't add the song: {e:#}"), true);
+            }
+        });
+    } else if !c.detail.playlist_id.is_empty() {
+        let (sp, id, uri) = (c.svc.spotify.clone(), c.detail.playlist_id.clone(), t.uri.clone());
+        c.spawn(async move { catalog::playlist_add(&sp, &id, &[uri]).await }, |c, r| {
+            if let Err(e) = r {
+                c.toast(format!("Couldn't add the song: {e:#}"), true);
+            }
+        });
+        t.position = Some(rows.len() as u32);
+    } else {
+        return;
+    }
+    rows.push(t);
+    let ms: u64 = rows.iter().map(|t| t.duration_ms).sum();
+    s.set_d_meta(ss(format!("{} · {}", model::songs(rows.len()), model::fmt_total(ms))));
+    let m = c.set_rows("detail", rows, ctx.clone());
+    s.set_d_rows(m);
+    c.load_liked_flags("detail", None);
+    let m = c.set_rows("reco", reco, None);
+    s.set_d_reco(m);
+    c.load_liked_flags("reco", None);
+    c.toast(format!("Added to {name}"), false);
 }
 
 /// Header artwork + tint colour from its palette.
@@ -817,6 +942,7 @@ fn album(c: &mut Ctx, id: String) {
                 s.set_d_rows(m);
                 header_art(c, h.art);
                 c.load_liked_flags("detail", Some(h.uri));
+                load_reco(c, false);
             }
             Err(e) => set_error(c, &e.to_string()),
         }
@@ -841,6 +967,7 @@ fn playlist(c: &mut Ctx, id: String) {
             }
             c.load_liked_flags("detail", (!v.header.own).then(|| v.header.uri.clone()));
             shown = v.revision.clone();
+            load_reco(c, false);
         }
     }
     // 2. Spotify's current version. Rows that didn't change aren't touched.
@@ -863,6 +990,7 @@ fn playlist(c: &mut Ctx, id: String) {
                 if shown.is_empty() {
                     c.load_liked_flags("detail", (!v.header.own).then(|| v.header.uri.clone()));
                 }
+                load_reco(c, false);
                 // 3. The rest of a long list, in order, from the same revision.
                 if !last {
                     playlist_rest(c, id, v.revision, n, v.total);
@@ -883,6 +1011,8 @@ fn playlist_header(c: &mut Ctx, h: &catalog::Header, id: &str) {
         s.set_d_can_save(!h.own);
         s.set_d_editable(h.own);
         s.set_d_can_rename(h.own);
+        // Spotify offers Smart Shuffle on your own playlists (Premium).
+        s.set_d_can_smart(h.own && premium(c));
     }
     let art_changed = c.detail.uri != h.uri || c.detail.snapshot != h.snapshot;
     c.detail.uri = h.uri.clone();
@@ -907,7 +1037,7 @@ fn playlist_rest(c: &mut Ctx, id: String, revision: String, offset: usize, total
             if last {
                 if let (Some(ui), Some((rows, _))) = (c.ui(), c.rows("detail")) {
                     let ms: u64 = rows.iter().map(|t| t.duration_ms).sum();
-                    ui.global::<State>().set_d_meta(ss(format!("{} songs · {}", rows.len(), crate::core::model::fmt_total(ms))));
+                    ui.global::<State>().set_d_meta(ss(format!("{} · {}", crate::core::model::songs(rows.len()), crate::core::model::fmt_total(ms))));
                 }
             } else {
                 playlist_rest(c, id, revision, next, total);
@@ -926,6 +1056,7 @@ fn liked(c: &mut Ctx) {
         s.set_d_has_image(true);
         s.set_d_tint(slint::Color::from_rgb_u8(80, 60, 200));
         s.set_d_subtitle(ss(c.me.as_ref().map(|m| m.name.clone()).unwrap_or_default()));
+        s.set_d_can_smart(premium(c));
     }
     let uri = c.me.as_ref().map(|m| format!("spotify:user:{}:collection", m.id)).unwrap_or_default();
     c.detail.uri = uri.clone();
@@ -943,10 +1074,11 @@ fn liked(c: &mut Ctx) {
         let s = ui.global::<State>();
         s.set_d_rows(m);
         if cached.is_some() {
-            s.set_d_meta(ss(format!("{total} songs")));
+            s.set_d_meta(ss(crate::core::model::songs(total)));
             s.set_loading(false);
         }
     }
+    load_reco(c, false);
     liked_page(c, 0);
 }
 
@@ -964,7 +1096,8 @@ fn liked_page(c: &mut Ctx, offset: usize) {
                 let n = tracks.len();
                 let last = !(more && offset + n < 5000 && n > 0);
                 c.patch_rows("detail", offset, tracks, last);
-                s.set_d_meta(ss(format!("{total} songs")));
+                s.set_d_meta(ss(crate::core::model::songs(total)));
+                load_reco(c, false);
                 if last {
                     s.set_loading(false);
                 } else {
@@ -1034,12 +1167,13 @@ fn local_album(c: &mut Ctx, key: String) {
                 None => artist.clone(),
             }));
             let fmt = tracks.first().map(|t| local_track(t).quality).unwrap_or_default();
-            s.set_d_meta(ss(format!("{} songs · {} · {}", tracks.len(), model::fmt_total(total), fmt)));
+            s.set_d_meta(ss(format!("{} · {} · {}", crate::core::model::songs(tracks.len()), model::fmt_total(total), fmt)));
             let art = tracks.first().map(|t| Art::File(t.path.clone())).unwrap_or_default();
             let rows: Vec<Track> = tracks.iter().map(local_track).collect();
             let m = c.set_rows("detail", rows, None);
             s.set_d_rows(m);
             header_art(c, art);
+            load_reco(c, false);
         },
     );
 }
@@ -1068,12 +1202,13 @@ fn local_playlist(c: &mut Ctx, id: i64) {
             s.set_d_can_delete(true);
             c.detail.editable = true;
             let total: u64 = tracks.iter().map(|t| t.duration_ms).sum();
-            s.set_d_meta(ss(format!("{} songs · {}", tracks.len(), model::fmt_total(total))));
+            s.set_d_meta(ss(format!("{} · {}", crate::core::model::songs(tracks.len()), model::fmt_total(total))));
             let art = tracks.first().map(|t| Art::File(t.path.clone())).unwrap_or_default();
             let rows: Vec<Track> = tracks.iter().map(local_track).collect();
             let m = c.set_rows("detail", rows, None);
             s.set_d_rows(m);
             header_art(c, art);
+            load_reco(c, false);
         },
     );
 }

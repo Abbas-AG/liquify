@@ -168,6 +168,10 @@ pub enum CommandType {
         /// toward the blur by it takes an erase first, as one blend can't do
         /// it for alpha.
         erase: bool,
+        /// LIQUIFY-PATCH: rim glass (`GlassMaterial::Rim`): drawn over the
+        /// target (source-over) reading no image, so with no `StartBlur` and
+        /// no screen copy, and drawn whether or not the last `StartBlur` drew.
+        over: bool,
         /// LIQUIFY-PATCH: Liquid Glass that reads the screen itself. The
         /// renderer copies these pixels of the screen (`[x, y, width,
         /// height]`) and the fill samples the copy in the image slot, with
@@ -262,13 +266,15 @@ impl Command {
     /// The fills a `FinishBlur` draws, in order, each under its composite
     /// operation: see `CommandType::FinishBlur`.
     pub(crate) fn finish_blur_draws(&self) -> impl Iterator<Item = (CompositeOperationState, Params)> {
-        let (fill_params, erase) = match self.cmd_type {
-            CommandType::FinishBlur { fill_params, erase, .. } => (fill_params, erase),
+        let (fill_params, erase, over) = match self.cmd_type {
+            CommandType::FinishBlur { fill_params, erase, over, .. } => (fill_params, erase && !over, over),
             _ => unreachable!("only a `FinishBlur` draws its blur"),
         };
         // After the erase, the target is scaled by one minus the coverage, and
-        // the blur adds to it.
-        let (erase, blur_operation) = if erase {
+        // the blur adds to it. Rim glass is drawn over what is there.
+        let (erase, blur_operation) = if over {
+            (None, crate::CompositeOperation::SourceOver)
+        } else if erase {
             let erase = Params {
                 inner_col: [0.0, 0.0, 0.0, fill_params.inner_col[3]],
                 shader_type: ShaderType::FillColor,

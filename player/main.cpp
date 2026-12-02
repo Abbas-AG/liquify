@@ -569,7 +569,11 @@ int main(int argc, char **argv) {
     }
     else if (cmd == "nav" && qEnvironmentVariableIsSet("LIQUIFY_WEB_DEV")) { if (g_setActive) g_setActive(true); view->load(QUrl(c.value("url").toString())); }
     else if (cmd == "shuffle") {
-      page->runJavaScript(QString("window.__liquify && window.__liquify.setShuffle(%1)").arg(c.value("on").toBool() ? "true" : "false"));
+      page->runJavaScript(QString("window.__liquify && window.__liquify.setShuffle(%1, %2)").arg(c.value("on").toBool() ? "true" : "false", c.value("smart").toBool() ? "true" : "false"));
+    }
+    // The visualizer's bass meter in the page (bridge.js `setViz`).
+    else if (cmd == "viz") {
+      page->runJavaScript(QString("window.__liquify && window.__liquify.setViz(%1)").arg(c.value("on").toBool() ? "true" : "false"));
     }
     else if (cmd == "repeat") {
       const QString mode = c.value("mode").toString();

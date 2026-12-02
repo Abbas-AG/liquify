@@ -1415,6 +1415,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
             2 => Some(femtovg::GlassMaterial::Regular),
             3 => Some(femtovg::GlassMaterial::ProgressiveTop),
             4 => Some(femtovg::GlassMaterial::ProgressiveBottom),
+            5 => Some(femtovg::GlassMaterial::Rim),
             _ => None,
         };
         if let Some(material) = material {

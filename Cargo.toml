@@ -1,6 +1,6 @@
 [package]
 name = "liquify"
-version = "6.0.1"
+version = "0.1.0-beta"
 edition = "2024"
 description = "Native Rust music player for Linux: Spotify (native browsing for all plans; Premium in-app via librespot; Free via Spotify's own player, built in and headless) and local files"
 license = "MIT"
@@ -8,9 +8,9 @@ build = "build.rs"
 
 [dependencies]
 flate2 = "1"
-# ---- UI: Slint (native, GPU-accelerated via OpenGL/femtovg, winit for Wayland/X11)
-slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2", "backend-winit", "renderer-femtovg", "unstable-winit-030"] }
-winit = { version = "0.30", default-features = false, features = ["wayland", "x11"] }
+# ---- UI: Slint (native, GPU-accelerated via OpenGL/femtovg). The backend is per platform:
+# winit (Wayland/X11) on the desktop, android-activity on Android (target sections below).
+slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
 
 # ---- async + networking
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "io-util", "process", "fs"] }
@@ -30,10 +30,6 @@ lofty = "0.25"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 walkdir = "2"
 
-# ---- Linux desktop integration (one D-Bus implementation: zbus on tokio)
-mpris-server = { version = "0.11", features = ["tokio"] }
-ksni = { version = "0.3", default-features = false, features = ["tokio"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
 
 # ---- misc
 anyhow = "1"
@@ -42,18 +38,40 @@ env_logger = { version = "0.11", default-features = false, features = ["auto-col
 parking_lot = "0.12"
 libc = "0.2"
 sha2 = "0.10"
+# The QR code that hands the phone the sign-in ("Set up your phone", core/pairing.rs)
+qrcode = { version = "0.14", default-features = false }
 base64 = "0.22"
 rand = "0.9"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
 
 # ---- Spotify Premium engine: librespot (pinned dev-branch commit; 0.8.0 on crates.io
 # predates Spotify's Aug 2026 login changes).
 librespot-core = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-connect = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots"] }
-librespot-playback = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots", "pulseaudio-backend"] }
+librespot-playback = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-metadata = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-protocol = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8" }
 protobuf = "3.7"
+
+# ---- Linux desktop: winit window, D-Bus integration (one implementation: zbus on tokio),
+# PulseAudio output for librespot
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["backend-winit", "renderer-femtovg", "unstable-winit-030"] }
+winit = { version = "0.30", default-features = false, features = ["wayland", "x11"] }
+mpris-server = { version = "0.11", features = ["tokio"] }
+ksni = { version = "0.3", default-features = false, features = ["tokio"] }
+zbus = { version = "5", default-features = false, features = ["tokio"] }
+librespot-playback = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["pulseaudio-backend"] }
+
+# ---- Android (branch `android`, docs/ANDROID.md): Slint's Android backend, vendored to draw
+# with femtovg and the Liquid Glass pass; Android's system CA store for TLS.
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { version = "1.19", default-features = false, features = ["backend-android-activity-06"] }
+i-slint-backend-android-activity = { version = "=1.19.0", features = ["aa-06", "native-activity"] }
+rustls-native-certs = "0.8"
+# JNI for the web player's WebView host (src/android_web.rs); the version already in the
+# tree (android-activity's).
+jni = "0.21"
 
 [build-dependencies]
 slint-build = "1.19"
@@ -85,9 +103,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
-# librespot-core with upstream PR #1855 (no process exit on non-Premium accounts)
-# and Liquify's browse-only mode (SessionConfig::metadata_only: stays connected for
-# any plan, refuses audio keys/storage/CDN audio; see docs/SPOTIFY.md §7).
+# librespot-core with upstream PR #1855 (no process exit on non-Premium accounts),
+# Liquify's browse-only mode (SessionConfig::metadata_only: stays connected for
+# any plan, refuses audio keys/storage/CDN audio; see docs/SPOTIFY.md §7), and on
+# Android the desktop (Linux) identity its logins belong to (config::OS).
 [patch."https://github.com/librespot-org/librespot"]
 librespot-core = { path = "vendor/librespot-core" }
 
@@ -103,3 +122,6 @@ femtovg = { path = "vendor/femtovg" }
 i-slint-compiler = { path = "vendor/i-slint-compiler" }
 i-slint-core = { path = "vendor/i-slint-core" }
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
+# Slint's Android backend drawing with the femtovg renderer above instead of Skia, plus a
+# pointer hook, a vsync-aligned clock and a frame-rate vote (vendor/LIQUIFY-SLINT-PATCH.md).
+i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }

@@ -79,6 +79,18 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_row_art(|list, i| on(move |c| c.request_art(&list, i as usize, 42.0)));
     s.on_play_row(|list, i| on(move |c| play_row(c, &list, i as usize)));
     s.on_row_menu(|list, i, x, y| on(move |c| open_row_menu(c, &list, i as usize, x, y)));
+    s.on_add_row_to_playlist(|list, i, x, y| on(move |c| add_to_playlist_picker(c, &list, i.max(0) as usize, x, y)));
+    s.on_add_current_to_playlist(|x, y| {
+        on(move |c| {
+            if !c.np.active() || !c.np.target.starts_with("spotify:track:") {
+                return;
+            }
+            // The song playing, as a one-row list for the picker (see `menu_pick`).
+            let t = crate::core::model::Track { uri: c.np.target.clone(), title: c.np.title.clone(), ..Default::default() };
+            let _ = c.set_rows("np-current", vec![t], None);
+            add_to_playlist_picker(c, "np-current", 0, x, y);
+        });
+    });
     s.on_like_row(|list, i| {
         on(move |c| {
             if let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(i as usize)).cloned() {
@@ -146,6 +158,9 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_search_clear_recent(|| on(|c| pages::forget_search(c, None)));
     s.on_detail_play(|| on(move |c| detail_play(c, false)));
     s.on_detail_shuffle(|| on(move |c| detail_play(c, true)));
+    s.on_detail_smart(|| on(detail_smart));
+    s.on_reco_add(|i| on(move |c| super::pages::reco_add(c, i.max(0) as usize)));
+    s.on_reco_refresh(|| on(|c| super::pages::load_reco(c, true)));
     s.on_detail_save(|| on(detail_save));
     s.on_set_library_tab(|t| {
         on(move |c| {
@@ -168,6 +183,13 @@ pub(crate) fn wire(ui: &AppWindow) {
 
     // ---- transport
     s.on_toggle_play(|| on(toggle_play));
+    s.on_swipe(|dir| player_cmd_swipe(dir));
+    s.on_haptic(|kind| {
+        #[cfg(target_os = "android")]
+        i_slint_backend_android_activity::haptic(kind);
+        #[cfg(not(target_os = "android"))]
+        let _ = kind;
+    });
     s.on_next(|| {
         on(move |c| {
             c.np_dir = (1, Some(Instant::now()));
@@ -191,14 +213,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_toggle_mute(|| on(toggle_mute));
     s.on_toggle_shuffle(|| on(toggle_shuffle));
     s.on_cycle_repeat(|| on(cycle_repeat));
-    s.on_like_current(|| {
-        on(move |c| {
-            if c.np.target.starts_with("spotify:track:") {
-                let u = c.np.target.clone();
-                toggle_like(c, u);
-            }
-        });
-    });
+    s.on_like_current(|| on(like_current));
     s.on_open_np_album(|| {
         on(move |c| {
             let np = c.np.clone();
@@ -250,6 +265,8 @@ pub(crate) fn wire(ui: &AppWindow) {
         })
     });
     s.on_login_player(|| on(|c| sign_in(c, SignInVia::Window)));
+    s.on_pair_phone(|| on(pair_phone));
+    s.on_pair_close(|| on(pair_close));
     s.on_logout(|| on(logout));
     // The plan as Spotify reports it for the account. (This used to forget
     // the plan and log in a playback session to find it again: for a Free
@@ -355,6 +372,9 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "blur" => s.window_blur = v,
                 "reduce-transparency" => s.reduce_transparency = v,
                 "reduce-motion" => s.reduce_motion = v,
+                "bass-viz" => s.bass_visualizer = v,
+                "frozen" => s.frozen_theme = v,
+                "snowfall" => s.snowfall = v,
                 "free-web-player" => s.free_web_player = v,
                 "block-ads" => s.block_ads = v,
                 "effects" => s.effects.enabled = v,
@@ -386,6 +406,14 @@ pub(crate) fn wire(ui: &AppWindow) {
                 _ => {}
             }
             load_settings_into_ui_ctx(c);
+            if name == "bass-viz" {
+                super::visualizer::refresh(c);
+            }
+            if name == "frozen"
+                && let Some(ui) = c.ui()
+            {
+                ui.global::<State>().set_greeting(ss(super::home_greeting()));
+            }
         });
     });
     s.on_set_number(|name, v| {
@@ -501,6 +529,8 @@ pub(crate) fn wire(ui: &AppWindow) {
                     login(c);
                 } else if link == super::SPOTIFY_PLAYER_SIGNIN {
                     sign_in(c, SignInVia::Window);
+                } else if link == super::SPOTIFY_BROWSER_SIGNIN {
+                    sign_in(c, SignInVia::Browser);
                 } else if link == super::updates::INSTALL {
                     super::updates::install(c);
                 } else if link == super::updates::RESTART {
@@ -578,7 +608,17 @@ fn shuffle_start(rows: &[crate::core::model::Track], candidates: &[usize], playi
 /// song). The button shows that it's starting until the music does, and a
 /// second press meanwhile is taken as the same press.
 fn detail_play(c: &mut Ctx, shuffle: bool) {
-    let kind = if shuffle { "shuffle" } else { "play" };
+    detail_start(c, shuffle, false);
+}
+
+/// The open list in Smart Shuffle: shuffled, with recommended songs mixed
+/// in (Spotify's own for its lists; songs from the library for local ones).
+fn detail_smart(c: &mut Ctx) {
+    detail_start(c, true, true);
+}
+
+fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
+    let kind = if smart { "smart" } else if shuffle { "shuffle" } else { "play" };
     let key = detail_key(c);
     if let Some((k, what, at)) = &c.starting
         && *k == key
@@ -593,8 +633,10 @@ fn detail_play(c: &mut Ctx, shuffle: bool) {
     let all_local = !rows.is_empty() && rows.iter().all(|t| t.is_local());
     // The player bar's shuffle shows the new state at once.
     c.intents.want_shuffle(shuffle, Instant::now());
+    c.intents.want_smart(smart, Instant::now());
     if let Some(ui) = c.ui() {
         ui.global::<State>().set_shuffle(shuffle);
+        ui.global::<State>().set_smart_shuffle(smart);
     }
     if all_local || (uri.is_empty() && !rows.is_empty()) {
         let all: Vec<usize> = (0..rows.len()).collect();
@@ -602,7 +644,9 @@ fn detail_play(c: &mut Ctx, shuffle: bool) {
         let p = c.svc.player.clone();
         starting(c, key, kind, async move {
             p.set_shuffle(shuffle).await?;
-            p.play_list(rows, start, None).await
+            p.play_list(rows, start, None).await?;
+            // (Playing local music now: Smart Shuffle's picks for this list.)
+            p.set_smart_shuffle(smart).await
         });
         return;
     }
@@ -623,13 +667,16 @@ fn detail_play(c: &mut Ctx, shuffle: bool) {
                 p.play_list(rows, start, Some(uri)).await?;
                 // Spotify keeps shuffle per list: set once this one is in
                 // (the web player waits for the start).
-                p.set_shuffle(shuffle).await
+                if smart { p.set_smart_shuffle(true).await } else { p.set_shuffle(shuffle).await }
             });
             return;
         }
     }
     let p = c.svc.player.clone();
-    starting(c, key, kind, async move { p.play_context(&uri, shuffle).await });
+    starting(c, key, kind, async move {
+        p.play_context(&uri, shuffle).await?;
+        if smart { p.set_smart_shuffle(true).await } else { Ok(()) }
+    });
 }
 
 /// Which list the detail page shows ("" on other pages).
@@ -776,13 +823,24 @@ fn send_volume(c: &mut Ctx) {
     });
 }
 
+/// The shuffle button, as in Spotify's apps: off → shuffle → Smart Shuffle
+/// (where the list allows it) → off.
 fn toggle_shuffle(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
-    let want = !s.get_shuffle();
-    c.intents.want_shuffle(want, Instant::now());
+    let now = Instant::now();
+    let (shuffle, smart) = (s.get_shuffle(), s.get_smart_shuffle());
+    let to_smart = shuffle && !smart && s.get_can_smart_shuffle();
+    let want = !shuffle || to_smart;
+    c.intents.want_shuffle(want, now);
+    c.intents.want_smart(to_smart, now);
     s.set_shuffle(want);
-    player_cmd!(c, |p| p.set_shuffle(want));
+    s.set_smart_shuffle(to_smart);
+    if to_smart {
+        player_cmd!(c, |p| p.set_smart_shuffle(true));
+    } else {
+        player_cmd!(c, |p| p.set_shuffle(want));
+    }
 }
 
 fn cycle_repeat(c: &mut Ctx) {
@@ -910,6 +968,14 @@ fn open_bitrate_picker(c: &mut Ctx, x: f32, y: f32) {
     show_menu(c, entries, x, y);
 }
 
+/// The song playing in or out of Liked Songs (Now Playing's heart, the media notification's).
+fn like_current(c: &mut Ctx) {
+    if c.np.active() && c.np.target.starts_with("spotify:track:") {
+        let u = c.np.target.clone();
+        toggle_like(c, u);
+    }
+}
+
 fn toggle_like(c: &mut Ctx, uri: String) {
     if !uri.starts_with("spotify:") {
         return;
@@ -917,12 +983,8 @@ fn toggle_like(c: &mut Ctx, uri: String) {
     c.liked_touched.insert(uri.clone());
     let now = !c.liked_cache.get(&uri).copied().unwrap_or(false);
     c.liked_cache.insert(uri.clone(), now);
+    // (Rows and Now Playing's hearts, the notification's too: see `sync_np_liked`.)
     c.refresh_rows();
-    if c.np.target == uri
-        && let Some(ui) = c.ui()
-    {
-        ui.global::<State>().set_np_liked(now);
-    }
     let sp = c.svc.spotify.clone();
     // Queued (see writes.rs): a rejected edit is undone by `edit_rejected`.
     c.spawn(async move { (catalog::library_set(&sp, &uri, now).await, uri) }, move |c, (r, uri)| match r {
@@ -948,11 +1010,25 @@ fn toggle_mute(c: &mut Ctx) {
     set_volume(c, target);
 }
 
+/// A swipe on the playing song (see Player::swipe).
+fn player_cmd_swipe(dir: i32) {
+    on(move |c| {
+        let p = c.svc.player.clone();
+        c.spawn(async move { p.swipe(dir).await }, |c, r| {
+            if let Err(e) = r {
+                c.player_error(e);
+            }
+        });
+    });
+}
+
 pub(crate) fn set_panel(c: &mut Ctx, p: &str) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     if s.get_np_expanded() && s.get_np_panel() == p {
         s.set_np_panel(ss(""));
+        // (The position ticks follow lyrics only while they're shown.)
+        nowplaying::retick(c);
         return;
     }
     s.set_np_panel(ss(p));
@@ -962,6 +1038,7 @@ pub(crate) fn set_panel(c: &mut Ctx, p: &str) {
         "queue" => nowplaying::load_queue(c),
         _ => {}
     }
+    nowplaying::retick(c);
 }
 
 // ------------------------------------------------------------------ context menu
@@ -1004,11 +1081,49 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
     show_menu(c, e, x, y);
 }
 
+/// The playlists a song can go into, as a menu at (x, y): the account's own playlists
+/// for a Spotify song, the local playlists for a file. A pick adds it (`menu_pick`).
+fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
+    let Some(t) = c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
+    c.menu_target = Some((list.to_string(), idx));
+    c.menu_mode = "row".into();
+    if t.is_local() {
+        let lib = c.svc.library.clone();
+        c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlists().unwrap_or_default()).await.unwrap_or_default() }, move |c, pls| {
+            let Some(ui) = c.ui() else { return };
+            if pls.is_empty() {
+                c.toast("No local playlists yet. Create one under Local Music → Playlists.", true);
+                return;
+            }
+            let icon = icons(&ui).get_playlist();
+            let entries = pls.iter().take(14).map(|p| menu_entry(&format!("lpl:{}", p.id), &p.name, icon.clone(), false)).collect();
+            show_menu(c, entries, x, y);
+        });
+        return;
+    }
+    let Some(ui) = c.ui() else { return };
+    let my = c.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
+    let icon = icons(&ui).get_playlist();
+    let entries: Vec<_> = c
+        .my_playlists
+        .iter()
+        .filter(|(_, owner)| *owner == my)
+        .take(14)
+        .map(|(p, _)| menu_entry(&format!("pl:{}", p.id), &p.title, icon.clone(), false))
+        .collect();
+    if entries.is_empty() {
+        c.toast("You don't have playlists of your own yet. Create one in Your Library.", true);
+        return;
+    }
+    show_menu(c, entries, x, y);
+}
+
 fn show_menu(c: &mut Ctx, entries: Vec<super::slint_ui::MenuEntry>, x: f32, y: f32) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     let size = ui.window().size().to_logical(ui.window().scale_factor());
-    let rect = interaction::menu_rect(x, y, entries.len(), size.width, size.height);
+    // On a phone, clear of the status bar and the gesture bar.
+    let rect = interaction::menu_rect_in(x, y, entries.len(), size.width, s.get_safe_top(), size.height - s.get_safe_bottom());
     s.set_menu_entries(ModelRc::new(VecModel::from(entries)));
     // Reopening at a new place replays the menu's grow-in.
     s.set_menu_open(false);
@@ -1047,8 +1162,9 @@ fn menu_pick(c: &mut Ctx, id: &str) {
     let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
     if let Some(pid) = id.strip_prefix("pl:") {
         let (sp, pid, uri) = (c.svc.spotify.clone(), pid.to_string(), t.uri.clone());
-        c.spawn(async move { catalog::playlist_add(&sp, &pid, &[uri]).await }, |c, r| match r {
-            Ok(()) => c.toast("Added to playlist", false),
+        let name = c.my_playlists.iter().find(|(p, _)| p.id == pid).map(|(p, _)| p.title.clone()).unwrap_or_default();
+        c.spawn(async move { catalog::playlist_add(&sp, &pid, &[uri]).await }, move |c, r| match r {
+            Ok(()) => c.toast(if name.is_empty() { "Added to playlist".to_string() } else { format!("Added to {name}") }, false),
             Err(e) => c.error(e),
         });
         return;
@@ -1090,37 +1206,10 @@ fn menu_pick(c: &mut Ctx, id: &str) {
                 let _ = std::process::Command::new("xdg-open").arg(format!("https://open.spotify.com/{kind}/{tid}")).spawn();
             }
         }
-        "add-spotify" => {
+        "add-spotify" | "add-local" => {
             let Some(ui) = c.ui() else { return };
-            let my = c.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
-            let icon = icons(&ui).get_playlist();
-            let entries: Vec<_> = c
-                .my_playlists
-                .iter()
-                .filter(|(_, owner)| *owner == my)
-                .take(14)
-                .map(|(p, _)| menu_entry(&format!("pl:{}", p.id), &p.title, icon.clone(), false))
-                .collect();
-            if entries.is_empty() {
-                c.toast("You don't have playlists of your own yet. Create one in Your Library.", true);
-                return;
-            }
             let (x, y) = (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y());
-            show_menu(c, entries, x, y);
-        }
-        "add-local" => {
-            let lib = c.svc.library.clone();
-            c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlists().unwrap_or_default()).await.unwrap_or_default() }, |c, pls| {
-                let Some(ui) = c.ui() else { return };
-                if pls.is_empty() {
-                    c.toast("No local playlists yet. Create one under Local Music → Playlists.", true);
-                    return;
-                }
-                let icon = icons(&ui).get_playlist();
-                let entries = pls.iter().take(14).map(|p| menu_entry(&format!("lpl:{}", p.id), &p.name, icon.clone(), false)).collect();
-                let (x, y) = (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y());
-                show_menu(c, entries, x, y);
-            });
+            add_to_playlist_picker(c, &list, idx, x, y);
         }
         "remove" => {
             if let Some(lp) = c.detail.local_playlist {
@@ -1209,7 +1298,12 @@ fn prompt_accept(c: &mut Ctx, name: String) {
 // ------------------------------------------------------------------ account
 
 fn login(c: &mut Ctx) {
-    sign_in(c, SignInVia::Browser);
+    // One sign-in, on Spotify's page in Liquify's window: it signs in Liquify and
+    // Spotify's player (the one music plays through) together. A browser sign-in signs
+    // in Liquify only, and the player then needs a second one, so the browser is only the
+    // fallback, offered when the window is closed without signing in (Spotify's check
+    // doesn't always let people through in an app's window).
+    sign_in(c, SignInVia::Window);
 }
 
 /// Where a Spotify sign-in happens.
@@ -1260,6 +1354,14 @@ static BROWSER_SIGNIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(
 
 /// Opens `url` in the person's browser. False when nothing could open it
 /// (no xdg-open, or no browser set up for web links).
+/// Android: the person's browser, by an intent (see `crate::open_url`).
+#[cfg(target_os = "android")]
+async fn open_in_browser(url: &str) -> bool {
+    crate::open_url(url);
+    true
+}
+
+#[cfg(not(target_os = "android"))]
 async fn open_in_browser(url: &str) -> bool {
     let child = tokio::process::Command::new("xdg-open").arg(url).stdin(std::process::Stdio::null()).spawn();
     let mut child = match child {
@@ -1334,6 +1436,7 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
         async move {
             let pending = sp.begin_login().await.map_err(SignInEnd::Failed)?;
             let in_browser = via == SignInVia::Browser && open_in_browser(pending.url()).await;
+            log::info!("sign-in: waiting for Spotify's page ({})", if in_browser { "browser" } else { "window" });
             let window = if in_browser {
                 *BROWSER_SIGNIN.lock().unwrap() = Some(pending.url().to_string());
                 set_login_stage("browser");
@@ -1394,6 +1497,7 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
             };
             set_login_stage("finishing");
             let me = catalog::me(&sp).await.ok();
+            log::info!("sign-in: account {}, starting playback", me.as_ref().map_or("unknown".into(), |m| m.product.clone()));
             let hint = me.as_ref().map(|m| m.product.clone()).filter(|p| !p.is_empty());
             engine.start(Some(token), hint).await.map_err(SignInEnd::Failed)?;
             // Spotify Free: start its player now, already signed in, so the
@@ -1430,6 +1534,10 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                     pages::refresh_me(c);
                     c.reload();
                 }
+                #[cfg(not(target_os = "android"))]
+                Err(SignInEnd::Cancelled) if via == SignInVia::Window => {
+                    c.toast_link("Sign-in cancelled. Stuck on Spotify's check?", "Use your browser", super::SPOTIFY_BROWSER_SIGNIN.to_string());
+                }
                 Err(SignInEnd::Cancelled) if !silent => c.toast("Sign-in cancelled", false),
                 Err(SignInEnd::NeedsUser) | Err(SignInEnd::Cancelled) => {
                     c.toast_link("Spotify needs you to sign in again.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
@@ -1439,6 +1547,142 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                     c.toast_link("Spotify needs you to sign in again.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
                 }
                 Err(SignInEnd::Failed(e)) => c.error(e),
+            }
+        },
+    );
+}
+
+// ------------------------------------------------------------ set up your phone
+
+thread_local! {
+    /// "Set up your phone": the countdown that hides the code again (UI thread).
+    static PAIR_TICK: slint::Timer = slint::Timer::default();
+}
+
+/// The QR code for `text`: dark modules on white, a two-module quiet zone, 8 px a module.
+/// Error correction L: the code is read off a clean screen, and it carries a session.
+fn qr_image(text: &str) -> Option<slint::Image> {
+    let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::L).ok()?;
+    let (w, quiet, scale) = (code.width(), 2usize, 8usize);
+    let colors = code.to_colors();
+    let n = (w + quiet * 2) * scale;
+    let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(n as u32, n as u32);
+    let px = buf.make_mut_slice();
+    for y in 0..n {
+        for x in 0..n {
+            let (mx, my) = (x / scale, y / scale);
+            let dark = mx >= quiet && my >= quiet && mx < quiet + w && my < quiet + w && colors[(my - quiet) * w + (mx - quiet)] == qrcode::Color::Dark;
+            px[y * n + x] = if dark { slint::Rgba8Pixel { r: 0x0b, g: 0x17, b: 0x30, a: 255 } } else { slint::Rgba8Pixel { r: 255, g: 255, b: 255, a: 255 } };
+        }
+    }
+    Some(slint::Image::from_rgba8(buf))
+}
+
+fn pair_set(c: &Ctx, stage: &str, error: &str) {
+    if let Some(ui) = c.ui() {
+        let s = ui.global::<State>();
+        s.set_pair_stage(ss(stage));
+        s.set_pair_error(ss(error));
+    }
+}
+
+/// Settings → Account → Set up your phone: this computer's Spotify session (its
+/// player's sign-in) in a QR code the phone's camera opens (see core/pairing.rs). Shown
+/// for a short while only: the code is the sign-in.
+fn pair_phone(c: &mut Ctx) {
+    pair_close(c);
+    if let Some(ui) = c.ui() {
+        let s = ui.global::<State>();
+        s.set_pair_open(true);
+        s.set_pair_seconds(crate::core::pairing::SHOWN_FOR.as_secs() as i32);
+    }
+    pair_set(c, "making", "");
+    let engine = c.svc.player.engine.clone();
+    c.spawn(
+        async move {
+            let cookies = engine.export_session().await?;
+            crate::core::pairing::code_text(&cookies)
+        },
+        |c, r: anyhow::Result<String>| {
+            let still_open = c.ui().is_some_and(|ui| ui.global::<State>().get_pair_open());
+            let text = match r {
+                Ok(t) if still_open => t,
+                Ok(_) => return,
+                Err(e) => {
+                    log::warn!("set up your phone: {e:#}");
+                    pair_set(c, "error", &format!("{e:#}"));
+                    return;
+                }
+            };
+            let Some(img) = qr_image(&text) else {
+                pair_set(c, "error", "Couldn't make the code.");
+                return;
+            };
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_pair_qr(img);
+            }
+            pair_set(c, "ready", "");
+            log::info!("set up your phone: code shown");
+            // Tests only: the code's text (it carries the sign-in), for a scripted phone.
+            if let Some(out) = std::env::var_os("LIQUIFY_TEST_PAIR_OUT") {
+                let _ = std::fs::write(out, &text);
+            }
+            PAIR_TICK.with(|t| {
+                t.start(slint::TimerMode::Repeated, std::time::Duration::from_secs(1), || {
+                    on(|c| {
+                        let Some(ui) = c.ui() else { return };
+                        let s = ui.global::<State>();
+                        let left = s.get_pair_seconds() - 1;
+                        s.set_pair_seconds(left.max(0));
+                        if left <= 0 {
+                            PAIR_TICK.with(|t| t.stop());
+                            s.set_pair_qr(slint::Image::default());
+                            pair_set(c, "error", "The code is hidden again. Show a new one when your phone is ready.");
+                        }
+                    })
+                });
+            });
+        },
+    );
+}
+
+fn pair_close(c: &mut Ctx) {
+    PAIR_TICK.with(|t| t.stop());
+    if let Some(ui) = c.ui() {
+        let s = ui.global::<State>();
+        s.set_pair_open(false);
+        // The code is the sign-in: it doesn't stay around.
+        s.set_pair_qr(slint::Image::default());
+    }
+}
+
+/// The phone side: Liquify was opened by the computer's code (`liquify://pair?s=…`). The
+/// session it carries goes to Spotify's player here, and Liquify signs in with it the
+/// quiet way (no window, no password).
+#[cfg(target_os = "android")]
+pub(crate) fn pair_from_link(c: &mut Ctx, link: String) {
+    let cookies = match crate::core::pairing::decode_link(&link) {
+        Ok(v) => v,
+        Err(e) => {
+            log::warn!("sign in with your computer: {e:#}");
+            c.error(e);
+            return;
+        }
+    };
+    c.toast("Signing in with your computer…", false);
+    c.spawn(
+        async move { tokio::task::spawn_blocking(move || crate::android_web::import_session(&cookies)).await? },
+        |c, r: anyhow::Result<()>| match r {
+            Ok(()) => {
+                // Spotify's player is signed in now. Liquify's own authorisation follows on
+                // Spotify's page, which comes up only if Spotify wants a tap there (seen: it
+                // can ask the person to confirm even with the session in place).
+                log::info!("signed in with the computer's session; finishing the sign-in");
+                sign_in(c, SignInVia::Window);
+            }
+            Err(e) => {
+                log::warn!("sign in with your computer: {e:#}");
+                c.error(e);
             }
         },
     );
@@ -1523,6 +1767,9 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     let st = config::load_settings();
     let s = ui.global::<State>();
     s.set_s_normalisation(st.normalisation);
+    s.set_s_bass_viz(st.bass_visualizer);
+    s.set_frozen(st.frozen_theme);
+    s.set_snowfall(st.snowfall);
     s.set_s_close_to_tray(st.close_to_tray);
     s.set_s_notifications(st.notifications);
     s.set_s_match_rate(st.match_sample_rate);
@@ -1548,6 +1795,9 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_s_idle_minutes(st.webplayer_idle_minutes as i32);
     s.set_s_import_dir(ss(&st.import_dir));
     s.set_s_music_dirs(ModelRc::new(VecModel::from(st.music_dirs.iter().map(ss).collect::<Vec<_>>())));
+    // A phone's shared folders by name: /storage/emulated/0/Music is "Music".
+    let label = |d: &String| ss(d.strip_prefix("/storage/emulated/0/").filter(|n| !n.is_empty()).unwrap_or(d));
+    s.set_s_music_dir_labels(ModelRc::new(VecModel::from(st.music_dirs.iter().map(label).collect::<Vec<_>>())));
     s.set_bitrate_labels(ModelRc::new(VecModel::from(vec![ss("96 kbps"), ss("160 kbps"), ss("320 kbps")])));
     s.set_bitrate_index(match st.bitrate {
         0..=96 => 0,
@@ -1595,6 +1845,28 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
             run(c, async move { $e.await });
             true
         }};
+    }
+    // Android's back gesture: first what Escape closes, then back through the pages; at
+    // the start of the history, to the background as Home does (the music plays on; an
+    // unhandled Back would close the activity).
+    #[cfg(target_os = "android")]
+    if t == k(Key::Back) {
+        if s.get_menu_open() {
+            s.set_menu_open(false);
+        } else if s.get_prompt_open() {
+            s.invoke_prompt_cancel();
+        } else if s.get_np_panel() != "" && s.get_np_expanded() {
+            s.set_np_panel(ss(""));
+        } else if s.get_np_expanded() {
+            s.set_np_expanded(false);
+        } else if s.get_phone() && s.get_page() == "settings" && !s.get_settings_list() {
+            s.set_settings_list(true);
+        } else if s.get_can_back() {
+            s.invoke_back();
+        } else {
+            i_slint_backend_android_activity::move_task_to_back();
+        }
+        return true;
     }
     if t == k(Key::Escape) {
         if s.get_menu_open() {
@@ -1751,13 +2023,23 @@ pub(crate) fn raise(c: &mut Ctx) {
     let _ = ui.show();
     // The position ticker stops while the window is hidden.
     super::nowplaying::retick(c);
-    use slint::winit_030::WinitWindowAccessor;
-    ui.window().with_winit_window(|w| {
-        w.set_minimized(false);
-        w.focus_window();
-    });
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        ui.window().with_winit_window(|w| {
+            w.set_minimized(false);
+            w.focus_window();
+        });
+    }
 }
 
+/// Android: the activity's window is focused whenever it's shown.
+#[cfg(target_os = "android")]
+pub(crate) fn window_focused(ui: &AppWindow) -> bool {
+    ui.window().is_visible()
+}
+
+#[cfg(not(target_os = "android"))]
 pub(crate) fn window_focused(ui: &AppWindow) -> bool {
     use slint::winit_030::WinitWindowAccessor;
     ui.window().with_winit_window(|w| w.has_focus()).unwrap_or(true)
@@ -1773,7 +2055,12 @@ pub(crate) fn show_hide(c: &mut Ctx) {
     }
 }
 
+/// Android has no tray (the media notification takes its place).
+#[cfg(target_os = "android")]
+pub(crate) fn update_tray(_c: &mut Ctx, _free: Option<bool>) {}
+
 /// Keep the tray menu's Play/Pause label and tooltip current.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn update_tray(c: &mut Ctx, free: Option<bool>) {
     let Some(h) = c.svc.tray.get().cloned() else { return };
     let playing = c.np.playing;
@@ -1820,6 +2107,7 @@ pub(crate) fn sys(c: &mut Ctx, cmd: SysCmd) {
                 Ok(())
             });
         }
+        SysCmd::Like => like_current(c),
         SysCmd::Raise => raise(c),
         SysCmd::ShowHide => show_hide(c),
         SysCmd::OpenSpotifyWindow => login(c),

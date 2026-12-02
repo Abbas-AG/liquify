@@ -28,7 +28,7 @@ use librespot_core::{
 use librespot_protocol::extended_metadata::{BatchedEntityRequest, EntityRequest, ExtensionQuery};
 use librespot_protocol::extension_kind::ExtensionKind;
 use librespot_protocol::metadata as pb;
-use librespot_protocol::playlist4_external::SelectedListContent;
+use librespot_protocol::playlist4_external::{self as pl4, SelectedListContent};
 use protobuf::{EnumOrUnknown, Message};
 use reqwest::Method;
 use serde_json::{Value, json};
@@ -108,13 +108,13 @@ impl Browse {
     /// `creds_dir`), or with a Web API access token when none are stored yet.
     /// The reusable credentials Spotify returns are saved, exactly as the
     /// playback engine does.
-    pub async fn connect(creds_dir: &Path, access_token: Option<String>, store: Option<Arc<Store>>) -> Result<Self> {
+    /// `config`: the session's (Liquify's: `spotify_api::session_config(true)`).
+    pub async fn connect(creds_dir: &Path, access_token: Option<String>, store: Option<Arc<Store>>, config: SessionConfig) -> Result<Self> {
         let cache = Cache::new(Some(creds_dir), None, None, None).map_err(|e| anyhow!("credential cache: {e}"))?;
         let creds = match cache.credentials() {
             Some(c) => c,
             None => Credentials::with_access_token(access_token.ok_or_else(|| anyhow!("no Spotify login"))?),
         };
-        let config = SessionConfig { metadata_only: true, ..SessionConfig::default() };
         let session = Session::new(config, Some(cache));
         session.connect(creds, true).await.map_err(|e| anyhow!("Spotify session: {e}"))?;
         // The account attributes (plan, country) arrive right after login.
@@ -173,6 +173,57 @@ impl Browse {
     }
 
     /// Forget the cached collection (after the user saves or removes something).
+    /// A raw spclient JSON request (probes and the recommendation calls).
+    pub async fn spclient_json(&self, method: &str, ep: &str, body: Option<&str>) -> Result<Value> {
+        let m = Method::from_bytes(method.as_bytes()).map_err(|_| anyhow!("bad method"))?;
+        let mut h = reqwest::header::HeaderMap::new();
+        if body.is_some() {
+            h.insert("content-type", "application/json".parse().unwrap());
+        }
+        let b = self.session.spclient().request_as_json(&m, ep, Some(h), body).await?;
+        Ok(serde_json::from_slice(&b)?)
+    }
+
+    /// Songs Spotify recommends for a list, as its apps show them under a
+    /// playlist ("Recommended songs") and mix into Smart Shuffle: its
+    /// playlist extender, given the playlist or (Liked Songs, albums, any
+    /// list) up to 50 of its songs as `seeds`; radio for the first seed when
+    /// that has nothing. Songs in `skip` (the list itself, picks already
+    /// shown) are left out. Web-API-shaped track JSON, in Spotify's order.
+    pub async fn recommended(&self, context_uri: &str, seeds: &[String], skip: &[String], n: usize) -> Result<Vec<Value>> {
+        let id = |u: &str| u.rsplit(':').next().unwrap_or("").to_string();
+        let skip_set: HashSet<&str> = skip.iter().map(String::as_str).collect();
+        let skip_ids: Vec<String> = skip.iter().filter(|u| u.starts_with("spotify:track:")).map(|u| id(u)).take(800).collect();
+        let mut body = json!({"trackSkipIDs": skip_ids, "numResults": n.clamp(1, 50)});
+        if context_uri.starts_with("spotify:playlist:") {
+            body["playlistURI"] = json!(context_uri);
+        } else {
+            let ids: Vec<String> = seeds.iter().filter(|u| u.starts_with("spotify:track:")).map(|u| id(u)).take(50).collect();
+            if ids.is_empty() {
+                return Ok(vec![]);
+            }
+            body["trackIDs"] = json!(ids);
+        }
+        let mut uris: Vec<String> = match self.spclient_json("POST", "/playlistextender/extendp/", Some(&body.to_string())).await {
+            Ok(v) => v["recommendedTracks"].as_array().into_iter().flatten().filter_map(|t| t["id"].as_str()).map(|i| format!("spotify:track:{i}")).collect(),
+            Err(e) => {
+                log::info!("recommendations: playlist extender unavailable ({e:#})");
+                vec![]
+            }
+        };
+        if uris.is_empty()
+            && let Some(seed) = seeds.iter().find(|u| u.starts_with("spotify:track:"))
+        {
+            let ep = format!("/radio-apollo/v3/tracks/{seed}?autoplay=true&count={}", (n + 10).min(50));
+            let v = self.spclient_json("GET", &ep, None).await?;
+            uris = v["tracks"].as_array().into_iter().flatten().filter_map(|t| t["uri"].as_str()).map(str::to_string).collect();
+        }
+        let mut seen = HashSet::new();
+        uris.retain(|u| u.starts_with("spotify:track:") && !skip_set.contains(u.as_str()) && seen.insert(u.clone()));
+        uris.truncate(n);
+        self.tracks(&uris).await
+    }
+
     pub fn invalidate_collection(&self) {
         self.collection_gen.fetch_add(1, Ordering::Relaxed);
     }
@@ -494,6 +545,185 @@ impl Browse {
             token = next;
         }
         Ok(out)
+    }
+
+    /// Saves or removes one song, album or artist the way Spotify's own apps do (a
+    /// collection write), not through the Web API: seen live (Dec 2026), the Web API's
+    /// `PUT /me/library` answered 429 with Retry-After 86400 for the client ID Liquify
+    /// shares, so a like waited a day. `None` for what the collection doesn't hold
+    /// (shows, episodes): those go through the Web API. A playlist goes into or out of the
+    /// account's list of playlists.
+    pub async fn collection_write(&self, uri: &str, saved: bool) -> Option<Result<()>> {
+        let set = match uri.split(':').nth(1) {
+            Some("track" | "album") => "collection",
+            Some("artist") => "artist",
+            // A playlist "in the library" is one in the account's list of playlists.
+            Some("playlist") => return Some(if saved { self.rootlist_add(uri).await } else { self.rootlist_remove(uri).await }),
+            _ => return None,
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let update: String = (0..16).map(|_| format!("{:02x}", rand::random::<u8>())).collect();
+        let body = proto::write_request(&self.username, set, uri, !saved, now, &update);
+        let r = async {
+            let mut h = reqwest::header::HeaderMap::new();
+            h.insert("content-type", "application/vnd.collection-v2.spotify.proto".parse()?);
+            self.session.spclient().request(&Method::POST, "/collection/v2/write", Some(h), Some(&body)).await.context("collection write")?;
+            self.invalidate_collection();
+            Ok(())
+        }
+        .await;
+        Some(r)
+    }
+
+    // ------------------------------------------------------------ playlist edits
+    //
+    // Through Spotify's own playlist protocol: a change ("delta") against the list's
+    // current revision, as Spotify's apps send it, not the Web API, whose per-app limits
+    // made edits wait for hours (seen Dec 2026: 429 with Retry-After 86400 for Liquify's
+    // shared client ID).
+
+    async fn send_changes(&self, ep: &str, base: &[u8], ops: Vec<pl4::Op>) -> Result<SelectedListContent> {
+        let mut info = pl4::ChangeInfo::new();
+        info.set_user(self.username.clone());
+        info.set_timestamp(now_ms());
+        let mut delta = pl4::Delta::new();
+        delta.set_base_version(base.to_vec());
+        delta.ops = ops;
+        delta.info = protobuf::MessageField::some(info);
+        let mut changes = pl4::ListChanges::new();
+        changes.set_base_revision(base.to_vec());
+        changes.deltas.push(delta);
+        changes.set_want_resulting_revisions(true);
+        changes.nonces.push(rand::random::<i64>() & i64::MAX);
+        let body = changes.write_to_bytes()?;
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("content-type", "application/x-protobuf".parse()?);
+        let b = self.session.spclient().request(&Method::POST, ep, Some(h), Some(&body)).await.context("playlist change")?;
+        Ok(SelectedListContent::parse_from_bytes(&b).unwrap_or_default())
+    }
+
+    fn item(uri: &str) -> pl4::Item {
+        let mut it = pl4::Item::new();
+        it.set_uri(uri.to_string());
+        it
+    }
+
+    fn op(kind: pl4::op::Kind) -> pl4::Op {
+        let mut o = pl4::Op::new();
+        o.set_kind(kind);
+        o
+    }
+
+    /// Adds songs at the end of a playlist.
+    pub async fn playlist_add(&self, id: &str, uris: &[String]) -> Result<()> {
+        let head = self.playlist_window(id, 0).await?;
+        let mut add = pl4::Add::new();
+        add.set_add_last(true);
+        add.items = uris
+            .iter()
+            .map(|u| {
+                let mut it = Self::item(u);
+                let mut a = pl4::ItemAttributes::new();
+                a.set_timestamp(now_ms());
+                it.attributes = protobuf::MessageField::some(a);
+                it
+            })
+            .collect();
+        let mut o = Self::op(pl4::op::Kind::ADD);
+        o.add = protobuf::MessageField::some(add);
+        self.send_changes(&format!("/playlist/v2/playlist/{id}/changes"), head.revision(), vec![o]).await?;
+        self.invalidate_playlist(id);
+        Ok(())
+    }
+
+    /// Removes one copy of a song from a playlist: the first one, at its position.
+    pub async fn playlist_remove(&self, id: &str, uri: &str) -> Result<()> {
+        self.invalidate_playlist(id);
+        let snap = self.playlist_snapshot(id).await?;
+        let index = snap.uris.iter().position(|u| u == uri).ok_or_else(|| anyhow!("that song isn't in the playlist any more"))?;
+        let mut rem = pl4::Rem::new();
+        rem.set_from_index(index as i32);
+        rem.set_length(1);
+        rem.items.push(Self::item(uri));
+        let mut o = Self::op(pl4::op::Kind::REM);
+        o.rem = protobuf::MessageField::some(rem);
+        self.send_changes(&format!("/playlist/v2/playlist/{id}/changes"), &unhex(&snap.revision), vec![o]).await?;
+        self.invalidate_playlist(id);
+        Ok(())
+    }
+
+    pub async fn playlist_rename(&self, id: &str, name: &str) -> Result<()> {
+        let head = self.playlist_window(id, 0).await?;
+        let mut attrs = pl4::ListAttributes::new();
+        attrs.set_name(name.to_string());
+        let mut state = pl4::ListAttributesPartialState::new();
+        state.values = protobuf::MessageField::some(attrs);
+        let mut up = pl4::UpdateListAttributes::new();
+        up.new_attributes = protobuf::MessageField::some(state);
+        let mut o = Self::op(pl4::op::Kind::UPDATE_LIST_ATTRIBUTES);
+        o.update_list_attributes = protobuf::MessageField::some(up);
+        self.send_changes(&format!("/playlist/v2/playlist/{id}/changes"), head.revision(), vec![o]).await?;
+        self.invalidate_playlist(id);
+        Ok(())
+    }
+
+    /// A new, empty playlist (at the top of the account's list, as Spotify's apps put one).
+    /// Returns its URI.
+    pub async fn playlist_create(&self, name: &str) -> Result<String> {
+        let mut attrs = pl4::ListAttributes::new();
+        attrs.set_name(name.to_string());
+        let mut info = pl4::ChangeInfo::new();
+        info.set_user(self.username.clone());
+        info.set_timestamp(now_ms());
+        let mut req = pl4::ListUpdateRequest::new();
+        req.attributes = protobuf::MessageField::some(attrs);
+        req.info = protobuf::MessageField::some(info);
+        let body = req.write_to_bytes()?;
+        let mut h = reqwest::header::HeaderMap::new();
+        h.insert("content-type", "application/x-protobuf".parse()?);
+        let b = self.session.spclient().request(&Method::POST, "/playlist/v2/playlist", Some(h), Some(&body)).await.context("new playlist")?;
+        let reply = pl4::CreateListReply::parse_from_bytes(&b)?;
+        let uri = reply.uri().to_string();
+        if !uri.starts_with("spotify:playlist:") {
+            bail!("Spotify didn't return the new playlist");
+        }
+        self.rootlist_add(&uri).await?;
+        Ok(uri)
+    }
+
+    async fn rootlist(&self) -> Result<SelectedListContent> {
+        let b = self.session.spclient().get_rootlist(0, Some(2000)).await.context("playlists")?;
+        Ok(SelectedListContent::parse_from_bytes(&b)?)
+    }
+
+    /// A playlist into the account's list (following someone's, or a new one of its own).
+    pub async fn rootlist_add(&self, uri: &str) -> Result<()> {
+        let root = self.rootlist().await?;
+        if root.contents.items.iter().any(|i| i.uri() == uri) {
+            return Ok(());
+        }
+        let mut add = pl4::Add::new();
+        add.set_add_first(true);
+        add.items.push(Self::item(uri));
+        let mut o = Self::op(pl4::op::Kind::ADD);
+        o.add = protobuf::MessageField::some(add);
+        self.send_changes(&format!("/playlist/v2/user/{}/rootlist/changes", self.username), root.revision(), vec![o]).await?;
+        Ok(())
+    }
+
+    /// A playlist out of the account's list (unfollowing it; for its own, that's
+    /// Spotify's "delete").
+    pub async fn rootlist_remove(&self, uri: &str) -> Result<()> {
+        let root = self.rootlist().await?;
+        let Some(index) = root.contents.items.iter().position(|i| i.uri() == uri) else { return Ok(()) };
+        let mut rem = pl4::Rem::new();
+        rem.set_from_index(index as i32);
+        rem.set_length(1);
+        rem.items.push(Self::item(uri));
+        let mut o = Self::op(pl4::op::Kind::REM);
+        o.rem = protobuf::MessageField::some(rem);
+        self.send_changes(&format!("/playlist/v2/user/{}/rootlist/changes", self.username), root.revision(), vec![o]).await?;
+        Ok(())
     }
 
     /// Collection items with their added-at times, in Spotify's order (diagnostics).
@@ -847,6 +1077,14 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).filter_map(|i| u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()).collect()
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+}
+
 fn gid_uri(kind: &str, gid: &[u8]) -> Option<String> {
     let id = SpotifyId::from_raw(gid).ok()?.to_base62();
     Some(format!("spotify:{kind}:{id}"))
@@ -1101,6 +1339,28 @@ mod proto {
         out.extend_from_slice(s.as_bytes());
     }
 
+    /// `WriteRequest { username = 1; set = 2; repeated CollectionItem items = 3;
+    /// client_update_id = 4 }` with one `CollectionItem { uri = 1; added_at = 2;
+    /// is_removed = 3 }`.
+    pub fn write_request(user: &str, set: &str, uri: &str, removed: bool, added_at: i64, update_id: &str) -> Vec<u8> {
+        let mut item = vec![];
+        string(&mut item, 1, uri);
+        varint(&mut item, 2 << 3);
+        varint(&mut item, added_at.max(0) as u64);
+        if removed {
+            varint(&mut item, 3 << 3);
+            varint(&mut item, 1);
+        }
+        let mut o = vec![];
+        string(&mut o, 1, user);
+        string(&mut o, 2, set);
+        varint(&mut o, (3 << 3) | 2);
+        varint(&mut o, item.len() as u64);
+        o.extend_from_slice(&item);
+        string(&mut o, 4, update_id);
+        o
+    }
+
     /// `PageRequest { username = 1; set = 2; pagination_token = 3; limit = 4 }`
     pub fn page_request(user: &str, set: &str, token: &str, limit: u64) -> Vec<u8> {
         let mut o = vec![];
@@ -1236,6 +1496,24 @@ mod proto {
     #[cfg(test)]
     mod tests {
         use super::*;
+        #[test]
+        fn write_request_holds_one_item() {
+            // A like: user, set, the item (uri, added_at, not removed), the update id.
+            let w = write_request("u", "collection", "spotify:track:x", false, 1_700_000_000, "id1");
+            let f = fields(&w);
+            assert_eq!(f.iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 2, 3, 4]);
+            assert_eq!((f[0].1, f[1].1, f[3].1), (&b"u"[..], &b"collection"[..], &b"id1"[..]));
+            // Read back as a page item: the same uri and time, live.
+            let mut page = vec![];
+            varint(&mut page, (1 << 3) | 2);
+            varint(&mut page, f[2].1.len() as u64);
+            page.extend_from_slice(f[2].1);
+            assert_eq!(page_items(&page), [("spotify:track:x".to_string(), 1_700_000_000)]);
+            // An unlike: the item says removed.
+            let w = write_request("u", "collection", "spotify:track:x", true, 1, "id2");
+            assert!(removed(fields(&w)[2].1));
+        }
+
         #[test]
         fn roundtrip() {
             let req = page_request("u", "collection", "", 50);

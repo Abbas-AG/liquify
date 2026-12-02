@@ -8,9 +8,12 @@
 //! `tokio::sync::watch` channel (UI, MPRIS and notifications subscribe) and
 //! side-band [`Notice`]s (errors, engine status, window requests).
 
+pub mod dsp;
 pub mod effects;
 pub mod local;
 pub mod queue;
+#[cfg(target_os = "android")]
+pub mod android_sink;
 pub mod spotify_engine;
 pub mod webplayer;
 pub mod widevine;
@@ -56,6 +59,13 @@ pub struct NowPlaying {
     pub buffering: bool,
     pub volume: u8,
     pub shuffle: bool,
+    /// Smart Shuffle: shuffle with recommended songs mixed in.
+    pub smart: bool,
+    /// Whether the list playing allows Smart Shuffle (Spotify decides for
+    /// its lists; read from its player once shuffle is on), when known.
+    pub smart_ok: Option<bool>,
+    /// The song playing is one Smart Shuffle added (local music).
+    pub pick: bool,
     pub repeat: Repeat,
     pub quality: String,
     /// Shuffle/repeat/queue editing are controlled by Liquify (false on
@@ -88,6 +98,9 @@ impl Default for NowPlaying {
             buffering: false,
             volume: 70,
             shuffle: false,
+            smart: false,
+            smart_ok: None,
+            pick: false,
             repeat: Repeat::Off,
             quality: String::new(),
             full_control: true,
@@ -235,15 +248,19 @@ impl Player {
         let settings = config::load_settings();
         let (ev_tx, mut ev_rx) = mpsc::unbounded_channel::<Ev>();
         let (notice_tx, notice_rx) = mpsc::unbounded_channel();
-        let np = NowPlaying { volume: settings.local_volume, ..Default::default() };
+        // Android: the slider is the phone's media volume, and local files play at full
+        // level under it (else the two would multiply).
+        let local_volume = if cfg!(target_os = "android") { 100 } else { settings.local_volume };
+        let np = NowPlaying { volume: local_volume, ..Default::default() };
         let (np_tx, np_rx) = watch::channel(np.clone());
 
         let tx = ev_tx.clone();
         // With effects on, local files play into the effects chain.
-        let device = if settings.effects.enabled { effects::SINK.to_string() } else { settings.output_device.clone() };
-        let local = LocalAudio::new(Arc::new(move |e| drop(tx.send(Ev::Local(e)))), settings.local_volume, device, settings.match_sample_rate);
+        let device = if settings.effects.enabled && !dsp::IN_APP_EFFECTS { effects::SINK.to_string() } else { settings.output_device.clone() };
+        let local = LocalAudio::new(Arc::new(move |e| drop(tx.send(Ev::Local(e)))), local_volume, device, settings.match_sample_rate);
         let fx = effects::Effects::new();
-        if settings.effects.enabled {
+        dsp::set_effects(&settings.effects);
+        if settings.effects.enabled && !dsp::IN_APP_EFFECTS {
             let (fx, s, out) = (fx.clone(), settings.effects.clone(), settings.output_device.clone());
             tokio::task::spawn_blocking(move || {
                 if let Err(e) = fx.apply(&s, &out) {
@@ -351,6 +368,9 @@ impl Player {
                     np.quality = t.quality.clone();
                     np.full_control = true;
                     np.shuffle = inner.queue.shuffle;
+                    np.smart = inner.queue.smart;
+                    np.smart_ok = Some(true);
+                    np.pick = inner.queue.is_pick(&t);
                     np.repeat = inner.queue.repeat;
                     let next = inner.queue.peek_next().map(|t| PathBuf::from(&t.path));
                     self.local.set_next(next);
@@ -530,7 +550,7 @@ impl Player {
                     np.artist_uri = artist_uri;
                     np.duration_ms = dur;
                     np.quality = if web {
-                        "Spotify Free · web player".into()
+                        if config::load_settings().last_tier == "premium" { "Spotify Premium".into() } else { "Spotify Free".into() }
                     } else {
                         format!("Spotify · {} kbps Ogg Vorbis", config::load_settings().bitrate)
                     };
@@ -565,11 +585,21 @@ impl Player {
                     }
                     set_status(v["status"].as_str().unwrap_or("idle"), np);
                     set_pos(&v["position"], np);
-                    if let Some(vol) = v["volume"].as_u64() {
+                    // Android: the slider is the phone's media volume (volume_from_system);
+                    // the player's own figure (Liquify's old level, 100) isn't. It used to
+                    // put the slider at full every few seconds, at each report.
+                    if let Some(vol) = v["volume"].as_u64().filter(|_| !cfg!(target_os = "android")) {
                         np.volume = vol.min(100) as u8;
                     }
                     // Free: read from the player's own buttons by the bridge.
                     np.shuffle = v["options"]["shuffle"].as_bool().unwrap_or(np.shuffle);
+                    np.smart = np.shuffle && v["options"]["smart_shuffle"].as_bool().unwrap_or(false);
+                    if !web {
+                        np.smart_ok = Some(false); // librespot has no Smart Shuffle
+                    } else if let Some(ok) = v["options"]["smart_ok"].as_bool() {
+                        np.smart_ok = Some(ok);
+                    }
+                    np.pick = false;
                     np.repeat = repeat_of(v["options"]["repeat"].as_str());
                     // Spotify Free: ads, and the controls Spotify allows right now.
                     np.ad = web && v["ad"].as_bool().unwrap_or(false);
@@ -582,12 +612,13 @@ impl Player {
                 "playback_changed" => set_status(v["status"].as_str().unwrap_or("idle"), np),
                 "position_sync" => set_pos(&v["position"], np),
                 "volume_changed" => {
-                    if let Some(vol) = v["volume"].as_u64() {
+                    if let Some(vol) = v["volume"].as_u64().filter(|_| !cfg!(target_os = "android")) {
                         np.volume = vol.min(100) as u8;
                     }
                 }
                 "options_changed" => {
                     np.shuffle = v["options"]["shuffle"].as_bool().unwrap_or(false);
+                    np.smart = np.shuffle && v["options"]["smart_shuffle"].as_bool().unwrap_or(false);
                     np.repeat = repeat_of(v["options"]["repeat"].as_str());
                 }
                 _ => {}
@@ -664,6 +695,14 @@ impl Player {
             self.local.load(PathBuf::from(&t.path), 0, true);
             self.notice(Notice::QueueChanged);
             self.publish();
+            // Smart Shuffle stays on for the new list, with picks for it.
+            if self.inner.lock().queue.smart {
+                let me = self.clone();
+                tokio::spawn(async move {
+                    let picks = me.local_picks().await;
+                    me.apply_local_smart(true, picks);
+                });
+            }
             return Ok(());
         }
         if !t.playable {
@@ -671,38 +710,13 @@ impl Player {
         }
         self.begin_spotify();
         let web = self.engine.is_webplayer();
-        if web {
-            // What Spotify's player will play from here on: it skips local
-            // files and songs that aren't available here.
-            self.inner.lock().web_list = tracks.iter().filter(|t| !t.is_local() && t.playable).cloned().collect();
-        }
+        // What Spotify will play from here on (either engine): it skips local files and
+        // songs that aren't available here. The queue shows it (no Web API call).
+        self.inner.lock().web_list = tracks.iter().filter(|t| !t.is_local() && t.playable).cloned().collect();
         // Show the clicked song at once (Spotify takes a moment to start it).
-        {
-            let mut g = self.inner.lock();
-            let np = &mut g.np;
-            np.title = t.title.clone();
-            np.artist = t.artist_names();
-            np.album = t.album.clone();
-            // The list's thumbnail, as the sharp rendition Now Playing needs.
-            match &t.art {
-                Art::Url(u) => np.art = Art::Url(crate::core::model::sharper_url(u, 640)),
-                Art::None => {}
-                a => np.art = a.clone(),
-            }
-            np.target = t.uri.clone();
-            np.album_uri = t.album_uri.clone();
-            np.artist_uri = t.artists.first().map(|(_, id)| format!("spotify:artist:{id}")).filter(|u| u.len() > 15).unwrap_or_default();
-            np.duration_ms = t.duration_ms;
-            np.position_ms = 0;
-            np.position_at = Instant::now();
-            np.playing = true;
-            np.buffering = true;
-            np.ad = false;
-            // A player that boots first: Spotify's page needs seconds before it starts anything.
-            let wait = if self.engine.web_cold() { PENDING_WAKE } else { PENDING_START };
-            g.pending_start = Some((t.title.clone(), Instant::now() + wait));
-        }
-        self.publish();
+        // A player that boots first: Spotify's page needs seconds before it starts anything.
+        let wait = if self.engine.web_cold() { PENDING_WAKE } else { PENDING_START };
+        self.show_now(&t, wait);
         let mut cmd = match context_uri.filter(|c| !c.is_empty()) {
             // In a playlist the row's position identifies it exactly (the
             // same song can appear twice); the URI stays for players that
@@ -739,6 +753,84 @@ impl Player {
             );
         }
         self.start_cmd(cmd).await
+    }
+
+    /// The songs either side of the one playing, as a swipe reaches them: (previous,
+    /// next). Local files: the queue's own order. Spotify: the list playback was started
+    /// from, while Spotify doesn't shuffle (its shuffled order isn't known here).
+    pub fn neighbors(&self) -> (Option<Track>, Option<Track>) {
+        let g = self.inner.lock();
+        match g.np.source {
+            Source::Local => (g.queue.peek_prev().cloned(), g.queue.peek_next().cloned()),
+            Source::Spotify if !g.np.shuffle && !g.np.ad => {
+                let Some(i) = g.web_list.iter().position(|t| !g.np.target.is_empty() && t.uri == g.np.target) else { return (None, None) };
+                (i.checked_sub(1).and_then(|p| g.web_list.get(p)).cloned(), g.web_list.get(i + 1).cloned())
+            }
+            _ => (None, None),
+        }
+    }
+
+    /// Shows `t` as playing at once (Spotify takes a moment to start it); the player's
+    /// reports are held back until it says `t` plays, or `wait` passes.
+    fn show_now(&self, t: &Track, wait: std::time::Duration) {
+        {
+            let mut g = self.inner.lock();
+            let np = &mut g.np;
+            np.title = t.title.clone();
+            np.artist = t.artist_names();
+            np.album = t.album.clone();
+            // The list's thumbnail, as the sharp rendition Now Playing needs.
+            match &t.art {
+                Art::Url(u) => np.art = Art::Url(crate::core::model::sharper_url(u, 640)),
+                Art::None => {}
+                a => np.art = a.clone(),
+            }
+            np.target = t.uri.clone();
+            np.album_uri = t.album_uri.clone();
+            np.artist_uri = t.artists.first().map(|(_, id)| format!("spotify:artist:{id}")).filter(|u| u.len() > 15).unwrap_or_default();
+            np.duration_ms = t.duration_ms;
+            np.position_ms = 0;
+            np.position_at = Instant::now();
+            np.playing = true;
+            np.buffering = true;
+            np.ad = false;
+            g.pending_start = Some((t.title.clone(), Instant::now() + wait));
+        }
+        self.publish();
+    }
+
+    /// A swipe on the playing song: on to the next (`dir` > 0) or the previous one. The
+    /// song the swipe showed plays (shown at once), and back always goes to the previous
+    /// song: a swipe never just restarts the current one, as the Previous button does.
+    pub async fn swipe(&self, dir: i32) -> Result<()> {
+        if self.source() == Source::Local {
+            if dir > 0 {
+                return self.next().await;
+            }
+            let prev = self.inner.lock().queue.prev().cloned();
+            if let Some(t) = prev {
+                self.local.load(PathBuf::from(&t.path), 0, true);
+            }
+            return Ok(());
+        }
+        if self.source() != Source::Spotify {
+            return Ok(());
+        }
+        // Spotify's Previous restarts a song past its first seconds (a second press
+        // goes back), like the button everywhere: read where it is before anything moves.
+        let past_start = self.now().position_now() > 2500;
+        let (prev, next) = self.neighbors();
+        if let Some(t) = if dir > 0 { next } else { prev } {
+            self.show_now(&t, PENDING_START);
+        }
+        if dir > 0 {
+            return self.engine_cmd(json!({"command": "skip_next"})).await;
+        }
+        if past_start {
+            self.engine_cmd(json!({"command": "skip_prev"})).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        self.engine_cmd(json!({"command": "skip_prev"})).await
     }
 
     /// Spotify Free: the tracks after the one playing, from the list
@@ -830,6 +922,19 @@ impl Player {
             Source::Local => {
                 self.local.play();
                 Ok(())
+            }
+            // Spotify's page is still setting up its player (right after
+            // it starts, e.g. after sign-in): the play waits for it there,
+            // shown as starting rather than as nothing happening.
+            Source::Spotify if self.engine.web_play_waits() && !self.now().title.is_empty() => {
+                {
+                    let mut g = self.inner.lock();
+                    g.np.playing = true;
+                    g.np.buffering = true;
+                    g.pending_start = Some((g.np.title.clone(), Instant::now() + PENDING_WAKE));
+                }
+                self.publish();
+                self.start_cmd(json!({"command": "play"})).await
             }
             Source::Spotify if self.engine.resume_wakes() => {
                 // Spotify's player was stopped while idle: it starts again
@@ -945,6 +1050,13 @@ impl Player {
         let v = v.min(100);
         self.inner.lock().np.volume = v;
         self.publish();
+        // Android: the phone's media volume, for every source (Spotify's page included).
+        #[cfg(target_os = "android")]
+        {
+            let _ = persist;
+            crate::android::set_media_volume(v);
+            return Ok(());
+        }
         self.local.volume(v);
         self.engine.set_volume_hint(v);
         if persist {
@@ -968,6 +1080,7 @@ impl Player {
                     let mut g = self.inner.lock();
                     g.queue.set_shuffle(on);
                     g.np.shuffle = on;
+                    g.np.smart = g.queue.smart;
                     g.queue.peek_next().map(|t| PathBuf::from(&t.path))
                 };
                 self.local.set_next(next);
@@ -976,6 +1089,65 @@ impl Player {
                 Ok(())
             }
         }
+    }
+
+    /// Smart Shuffle on or off (off leaves plain shuffle on). Spotify: its
+    /// own Smart Shuffle, for the lists it allows it on (its player says
+    /// when one doesn't; shuffle stays on then). Local music: songs from
+    /// the library that suit the list, one after every three of its own.
+    pub async fn set_smart_shuffle(&self, on: bool) -> Result<()> {
+        match self.source() {
+            Source::Spotify => self.engine_cmd(json!({"command": "set_shuffle", "enabled": true, "smart": on})).await,
+            _ => {
+                let picks = if on { self.local_picks().await } else { vec![] };
+                if on && picks.is_empty() {
+                    self.apply_local_smart(false, vec![]);
+                    return Err(anyhow!("Smart Shuffle needs more songs in your library that suit this list"));
+                }
+                self.apply_local_smart(on, picks);
+                Ok(())
+            }
+        }
+    }
+
+    /// Songs from the library for the local list playing (Smart Shuffle).
+    async fn local_picks(&self) -> Vec<Track> {
+        let list: Vec<Track> = self.inner.lock().queue.list().to_vec();
+        let lib = self.library.clone();
+        tokio::task::spawn_blocking(move || {
+            let (all, plays) = {
+                let l = lib.lock();
+                (l.tracks(None).unwrap_or_default(), l.play_counts().unwrap_or_default())
+            };
+            let paths: std::collections::HashSet<&str> = list.iter().map(|t| t.path.as_str()).collect();
+            let seeds: Vec<_> = all.iter().filter(|t| paths.contains(t.path.as_str())).cloned().collect();
+            let n = (list.len() / queue::SMART_EVERY).clamp(4, 40);
+            crate::core::recommend::local_picks(&all, &seeds, &Default::default(), &plays, n, rand::random()).iter().map(|t| t.to_track()).collect()
+        })
+        .await
+        .unwrap_or_default()
+    }
+
+    fn apply_local_smart(&self, on: bool, picks: Vec<Track>) {
+        let next = {
+            let mut g = self.inner.lock();
+            if g.np.source == Source::Spotify {
+                return;
+            }
+            g.queue.set_smart(on, picks);
+            g.np.smart = g.queue.smart;
+            g.np.shuffle = g.queue.shuffle;
+            g.queue.peek_next().map(|t| PathBuf::from(&t.path))
+        };
+        self.local.set_next(next);
+        self.notice(Notice::QueueChanged);
+        self.publish();
+    }
+
+    /// Up next (local music), each with whether Smart Shuffle added it.
+    pub fn local_upcoming_marked(&self, max: usize) -> Vec<(Track, bool)> {
+        let g = self.inner.lock();
+        g.queue.upcoming(max).into_iter().map(|t| (t.clone(), g.queue.is_pick(t))).collect()
     }
 
     pub async fn cycle_repeat(&self) -> Result<()> {
@@ -1033,9 +1205,6 @@ impl Player {
     }
 
     /// Upcoming local tracks (Spotify's queue comes from the Web API).
-    pub fn local_upcoming(&self, max: usize) -> Vec<Track> {
-        self.inner.lock().queue.upcoming(max).into_iter().cloned().collect()
-    }
 
     pub fn local_jump(&self, idx: usize) {
         let t = self.inner.lock().queue.jump(idx).cloned();
@@ -1064,7 +1233,7 @@ impl Player {
 
     pub fn set_output_device(&self, node: String) {
         let fx = config::load_settings().effects;
-        if fx.enabled {
+        if fx.enabled && !dsp::IN_APP_EFFECTS {
             // Local audio stays on the effects chain; the chain moves (it is
             // rebuilt, so Liquify's streams are routed into the new one).
             let me = self.clone();
@@ -1086,6 +1255,14 @@ impl Player {
     /// Apply sound-effect settings and send Liquify's audio through the
     /// effects chain (or back to the output device when they're off).
     pub async fn set_effects(&self, fx: effects::EffectsSettings) -> Result<()> {
+        // Android: the effects run in Liquify (local files) and in Spotify's page.
+        if dsp::IN_APP_EFFECTS {
+            dsp::set_effects(&fx);
+            if let Some(web) = self.engine.web() {
+                tokio::task::spawn_blocking(move || web.set_fx(&fx)).await??;
+            }
+            return Ok(());
+        }
         let output = config::load_settings().output_device;
         let was = self.effects.is_running();
         let me = self.effects.clone();
@@ -1100,6 +1277,29 @@ impl Player {
             }
         }
         Ok(())
+    }
+
+    /// The phone's media volume changed (its keys, a headset, the system panel): the
+    /// slider shows it. Nothing is sent back.
+    #[cfg(target_os = "android")]
+    pub fn volume_from_system(&self, v: u8) {
+        let v = v.min(100);
+        if self.inner.lock().np.volume != v {
+            self.inner.lock().np.volume = v;
+            self.publish();
+        }
+    }
+
+    /// The bass visualizer is on and showing (`on`): Spotify's page measures its bass.
+    /// Local playback is always measured (it costs next to nothing).
+    pub fn set_viz(&self, on: bool) {
+        if dsp::viz_wanted() == on {
+            return;
+        }
+        dsp::set_viz_wanted(on);
+        if let Some(web) = self.engine.web() {
+            let _ = web.set_viz(on);
+        }
     }
 
     /// Free route: switch the web player's ad blocker.
