@@ -30,6 +30,7 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.UserAgentMetadata;
@@ -76,7 +77,12 @@ public final class WebPlayerHost {
     static native void nativeClosed(long gen);
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static WebPlayerHost current;
+    /**
+     * The live hosts, by number: at most one for Spotify (its player or its sign-in, which
+     * share a profile and take turns) and one for YouTube Music (songs Spotify keeps from
+     * the listener's country), which plays beside it.
+     */
+    private static final Map<Long, WebPlayerHost> HOSTS = new java.util.HashMap<>();
 
     /**
      * Start a host (closing any other). {@code config}: {"mode": "headless" | "signin",
@@ -85,12 +91,15 @@ public final class WebPlayerHost {
      */
     public static void start(final Activity activity, final long gen, final String bridge, final String config) {
         MAIN.post(() -> {
-            if (current != null) current.close();
             try {
-                current = new WebPlayerHost(activity, gen, bridge, new JSONObject(config));
+                JSONObject c = new JSONObject(config);
+                boolean yt = "ytmusic".equals(c.optString("mode"));
+                // The one of the same kind goes (Spotify's player and its sign-in share a profile).
+                for (WebPlayerHost h : new ArrayList<>(HOSTS.values())) if (h.ytmusic == yt) h.close();
+                HOSTS.put(gen, new WebPlayerHost(activity, gen, bridge, c));
             } catch (Throwable t) {
-                current = null;
-                nativeEvent(gen, obj("type", "error", "message", "Spotify's player couldn't start: " + t).toString());
+                HOSTS.remove(gen);
+                nativeEvent(gen, obj("type", "error", "message", "The web player couldn't start: " + t).toString());
                 nativeClosed(gen);
             }
         });
@@ -99,7 +108,8 @@ public final class WebPlayerHost {
     /** One command line from Liquify. Any thread. */
     public static void send(final long gen, final String line) {
         MAIN.post(() -> {
-            if (current != null && current.gen == gen) current.handle(line);
+            WebPlayerHost h = HOSTS.get(gen);
+            if (h != null) h.handle(line);
         });
     }
 
@@ -151,10 +161,16 @@ public final class WebPlayerHost {
         return ok[0];
     }
 
+    /** Every host closes now (Liquify ends): music stops, cookies are written. Main thread. */
+    public static void closeAll() {
+        for (WebPlayerHost h : new ArrayList<>(HOSTS.values())) h.close();
+        CookieManager.getInstance().flush();
+    }
+
     /** Sign the web player out (Liquify's logout): its cookies and site data go. Any thread. */
     public static void forget() {
         MAIN.post(() -> {
-            if (current != null) current.close();
+            for (WebPlayerHost h : new ArrayList<>(HOSTS.values())) if (!h.ytmusic) h.close();
             CookieManager.getInstance().removeAllCookies(null);
             android.webkit.WebStorage.getInstance().deleteAllData();
             CookieManager.getInstance().flush();
@@ -182,11 +198,21 @@ public final class WebPlayerHost {
      */
     private static final int WAKE_MS = 8000;
     private static final String START_URL = "https://open.spotify.com/preferences";
+    /** YouTube Music loads only for a song, at its search (see "load"). */
+    private static final String YT_START_URL = "about:blank";
+    private static final String YT_SEARCH = "https://music.youtube.com/search?q=";
+    private static final String YT_WATCH = "https://music.youtube.com/watch?v=";
+
+    private String startUrl() {
+        return signin ? signinUrl : ytmusic ? YT_START_URL : START_URL;
+    }
 
     private final Activity activity;
     private final long gen;
     private final String bridge;
     private final boolean signin, hiddenOnly;
+    /** YouTube Music's web player (player/ytm.js), for songs Spotify keeps from this country. */
+    private final boolean ytmusic;
     private final String signinUrl;
     private final boolean noImages;
     private volatile boolean adblock;
@@ -202,9 +228,26 @@ public final class WebPlayerHost {
     private final Set<String> blockedHosts = new HashSet<>();
     private int blocked;
 
+    /**
+     * YouTube Music plays (its page says so): its page stays in its window meanwhile. Unlike
+     * Spotify's audio, a video stops the moment its WebView leaves its window (measured Dec
+     * 2026: 3.2 → 7.3 s while attached, paused at once when taken out); in the window it
+     * plays on with Liquify in the background (the window is hidden, not removed, and
+     * PlayerWebView keeps the page visible).
+     */
+    private boolean ytPlaying;
     private final Runnable settle = () -> { settling = false; showSignin(); };
-    private final Runnable hideLater = () -> { if (!active) setDrawn(false); };
-    private final Runnable activeTimeout = () -> { active = false; setDrawn(false); };
+    /**
+     * Sign-in: a page that never settles (a slow or stalled network, a page that keeps
+     * loading) brings the window up anyway, so the person sees where it is; a silent check
+     * reports that the person is needed.
+     */
+    private final Runnable stalled = this::showSignin;
+    /** Sign-in: the loading bar and the Retry button (an error page, no network). */
+    private ProgressBar progress;
+    private TextView retry;
+    private final Runnable hideLater = () -> { if (!active && !ytPlaying) setDrawn(false); };
+    private final Runnable activeTimeout = () -> { active = false; if (!ytPlaying) setDrawn(false); };
     private final Runnable rest = () -> js("window.__liquify && window.__liquify.rest()");
 
     private WebPlayerHost(Activity activity, long gen, String bridge, JSONObject c) {
@@ -212,10 +255,13 @@ public final class WebPlayerHost {
         this.gen = gen;
         this.bridge = bridge;
         this.signin = "signin".equals(c.optString("mode"));
+        this.ytmusic = "ytmusic".equals(c.optString("mode"));
         String url = c.optString("url", "");
         this.signinUrl = url.startsWith("https://accounts.spotify.com/") ? url : "";
         this.hiddenOnly = signin && c.optBoolean("hidden");
         this.noImages = !signin && c.optBoolean("no_images");
+        // The ad blocker: Spotify's requests here (shouldInterceptRequest); YouTube Music's
+        // in its page only (player/ytm.js), none of its requests are touched.
         this.adblock = !signin && c.optBoolean("adblock");
         this.wm = activity.getWindowManager();
 
@@ -226,7 +272,7 @@ public final class WebPlayerHost {
         lp = new WindowManager.LayoutParams();
         lp.format = PixelFormat.TRANSLUCENT;
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.setTitle(signin ? "Liquify · Spotify sign-in" : "Liquify · Spotify player");
+        lp.setTitle(signin ? "Liquify · Spotify sign-in" : ytmusic ? "Liquify · YouTube Music" : "Liquify · Spotify player");
         // Liquify's own window's child: it comes and goes with Liquify and never decides the
         // system bars. Before Liquify's window is up (no token yet), a window of the app's.
         IBinder token = activity.getWindow().getDecorView().getWindowToken();
@@ -257,7 +303,7 @@ public final class WebPlayerHost {
             emit(obj("type", "signin", "state", "failed", "message", "bad sign-in address"));
             web.loadUrl("about:blank");
         } else {
-            web.loadUrl(signin ? signinUrl : START_URL);
+            web.loadUrl(startUrl());
         }
         if (!signin) {
             // Drawn once, so the page gets its size, then hidden until needed.
@@ -265,6 +311,8 @@ public final class WebPlayerHost {
             MAIN.postDelayed(hideLater, 4000);
         } else if (c.optBoolean("show")) {
             showSignin();
+        } else {
+            MAIN.postDelayed(stalled, hiddenOnly ? 20000 : 8000);
         }
         emit(obj("type", "ready", "pid", android.os.Process.myPid()));
     }
@@ -346,7 +394,7 @@ public final class WebPlayerHost {
             return;
         }
         bridgeScript = WebViewCompat.addDocumentStartJavaScript(web, "window.__liquifyAdblock = " + adblock + ";\n" + bridge,
-                Collections.singleton("https://open.spotify.com"));
+                Collections.singleton(ytmusic ? "https://music.youtube.com" : "https://open.spotify.com"));
     }
 
     // -------------------------------------------------------------- the window
@@ -401,6 +449,18 @@ public final class WebPlayerHost {
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         words.addView(hint);
         bar.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        // Spotify's page didn't load (no network, a failed request): load it again here
+        // instead of starting over.
+        retry = new TextView(activity);
+        retry.setText("Retry");
+        retry.setTextColor(0xFF1ED760);
+        retry.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        retry.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+        retry.setGravity(Gravity.CENTER);
+        retry.setPadding(Math.round(14 * d), 0, Math.round(14 * d), 0);
+        retry.setVisibility(View.GONE);
+        retry.setOnClickListener(v -> { retry.setVisibility(View.GONE); web.loadUrl(signinUrl); });
+        bar.addView(retry, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         TextView close = new TextView(activity);
         close.setText("Cancel");
         close.setTextColor(0xFFB3B3B3);
@@ -410,6 +470,13 @@ public final class WebPlayerHost {
         close.setOnClickListener(v -> cancelSignin());
         bar.addView(close, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT));
         col.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.round(64 * d)));
+        // How far Spotify's page has loaded (a slow network shows it moving, not a blank page).
+        progress = new ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setIndeterminate(false);
+        progress.setProgressTintList(android.content.res.ColorStateList.valueOf(0xFF1ED760));
+        progress.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0x22FFFFFF));
+        col.addView(progress, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.round(3 * d)));
         holder = new FrameLayout(activity);
         holder.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         col.addView(holder, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -511,6 +578,7 @@ public final class WebPlayerHost {
         if (!signin || redirected) return;
         redirected = true;
         MAIN.removeCallbacks(settle);
+        MAIN.removeCallbacks(stalled);
         settling = false;
         setSigninVisible(false, true);
         emit(obj("type", "signin", "state", "redirect"));
@@ -674,8 +742,25 @@ public final class WebPlayerHost {
                 break;
             }
             case "reload":
-                web.loadUrl(signin ? signinUrl : START_URL);
+                web.loadUrl(startUrl());
                 break;
+            // YouTube Music: its search for a song, with what Liquify wants after #lqy= (ytm.js
+            // reads it). Only YouTube Music's own search address.
+            case "load": {
+                String url = c.optString("url");
+                if (!ytmusic || !(url.startsWith(YT_SEARCH) || url.startsWith(YT_WATCH)) || url.length() > 4000) { emit(obj("type", "error", "message", "bad address")); break; }
+                setActive(true);
+                web.loadUrl(url);
+                break;
+            }
+            case "ytm": {
+                String op = c.optString("op");
+                if (!ytmusic || !(op.equals("play") || op.equals("pause") || op.equals("seek") || op.equals("stop") || op.equals("go"))) break;
+                double t = c.optDouble("t", 0);
+                if (Double.isNaN(t) || Double.isInfinite(t)) t = 0;
+                js("window.__lqy && window.__lqy.act('" + op + "', " + Math.max(0, Math.min(t, 24 * 3600.0)) + ")");
+                break;
+            }
             case "rest":
                 js("window.__liquify && window.__liquify.rest()");
                 break;
@@ -723,6 +808,13 @@ public final class WebPlayerHost {
 
     private final class Chrome extends WebChromeClient {
         @Override
+        public void onProgressChanged(WebView v, int p) {
+            if (progress == null) return;
+            progress.setProgress(p);
+            progress.setVisibility(p >= 100 ? View.INVISIBLE : View.VISIBLE);
+        }
+
+        @Override
         public boolean onConsoleMessage(ConsoleMessage m) {
             String msg = m.message();
             if (msg == null || !msg.startsWith("LIQUIFY:")) return true;   // never the site's own output
@@ -733,7 +825,16 @@ public final class WebPlayerHost {
                 return true;
             }
             String t = o.optString("type");
-            if (t.equals("started") || t.equals("error") || t.equals("search_done")) setActive(false);
+            if (ytmusic && t.equals("ytm_state")) {
+                boolean p = o.optBoolean("playing");
+                if (p != ytPlaying) {
+                    ytPlaying = p;
+                    MAIN.removeCallbacks(hideLater);
+                    if (p) setDrawn(true);
+                    else MAIN.postDelayed(hideLater, 15000);
+                }
+            }
+            if (t.equals("started") || t.equals("error") || t.equals("search_done") || t.equals("ytm_found") || t.equals("ytm_none") || t.equals("ytm_held")) setActive(false);
             // The bridge starts something again (Spotify ignored a press): drawn meanwhile.
             if (t.equals("pressed_again")) { setActive(true); MAIN.removeCallbacks(rest); }
             if (t.equals("started") || t.equals("search_done")) { MAIN.removeCallbacks(rest); MAIN.postDelayed(rest, REST_MS); }
@@ -785,6 +886,7 @@ public final class WebPlayerHost {
         public void onPageStarted(WebView v, String url, android.graphics.Bitmap icon) {
             mainFrameFailed = false;
             if (!signin) return;
+            if (retry != null) retry.setVisibility(View.GONE);
             if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(); return; }
             MAIN.removeCallbacks(settle);
             settling = false;
@@ -795,7 +897,11 @@ public final class WebPlayerHost {
             emit(obj("type", "load", "ok", !mainFrameFailed));
             if (!signin) return;
             if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(); return; }
-            if (mainFrameFailed) { showSignin(); return; }   // an error page: the person should see it
+            if (mainFrameFailed) {   // an error page: the person should see it, and can retry
+                if (retry != null) retry.setVisibility(View.VISIBLE);
+                showSignin();
+                return;
+            }
             MAIN.removeCallbacks(settle);
             settling = true;
             MAIN.postDelayed(settle, 1200);
@@ -826,13 +932,13 @@ public final class WebPlayerHost {
             makeWebView();
             holder.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             if (!signin) installBridge();
-            web.loadUrl(signin ? signinUrl : START_URL);
+            web.loadUrl(startUrl());
             return true;
         }
 
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
-            if (signin || r.isForMainFrame()) return null;   // sign-in: nothing is blocked
+            if (signin || ytmusic || r.isForMainFrame()) return null;   // sign-in, YouTube Music: nothing is blocked
             Uri u = r.getUrl();
             String host = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
             String path = u.getPath() == null ? "" : u.getPath();
@@ -895,8 +1001,8 @@ public final class WebPlayerHost {
     private void close() {
         if (closed) return;
         closed = true;
-        if (current == this) current = null;
-        for (Runnable r : new Runnable[] {settle, hideLater, activeTimeout, rest}) MAIN.removeCallbacks(r);
+        HOSTS.remove(gen);
+        for (Runnable r : new Runnable[] {settle, stalled, hideLater, activeTimeout, rest}) MAIN.removeCallbacks(r);
         if (modeListener != null && Build.VERSION.SDK_INT >= 31) {
             try {
                 activity.getSystemService(android.media.AudioManager.class).removeOnModeChangedListener(modeListener);

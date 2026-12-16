@@ -779,10 +779,17 @@ impl Engine {
     /// Unused, it stops again after the idle time like any other, and the
     /// next pre-warm waits [`PREWARM_QUIET`].
     pub async fn prewarm(&self) {
+        self.prewarm_if(false).await
+    }
+
+    /// [`Engine::prewarm`]; `sure`: the person is certainly at Liquify (came back to it,
+    /// touched it), so an earlier pre-warm that went unused doesn't hold this one back.
+    /// (The quiet time is for a pointer that only passes over the window.)
+    pub async fn prewarm_if(&self, sure: bool) {
         let resume = {
             let mut i = self.inner.lock();
             let asleep = i.status.backend == "webplayer" && !i.web.as_ref().is_some_and(|w| w.status().running);
-            let quiet = i.prewarm_quiet_until.is_some_and(|t| Instant::now() < t);
+            let quiet = !sure && i.prewarm_quiet_until.is_some_and(|t| Instant::now() < t);
             if !asleep || quiet || i.warming || i.signin.is_some() || i.status.web.logged_in == Some(false) {
                 return;
             }

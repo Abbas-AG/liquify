@@ -36,6 +36,8 @@ pub struct Header {
 
 #[derive(Debug, Clone, Default)]
 pub struct SearchResults {
+    /// The best match, when it's an artist, album or playlist (YouTube Music says).
+    pub top: Option<Card>,
     pub tracks: Vec<Track>,
     pub artists: Vec<Card>,
     pub albums: Vec<Card>,
@@ -150,6 +152,9 @@ pub async fn liked_page(sp: &Spotify, offset: usize) -> Result<(Vec<Track>, u64,
 pub struct SavedSearch {
     pub library: SearchResults,
     pub browsed: Vec<Track>,
+    /// Songs Spotify keeps from this country that Liquify has seen (in any list opened):
+    /// Spotify's search leaves them out, so they're added to its songs.
+    pub hidden: Vec<Track>,
 }
 
 pub fn search_saved(sp: &Spotify, text: &str) -> SavedSearch {
@@ -174,12 +179,21 @@ pub fn search_saved(sp: &Spotify, text: &str) -> SavedSearch {
     artists.sort_by_key(|(_, v)| rank(v));
     SavedSearch {
         library: SearchResults {
+            top: None,
             tracks: lib.iter().filter_map(|(_, v)| model::track(v, None)).take(8).collect(),
             albums: albums.iter().filter_map(|(_, v)| model::album_card(v)).take(12).collect(),
             artists: artists.iter().filter_map(|(_, v)| model::artist_card(v)).take(12).collect(),
             playlists: vec![],
         },
-        browsed: other.iter().filter_map(|(_, v)| model::track(v, None)).take(10).collect(),
+        browsed: other.iter().filter_map(|(_, v)| model::track(v, None)).filter(|t| t.playable).take(10).collect(),
+        hidden: {
+            let mut seen = std::collections::HashSet::new();
+            let mut h: Vec<Track> = sp.meta.search_unplayable(q, 40).iter().filter_map(|(_, v)| model::track(v, None)).filter(|t| seen.insert((t.title.to_lowercase(), t.artist_names().to_lowercase()))).collect();
+            // The closest names first.
+            h.sort_by_key(|t| (!t.title.to_lowercase().starts_with(&ql), t.title.len()));
+            h.truncate(5);
+            h
+        },
     }
 }
 
@@ -189,6 +203,7 @@ pub async fn search(sp: &Spotify, text: &str) -> Result<SearchResults> {
     let v = sp.request_within(std::time::Duration::from_secs(2), "GET", "/search", q(&[("q", text), ("type", "track,album,artist,playlist"), ("limit", "10")]), None).await?;
     let items = |k: &str| v[k]["items"].as_array().cloned().unwrap_or_default();
     Ok(SearchResults {
+        top: None,
         tracks: items("tracks").iter().filter_map(|t| model::track(t, None)).collect(),
         artists: items("artists").iter().filter_map(model::artist_card).collect(),
         albums: items("albums").iter().filter_map(model::album_card).collect(),
@@ -237,10 +252,34 @@ pub fn from_web_search(v: &Value) -> SearchResults {
             .collect()
     };
     SearchResults {
+        top: None,
         tracks,
         artists: cards("artists", model::CardKind::Artist),
         albums: cards("albums", model::CardKind::Album),
         playlists: cards("playlists", model::CardKind::Playlist),
+    }
+}
+
+/// Every song of a Spotify list (album, playlist, artist's popular songs, Liked Songs) or
+/// the one song `uri` names.
+pub async fn tracks_of(sp: &Spotify, uri: &str) -> Result<Vec<Track>> {
+    if uri.ends_with(":collection") {
+        let mut all = vec![];
+        loop {
+            let (page, _, more) = liked_page(sp, all.len()).await?;
+            let n = page.len();
+            all.extend(page);
+            if !more || n == 0 || all.len() >= 5000 {
+                return Ok(all);
+            }
+        }
+    }
+    match model::split_uri(uri) {
+        Some(("album", id)) => Ok(album(sp, id).await?.1),
+        Some(("playlist", id)) => Ok(playlist(sp, id, "").await?.1),
+        Some(("artist", id)) => Ok(artist(sp, id).await?.1),
+        Some(("track", id)) => Ok(model::track(&sp.request("GET", &format!("/tracks/{id}"), None, None).await?, None).into_iter().collect()),
+        _ => Err(anyhow::anyhow!("Liquify can't play this link")),
     }
 }
 

@@ -27,6 +27,11 @@ public final class PairActivity extends Activity {
         finish();
     }
 
+    /** A link from Liquify's own scanner (ScanActivity). */
+    static void offer(String link) {
+        pending = link;
+    }
+
     /** The pairing link waiting for Liquify, once (null if none). */
     public static String take() {
         String p = pending;

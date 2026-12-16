@@ -147,3 +147,10 @@ The vendored copy draws with the patched femtovg renderer instead:
 Measured on an HONOR BKQ-N49 (Adreno, 120 Hz), `android/glass-check`: glass
 dragged over a busy backdrop holds 120 fps, femtovg draws a frame in about
 1 ms (worst 2.2 ms).
+
+## Full graphics memory
+
+`i-slint-renderer-femtovg/opengl.rs` `present_surface`: an `eglSwapBuffers` that fails with
+"out of memory" is tried again for up to a minute. Seen live (Dec 2026, NVIDIA, 8 GB card with
+a local AI model holding 5.5 GB): the driver refused the next buffer, Slint ended the event
+loop and Liquify was gone, at start or in the middle of a song.

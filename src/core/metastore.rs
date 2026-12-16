@@ -174,6 +174,25 @@ impl Store {
         })
     }
 
+    /// Songs Spotify keeps from this account's country (stored as not playable) whose
+    /// title, artists or album hold every word of `q`. Spotify's own search leaves them out.
+    pub fn search_unplayable(&self, q: &str, limit: usize) -> Vec<(String, Value)> {
+        let words: Vec<String> = q.split_whitespace().filter(|w| w.chars().count() >= 2).take(6).map(|w| format!("%{}%", w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"))).collect();
+        if words.is_empty() {
+            return vec![];
+        }
+        let mut sql = String::from("SELECT uri, json FROM entities WHERE uri LIKE 'spotify:track:%' AND json_extract(json, '$.is_playable') = 0");
+        for i in 0..words.len() {
+            sql.push_str(&format!(" AND (json_extract(json, '$.name') || ' ' || ifnull(json_extract(json, '$.artists[0].name'), '') || ' ' || ifnull(json_extract(json, '$.artists[1].name'), '') || ' ' || ifnull(json_extract(json, '$.album.name'), '')) LIKE ?{} ESCAPE '\\'", i + 1));
+        }
+        sql.push_str(&format!(" LIMIT {limit}"));
+        self.with(|c| {
+            let mut stmt = c.prepare_cached(&sql)?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(words.iter()), |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+            Ok(rows.filter_map(|r| r.ok()).filter_map(|(u, j)| Some((u, serde_json::from_str(&j).ok()?))).collect())
+        })
+    }
+
     /// Forget a playlist snapshot (it was edited).
     pub fn forget_playlist(&self, id: &str) {
         self.with(|c| c.execute("DELETE FROM playlists WHERE id = ?1", [id]).map(|_| ()))
@@ -207,6 +226,25 @@ impl Store {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn songs_spotify_keeps_from_this_country_are_found_by_every_word() {
+        let s = Store::in_memory();
+        let song = |id: &str, name: &str, artist: &str, playable: bool| {
+            (format!("spotify:track:{id}"), json!({"name": name, "artists": [{"name": artist}], "album": {"name": "Flower Boy"}, "is_playable": playable}))
+        };
+        s.put_entities(&[
+            song("a", "See You Again (feat. Kali Uchis)", "Tyler, The Creator", false),
+            song("b", "See You Again (feat. Charlie Puth)", "Wiz Khalifa", true),
+            song("c", "Boredom", "Tyler, The Creator", false),
+        ]);
+        let found = |q: &str| s.search_unplayable(q, 10).into_iter().map(|(u, _)| u).collect::<Vec<_>>();
+        assert_eq!(found("see you again"), vec!["spotify:track:a"], "only the one Spotify keeps from here");
+        assert_eq!(found("see you again tyler"), vec!["spotify:track:a"], "words across title and artist");
+        assert_eq!(found("flower boy boredom"), vec!["spotify:track:c"], "the album counts too");
+        assert!(found("see you again wiz").is_empty());
+        assert!(found("%").is_empty(), "too short to mean anything");
+    }
 
     #[test]
     fn playlist_snapshot_roundtrip_keeps_order_and_duplicates() {

@@ -251,6 +251,9 @@ pub struct Inner {
     native: tokio::sync::Mutex<Option<Arc<Browse>>>,
     native_failed: parking_lot::Mutex<Option<Instant>>,
     native_enabled: std::sync::atomic::AtomicBool,
+    /// Songs Spotify keeps from this country → another release that plays here (None:
+    /// none does), found this run (see [`Spotify::stand_in`]).
+    stand_ins: parking_lot::Mutex<HashMap<String, Option<String>>>,
     /// Persistent Spotify metadata (playlist snapshots, songs, collections).
     pub meta: Arc<Store>,
     /// Library/playlist edits on their way to Spotify.
@@ -431,6 +434,7 @@ impl Spotify {
             native_failed: parking_lot::Mutex::new(None),
             // Tests talk to a mock Web API; the native session is opt-out there.
             native_enabled: std::sync::atomic::AtomicBool::new(!cfg!(test) && std::env::var_os("LIQUIFY_NO_NATIVE").is_none()),
+            stand_ins: parking_lot::Mutex::new(HashMap::new()),
             meta: Arc::new(Store::in_memory()),
             writes: Writes::new(Arc::new(Store::in_memory())),
             stats: Stats::default(),
@@ -886,6 +890,25 @@ impl Inner {
         }
     }
 
+    /// Another release of the song `uri`, which Spotify keeps from this account's country,
+    /// that plays here (see `native::Browse::stand_in`; `extra`: search results to try too).
+    /// Remembered for the run, found or not.
+    pub async fn stand_in(&self, uri: &str, extra: &[String]) -> Result<Option<String>> {
+        if let Some(hit) = self.stand_ins.lock().get(uri).cloned() {
+            return Ok(hit);
+        }
+        let b = self.browse().await.ok_or_else(|| anyhow!("Spotify's catalogue can't be reached right now"))?;
+        let found = b.stand_in(uri, extra).await?;
+        self.stand_ins.lock().insert(uri.to_string(), found.clone());
+        Ok(found)
+    }
+
+    /// [`Spotify::stand_in`] among search results `cands` only (not remembered).
+    pub async fn stand_in_among(&self, uri: &str, cands: &[String]) -> Result<Option<String>> {
+        let b = self.browse().await.ok_or_else(|| anyhow!("Spotify's catalogue can't be reached right now"))?;
+        b.stand_in_among(uri, cands).await
+    }
+
     /// Close the native session (logout, or a different account logged in).
     pub async fn reset_browse(&self) {
         if let Some(b) = self.native.lock().await.take() {
@@ -1013,18 +1036,40 @@ impl Inner {
             why = cancelled => bail!("{why}"),
         };
 
-        let resp = self
-            .http
-            .post(&self.token_url)
-            .form(&[
-                ("grant_type", "authorization_code"),
-                ("code", code.as_str()),
-                ("redirect_uri", redirect.as_str()),
-                ("client_id", CLIENT_ID),
-                ("code_verifier", verifier.as_str()),
-            ])
-            .send()
-            .await?;
+        // The code is good for minutes: a dropped connection or a hiccup at Spotify's end
+        // is tried again rather than losing the whole sign-in.
+        let mut tries = 0u64;
+        let resp = loop {
+            let sent = self
+                .http
+                .post(&self.token_url)
+                .form(&[
+                    ("grant_type", "authorization_code"),
+                    ("code", code.as_str()),
+                    ("redirect_uri", redirect.as_str()),
+                    ("client_id", CLIENT_ID),
+                    ("code_verifier", verifier.as_str()),
+                ])
+                .send()
+                .await;
+            match sent {
+                Ok(r) if (r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS) && tries < 2 => {
+                    log::warn!("sign-in: Spotify answered {} to the code exchange; trying again", r.status());
+                }
+                Ok(r) => break r,
+                Err(e) if tries < 2 && (e.is_connect() || e.is_timeout() || e.is_request()) => {
+                    log::warn!("sign-in: the code exchange didn't reach Spotify ({e}); trying again");
+                }
+                Err(e) => return Err(Self::friendly(e)),
+            }
+            tries += 1;
+            tokio::time::sleep(Duration::from_millis(900 * tries)).await;
+        };
+        if resp.status() == StatusCode::BAD_REQUEST {
+            let body = resp.text().await.unwrap_or_default();
+            log::warn!("sign-in: Spotify refused the code: {}", body.chars().take(200).collect::<String>());
+            bail!("Spotify's sign-in ran out before Liquify could finish it. Please sign in again.");
+        }
         self.store_token_response(resp).await?;
         log::info!("sign-in: signed in (token stored)");
         self.net_tx.send_if_modified(|n| std::mem::replace(&mut n.signed_out, false));
@@ -1056,15 +1101,28 @@ impl Inner {
 
     async fn refresh(&self) -> Result<()> {
         let mut attempts = 0;
+        let mut hiccups = 0u64;
         loop {
             let rt = config::load_secrets_at(&self.secrets_file).refresh_token.ok_or_else(|| anyhow!("not logged in"))?;
-            let resp = self
+            let sent = self
                 .http
                 .post(&self.token_url)
                 .form(&[("grant_type", "refresh_token"), ("refresh_token", rt.as_str()), ("client_id", CLIENT_ID)])
                 .send()
-                .await
-                .map_err(Self::friendly)?;
+                .await;
+            // A network blip or a busy moment at Spotify's end: once more, shortly (the
+            // phone's network often wakes a moment after Liquify does).
+            let retry = match &sent {
+                Ok(r) => r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS,
+                Err(e) => e.is_connect() || e.is_timeout() || e.is_request(),
+            };
+            if retry && hiccups < 2 {
+                hiccups += 1;
+                log::info!("refreshing the sign-in: {}; trying again", sent.as_ref().map(|r| r.status().to_string()).unwrap_or_else(|e| e.to_string()));
+                tokio::time::sleep(Duration::from_millis(1200 * hiccups)).await;
+                continue;
+            }
+            let resp = sent.map_err(Self::friendly)?;
             if resp.status() == StatusCode::BAD_REQUEST {
                 // invalid_grant. If another Liquify process rotated the token
                 // meanwhile, the file now holds a newer one: use that.
@@ -1406,8 +1464,82 @@ mod tests {
         assert_eq!(b64url(&Sha256::digest(v.as_bytes())), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM");
     }
 
+    /// Tests that sign in listen on the one loopback port: one at a time.
+    static REDIRECT_PORT_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// A token endpoint answering `script` in turn (status, body), then 200s; counts hits.
+    async fn scripted_token_endpoint(script: Vec<(u16, &'static str)>) -> (String, Arc<AtomicUsize>) {
+        let tl = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = tl.local_addr().unwrap().port();
+        let hits = Arc::new(AtomicUsize::new(0));
+        let h = hits.clone();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = tl.accept().await else { return };
+                let n = h.fetch_add(1, Ordering::SeqCst);
+                let mut buf = vec![0u8; 4096];
+                let _ = sock.read(&mut buf).await;
+                let (status, body) = script.get(n).copied().unwrap_or((200, r#"{"access_token":"at","expires_in":3600,"refresh_token":"rt"}"#));
+                let resp = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+        (format!("http://127.0.0.1:{port}/api/token"), hits)
+    }
+
+    /// Spotify's answer to a sign-in, as the browser brings it to the loopback listener.
+    async fn answer_sign_in(url: String) {
+        let state = url::Url::parse(&url).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.to_string();
+        let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", REDIRECT_PORT)).await.unwrap();
+        sock.write_all(format!("GET /login?code=c&state={state} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+        let mut out = String::new();
+        sock.read_to_string(&mut out).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_busy_moment_at_spotify_doesnt_lose_the_sign_in() {
+        let _port = REDIRECT_PORT_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join("secrets.json");
+        let (url, hits) = scripted_token_endpoint(vec![(503, "{}")]).await;
+        let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), url, secrets.clone());
+        let pending = s.begin_login().await.unwrap();
+        let browser = answer_sign_in(pending.url().to_string());
+        let (tok, ()) = tokio::join!(async { s.finish_login(pending, std::future::pending()).await }, browser);
+        assert_eq!(tok.unwrap(), "at");
+        assert_eq!(hits.load(Ordering::SeqCst), 2, "tried again after the 503");
+        assert_eq!(config::load_secrets_at(&secrets).refresh_token.as_deref(), Some("rt"));
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_spotify_refuses_says_to_sign_in_again() {
+        let _port = REDIRECT_PORT_LOCK.lock().await;
+        let dir = tempfile::tempdir().unwrap();
+        let (url, hits) = scripted_token_endpoint(vec![(400, r#"{"error":"invalid_grant"}"#)]).await;
+        let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), url, dir.path().join("secrets.json"));
+        let pending = s.begin_login().await.unwrap();
+        let browser = answer_sign_in(pending.url().to_string());
+        let (tok, ()) = tokio::join!(async { s.finish_login(pending, std::future::pending()).await }, browser);
+        let e = format!("{:#}", tok.unwrap_err());
+        assert!(e.contains("sign in again"), "{e}");
+        assert_eq!(hits.load(Ordering::SeqCst), 1, "a refused code isn't sent twice");
+    }
+
+    #[tokio::test]
+    async fn a_refresh_rides_out_a_busy_moment() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join("secrets.json");
+        config::save_secrets_at(&secrets, &config::Secrets { refresh_token: Some("rt0".into()) }).unwrap();
+        let (url, hits) = scripted_token_endpoint(vec![(502, "{}"), (429, "{}")]).await;
+        let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), url, secrets.clone());
+        assert_eq!(s.access_token(false).await.unwrap(), "at");
+        assert_eq!(hits.load(Ordering::SeqCst), 3);
+        assert_eq!(config::load_secrets_at(&secrets).refresh_token.as_deref(), Some("rt"), "still signed in");
+    }
+
     #[tokio::test]
     async fn a_sign_in_waits_past_answers_meant_for_another_sign_in() {
+        let _port = REDIRECT_PORT_LOCK.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let secrets = dir.path().join("secrets.json");
         // A token endpoint that grants any code.

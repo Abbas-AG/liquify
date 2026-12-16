@@ -5,6 +5,7 @@ use super::{Ctx, Page, ss, with};
 use crate::core::catalog;
 use crate::core::library::LocalTrack;
 use crate::core::model::{self, Art, Card, CardKind, Track};
+use crate::core::youtube;
 use slint::{ComponentHandle, ModelRc, VecModel};
 
 pub(crate) fn local_track(t: &LocalTrack) -> Track {
@@ -51,7 +52,7 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
         Page::Liked => Some("spotify:user:me:collection".to_string()),
         _ => None,
     };
-    if let Some(uri) = ahead {
+    if let Some(uri) = ahead.filter(|u| !u.contains(youtube::PREFIX)) {
         let p = c.svc.player.clone();
         c.svc.rt.spawn(async move { p.web_prefetch(uri).await });
     }
@@ -80,11 +81,16 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
     }
 }
 
+/// Home and Search take their music from YouTube Music (State.music-source).
+pub(crate) fn youtube_source(c: &Ctx) -> bool {
+    c.ui().is_some_and(|ui| ui.global::<State>().get_music_source() == "youtube")
+}
+
 fn premium(c: &Ctx) -> bool {
     c.me.as_ref().is_some_and(|m| m.product == "premium")
 }
 
-fn not_logged_in(c: &Ctx) -> bool {
+pub(crate) fn not_logged_in(c: &Ctx) -> bool {
     !c.svc.spotify.has_refresh_token()
 }
 
@@ -201,7 +207,7 @@ pub(crate) fn set_error(c: &mut Ctx, msg: &str) {
 const HOME_SLOTS: usize = 5;
 
 fn render_home(c: &mut Ctx) {
-    let mut secs: Vec<UiSection> = c.home_spotify.iter().flatten().cloned().collect();
+    let mut secs: Vec<UiSection> = if youtube_source(c) { c.home_youtube.clone() } else { c.home_spotify.iter().flatten().cloned().collect() };
     secs.extend(c.home_local.iter().cloned());
     if let Some(ui) = c.ui() {
         ui.global::<State>().set_home_sections(super::sections(secs));
@@ -244,6 +250,10 @@ fn home(c: &mut Ctx) {
     s.set_spotify_loading(logged_in && c.home_spotify.iter().all(|x| x.is_none()));
     s.set_loading(false);
     home_local(c);
+    if youtube_source(c) {
+        home_youtube(c);
+        return;
+    }
     if !logged_in {
         c.home_spotify = Default::default();
         render_home(c);
@@ -286,6 +296,83 @@ fn home_local(c: &mut Ctx) {
             render_home(c);
         },
     );
+}
+
+/// YouTube Music's sections of Home: radio from the song played last, YouTube Music's own
+/// shelves, new releases, top artists (one round of requests at once; the last sections
+/// show meanwhile).
+fn home_youtube(c: &mut Ctx) {
+    // At start: Home as last seen, until YouTube Music answers.
+    if c.home_youtube_shelves.is_empty()
+        && let Some(saved) = youtube::home_saved()
+    {
+        c.home_youtube_shelves = saved;
+    }
+    // (The saved songs' tile follows the hearts as they are now.)
+    let n = c.liked_cache.iter().filter(|(u, liked)| **liked && youtube::is_youtube(u)).count();
+    let shelves = c.home_youtube_shelves.clone();
+    c.home_youtube = youtube_sections(c, shelves, n);
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_spotify_loading(c.home_youtube.is_empty());
+    }
+    render_home(c);
+    // Asked again at most every 5 minutes (each answer is a few MB to read).
+    if c.home_youtube_at.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(300)) {
+        return;
+    }
+    let yt = c.svc.player.youtube.clone();
+    let lib = c.svc.library.clone();
+    let lib2 = lib.clone();
+    c.spawn_page(
+        async move {
+            let last = tokio::task::spawn_blocking(move || lib.lock().history_recent(1).ok().and_then(|h| h.into_iter().next())).await.ok().flatten();
+            let seed = last.map(|h| Track {
+                uri: if youtube::is_youtube(&h.target) { h.target } else { String::new() },
+                title: h.title,
+                artists: h.artist.split(", ").filter(|a| !a.is_empty()).map(|a| (a.to_string(), String::new())).collect(),
+                ..Default::default()
+            });
+            let lib2 = lib2;
+            let saved = tokio::task::spawn_blocking(move || lib2.lock().saved_tracks().map(|v| v.len()).unwrap_or(0)).await.unwrap_or(0);
+            (saved, yt.home(seed).await)
+        },
+        |c, (saved, r)| {
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_spotify_loading(false);
+            }
+            match r {
+                Ok(shelves) => {
+                    c.home_youtube_at = Some(std::time::Instant::now());
+                    c.home_youtube_shelves = shelves.clone();
+                    c.home_youtube = youtube_sections(c, shelves, saved);
+                    set_error(c, "");
+                    render_home(c);
+                }
+                Err(e) if c.home_youtube.is_empty() => set_error(c, &e.to_string()),
+                Err(e) => log::info!("YouTube Music home: showing the last one ({e:#})"),
+            }
+        },
+    );
+}
+
+/// Home's YouTube Music sections, with the saved songs' tile first when there are some.
+fn youtube_sections(c: &mut Ctx, shelves: Vec<youtube::Shelf>, saved: usize) -> Vec<UiSection> {
+    let mut secs = vec![];
+    if saved > 0 {
+        let m = c.set_cards("home:yt-quick", vec![youtube_likes_card(saved)]);
+        secs.push(UiSection { title: ss("Your music"), list: ss("home:yt-quick"), style: ss("quick"), cards: m, rows: empty_rows() });
+    }
+    for (i, (title, style, cards, rows)) in shelves.into_iter().enumerate() {
+        let list = format!("home:yt{i}");
+        secs.push(if style == "rows" {
+            let m = c.set_rows(&list, rows, None);
+            UiSection { title: ss(&title), list: ss(&list), style: ss(&style), cards: empty_cards(), rows: m }
+        } else {
+            let m = c.set_cards(&list, cards);
+            UiSection { title: ss(&title), list: ss(&list), style: ss(&style), cards: m, rows: empty_rows() }
+        });
+    }
+    secs
 }
 
 fn home_spotify(c: &mut Ctx) {
@@ -392,6 +479,33 @@ fn home_spotify(c: &mut Ctx) {
 
 // ------------------------------------------------------------------ search
 
+/// Spotify's songs for a search, with the ones it keeps from this country that Liquify has
+/// seen (`hidden`: Spotify's search leaves them out) first. They play from another release,
+/// a copy in Local Music or YouTube Music, and can be liked and added to playlists.
+fn with_hidden(hidden: &[Track], tracks: Vec<Track>) -> Vec<Track> {
+    let mut out: Vec<Track> = hidden.to_vec();
+    out.extend(tracks.into_iter().filter(|t| !hidden.iter().any(|h| h.uri == t.uri)));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn songs_spotify_hides_here_lead_the_search_once() {
+        let t = |u: &str, playable: bool| Track { uri: format!("spotify:track:{u}"), playable, ..Default::default() };
+        let hidden = vec![t("h", false)];
+        let first = with_hidden(&hidden, vec![t("a", true), t("b", true)]);
+        assert_eq!(first.iter().map(|x| x.uri.as_str()).collect::<Vec<_>>(), ["spotify:track:h", "spotify:track:a", "spotify:track:b"]);
+        // Spotify's songs tab arrives with the rows shown so far: still once, still first.
+        let mut more = vec![t("c", true)];
+        more.extend(first);
+        let again = with_hidden(&hidden, more);
+        assert_eq!(again.iter().map(|x| x.uri.as_str()).collect::<Vec<_>>(), ["spotify:track:h", "spotify:track:c", "spotify:track:a", "spotify:track:b"]);
+    }
+}
+
 pub(crate) fn search(c: &mut Ctx, q: String) {
     use std::sync::atomic::Ordering;
     let g = c.search_gen.fetch_add(1, Ordering::SeqCst) + 1;
@@ -409,9 +523,10 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                 _ => s.set_search_browsed(m),
             }
         }
-        for list in ["search:artists", "search:albums", "search:playlists", "search:local", "search:library-albums", "search:library-artists"] {
+        for list in ["search:top", "search:artists", "search:albums", "search:playlists", "search:local", "search:library-albums", "search:library-artists"] {
             let m = c.set_cards(list, vec![]);
             match list {
+                "search:top" => s.set_search_top(m),
                 "search:artists" => s.set_search_artists(m),
                 "search:albums" => s.set_search_albums(m),
                 "search:playlists" => s.set_search_playlists(m),
@@ -424,8 +539,9 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
         show_recent_searches(c);
         return;
     }
+    let yt = youtube_source(c);
     // At once, from disk: matches in your library (no network, no waiting).
-    let saved = catalog::search_saved(&c.svc.spotify, &q);
+    let saved = if yt { Default::default() } else { catalog::search_saved(&c.svc.spotify, &q) };
     for t in &saved.library.tracks {
         c.liked_cache.insert(t.uri.clone(), true);
     }
@@ -442,38 +558,59 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
     let lib = c.svc.library.clone();
     // Spotify is only asked once typing pauses, for queries of 2+ characters;
     // a newer keystroke cancels the request before it is sent.
-    let remote_ok = !not_logged_in(c) && q.chars().count() >= 2;
+    let remote_ok = (yt || !not_logged_in(c)) && q.chars().count() >= 2;
     // Free: Spotify's own search page in the web player answers (its
     // limits are the account's own; the public Web API's shared quota is
     // what kept answering "busy"). The Web API stays the fallback.
-    let web = remote_ok && c.svc.player.engine.is_webplayer();
+    let web = remote_ok && !yt && c.svc.player.engine.is_webplayer();
     let player = c.svc.player.clone();
+    let ytm = c.svc.player.youtube.clone();
     let current = c.search_gen.clone();
     let browsed = saved.browsed;
+    let hidden = saved.hidden;
     c.spawn(
         async move {
             let q2 = q.clone();
             let local = tokio::task::spawn_blocking(move || lib.lock().tracks(Some(&q2)).unwrap_or_default()).await.unwrap_or_default();
             // The page answers in ~1 s, so it is asked sooner than the API was.
-            tokio::time::sleep(std::time::Duration::from_millis(if web { 280 } else { 450 })).await;
+            // (YouTube Music's own search has no shared quota to spare: sooner still.)
+            tokio::time::sleep(std::time::Duration::from_millis(if yt { 220 } else if web { 280 } else { 450 })).await;
             if current.load(Ordering::SeqCst) != g {
                 return None; // superseded: nothing sent to Spotify
             }
             let mut more = None;
             let mut remote = None;
             if web {
-                match player.web_search(&q).await {
-                    Ok(mut rx) => match tokio::time::timeout(std::time::Duration::from_secs(12), rx.recv()).await {
-                        Ok(Some(m)) if m["error"].is_null() => {
-                            remote = Some(Ok(catalog::from_web_search(&m["results"])));
-                            more = Some(rx);
+                // Asked again once when Spotify's page answers nothing or shows nothing at all:
+                // seen right after its page loads (its app didn't draw the search yet). The Web
+                // API, the fallback after that, is often busy.
+                for attempt in 0..2 {
+                    if current.load(Ordering::SeqCst) != g {
+                        return None;
+                    }
+                    match player.web_search(&q).await {
+                        Ok(mut rx) => match tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await {
+                            // (An empty overview still waits for the songs tab, which follows.)
+                            Ok(Some(m)) if m["error"].is_null() => {
+                                remote = Some(Ok(catalog::from_web_search(&m["results"])));
+                                more = Some(rx);
+                                break;
+                            }
+                            other => {
+                                log::info!("web search gave no answer ({:?}){}", other.map(|m| m.map(|m| m["error"].clone())), if attempt == 0 { "; asking again" } else { "; trying the Web API" });
+                                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                            }
+                        },
+                        Err(e) => {
+                            log::info!("web search unavailable ({e:#}); trying the Web API");
+                            break;
                         }
-                        other => log::info!("web search gave no answer ({:?}); trying the Web API", other.map(|m| m.map(|m| m["error"].clone()))),
-                    },
-                    Err(e) => log::info!("web search unavailable ({e:#}); trying the Web API"),
+                    }
                 }
             }
-            if remote_ok && remote.is_none() {
+            if remote_ok && yt {
+                remote = Some(ytm.search(&q).await);
+            } else if remote_ok && remote.is_none() {
                 remote = Some(catalog::search(&sp, &q).await);
             }
             Some((q, local, remote, more))
@@ -495,9 +632,14 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
             match remote {
                 Some(Ok(r)) => {
                     set_error(c, "");
-                    let m = c.set_rows("search:tracks", r.tracks, None);
+                    if let Some(t) = r.tracks.first() {
+                        c.svc.player.warm(t);
+                    }
+                    let m = c.set_rows("search:tracks", with_hidden(&hidden, r.tracks), None);
                     s.set_search_tracks(m);
                     c.load_liked_flags("search:tracks", None);
+                    let m = c.set_cards("search:top", r.top.into_iter().collect());
+                    s.set_search_top(m);
                     let m = c.set_cards("search:artists", r.artists);
                     s.set_search_artists(m);
                     let m = c.set_cards("search:albums", r.albums);
@@ -506,6 +648,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                     s.set_search_playlists(m);
                     // The full songs tab follows the overview's first songs.
                     if let Some(mut rx) = more {
+                        let hidden = hidden.clone();
                         c.spawn(
                             async move {
                                 match tokio::time::timeout(std::time::Duration::from_secs(10), rx.recv()).await {
@@ -526,7 +669,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                                     let have: std::collections::HashSet<String> = tracks.iter().map(|t| t.uri.clone()).collect();
                                     tracks.extend(shown.iter().filter(|t| !have.contains(&t.uri)).cloned());
                                 }
-                                let m = c.set_rows("search:tracks", tracks, None);
+                                let m = c.set_rows("search:tracks", with_hidden(&hidden, tracks), None);
                                 ui.global::<State>().set_search_tracks(m);
                                 c.load_liked_flags("search:tracks", None);
                             },
@@ -552,12 +695,19 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                     // Liquify has, and search again by itself when Spotify is back.
                     s.set_search_note(ss(if kind == "offline" {
                         "You're offline. These are matches from your library and songs you've browsed."
+                    } else if yt {
+                        "YouTube Music didn't answer. Liquify searches again by itself."
                     } else {
                         "Spotify's search is busy right now. Here are matches from your library and songs you've browsed; Spotify's results appear on their own when it answers."
                     }));
                     let m = c.set_rows("search:browsed", browsed, None);
                     s.set_search_browsed(m);
                     c.load_liked_flags("search:browsed", None);
+                    if !hidden.is_empty() {
+                        let m = c.set_rows("search:tracks", hidden.clone(), None);
+                        s.set_search_tracks(m);
+                        c.load_liked_flags("search:tracks", None);
+                    }
                     c.page_failed = true;
                 }
                 None => {}
@@ -611,19 +761,24 @@ pub(crate) fn library(c: &mut Ctx) {
     let m = c.set_cards("grid", vec![]);
     s.set_grid_cards(m);
     s.set_grid_empty(ss(""));
-    if not_logged_in(c) {
-        s.set_loading(false);
-        return;
-    }
+    let signed_out = not_logged_in(c);
     let sp = c.svc.spotify.clone();
+    let lib = c.svc.library.clone();
     let t2 = tab.clone();
     c.spawn_page(
         async move {
+            // Saved YouTube Music songs: a list beside Spotify's (no account needed).
+            let saved = if t2 == "playlists" { tokio::task::spawn_blocking(move || lib.lock().saved_tracks().map(|v| v.len()).unwrap_or(0)).await.unwrap_or(0) } else { 0 };
+            let yt: Vec<Card> = (saved > 0).then(|| youtube_likes_card(saved)).into_iter().collect();
+            if signed_out {
+                return Ok((yt, vec![]));
+            }
             match t2.as_str() {
                 "albums" => catalog::saved_albums(&sp, 500).await.map(|v| (v, vec![])),
                 "artists" => catalog::followed_artists(&sp).await.map(|v| (v, vec![])),
                 _ => catalog::my_playlists(&sp, 500).await.map(|v| {
                     let mut cards = vec![Card { kind: CardKind::Liked, id: "liked".into(), title: "Liked Songs".into(), subtitle: "Your saved songs".into(), ..Default::default() }];
+                    cards.extend(yt);
                     cards.extend(v.iter().map(|(c, _)| c.clone()));
                     (cards, v)
                 }),
@@ -922,7 +1077,105 @@ fn header_art(c: &mut Ctx, art: Art) {
 }
 
 
+/// A YouTube Music album, playlist or artist (`uri`: ytmusic:<kind>:<id>). Its songs play
+/// on Liquify's own queue.
+fn youtube_page(c: &mut Ctx, uri: String) {
+    if uri == youtube::LIKED {
+        return youtube_likes_page(c);
+    }
+    let kind = uri.split(':').nth(1).unwrap_or("").to_string();
+    clear_detail(c, match kind.as_str() {
+        "artist" => "Artist",
+        "playlist" => "Playlist",
+        _ => "Album",
+    }, "");
+    c.detail.album_numbers = kind == "album";
+    let yt = c.svc.player.youtube.clone();
+    let k = kind.clone();
+    c.spawn_page(
+        async move {
+            match k.as_str() {
+                "artist" => yt.artist(&uri).await,
+                "playlist" => yt.playlist(&uri).await.map(|(h, t)| (h, t, vec![])),
+                _ => yt.album(&uri).await.map(|(h, t)| (h, t, vec![])),
+            }
+        },
+        move |c, r| {
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            s.set_loading(false);
+            match r {
+                Ok((h, tracks, cards)) => {
+                    s.set_d_kind(ss(&h.kind));
+                    s.set_d_title(ss(&h.title));
+                    s.set_d_subtitle(ss(&h.subtitle));
+                    s.set_d_meta(ss(&h.meta));
+                    s.set_d_can_save(false);
+                    if kind == "artist" {
+                        s.set_d_rows_title(ss(if tracks.is_empty() { "" } else { "Popular" }));
+                        s.set_d_cards_title(ss(if cards.is_empty() { "" } else { "Discography" }));
+                    }
+                    c.detail.uri = h.uri.clone();
+                    // Play starts with its first song: its audio is found now.
+                    if let Some(t) = tracks.first() {
+                        c.svc.player.warm(t);
+                    }
+                    let m = c.set_rows("detail", tracks, None);
+                    s.set_d_rows(m);
+                    let m = c.set_cards("detail-cards", cards);
+                    s.set_d_cards(m);
+                    header_art(c, h.art);
+                }
+                Err(e) => set_error(c, &e.to_string()),
+            }
+        },
+    );
+}
+
+/// The YouTube Music songs saved in Liquify, newest first.
+fn youtube_likes_page(c: &mut Ctx) {
+    clear_detail(c, "Playlist", "Liked songs");
+    c.detail.uri = youtube::LIKED.to_string();
+    if let Some(ui) = c.ui() {
+        let s = ui.global::<State>();
+        s.set_d_image(super::liked_cover());
+        s.set_d_has_image(true);
+        s.set_d_tint(slint::Color::from_rgb_u8(150, 40, 60));
+        s.set_d_subtitle(ss("YouTube Music · saved in Liquify"));
+    }
+    let lib = c.svc.library.clone();
+    c.spawn_page(async move { tokio::task::spawn_blocking(move || lib.lock().saved_tracks().unwrap_or_default()).await.unwrap_or_default() }, |c, tracks| {
+        let Some(ui) = c.ui() else { return };
+        let s = ui.global::<State>();
+        s.set_loading(false);
+        for t in &tracks {
+            c.liked_cache.insert(t.uri.clone(), true);
+        }
+        let ms: u64 = tracks.iter().map(|t| t.duration_ms).sum();
+        s.set_d_meta(ss(if tracks.is_empty() { "Tap ♥ on a YouTube Music song to save it here".to_string() } else { format!("{} · {}", model::songs(tracks.len()), model::fmt_total(ms)) }));
+        let m = c.set_rows("detail", tracks, None);
+        s.set_d_rows(m);
+    });
+}
+
+/// The saved YouTube Music songs' hearts, known from the start (one small read of the
+/// library, before the first page shows).
+pub(crate) fn load_youtube_likes(c: &mut Ctx) {
+    let saved = c.svc.library.lock().saved_tracks().unwrap_or_default();
+    for t in saved {
+        c.liked_cache.insert(t.uri, true);
+    }
+}
+
+/// The card that opens the saved YouTube Music songs.
+fn youtube_likes_card(n: usize) -> Card {
+    Card { kind: CardKind::Playlist, id: youtube::LIKED.into(), uri: youtube::LIKED.into(), title: "Liked songs".into(), subtitle: format!("{} · YouTube Music", model::songs(n)), art: Art::None }
+}
+
 fn album(c: &mut Ctx, id: String) {
+    if youtube::is_youtube(&id) {
+        return youtube_page(c, id);
+    }
     clear_detail(c, "Album", "");
     c.detail.album_numbers = true;
     let sp = c.svc.spotify.clone();
@@ -950,6 +1203,9 @@ fn album(c: &mut Ctx, id: String) {
 }
 
 fn playlist(c: &mut Ctx, id: String) {
+    if youtube::is_youtube(&id) {
+        return youtube_page(c, id);
+    }
     clear_detail(c, "Playlist", "");
     let sp = c.svc.spotify.clone();
     let my_id = c.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
@@ -1024,6 +1280,13 @@ fn playlist_header(c: &mut Ctx, h: &catalog::Header, id: &str) {
     }
 }
 
+/// More rows of the open list: if it's playing from Liquify's own queue, they join it.
+fn list_grew(c: &Ctx, offset: usize, tracks: &[Track]) {
+    if let Some((_, Some(context))) = c.rows("detail") {
+        c.svc.player.list_grew(context, offset, tracks);
+    }
+}
+
 /// Load rows `offset..total` of a playlist step by step (each step is three
 /// metadata batches in parallel), patching them into place.
 fn playlist_rest(c: &mut Ctx, id: String, revision: String, offset: usize, total: usize) {
@@ -1033,6 +1296,7 @@ fn playlist_rest(c: &mut Ctx, id: String, revision: String, offset: usize, total
         Ok(tracks) if !tracks.is_empty() => {
             let next = offset + tracks.len();
             let last = next >= total;
+            list_grew(c, offset, &tracks);
             c.patch_rows("detail", offset, tracks, last);
             if last {
                 if let (Some(ui), Some((rows, _))) = (c.ui(), c.rows("detail")) {
@@ -1095,6 +1359,7 @@ fn liked_page(c: &mut Ctx, offset: usize) {
                 }
                 let n = tracks.len();
                 let last = !(more && offset + n < 5000 && n > 0);
+                list_grew(c, offset, &tracks);
                 c.patch_rows("detail", offset, tracks, last);
                 s.set_d_meta(ss(crate::core::model::songs(total)));
                 load_reco(c, false);
@@ -1115,6 +1380,9 @@ fn liked_page(c: &mut Ctx, offset: usize) {
 }
 
 fn artist(c: &mut Ctx, id: String) {
+    if youtube::is_youtube(&id) {
+        return youtube_page(c, id);
+    }
     clear_detail(c, "Artist", "");
     let sp = c.svc.spotify.clone();
     c.spawn_page(async move { catalog::artist(&sp, &id).await }, |c, r| {
@@ -1225,9 +1493,13 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
             Err(_) => return,
         },
         Some(CardKind::Liked) => Page::Liked,
+        // A YouTube Music song on a shelf: it plays, with its radio after it.
+        Some(CardKind::Track) if youtube::is_youtube(id) => {
+            return play_card(c, Card { kind: CardKind::Track, id: id.into(), uri: id.into(), ..Default::default() });
+        }
         _ => return,
     };
-    if matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_) | Page::Liked) && not_logged_in(c) {
+    if matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_) | Page::Liked) && !youtube::is_youtube(id) && not_logged_in(c) {
         c.toast_link("Sign in with Spotify to open this.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
         return;
     }
@@ -1236,6 +1508,25 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
 
 /// Play a card directly (hover play button).
 pub(crate) fn play_card(c: &mut Ctx, card: Card) {
+    if youtube::is_youtube(&card.uri) {
+        let (yt, p, uri) = (c.svc.player.youtube.clone(), c.svc.player.clone(), card.uri.clone());
+        let lib = c.svc.library.clone();
+        c.spawn(
+            async move {
+                let tracks = if uri == youtube::LIKED { tokio::task::spawn_blocking(move || lib.lock().saved_tracks()).await?? } else { yt.tracks_of(&uri).await? };
+                if tracks.is_empty() {
+                    anyhow::bail!("Nothing to play");
+                }
+                p.play_list(tracks, 0, None).await
+            },
+            |c, r| {
+                if let Err(e) = r {
+                    c.player_error(e);
+                }
+            },
+        );
+        return;
+    }
     match card.kind {
         CardKind::Album | CardKind::Playlist | CardKind::Artist => {
             let p = c.svc.player.clone();

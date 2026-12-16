@@ -90,6 +90,19 @@ pub struct Settings {
     pub local_volume: u8,
     /// Last Spotify plan seen ("premium", "free", …; "" = unknown).
     pub last_tier: String,
+    /// The person signed out (Liquify then doesn't sign in again by itself at start).
+    pub signed_out: bool,
+    /// Songs Spotify keeps from this country play from YouTube Music when Spotify has no
+    /// other release of them and there's no copy in Local Music.
+    pub youtube_fallback: bool,
+    /// Everything plays from YouTube Music on Liquify's own engine, Spotify's songs too
+    /// (found by name, artist and length): Spotify's player never starts for them.
+    pub youtube_all: bool,
+    /// Liquify's ad blocker in YouTube Music's player (player/ytm.js).
+    pub youtube_adblock: bool,
+    /// What Home and Search show: "spotify" or "youtube" (YouTube Music); "" = YouTube
+    /// Music until Spotify is signed in.
+    pub music_source: String,
     /// When librespot last failed to play for this (Premium) account (unix
     /// seconds, 0 = never): Spotify's web player plays for a few days.
     pub librespot_failed_at: u64,
@@ -101,6 +114,8 @@ pub struct Settings {
     /// this many minutes without playback; play then starts it again where
     /// it was (0 = never).
     pub webplayer_idle_minutes: u32,
+    /// The phone's idle time moved from 5 to 30 minutes once (see android.rs).
+    pub phone_idle_30: bool,
     /// Free plan: allow Spotify's own web player (a separate Chromium-based
     /// process) for Free playback. Off by default: Liquify then never starts a
     /// browser engine, and Free playback is handed to Spotify's own apps.
@@ -170,10 +185,18 @@ impl Default for Settings {
             match_sample_rate: true,
             local_volume: 70,
             last_tier: String::new(),
+            signed_out: false,
+            youtube_fallback: true,
+            youtube_all: false,
+            youtube_adblock: true,
+            music_source: String::new(),
             librespot_failed_at: 0,
             notifications: true,
             window_blur: false,
-            webplayer_idle_minutes: 5,
+            // A phone waits longer: Spotify's player boots in ~5 s there, and a song should
+            // start in a few. Resting, its page uses no processor (Chromium freezes it).
+            webplayer_idle_minutes: if cfg!(target_os = "android") { 30 } else { 5 },
+            phone_idle_30: cfg!(target_os = "android"),
             free_web_player: false,
             pause_on_sleep: true,
             reduce_transparency: false,

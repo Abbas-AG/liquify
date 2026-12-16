@@ -6,7 +6,7 @@
 use serde_json::Value;
 
 /// Where a piece of artwork comes from.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum Art {
     #[default]
     None,
@@ -40,7 +40,7 @@ impl Art {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum CardKind {
     #[default]
     Album,
@@ -79,7 +79,8 @@ impl CardKind {
 }
 
 /// A tile in a grid or carousel (album, playlist, artist …).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Card {
     pub kind: CardKind,
     /// Spotify ID, local album key or local playlist id.
@@ -91,8 +92,9 @@ pub struct Card {
     pub art: Art,
 }
 
-/// A playable track row (Spotify or local file).
-#[derive(Debug, Clone, PartialEq, Default)]
+/// A playable track row (Spotify, YouTube Music or a local file).
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Track {
     pub id: String,
     /// Spotify URI, or empty for local files.
@@ -189,6 +191,22 @@ pub fn sharper_url(url: &str, min_px: u32) -> String {
             }
             return url.to_string();
         }
+    }
+    // YouTube Music's pictures carry their size after the last '=': `=w60-h60-l90-rj`.
+    if url.contains(".googleusercontent.com/")
+        && let Some(eq) = url.rfind('=')
+    {
+        let mut parts = url[eq + 1..].split('-');
+        let num = |p: Option<&str>, k: char| p.and_then(|p| p.strip_prefix(k)).and_then(|n| n.parse::<u32>().ok());
+        if let (Some(w), Some(h)) = (num(parts.next(), 'w'), num(parts.next(), 'h')) {
+            let want = [120, 226, 360, 544, 800, 1200].into_iter().find(|s| *s >= min_px).unwrap_or(1200);
+            if w < want && w > 0 {
+                let rest: Vec<&str> = parts.collect();
+                let tail = if rest.is_empty() { String::new() } else { format!("-{}", rest.join("-")) };
+                return format!("{}=w{want}-h{}{tail}", &url[..eq], h * want / w);
+            }
+        }
+        return url.to_string();
     }
     // Mosaics carry their size in the path: mosaic.scdn.co/<size>/…
     if let Some(rest) = url.strip_prefix("https://mosaic.scdn.co/")
@@ -382,6 +400,14 @@ pub fn greeting(hour: u32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn youtube_pictures_are_fetched_at_the_size_drawn() {
+        let u = "https://yt3.googleusercontent.com/abc=w60-h60-l90-rj";
+        assert_eq!(super::sharper_url(u, 400), "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj");
+        assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w1500-h625-p-l90-rj", 400), "https://lh3.googleusercontent.com/x=w1500-h625-p-l90-rj");
+        assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w120-h50-p", 200), "https://lh3.googleusercontent.com/x=w226-h94-p");
+    }
+
     #[test]
     fn winter_greetings_follow_the_season() {
         use super::winter_greeting as g;

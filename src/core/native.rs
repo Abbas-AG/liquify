@@ -172,6 +172,94 @@ impl Browse {
         Ok(uris.iter().filter_map(|u| raw.get(u)).filter_map(|b| pb::Track::parse_from_bytes(b).ok()).collect())
     }
 
+    /// Another release of the song `uri` that plays for this account here, where Spotify
+    /// keeps `uri` itself from this country (see [`unavailable`]). Looked for in: its
+    /// relinked versions; `extra` (search results); the artist's releases in every regional
+    /// version Spotify lists (a song left out of one album is often on a single, a deluxe
+    /// edition, a compilation or another country's version). Only the same recording
+    /// ([`same_recording`]), the same ISRC first. None when no release plays here.
+    pub async fn stand_in(&self, uri: &str, extra: &[String]) -> Result<Option<String>> {
+        let m = self.market().ok_or_else(|| anyhow!("the account's country isn't known yet"))?;
+        let orig = self.raw_tracks(&[uri.to_string()]).await?.into_iter().next().ok_or_else(|| anyhow!("song not found"))?;
+        if let Some(alt) = orig.alternative.iter().find(|a| blocked(a, &m).is_none()) {
+            return Ok(gid_uri("track", alt.gid()));
+        }
+        let mut cands: Vec<String> = extra.iter().filter(|u| u.as_str() != uri && u.starts_with("spotify:track:")).cloned().collect();
+        match self.release_candidates(&orig).await {
+            Ok(more) => cands.extend(more),
+            Err(e) => log::info!("another version: the artist's releases weren't read ({e:#})"),
+        }
+        self.pick(uri, &orig, &m, cands).await
+    }
+
+    /// [`Browse::stand_in`] among `cands` only (search results; nothing else is read).
+    pub async fn stand_in_among(&self, uri: &str, cands: &[String]) -> Result<Option<String>> {
+        let m = self.market().ok_or_else(|| anyhow!("the account's country isn't known yet"))?;
+        let cands: Vec<String> = cands.iter().filter(|u| u.as_str() != uri && u.starts_with("spotify:track:")).cloned().collect();
+        if cands.is_empty() {
+            return Ok(None);
+        }
+        let orig = self.raw_tracks(&[uri.to_string()]).await?.into_iter().next().ok_or_else(|| anyhow!("song not found"))?;
+        self.pick(uri, &orig, &m, cands).await
+    }
+
+    /// The best of `cands` that is `orig`'s recording and plays here.
+    async fn pick(&self, uri: &str, orig: &pb::Track, m: &Market, mut cands: Vec<String>) -> Result<Option<String>> {
+        let mut seen = std::collections::HashSet::new();
+        cands.retain(|u| u != uri && seen.insert(u.clone()));
+        cands.truncate(300);
+        if cands.is_empty() {
+            return Ok(None);
+        }
+        let tracks = self.raw_tracks(&cands).await?;
+        Ok(tracks
+            .iter()
+            .filter_map(|t| Some((same_recording(orig, t), playable_as(t, m)?)))
+            .filter(|(score, _)| *score > 0)
+            .max_by_key(|(score, _)| *score)
+            .map(|(_, u)| u))
+    }
+
+    /// Songs on its artists' releases (all regional versions) titled as `orig` is.
+    async fn release_candidates(&self, orig: &pb::Track) -> Result<Vec<String>> {
+        let want = core_title(orig.name());
+        if want.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut albums: Vec<String> = vec![];
+        // The credited artists at once (each is a round trip).
+        let ids: Vec<String> = orig.artist.iter().take(3).filter_map(|a| SpotifyId::from_raw(a.gid()).ok()).map(|a| a.to_base62()).collect();
+        let protos = futures_util::future::join_all(ids.iter().map(|id| self.artist_proto(id))).await;
+        for a in protos.into_iter().flatten() {
+            albums.extend(
+                [&a.album_group, &a.single_group, &a.compilation_group, &a.appears_on_group]
+                    .into_iter()
+                    .flat_map(|groups| groups.iter().flat_map(|g| g.album.iter()))
+                    .filter_map(|al| gid_uri("album", al.gid())),
+            );
+        }
+        let mut seen = std::collections::HashSet::new();
+        albums.retain(|u| seen.insert(u.clone()));
+        albums.truncate(500);
+        if albums.is_empty() {
+            return Ok(vec![]);
+        }
+        let raw = self.batch(ExtensionKind::ALBUM_V4, &albums).await?;
+        let mut out = vec![];
+        for b in raw.values() {
+            let Ok(al) = pb::Album::parse_from_bytes(b) else { continue };
+            let single = core_title(al.name()) == want;
+            for t in al.disc.iter().flat_map(|d| d.track.iter()) {
+                // Album listings may name their songs or not: unnamed ones count on a
+                // release named as the song (a single).
+                if (t.name().is_empty() && single) || (!t.name().is_empty() && core_title(t.name()) == want) {
+                    out.extend(gid_uri("track", t.gid()));
+                }
+            }
+        }
+        Ok(out)
+    }
+
     /// Forget the cached collection (after the user saves or removes something).
     /// A raw spclient JSON request (probes and the recommendation calls).
     pub async fn spclient_json(&self, method: &str, ep: &str, body: Option<&str>) -> Result<Value> {
@@ -257,6 +345,7 @@ impl Browse {
             ["me", "following"] if arg("type").as_deref() == Some("artist") => self.followed_artists().await,
             ["me", "tracks"] => return Some(self.liked(offset, num("limit", 50).clamp(1, 200)).await),
             ["me", "library", "contains"] => return Some(self.contains(&arg("uris").unwrap_or_default()).await),
+            ["tracks", id] => self.tracks(&[format!("spotify:track:{id}")]).await.and_then(|mut v| v.pop().ok_or_else(|| anyhow!("Spotify doesn't know this song"))),
             ["albums", id] => self.album(id).await,
             ["playlists", id] => self.playlist_header(id).await,
             ["playlists", id, "items"] | ["playlists", id, "tracks"] => match self.playlist_snapshot(id).await {
@@ -301,6 +390,8 @@ impl Browse {
     /// and failures fall back to the username).
     async fn owner_name(&self, user: &str) -> String {
         if user == "spotify" {
+            // Cached too: the lists read the names from the cache afterwards.
+            self.owners.lock().insert(user.to_string(), "Spotify".into());
             return "Spotify".into();
         }
         if let Some(n) = self.owners.lock().get(user) {
@@ -372,7 +463,7 @@ impl Browse {
                 continue;
             };
             let owner = m.owner_username().to_string();
-            let owner_name = self.owners.lock().get(&owner).cloned().unwrap_or_else(|| owner.clone());
+            let owner_name = self.owners.lock().get(&owner).cloned().unwrap_or_else(|| if owner == "spotify" { "Spotify".into() } else { owner.clone() });
             let images = mosaics.remove(&id).unwrap_or_else(|| list_images(&m.attributes));
             out.push(json!({
                 "id": id, "uri": uri,
@@ -1085,7 +1176,7 @@ fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-fn gid_uri(kind: &str, gid: &[u8]) -> Option<String> {
+pub fn gid_uri(kind: &str, gid: &[u8]) -> Option<String> {
     let id = SpotifyId::from_raw(gid).ok()?.to_base62();
     Some(format!("spotify:{kind}:{id}"))
 }
@@ -1237,6 +1328,61 @@ pub fn unavailable(t: &pb::Track, m: &Market) -> Option<&'static str> {
         return None;
     }
     Some(own)
+}
+
+/// A song's title as the releases of one recording share it: lowercase letters and digits,
+/// without the notes that differ between releases ("(feat. …)", "- Remastered 2011",
+/// "[Single Version]"). Notes that name another recording (a remix, a live take) stay.
+pub fn core_title(t: &str) -> String {
+    const RELEASE_NOTES: [&str; 16] =
+        ["feat", "ft.", "with ", "remaster", "version", "mono", "stereo", "explicit", "clean", "single", "album", "bonus", "deluxe", "edition", "original mix", "radio edit"];
+    let lower = t.to_lowercase();
+    let about_release = |note: &str| RELEASE_NOTES.iter().any(|w| note.contains(w)) && !note.contains("remix") && !note.contains("live");
+    let dashes = lower.replace(" – ", " - ").replace(" — ", " - ");
+    let mut s = dashes.as_str();
+    if let Some(i) = s.find(" - ")
+        && about_release(&s[i..])
+    {
+        s = &s[..i];
+    }
+    // Bracketed notes: dropped when they are about the release.
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(open) = rest.find(['(', '[']) {
+        out.push_str(&rest[..open]);
+        let close = rest[open..].find([')', ']']).map(|c| open + c + 1).unwrap_or(rest.len());
+        let note = &rest[open..close];
+        if !about_release(note) {
+            out.push_str(note);
+        }
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out.chars().filter(|c| c.is_alphanumeric()).collect()
+}
+
+/// Whether `c` is the recording `orig` is (on another release): 2 = the same ISRC (the
+/// recording's own code), 1 = the same title, an artist in common and nearly the same
+/// length (3 s), 0 = not.
+pub fn same_recording(orig: &pb::Track, c: &pb::Track) -> u8 {
+    let isrc = |t: &pb::Track| t.external_id.iter().find(|e| e.type_().eq_ignore_ascii_case("isrc")).map(|e| e.id().to_ascii_uppercase()).filter(|i| !i.is_empty());
+    if let (Some(a), Some(b)) = (isrc(orig), isrc(c))
+        && a == b
+    {
+        return 2;
+    }
+    let title = core_title(orig.name());
+    let near = (orig.duration() - c.duration()).abs() <= 3000;
+    let artist = orig.artist.iter().any(|a| c.artist.iter().any(|b| (!a.gid().is_empty() && a.gid() == b.gid()) || (!a.name().is_empty() && a.name().eq_ignore_ascii_case(b.name()))));
+    u8::from(near && artist && !title.is_empty() && title == core_title(c.name()))
+}
+
+/// The ID `t` plays under here: its own, or a relinked version's; None when it doesn't.
+fn playable_as(t: &pb::Track, m: &Market) -> Option<String> {
+    if blocked(t, m).is_none() {
+        return gid_uri("track", t.gid());
+    }
+    t.alternative.iter().find(|a| blocked(a, m).is_none()).and_then(|a| gid_uri("track", a.gid()))
 }
 
 fn blocked(t: &pb::Track, m: &Market) -> Option<&'static str> {
@@ -1540,6 +1686,42 @@ mod proto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_notes_are_left_out_of_a_songs_title() {
+        assert_eq!(core_title("See You Again (feat. Kali Uchis)"), "seeyouagain");
+        assert_eq!(core_title("Heroes - 2017 Remaster"), "heroes");
+        assert_eq!(core_title("Cupid – Twin Ver. (FIFTY FIFTY) – Sped Up Version"), core_title("Cupid – Twin Ver. (FIFTY FIFTY) - Sped Up Version"));
+        assert_eq!(core_title("Blue Hair [Single Version]"), "bluehair");
+        // Another recording isn't the same song.
+        assert_ne!(core_title("Automatic Driver - Tyler, The Creator Remix"), core_title("Automatic Driver"));
+        assert_ne!(core_title("Creep (Live)"), core_title("Creep"));
+        assert_eq!(core_title("Amnesty (I)"), "amnestyi");
+    }
+
+    #[test]
+    fn another_release_counts_only_for_the_same_recording() {
+        let track = |name: &str, ms: i32, artist: &[u8], isrc: &str| {
+            let mut t = pb::Track::new();
+            t.set_name(name.into());
+            t.set_duration(ms);
+            let mut a = pb::Artist::new();
+            a.set_gid(artist.to_vec());
+            t.artist.push(a);
+            if !isrc.is_empty() {
+                let mut e = pb::ExternalId::new();
+                e.set_type("isrc".into());
+                e.set_id(isrc.into());
+                t.external_id.push(e);
+            }
+            t
+        };
+        let orig = track("See You Again (feat. Kali Uchis)", 180_386, b"tyler", "USQX91701275");
+        assert_eq!(same_recording(&orig, &track("Anything", 1, b"x", "usqx91701275")), 2, "same ISRC");
+        assert_eq!(same_recording(&orig, &track("See You Again", 181_000, b"tyler", "")), 1, "same title, artist, length");
+        assert_eq!(same_recording(&orig, &track("See You Again", 200_000, b"tyler", "")), 0, "another length");
+        assert_eq!(same_recording(&orig, &track("See You Again", 180_386, b"other", "")), 0, "another artist");
+    }
 
     /// A playlist fixture: `n` rows where every 7th row repeats an earlier
     /// song, every 11th is a song Spotify has no data for, every 13th a

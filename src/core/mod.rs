@@ -17,3 +17,4 @@ pub mod recommend;
 pub mod spotify_api;
 pub mod webcache;
 pub mod writes;
+pub mod youtube;

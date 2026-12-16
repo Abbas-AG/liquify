@@ -2,45 +2,93 @@
 
 <img src="assets/128x128@2x.png" width="112" alt="Liquify icon">
 
-# Liquify
+# Liquify Frozen ❄️
 
-### Your music and Spotify, in liquid glass. 🫧🎧
+### Your music, Spotify and YouTube Music, in liquid glass. 🫧🎧
 
-A native Linux music player that feels like jelly and runs like a rocket.<br>
-Your own files, Spotify Premium *and* Spotify Free — in one tiny, buttery-smooth app.
-
-<sub>Formerly <b>Riffle</b>: same app, new name. Updating keeps your settings, library and sign-in.</sub>
+A native music player for Linux and Android that feels like jelly and runs like a rocket.<br>
+Your own files, Spotify (Premium *and* Free) and YouTube Music with no account, in one buttery-smooth app.
 
 [![Download](https://img.shields.io/github/v/release/Abbas-AG/liquify?label=download&color=8b5cf6&style=for-the-badge)](https://github.com/Abbas-AG/liquify/releases/latest)
 ![Linux](https://img.shields.io/badge/Linux-any%20distro-1793d1?style=for-the-badge&logo=linux&logoColor=white)
+![Android](https://img.shields.io/badge/Android-8%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-dea584?style=for-the-badge&logo=rust&logoColor=white)
 ![MIT](https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge)
 
-<img src="docs/screenshots/now-playing.webp" width="860" alt="Liquify's Now Playing screen">
+<img src="docs/screenshots/now-playing.webp" width="860" alt="The full player: a moonlit cover above glass controls">
 
 </div>
 
 ---
 
-## ⚡ Install in one line
+## ⚡ Install
+
+**Linux**, any distribution:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/Abbas-AG/liquify/main/install.sh | sh
 ```
 
-That's it. Liquify shows up in your app menu. 🎉
+It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have it. On **Arch** you can take the package from the [latest release](https://github.com/Abbas-AG/liquify/releases/latest) instead: `sudo pacman -U liquify-frozen-*.pkg.tar.zst`.
 
-Works on **Ubuntu, Fedora, Debian, Mint, Pop!_OS, Arch, Manjaro, openSUSE, Zorin, elementary, Void…** — anything that runs Flatpak (the script sets Flatpak up if you don't have it).
+**Android** 8 or newer (64-bit ARM): download **[liquify.apk](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.apk)** and open it. Android asks once to allow apps from your browser.
 
 <details>
-<summary><b>Rather click than type?</b></summary>
+<summary><b>Rather click than type on Linux?</b></summary>
 
 1. Download **[liquify.flatpak](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.flatpak)**
-2. Double-click it — GNOME Software or KDE Discover installs it.
+2. Double-click it: GNOME Software or KDE Discover installs it.
 
 </details>
 
-**Updates are automatic-ish:** when a new version is out, Liquify pops up *"Liquify X is out — Update"*. One click, it installs and restarts. ✨
+When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, one click installs it and restarts.
+
+---
+
+## 🆕 New in 0.2.0
+
+- 🟥 **YouTube Music, built in.** No account. Home, search, albums, playlists, artists, radio and lyrics, played by Liquify's own engine.
+- 🔀 **Play *everything* from YouTube Music.** One switch, and your Spotify playlists play from there too: same lists, same covers, same hearts. Spotify's hidden player never starts, which saves about 510 MB of memory on a computer.
+- 📱 **Two ways to sign in on your phone**: Spotify's page, or scan a code from your computer.
+- ⚡ **Quicker everywhere**: you're in a second after signing in, and Spotify songs start in about 2 s.
+- 🌍 **Songs Spotify doesn't have in your country** play anyway, from another release of them or from YouTube Music.
+- ❄️ **Snow.** With real six-armed crystals. It settles when you stop looking at it (and you can switch it off).
+
+Everything else is in the **[changelog](CHANGELOG.md)**.
+
+<table>
+<tr>
+<td><img src="docs/screenshots/playlist.webp" alt="A Spotify playlist, playing"></td>
+<td><img src="docs/screenshots/youtube-music.webp" alt="YouTube Music's Home with Christmas lights"></td>
+</tr>
+<tr>
+<td align="center"><sub>Your Spotify playlists, lit by the song</sub></td>
+<td align="center"><sub>YouTube Music, no account needed</sub></td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/album.webp" alt="An album page with recommended songs"></td>
+<td><img src="docs/screenshots/sound.webp" alt="The equaliser"></td>
+</tr>
+<tr>
+<td align="center"><sub>Album pages, with songs that go with them</sub></td>
+<td align="center"><sub>Drag the EQ, crank the bass</sub></td>
+</tr>
+</table>
+
+### On your phone
+
+<table>
+<tr>
+<td><img src="docs/screenshots/phone-home.webp" alt="Home on a phone"></td>
+<td><img src="docs/screenshots/phone-now-playing.webp" alt="The full player on a phone"></td>
+<td><img src="docs/screenshots/phone-sign-in.webp" alt="The two ways to sign in on a phone"></td>
+</tr>
+<tr>
+<td align="center"><sub>Home</sub></td>
+<td align="center"><sub>Swipe the cover for the next song</sub></td>
+<td align="center"><sub>Sign in here, or scan a code</sub></td>
+</tr>
+</table>
 
 ---
 
@@ -48,31 +96,41 @@ Works on **Ubuntu, Fedora, Debian, Mint, Pop!_OS, Arch, Manjaro, openSUSE, Zorin
 
 |  |  |
 |---|---|
-| 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack — gapless and bit-perfect |
-| 🟢 **Spotify Premium** | Plays right inside Liquify |
-| 🆓 **Spotify Free** | Full songs, through Spotify's own player running hidden inside Liquify. No browser, no Spotify app |
-| 🔑 **One sign-in** | On Spotify's own page. Then it just stays signed in |
-| 🫧 **Liquid Glass** | Real refracting glass, jelly sliders, springy switches, glowing light that follows your pointer |
-| 🚀 **Fast** | Draws at your monitor's refresh rate (60 → 280 Hz) and uses **zero CPU when idle** |
-| 🎚️ **Sound** | Bass boost, 7-band EQ with presets, stereo width, reverb |
-| 🎤 **Extras** | Synced lyrics, queue, mini player, media keys, lock-screen controls, tray, notifications |
+| 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack: gapless and bit-perfect |
+| 🟢 **Spotify Premium and Free** | Full songs, through Spotify's own player running hidden inside Liquify. No browser, no Spotify app |
+| 🟥 **YouTube Music** | Songs start in about a second, the next one is ready before you press Next, and played songs stay on your device for offline |
+| 🔀 **One or the other** | Spotify's library with Spotify's sound, or with YouTube Music's |
+| 🫧 **Liquid Glass** | Real refracting glass, jelly sliders, springy switches, light that follows your pointer |
+| 🚀 **Fast** | Draws at your screen's refresh rate (60 → 280 Hz) and uses next to nothing when idle |
+| 🎚️ **Sound** | Bass boost, 7-band EQ with presets, stereo width, reverb (reverb on Linux only) |
+| 🎤 **Extras** | Synced lyrics, queue, Smart Shuffle, mini player, media keys, lock-screen controls, tray, notifications |
 
-<table>
-<tr>
-<td><img src="docs/screenshots/library.webp" alt="Albums"></td>
-<td><img src="docs/screenshots/album.webp" alt="An album"></td>
-</tr>
-<tr>
-<td align="center"><sub>Your albums, as glass cards</sub></td>
-<td align="center"><sub>Album pages lit by their cover</sub></td>
-</tr>
-<tr>
-<td colspan="2"><img src="docs/screenshots/sound.webp" alt="Sound effects"></td>
-</tr>
-<tr>
-<td colspan="2" align="center"><sub>Drag the EQ, crank the bass</sub></td>
-</tr>
-</table>
+---
+
+## 🔑 Signing in to Spotify
+
+You only need this for Spotify. Local music and YouTube Music work without it.
+
+**On a computer:** click *Sign in with Spotify*. Spotify's own page opens in a small window. Sign in, press *Continue*, done.
+
+**On a phone**, pick one:
+
+1. **Sign in with Spotify**: Spotify's page opens inside Liquify. Use your Spotify email there (Google's sign-in doesn't work inside apps).
+2. **Scan the code on your computer**: if Liquify on your computer is signed in, open *Settings → Account → Set up your phone* there and point your phone at the code. No password, and Google accounts work too.
+
+> The code *is* your sign-in: anyone who scans it is signed in as you. It hides itself after two minutes. Don't share pictures of it.
+
+---
+
+## 🔀 Play everything from YouTube Music
+
+*Settings → Playback → Play everything from YouTube Music.*
+
+<img src="docs/screenshots/play-from-youtube.webp" alt="The switch in Settings">
+
+Liquify finds each of your Spotify songs on YouTube Music by title, artist and length (119 of 120 in a real library), remembers it, and plays it on its own engine. Playlists, likes and covers stay Spotify's. The rare song that isn't there plays on Spotify's player, and your list goes on after it.
+
+Good for: less memory and battery, gapless playback, the equaliser on everything, and songs missing on Spotify in your country. The catch: Spotify doesn't count these plays, so they don't shape its recommendations or your Wrapped.
 
 ---
 
@@ -94,25 +152,28 @@ Works on **Ubuntu, Fedora, Debian, Mint, Pop!_OS, Arch, Manjaro, openSUSE, Zorin
 ## 🤔 FAQ
 
 **Does Spotify Free really play full songs?**<br>
-Yes. Liquify runs Spotify's own web player as a hidden engine, so it plays exactly what Spotify's website would — signed in as you.
+Yes. Liquify runs Spotify's own web player as a hidden engine, signed in as you.
 
 **What about ads?**<br>
-Spotify Free has ads. Liquify has an optional ad blocker (Settings → Account, on by default) that swaps ad audio for silence. It's against Spotify's terms of use — switch it off if you'd rather keep Spotify's ads. Song plays are still reported to Spotify as usual.
+Spotify Free has ads. Liquify has an optional ad blocker (Settings → Account, on by default) that swaps ad audio for silence. It's against Spotify's terms of use, so switch it off if you'd rather keep the ads. YouTube Music's songs are played directly, without its web player, which is against YouTube's terms too.
 
-**Some songs are greyed out?**<br>
-They aren't available in your country. Liquify shows them like Spotify does and skips them.
+**Some songs have a little globe?**<br>
+Spotify doesn't have them in your country. Liquify plays another release of the same recording, your own copy, or YouTube Music's.
 
 **Is my login safe?**<br>
-You sign in on Spotify's own page in your own browser, and none of Liquify's code runs on it, so Liquify never reads your password. It keeps Spotify's tokens in your home folder, readable only by you.
+You sign in on Spotify's own page, none of Liquify's code runs on it, and Liquify never sees your password. It keeps Spotify's tokens in your home folder (on Android: its private storage), readable only by you.
 
 **Where is my music?**<br>
-Liquify reads `~/Music` by default. Add other folders in Settings → Library.
+Liquify reads `~/Music` by default (on Android: Music and Download). Add other folders in Settings → Library on Linux.
 
 **How do I uninstall?**<br>
-`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too).
+`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name.
 
-**It says it can't start Spotify's player / no sound with Spotify Free?**<br>
-The first Free play downloads Google's Widevine module (like Firefox does). Give it a few seconds on the first go.
+**No sound with Spotify at first?**<br>
+On Linux the first Spotify song downloads Google's Widevine module, as Firefox does. Give it a few seconds on the first go.
+
+**It's a beta?**<br>
+Yes. If something breaks: Settings → About → *Save log*, then [open an issue](https://github.com/Abbas-AG/liquify/issues).
 
 ---
 
@@ -151,6 +212,12 @@ cargo test
 ```
 </details>
 
+<details>
+<summary><b>Android</b></summary>
+
+See **[docs/ANDROID.md](docs/ANDROID.md)**.
+</details>
+
 Curious how it all works — the glass renderer, the Spotify engine, the measurements? Read **[docs/TECHNICAL.md](docs/TECHNICAL.md)**. What changed: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ---
@@ -160,8 +227,10 @@ Curious how it all works — the glass renderer, the Spotify engine, the measure
 - UI: [Slint](https://slint.dev) (Royalty-free license — see Settings → About) with a tuned [femtovg](https://github.com/femtovg/femtovg) renderer
 - Spotify: [librespot](https://github.com/librespot-org/librespot) (MIT)
 - Liquid Glass material ported from [Glass-HQ/liquid-glass](https://github.com/Glass-HQ/liquid-glass) (MIT); jelly motion inspired by [liquid-glass-react](https://github.com/rdev/liquid-glass-react) and [liquid_glass_widgets](https://github.com/sdegenaar/liquid_glass_widgets)
+- YouTube Music: an approach learned from [limusic](https://github.com/SimoHypers/limusic)
+- The phone's code scanner: [ZXing](https://github.com/zxing/zxing) (Apache-2.0)
 - Font: [Inter](https://rsms.me/inter/) (SIL OFL)
 
-Liquify is MIT licensed. Spotify is a trademark of Spotify AB; Liquify isn't affiliated with or endorsed by Spotify.
+Liquify is MIT licensed. Spotify is a trademark of Spotify AB, and YouTube Music of Google LLC; Liquify isn't affiliated with or endorsed by either.
 
 <div align="center"><sub>Made with 🎧 and way too many springs.</sub></div>

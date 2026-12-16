@@ -93,17 +93,29 @@ fn open_sink(rate: Option<u32>) -> Result<MixerDeviceSink, String> {
     Ok(sink)
 }
 
+/// A file, or a YouTube Music song still downloading.
+trait Media: std::io::Read + std::io::Seek + Send + Sync {}
+impl<T: std::io::Read + std::io::Seek + Send + Sync> Media for T {}
+
 struct Opened {
-    dec: Decoder<BufReader<std::fs::File>>,
+    dec: Decoder<BufReader<Box<dyn Media>>>,
     rate: u32,
     channels: u16,
     duration_ms: u64,
 }
 
 fn open_file(path: &Path) -> Result<Opened, String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    let mut b = Decoder::builder().with_data(BufReader::new(file)).with_byte_len(len).with_seekable(true).with_gapless(true);
+    // A YouTube Music song still downloading plays from what's in, as it comes in (from
+    // its start only: it can seek once it's all there).
+    let (media, len, seekable): (Box<dyn Media>, u64, bool) = match crate::core::youtube::growing(path) {
+        Some((g, len)) => (Box::new(g), len, false),
+        None => {
+            let file = std::fs::File::open(path).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
+            let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+            (Box::new(file), len, true)
+        }
+    };
+    let mut b = Decoder::builder().with_data(BufReader::new(media)).with_byte_len(len).with_seekable(seekable).with_gapless(true);
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         b = b.with_hint(ext);
     }
@@ -222,6 +234,12 @@ impl Engine {
     }
 
     fn start(&mut self, path: PathBuf, start_ms: u64, autoplay: bool) {
+        self.start_as(path, start_ms, autoplay, true)
+    }
+
+    /// `announce`: a new song (Started); false when the same one is opened again (another
+    /// output device, a seek that needed the whole file).
+    fn start_as(&mut self, path: PathBuf, start_ms: u64, autoplay: bool, announce: bool) {
         if let Some(p) = self.player.take() {
             p.stop();
         }
@@ -252,7 +270,9 @@ impl Engine {
                 output_rate: out_rate,
                 volume: self.volume,
             };
-            self.emit(LocalEvent::Started { path: path.clone(), duration_ms: o.duration_ms, gapless: false });
+            if announce {
+                self.emit(LocalEvent::Started { path: path.clone(), duration_ms: o.duration_ms, gapless: false });
+            }
             self.emit(LocalEvent::Position(start_ms));
             self.emit(LocalEvent::Playing(autoplay));
             Ok(())
@@ -402,7 +422,17 @@ impl Engine {
                 }
                 Some(Cmd::Seek(ms)) => {
                     if let Some(p) = &self.player {
-                        let _ = p.try_seek(Duration::from_millis(ms));
+                        // A song that started while downloading: opened again from its
+                        // whole file, there (if it's in by now).
+                        if p.try_seek(Duration::from_millis(ms)).is_err()
+                            && let Some(path) = self.current.clone()
+                            && crate::core::youtube::is_audio_file(&path)
+                            && crate::core::youtube::growing(&path).is_none()
+                            && path.exists()
+                        {
+                            let playing = self.playing;
+                            self.start_as(path, ms, playing, false);
+                        }
                         self.state.lock().position_ms = ms;
                         self.emit(LocalEvent::Position(ms));
                     }
@@ -426,7 +456,7 @@ impl Engine {
                     }
                     self.sink = None;
                     if let Some(path) = self.current.clone() {
-                        self.start(path, pos, was_playing);
+                        self.start_as(path, pos, was_playing, false);
                     }
                 }
                 None => {}
@@ -446,6 +476,19 @@ mod tests {
         assert_eq!(gain(100), 1.0);
         assert!((gain(50) - 0.125).abs() < 1e-6);
         assert_eq!(gain(200), 1.0);
+    }
+
+    /// `LIQUIFY_TEST_M4A=<file> cargo test -- --ignored streamed_m4a`: what a file read as
+    /// a stream (not seekable) reports.
+    #[test]
+    #[ignore]
+    fn streamed_m4a_reports_its_length() {
+        let p = std::env::var("LIQUIFY_TEST_M4A").expect("LIQUIFY_TEST_M4A");
+        let f = std::fs::File::open(&p).unwrap();
+        let len = f.metadata().unwrap().len();
+        let media: Box<dyn Media> = Box::new(f);
+        let dec = Decoder::builder().with_data(BufReader::new(media)).with_byte_len(len).with_seekable(false).with_hint("m4a").build().unwrap();
+        println!("streamed: {:?} at {} Hz", dec.total_duration(), dec.sample_rate());
     }
 
     #[test]

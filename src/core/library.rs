@@ -188,7 +188,9 @@ impl Library {
              CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, played_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
                source TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, target TEXT NOT NULL);
-             CREATE INDEX IF NOT EXISTS history_time ON history(played_at);",
+             CREATE INDEX IF NOT EXISTS history_time ON history(played_at);
+             CREATE TABLE IF NOT EXISTS saved_tracks(uri TEXT PRIMARY KEY, json TEXT NOT NULL,
+               added_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));",
         )?;
         Ok(Self { conn })
     }
@@ -413,6 +415,22 @@ impl Library {
         Ok(())
     }
     /// Record a play (local file path or Spotify URI). Keeps the newest 2000.
+    /// Songs saved in Liquify itself (YouTube Music's, without an account), newest first.
+    pub fn saved_tracks(&self) -> Result<Vec<crate::core::model::Track>> {
+        let mut st = self.conn.prepare("SELECT json FROM saved_tracks ORDER BY added_at DESC, rowid DESC")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.flatten().filter_map(|j| serde_json::from_str(&j).ok()).collect())
+    }
+
+    pub fn save_track(&self, t: &crate::core::model::Track, on: bool) -> Result<()> {
+        if on {
+            self.conn.execute("INSERT OR REPLACE INTO saved_tracks(uri, json) VALUES(?1, ?2)", rusqlite::params![t.uri, serde_json::to_string(t)?])?;
+        } else {
+            self.conn.execute("DELETE FROM saved_tracks WHERE uri = ?1", [&t.uri])?;
+        }
+        Ok(())
+    }
+
     pub fn history_add(&self, source: &str, title: &str, artist: &str, album: &str, target: &str) -> Result<()> {
         self.conn.execute(
             "INSERT INTO history(source,title,artist,album,target) VALUES(?1,?2,?3,?4,?5)",

@@ -305,7 +305,6 @@ export component PlayButton inherits GlassButton {
 export component CardTile inherits Rectangle {
     in property <Card> card;
     in property <length> art-size: 168px;
-    in property <int> appear-index: 0;
     width: art-size;
     height: art-size + 60px;
     property <bool> shown;
@@ -315,7 +314,7 @@ export component CardTile inherits Rectangle {
     }
     changed card => { if !card.has-image && card.title != "" { State.card-art(card.list, card.index, root.art-size); } }
     opacity: shown ? 1 : 0;
-    animate opacity { duration: 320ms; delay: min(root.appear-index, 10) * Motion.stagger; easing: ease-out; }
+    animate opacity { duration: Motion.full ? 120ms : 0ms; easing: ease-out; }
     property <bool> hot: ta.has-hover;
     property <bool> sheen-prime;
     property <bool> sheen-go;
@@ -354,6 +353,8 @@ export component CardTile inherits Rectangle {
                 drop-shadow-color: Theme.dark ? #0000008c : #1b1e2a40;
                 opacity: root.hot ? 1 : 0;
                 animate opacity { duration: Motion.glow; }
+                // (Not drawn at all while unseen: every frame paid for its big shadow.)
+                visible: self.opacity > 0;
             }
             Artwork {
                 source: root.card.image;
@@ -368,6 +369,7 @@ export component CardTile inherits Rectangle {
                 background: @linear-gradient(160deg, #ffffff26 0%, #ffffff00 55%);
                 opacity: root.hot ? 1 : 0;
                 animate opacity { duration: Motion.glow; }
+                visible: self.opacity > 0;
             }
             // and a sheen that sweeps across it once as the pointer arrives
             if root.sheen-prime: Rectangle {
@@ -483,6 +485,8 @@ export component TrackRow inherits Rectangle {
     callback add();
     property <bool> selected: State.sel-list == root.data.list && State.sel-index == root.data.index;
     property <bool> hot: ta.has-hover;
+    // A YouTube Music song the pointer rests on: its audio is looked up ahead of a click.
+    changed hot => { if root.hot && root.data.youtube { State.row-hover(root.data.list, root.data.index); } }
     height: 56px;
     init => { if root.show-art && !data.has-image { State.row-art(data.list, data.index); } }
     changed data => { if root.show-art && !data.has-image { State.row-art(data.list, data.index); } }
@@ -596,7 +600,7 @@ export component TrackRow inherits Rectangle {
                     icon: root.data.active && State.np-playing ? Icons.pause : Icons.play;
                     tint: root.data.active ? Theme.accent : Theme.text;
                     opacity: root.hot ? 1 : 0;
-                    visible: root.hot && root.data.playable;
+                    visible: root.hot;
                     clicked => {
                         if root.data.active && State.np-playing { State.toggle-play(); }
                         else { State.play-row(root.data.list, root.data.index); }
@@ -611,10 +615,10 @@ export component TrackRow inherits Rectangle {
                 source: root.data.image;
                 has-image: root.data.has-image;
                 shimmer: false;
-                // Not playable here: dimmed by a veil (no opacity layer).
+                // Not on Spotify in this country: a light veil (it plays from elsewhere).
                 if !root.data.playable: Rectangle {
                     border-radius: 8px;
-                    background: Theme.base.with-alpha(0.6);
+                    background: Theme.base.with-alpha(0.3);
                 }
             }
             VerticalLayout {
@@ -625,7 +629,7 @@ export component TrackRow inherits Rectangle {
                 min-width: 0px;
                 Text {
                     text: root.data.title;
-                    color: root.data.active ? Theme.accent : root.data.playable ? Theme.text : Theme.text-3;
+                    color: root.data.active ? Theme.accent : root.data.playable ? Theme.text : Theme.text-2;
                     font-size: 14.5px;
                     font-weight: 560;
                     overflow: elide;
@@ -633,6 +637,9 @@ export component TrackRow inherits Rectangle {
                 HorizontalLayout {
                     spacing: 6px;
                     if root.data.pick: Icon { y: 1px; source: Icons.sparkle; width: 14px; height: 14px; tint: Theme.accent; }
+                    // Spotify keeps it from this country: it plays from another release, the
+                    // listener's own copy or YouTube Music (a tap finds out which).
+                    if !root.data.playable && !root.data.local: Icon { y: 1px; source: Icons.globe; width: 13px; height: 13px; tint: Theme.text-3; }
                     if root.data.explicit: Rectangle {
                         width: 15px;
                         height: 15px;
@@ -661,7 +668,7 @@ export component TrackRow inherits Rectangle {
             }
             // Add to a playlist: the song's playlist picker, right under the button. (Rows
             // that already offer "Add" to the list on screen don't need a second one.)
-            if !root.add-button: ToolbarButton {
+            if !root.add-button && !root.data.youtube: ToolbarButton {
                 label: "Add " + root.data.title + " to a playlist";
                 y: (parent.height - self.height) / 2;
                 size: Motion.touch ? 40px : 32px;
@@ -725,7 +732,6 @@ export component TrackRow inherits Rectangle {
             }
         }
     }
-    opacity: root.data.playable ? 1.0 : 0.45;
 }
 
 // ================================================================== Sections
@@ -735,6 +741,9 @@ export component SectionTitle inherits Text {
     color: Theme.text;
     font-family: Theme.display-font;
     letter-spacing: -0.2px;
+    // A long title ("Because you played …") ends in an ellipsis instead of widening
+    // the page past a phone's screen.
+    overflow: elide;
 }
 
 // A carousel of cards. Hovering it shows glass page buttons that glide the
@@ -770,7 +779,6 @@ export component CardRow inherits Rectangle {
                 for c[i] in root.cards: CardTile {
                     card: c;
                     art-size: root.art-size;
-                    appear-index: i;
                 }
             }
         }
@@ -843,6 +851,7 @@ export component EmptyState inherits VerticalLayout {
         if root.action != "": GlassButton { text: root.action; tint: Theme.accent; foreground: Theme.on-accent; height: 40px; clicked => { root.act(); } }
         if root.action2 != "": ActionButton { text: root.action2; height: 40px; clicked => { root.act2(); } }
     }
+    @children
 }
 
 // Inline notice (small messages inside pages).

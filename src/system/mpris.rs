@@ -3,7 +3,7 @@
 
 use super::{SysCmd, SysTx};
 use crate::core::model::Art;
-use crate::playback::{NowPlaying, Repeat, Source};
+use crate::playback::{NowPlaying, Repeat};
 use mpris_server::zbus::fdo;
 use mpris_server::{LoopStatus, Metadata, PlaybackRate, PlaybackStatus, PlayerInterface, Property, RootInterface, Server, Signal, Time, TrackId, Volume};
 use std::path::PathBuf;
@@ -63,8 +63,10 @@ impl Mpris {
         if let Some(a) = art {
             b = b.art_url(a);
         }
-        if np.source == Source::Spotify && np.target.starts_with("spotify:track:") {
+        if np.target.starts_with("spotify:track:") {
             b = b.url(format!("https://open.spotify.com/track/{}", np.target.trim_start_matches("spotify:track:")));
+        } else if let Some(id) = crate::core::youtube::video_id(&np.target) {
+            b = b.url(format!("https://music.youtube.com/watch?v={id}"));
         }
         b.build()
     }
@@ -285,7 +287,7 @@ mod tests {
         assert_eq!(status(&np), PlaybackStatus::Stopped);
         np.target = "/home/x/My Song.flac".into();
         np.title = "x".into();
-        np.source = Source::Local;
+        np.source = crate::playback::Source::Local;
         let id = track_id(&np);
         assert!(id.as_str().starts_with("/org/liquify/track/t"));
         assert_eq!(id, track_id(&np), "stable");

@@ -297,7 +297,26 @@ impl GraphicsBackend for OpenGLBackend {
         surface: GLWindowSurface,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         match surface {
-            GLWindowSurface::Screen => self.opengl_context.borrow().swap_buffers(),
+            // Liquify patch: with the graphics memory full (a local AI model or a game holds it)
+            // the driver can't get the next buffer for a moment. The frame waits for it (a
+            // minute at most; the music plays on, it isn't on this thread) instead of the app
+            // ending there and then.
+            GLWindowSurface::Screen => {
+                let mut tries = 0;
+                loop {
+                    let r = self.opengl_context.borrow().swap_buffers();
+                    match r {
+                        Err(e) if tries < 170 && e.to_string().contains("out of memory") => {
+                            if tries == 0 {
+                                eprintln!("The graphics memory is full; waiting to show the next frame");
+                            }
+                            tries += 1;
+                            std::thread::sleep(std::time::Duration::from_millis(if tries < 60 { 50 } else { 500 }));
+                        }
+                        r => return r,
+                    }
+                }
+            }
             // Rendered offscreen, and outside a draw request: presenting would push a frame
             // to the window that nothing asked for.
             GLWindowSurface::Snapshot(_) => Ok(()),

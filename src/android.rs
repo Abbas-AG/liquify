@@ -129,8 +129,29 @@ fn install_fonts(app: &slint::android::AndroidApp) {
             return;
         }
     }
-    unsafe { std::env::set_var("SLINT_FONT_PATH", &path) };
+    // After Inter, the phone's own fonts for what Inter has no letters for (Arabic, Chinese,
+    // Japanese, Korean, Hebrew…): without them those titles showed as boxes.
+    let mut fonts = vec![path];
+    fonts.extend(FALLBACK_FONTS.iter().map(|f| std::path::Path::new("/system/fonts").join(f)).filter(|p| p.exists()));
+    match std::env::join_paths(&fonts) {
+        Ok(list) => unsafe { std::env::set_var("SLINT_FONT_PATH", list) },
+        Err(_) => unsafe { std::env::set_var("SLINT_FONT_PATH", &fonts[0]) },
+    }
 }
+
+/// System fonts for scripts Inter doesn't cover, AOSP's names (those missing are skipped).
+const FALLBACK_FONTS: [&str; 10] = [
+    "NotoNaskhArabicUI-Regular.ttf",
+    "NotoNaskhArabicUI-Bold.ttf",
+    "NotoSansArabic-Regular.ttf",
+    "NotoSansCJK-Regular.ttc",
+    "NotoSansHebrew-Regular.ttf",
+    "NotoSansThai-Regular.ttf",
+    "NotoSansDevanagari-Regular.otf",
+    "NotoSansDevanagariUI-VF.ttf",
+    "NotoSansArmenian-VF.ttf",
+    "NotoSansGeorgian-VF.ttf",
+];
 
 /// GPU time per frame, measured on the GPU's own clock (EXT_disjoint_timer_query), for
 /// tuning: on with `adb shell setprop debug.liquify.gputime 1` before Liquify starts; it
@@ -262,7 +283,8 @@ fn follow_now_playing(
                 duration_ms: np.duration_ms,
                 position_ms: np.position_now(),
                 playing: np.playing,
-                active: np.active(),
+                // A song only restored (nothing played yet) doesn't put up the media card.
+                active: np.active() && !np.restored,
                 can_prev: np.can_prev,
                 can_next: np.can_next,
                 can_seek: np.can_seek,
@@ -335,7 +357,16 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         .build()?;
     let _guard = rt.enter();
 
-    let settings = config::load_settings();
+    let mut settings = config::load_settings();
+    // Once: the old 5 minutes before Spotify's player rests become the phone's 30 (a song
+    // started after it rested waited for its ~5 s boot).
+    if !settings.phone_idle_30 {
+        if settings.webplayer_idle_minutes == 5 {
+            settings.webplayer_idle_minutes = 30;
+        }
+        settings.phone_idle_30 = true;
+        let _ = config::save_settings(&settings);
+    }
     let library = Arc::new(Mutex::new(Library::open(&config::data_dir().join("library.sqlite3"))?));
     let spotify = Arc::new(Spotify::new());
     let art = Arc::new(ArtCache::new(spotify.http().clone(), config::cache_dir().join("art")));
@@ -344,6 +375,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         rt.spawn_blocking(move || a.prune_disk());
     }
     let (player, np_rx, notices) = Player::new(library.clone());
+    player.set_elsewhere(crate::playback::elsewhere::Elsewhere::new((*spotify).clone(), library.clone(), player.engine.clone()));
     let (sys_tx, mut sys_rx) = tokio::sync::mpsc::unbounded_channel::<crate::system::SysCmd>();
 
     slint::android::init_with_event_listener(app, |e| {
@@ -356,10 +388,15 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         // The bass visualizer only runs while Liquify is in front.
         if let PollEvent::Main(m @ (MainEvent::Pause | MainEvent::Resume { .. })) = e {
             let front = !matches!(m, MainEvent::Pause);
+            if !front {
+                slint::Timer::single_shot(std::time::Duration::ZERO, crate::ui::release_text_focus);
+            }
             // Back in front after PairActivity handed over the computer's code (a resume,
             // not always a focus change).
             if front {
                 slint::Timer::single_shot(std::time::Duration::from_millis(300), crate::ui::take_pair_link);
+                // Back in Liquify: Spotify's player gets ready again if it stopped while idle.
+                slint::Timer::single_shot(std::time::Duration::from_millis(600), crate::ui::prewarm_now);
             }
             crate::ui::visualizer::FOREGROUND.store(front, std::sync::atomic::Ordering::Relaxed);
             slint::Timer::single_shot(std::time::Duration::ZERO, || crate::ui::with_ctx(crate::ui::visualizer::refresh));

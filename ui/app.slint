@@ -69,44 +69,103 @@ component BassLight inherits Rectangle {
 }
 
 // ------------------------------------------------------------------ Snow
-// Liquify Frozen: snow falling behind the glass, in three depths (far flakes small, dim
-// and slow; near ones bigger, softer and quicker), each swaying on its own. One clock
-// drives it (`t`, seconds) from a timer: 60 frames a second on a desktop, 30 on a phone
-// (heat and battery), and nothing at all with Reduce Motion or the snowfall off. Every
-// flake's place is a function of the clock and its index (no state per flake).
+// Liquify Frozen: snow falling behind the glass, in depth. Far flakes are small, dim, slow
+// and twinkle; nearer ones bigger and softer; the nearest are out of focus (wide, faint
+// bokeh), and a few are real six-armed crystals turning as they fall. One wind moves them
+// all, in slow gusts, the near ones further (parallax), and every flake also sways on its
+// own. One clock drives it (`t`, seconds) from a timer at 60 frames a second; nothing runs
+// with Reduce Motion or the snowfall off. It settles out 20 s after the last touch or
+// pointer move (State.snow-awake) and falls again with the next: each frame redraws the
+// whole window (measured on the phone at 30 fps: 15.9 % of a core while it falls), so a
+// window nobody touches costs nothing. Every flake's place is a function of the clock and
+// its index (no state per flake).
 component Snowfall inherits Rectangle {
-    in property <int> count: State.phone ? 46 : 84;
+    in property <int> count: State.phone ? 52 : 96;
+    in property <int> crystals: State.phone ? 7 : 12;
     property <bool> on: State.frozen && State.snowfall && Motion.full;
     property <float> t;
+    // The wind: two slow swells (~11 s and ~32 s), as a sideways shift of every flake.
+    property <length> wind: 64px * (Math.sin(root.t * 0.09 * 360deg) * 0.62 + Math.sin((root.t * 0.031 * 360 + 40) * 1deg) * 0.38);
     clip: true;
-    visible: on;
+    opacity: State.snow-awake ? 1 : 0;
+    animate opacity { duration: 1400ms; easing: ease-in-out; }
+    visible: on && self.opacity > 0;
     tick := Timer {
-        interval: State.phone ? 33ms : 16ms;
-        running: root.on;
-        triggered => { root.t = animation-tick() / 1ms / 1000; State.winter-t = root.t; }
+        interval: 16ms;
+        running: root.on && root.opacity > 0;
+        triggered => {
+            root.t = animation-tick() / 1ms / 1000;
+            State.winter-t = root.t;
+            if floor(root.t * 4) / 4 != State.winter-slow { State.winter-slow = floor(root.t * 4) / 4; }
+        }
     }
-    for i in root.count: Rectangle {
-        // Fixed per flake: fractions spread evenly (golden-ratio steps) and depth 0..2.
+    // (Every flake is a small ready-made picture the graphics chip scales: gradients with
+    // more stops cost the renderer a texture each, every frame. Measured on the phone at
+    // 60 fps: gradients 59.6 % of a core.)
+    for i in root.count: Image {
+        // Fixed per flake: fractions spread evenly (golden-ratio steps) and depth 0..3.
         property <float> a: Math.mod(i * 0.6180339, 1);
         property <float> b: Math.mod(i * 0.7548777 + 0.31, 1);
         property <float> c: Math.mod(i * 0.5698403 + 0.67, 1);
-        property <int> depth: Math.mod(i, 7) < 4 ? 0 : Math.mod(i, 7) < 6 ? 1 : 2;
-        property <length> d: (depth == 0 ? 2.8px : depth == 1 ? 4.4px : 8px) * (0.75 + 0.5 * b);
-        property <float> speed: (depth == 0 ? 18 : depth == 1 ? 32 : 52) * (0.8 + 0.4 * c);   // px per second
-        property <length> span: root.height + 40px;
-        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 20px;
-        property <length> sway: (depth == 0 ? 8px : depth == 1 ? 16px : 26px) * Math.sin((root.t * (0.35 + 0.4 * b) * 360 + a * 360) * 1deg);
-        x: a * (root.width + 40px) - 20px + sway;
+        property <int> depth: Math.mod(i, 9) < 4 ? 0 : Math.mod(i, 9) < 7 ? 1 : Math.mod(i, 9) < 8 ? 2 : 3;
+        property <length> d: (depth == 0 ? 4px : depth == 1 ? 6.5px : depth == 2 ? 10.5px : 22px) * (0.75 + 0.5 * b);
+        property <float> speed: (depth == 0 ? 16 : depth == 1 ? 30 : depth == 2 ? 48 : 70) * (0.8 + 0.4 * c);   // px per second
+        property <float> parallax: depth == 0 ? 0.3 : depth == 1 ? 0.6 : depth == 2 ? 1.0 : 1.45;
+        property <length> span: root.height + 60px;
+        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 30px;
+        property <length> sway: (depth == 0 ? 7px : depth == 1 ? 14px : depth == 2 ? 24px : 34px) * Math.sin((root.t * (0.3 + 0.4 * b) * 360 + a * 360) * 1deg);
+        // Far flakes catch the light now and then.
+        property <float> twinkle: depth == 0 ? 0.72 + 0.28 * Math.sin((root.t * (1.1 + 1.6 * c) * 360 + b * 360) * 1deg) : 1;
+        x: Math.mod((a * (root.width + 80px) + sway + root.wind * parallax) / 1px, (root.width + 80px) / 1px) * 1px - 40px;
         y: fall;
         width: d;
         height: d;
-        border-radius: d / 2;
-        opacity: (depth == 0 ? 0.45 : depth == 1 ? 0.7 : 0.85) * (Theme.dark ? 1 : 0.9);
-        background: depth == 2
-            ? @radial-gradient(circle, #ffffff 0%, #ffffffcc 35%, #ffffff00 100%)
-            : (Theme.dark ? #f4f9ff : #ffffff);
-        drop-shadow-blur: Theme.dark ? 0px : 3px;
-        drop-shadow-color: #7fa6cc66;
+        opacity: (depth == 0 ? 0.55 : depth == 1 ? 0.85 : depth == 2 ? 0.95 : 0.9) * twinkle;
+        // Soft-edged: a bright core fading out (ui/icons/flake-soft.png). The out-of-focus
+        // ones as a lens shows them (bokeh): a faint body and a brighter rim.
+        source: depth == 3 ? @image-url("icons/flake-bokeh.png") : @image-url("icons/flake-soft.png");
+        image-rendering: smooth;
+        // Light: blue-grey flakes, white wouldn't show.
+        colorize: Theme.dark ? transparent : #9dbcdc;
+    }
+    // A few real crystals, near, turning as they fall, each with a soft glow.
+    for j in root.crystals: Rectangle {
+        property <float> a: Math.mod(j * 0.381966 + 0.13, 1);
+        property <float> b: Math.mod(j * 0.7548777 + 0.52, 1);
+        property <float> c: Math.mod(j * 0.5698403 + 0.21, 1);
+        property <length> d: (State.phone ? 20px : 22px) * (0.75 + 0.6 * b);
+        property <float> speed: 36 * (0.75 + 0.5 * c);
+        property <length> span: root.height + 80px;
+        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 40px;
+        property <length> sway: 22px * Math.sin((root.t * (0.25 + 0.3 * b) * 360 + a * 360) * 1deg);
+        x: Math.mod((a * (root.width + 80px) + sway + root.wind * 1.15) / 1px, (root.width + 80px) / 1px) * 1px - 40px;
+        y: fall;
+        width: d;
+        height: d;
+        // On each picture, not on this group: a group's own opacity renders it into a
+        // layer of its own, every frame.
+        property <float> glint: (Theme.dark ? 0.92 : 1) * (0.8 + 0.2 * Math.sin((root.t * 0.4 * 360 + b * 360) * 1deg));
+        Image {
+            opacity: parent.glint;
+            x: -parent.width * 0.4;
+            y: -parent.height * 0.4;
+            width: parent.width * 1.8;
+            height: parent.height * 1.8;
+            source: @image-url("icons/flake-glow.png");
+            image-rendering: smooth;
+            colorize: Theme.dark ? transparent : #7fa6cc;
+        }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            opacity: parent.glint;
+            // A picture rendered once (128 px): an SVG is drawn again at each size, and a
+            // turning picture changes size every frame (measured: half the phone's CPU).
+            source: @image-url("icons/snowflake.png");
+            image-rendering: smooth;
+            rotation-angle: (root.t * (b < 0.5 ? -1 : 1) * (14 + 22 * c) + a * 360) * 1deg;
+            colorize: Theme.dark ? transparent : #8fb0d4;
+        }
     }
 }
 
@@ -117,6 +176,9 @@ component Snowfall inherits Rectangle {
 // Each mound is a smooth filled curve drawn at its own pixel size: it looks the same at
 // any width.
 export component SnowCap inherits Rectangle {
+    // A layer of its own: its curves and gradients are drawn again only when its glints
+    // move (4 times a second), not with every snow frame.
+    cache-rendering-hint: true;
     in property <length> radius: 26px;
     property <length> inset: root.radius * 0.8;
     property <length> span: max(0px, root.width - root.inset * 2);
@@ -159,7 +221,7 @@ export component SnowCap inherits Rectangle {
     for g in 3: Rectangle {
         property <int> at: Math.mod(g * 2 + 1, root.n);
         property <float> f: Math.mod(at * 0.6180339 + 0.2, 1);
-        property <float> beat: 0.5 + 0.5 * Math.sin((State.winter-t * (90 + g * 35) + g * 120) * 1deg);
+        property <float> beat: 0.5 + 0.5 * Math.sin((State.winter-slow * (90 + g * 35) + g * 120) * 1deg);
         x: root.inset + (at + 0.38 + 0.2 * f) * root.step;
         y: -(6px + 6px * f) + 3px;
         width: 2.5px;
@@ -332,12 +394,13 @@ component NavItem inherits Rectangle {
 // tap goes there, and holding and dragging slides the lens across with a
 // jelly trail, landing where it's let go.
 component PhoneNav inherits GlassTabs {
-    labels: ["Home", "Search", "Library", "Local Music", "Settings"];
+    labels: ["Home", "Search", "Library", "Local", "Settings"];
     values: ["home", "search", "library", "local", "settings"];
     icons: [Icons.home, Icons.search, Icons.library, Icons.local, Icons.settings];
+    captions: true;
     current: State.page;
     item-min: 56px;
-    icon-size: 22px;
+    icon-size: 21px;
     elevated: true;
     picked(v) => {
         if v == "settings" { State.settings-list = true; }
@@ -797,10 +860,11 @@ component LyricsPanel inherits Rectangle {
                 wrap: word-wrap;
                 overflow: elide;
                 vertical-alignment: center;
+                horizontal-alignment: State.lyrics-rtl ? right : left;
                 color: Theme.text;
                 opacity: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.28 : 0.45;
                 transform-scale: i == State.lyric-index ? 1.0 : 0.94;
-                transform-origin: { x: 0px, y: self.height / 2 };
+                transform-origin: { x: State.lyrics-rtl ? self.width : 0px, y: self.height / 2 };
                 animate opacity { duration: 380ms; }
                 animate transform-scale { duration: Motion.full ? 520ms : 0ms; easing: spring(0.2); }
             }
@@ -811,7 +875,7 @@ component LyricsPanel inherits Rectangle {
         content-height: plain.preferred-height + 40px;
         plain := VerticalLayout {
             spacing: 10px;
-            for l in State.lyrics: Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; }
+            for l in State.lyrics: Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
         }
     }
 }
@@ -1000,7 +1064,7 @@ component NowPlaying inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             Text { text: "PLAYING FROM"; color: Theme.text-3; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
-            Text { text: State.np-album != "" ? State.np-album : "Liquify"; color: Theme.text; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
+            Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? "YouTube Music" : "Liquify"; color: Theme.text; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
         }
         // The mini player is a small desktop window: on a phone, an empty place
         // keeps the title centred.
@@ -1257,7 +1321,7 @@ component NowPlaying inherits Rectangle {
                     if State.np-can-like: HorizontalLayout {
                         alignment: end;
                         spacing: 0px;
-                        ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
+                        if !State.np-youtube: ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
                         ToolbarButton { y: parent.height - self.height; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.like-current(); } }
                     }
                 }
@@ -1359,7 +1423,7 @@ component MiniPlayer inherits Rectangle {
     init => { shown = true; }
     Backdrop { }
     BassLight { cx: parent.width / 2; cy: parent.height * 0.4; size: max(parent.width, parent.height) * 1.1; }
-    Snowfall { count: 24; }
+    Snowfall { count: 26; crystals: 4; }
     GlassSurface {
         x: 8px;
         y: 8px;
@@ -1487,7 +1551,7 @@ export component AppWindow inherits Window {
     // A phone: pages full width beneath the status bar; navigation in a bar
     // along the bottom, above the gesture bar, with the player bar over it.
     property <bool> phone: State.phone;
-    property <length> nav-h: 62px;
+    property <length> nav-h: 66px;
     property <length> nav-y: self.height - State.safe-bottom - root.nav-h - 8px;
     // Switching to or from the mini player destroys the other layout, and
     // with it whatever had focus: hand focus back to the shortcut scope.
@@ -1531,15 +1595,12 @@ export component AppWindow inherits Window {
                 height: parent.height - self.y;
                 clip: true;
                 page := Rectangle {
-                    // direction-aware page transition: a short travel on the
-                    // layout spring with a fade, never a bare cross-fade
-                    opacity: State.entering ? 0 : 1;
-                    x: State.entering ? 28px * State.nav-dir : 0px;
-                    animate opacity { duration: State.entering ? 0ms : 220ms; easing: ease-out; }
-                    animate x { duration: State.entering ? 0ms : Motion.sheet; easing: spring(0.2); }
-                    // and settles into place from a hair smaller, on a spring
-                    transform-scale: State.entering && Motion.full ? 0.985 : 1.0;
-                    animate transform-scale { duration: State.entering ? 0ms : Motion.sheet; easing: spring(0.24); }
+                    // Tabs swap at once (as a tab bar does); opening a list or going back
+                    // from one slides a little, quickly, from where it comes.
+                    opacity: State.entering ? 0.4 : 1;
+                    x: State.entering ? 20px * State.nav-dir : 0px;
+                    animate opacity { duration: State.entering ? 0ms : (Motion.full ? 160ms : 0ms); easing: ease-out; }
+                    animate x { duration: State.entering ? 0ms : (Motion.full ? 200ms : 0ms); easing: ease-out; }
                     if State.page == "home": HomePage { }
                     if State.page == "search": SearchPage { }
                     if State.page == "library": LibraryPage { }
@@ -1666,7 +1727,7 @@ export component AppWindow inherits Window {
                             font-size: 14px;
                             text: State.pair-stage == "making" ? "Getting your sign-in ready…"
                                 : State.pair-stage == "error" ? State.pair-error
-                                : "1. Point your phone's camera at the code and open its link.\n2. Tap Open Liquify.\nThe code is your sign-in: anyone who scans it signs in as you, so only your phone. It hides itself in " + State.pair-seconds + " s.";
+                                : "On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code is your sign-in: anyone who scans it signs in as you, so only your phone. It hides itself in " + State.pair-seconds + " s.";
                         }
                         HorizontalLayout {
                             alignment: end;

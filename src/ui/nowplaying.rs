@@ -42,6 +42,7 @@ fn on_notice(c: &mut Ctx, n: Notice) {
     match n {
         Notice::Error(e) => c.error(e),
         Notice::Info(m) => c.toast(m, false),
+        Notice::Link(m, action, link) => c.toast_link(m, &action, link),
         Notice::PlayerTakesOver(why) => {
             super::actions::arm_player_signin();
             if let Some(m) = why {
@@ -107,9 +108,10 @@ fn on_notice(c: &mut Ctx, n: Notice) {
                 let player = c.svc.player.clone();
                 c.svc.rt.spawn(async move {
                     // Android builds the WebView on the thread that also brings Liquify's
-                    // window up: after the first screen, not in its way.
+                    // window up: after the first screen (~0.3 s), not in its way. Every
+                    // second here is a second more before the first song can start.
                     #[cfg(target_os = "android")]
-                    tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                    tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
                     player.prewarm().await
                 });
             }
@@ -213,9 +215,10 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_can_next(np.can_next);
     s.set_np_can_prev(np.can_prev);
     s.set_np_can_seek(np.can_seek);
-    let spotify_track = np.source == Source::Spotify && np.target.starts_with("spotify:track:");
+    let spotify_track = np.target.starts_with("spotify:track:");
     s.set_np_has_album(!np.album_uri.is_empty());
-    s.set_np_has_artist(np.artist_uri.starts_with("spotify:artist:"));
+    s.set_np_has_artist(np.artist_uri.starts_with("spotify:artist:") || np.artist_uri.starts_with("ytmusic:artist:"));
+    s.set_np_youtube(crate::core::youtube::is_youtube(&np.target));
     let was_target = c.np.target.clone();
     c.np = np.clone();
     c.sync_np_liked();
@@ -546,6 +549,8 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
     let http = c.svc.spotify.http().clone();
     let (title, artist, album, dur) = (np.title.clone(), np.artist.split(", ").next().unwrap_or("").to_string(), np.album.clone(), np.duration_ms);
     let target = np.target.clone();
+    let yt = c.svc.player.youtube.clone();
+    let song = target.clone();
     c.spawn(
         async move {
             let secs = (dur + 500) / 1000;
@@ -553,12 +558,51 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
             let k2 = key.clone();
             let l2 = lib.clone();
             let cached = tokio::task::spawn_blocking(move || l2.lock().lyrics_get(&k2).ok().flatten()).await.ok().flatten();
+            // (A "none" kept from before YouTube Music was asked too is asked again.)
             if let Some(json) = cached
                 && let Ok(l) = serde_json::from_str::<lyrics::Lyrics>(&json)
+                && (l.found || l.source == "none")
             {
                 return Ok(l);
             }
-            let l = lyrics::fetch_lyrics(&http, &title, &artist, &album, secs).await?;
+            // YouTube Music's songs: its own lyrics first (timed, from Musixmatch); other
+            // songs: LRCLIB's, and YouTube Music's when LRCLIB has none with timing.
+            let mut l = match crate::core::youtube::video_id(&song) {
+                Some(id) => {
+                    let theirs = yt.lyrics(id).await.ok().flatten();
+                    match theirs {
+                        Some(l) if l.synced.is_some() => l,
+                        // Timed lines from LRCLIB beat YouTube Music's plain ones.
+                        theirs => match lyrics::fetch_lyrics(&http, &title, &artist, &album, secs).await {
+                            Ok(l) if l.synced.is_some() || l.instrumental => l,
+                            Ok(l) => theirs.unwrap_or(l),
+                            Err(e) => theirs.ok_or(e)?,
+                        },
+                    }
+                }
+                None => {
+                    let lrclib = lyrics::fetch_lyrics(&http, &title, &artist, &album, secs).await;
+                    if lrclib.as_ref().is_ok_and(|l| l.synced.is_some() || l.instrumental) {
+                        lrclib?
+                    } else {
+                        let probe = crate::core::model::Track { title: title.clone(), artists: vec![(artist.clone(), String::new())], duration_ms: dur, ..Default::default() };
+                        let found = yt.find_song(&probe).await.ok().flatten();
+                        let theirs = match found.as_ref().and_then(|t| crate::core::youtube::video_id(&t.uri)) {
+                            Some(id) => yt.lyrics(id).await.ok().flatten(),
+                            None => None,
+                        };
+                        match (theirs, lrclib) {
+                            (Some(y), Ok(l)) if y.synced.is_some() || !l.found => y,
+                            (_, Ok(l)) => l,
+                            (Some(y), Err(_)) => y,
+                            (None, Err(e)) => return Err(e),
+                        }
+                    }
+                }
+            };
+            if !l.found {
+                l.source = "none".into();
+            }
             if let Ok(json) = serde_json::to_string(&l) {
                 let _ = tokio::task::spawn_blocking(move || lib.lock().lyrics_put(&key, &json)).await;
             }
@@ -578,6 +622,7 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
                 Ok(l) if l.synced.is_some() => {
                     c.lyrics = lyrics::parse_lrc(l.synced.as_deref().unwrap_or(""));
                     s.set_lyrics_synced(true);
+                    s.set_lyrics_rtl(super::lyrics_rtl(&c.lyrics));
                     s.set_lyrics(super::lyric_lines(&c.lyrics));
                     s.set_lyrics_status(ss(""));
                     retick(c);
@@ -586,12 +631,13 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
                 Ok(l) if l.plain.is_some() => {
                     c.lyrics = l.plain.unwrap_or_default().lines().map(|t| lyrics::Line { ms: 0, text: t.to_string() }).collect();
                     s.set_lyrics_synced(false);
+                    s.set_lyrics_rtl(super::lyrics_rtl(&c.lyrics));
                     s.set_lyrics(super::lyric_lines(&c.lyrics));
                     s.set_lyrics_status(ss(""));
                 }
                 Ok(_) => {
                     c.lyrics.clear();
-                    s.set_lyrics_status(ss("No lyrics found for this song on LRCLIB."));
+                    s.set_lyrics_status(ss("No lyrics found for this song."));
                 }
                 Err(e) => {
                     log::info!("lyrics: {e:#}");
@@ -623,8 +669,18 @@ pub(crate) fn load_queue(c: &mut Ctx) {
         Source::Local | Source::None => {
             let marked = c.svc.player.local_upcoming_marked(200);
             c.queue_picks = marked.iter().filter(|(_, p)| *p).map(|(t, _)| t.target().to_string()).collect();
-            let up: Vec<_> = marked.into_iter().map(|(t, _)| t).collect();
-            s.set_queue_note(ss(if up.is_empty() {
+            let mut up: Vec<_> = marked.into_iter().map(|(t, _)| t).collect();
+            // A song from YouTube Music in place of a Spotify one: its list goes on after it.
+            let spotify_after = up.is_empty() && {
+                up = c.svc.player.stand_in_upcoming(200);
+                !up.is_empty()
+            };
+            let youtube = crate::core::youtube::is_youtube(&c.np.target) || c.np.target.starts_with("spotify:");
+            s.set_queue_note(ss(if spotify_after {
+                "Playing from YouTube Music · then on Spotify, from your list"
+            } else if up.is_empty() && youtube {
+                "YouTube Music's radio goes on after this song."
+            } else if up.is_empty() {
                 "Nothing queued. Use “Add to queue” from a song's ⋯ menu."
             } else if c.np.smart {
                 "Smart Shuffle: songs with a sparkle are recommended for this list"
@@ -640,6 +696,15 @@ pub(crate) fn load_queue(c: &mut Ctx) {
             // Spotify's own picks can come in between). Known here, so no Web API call.
             let up = c.svc.player.web_upcoming(200);
             s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else { "Next from the list you started" }));
+            let m = c.set_rows("queue", up, None);
+            s.set_queue_rows(m);
+            c.load_liked_flags("queue", None);
+        }
+        // A song from YouTube Music (Spotify keeps it from this country): the list it was
+        // in goes on after it, on Spotify.
+        Source::YouTube => {
+            let up = c.svc.player.stand_in_upcoming(200);
+            s.set_queue_note(ss(if up.is_empty() { "Playing from YouTube Music" } else { "Playing from YouTube Music · then on Spotify, from your list" }));
             let m = c.set_rows("queue", up, None);
             s.set_queue_rows(m);
             c.load_liked_flags("queue", None);

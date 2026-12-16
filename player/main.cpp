@@ -197,6 +197,11 @@ static QString signinUrl() {
   return u;
 }
 static bool signinMode() { return qEnvironmentVariableIsSet("LIQUIFY_WEB_SIGNIN_URL"); }
+// LIQUIFY_WEB_YTMUSIC: YouTube Music's web player (player/ytm.js), for songs Spotify keeps
+// from the listener's country. Its own profile; nothing of it is blocked (its ads play).
+static bool ytMode() { return qEnvironmentVariableIsSet("LIQUIFY_WEB_YTMUSIC"); }
+static const QString kYtSearch = QStringLiteral("https://music.youtube.com/search?q=");
+static const QString kYtWatch = QStringLiteral("https://music.youtube.com/watch?v=");
 
 // The loopback address Spotify sends the browser back to with Liquify's
 // authorisation (the redirect librespot registers: 127.0.0.1:8898/login).
@@ -206,6 +211,7 @@ static bool isLoopbackRedirect(const QUrl &u) {
 
 static QString startUrl() {
   if (signinMode()) return signinUrl().isEmpty() ? QString("about:blank") : signinUrl();
+  if (ytMode()) return QString("about:blank");   // YouTube Music loads only for a song (`load`)
   // Test hook: the bridge test loads a local page instead of Spotify.
   const QString t = qEnvironmentVariable("LIQUIFY_WEB_TEST_URL");
   // Start on a page without artwork or long lists: nothing is shown, and
@@ -232,7 +238,7 @@ protected:
     QJsonDocument d = QJsonDocument::fromJson(msg.mid(prefix.size()).toUtf8());
     if (!d.isObject()) return;
     const QString t = d.object().value("type").toString();
-    if (g_setActive && (t == "started" || t == "error" || t == "search_done")) g_setActive(false);
+    if (g_setActive && (t == "started" || t == "error" || t == "search_done" || t == "ytm_found" || t == "ytm_none" || t == "ytm_held")) g_setActive(false);
     // The bridge starts something again (Spotify ignored a press): the page
     // is shown meanwhile, as for any start, and the light page waits.
     if (t == "pressed_again") { if (g_setActive) g_setActive(true); if (g_restTimer) g_restTimer->stop(); }
@@ -328,7 +334,7 @@ int main(int argc, char **argv) {
   // Persistent, Liquify-only profile: the web player's own login cookies live here.
   // (Named before Riffle became Liquify; the name is internal, and keeping it
   // keeps the profile's Spotify sign-in exactly as it was.)
-  auto *profile = new QWebEngineProfile("riffle-spotify", &app);
+  auto *profile = new QWebEngineProfile(ytMode() ? "liquify-ytmusic" : "riffle-spotify", &app);
   profile->setPersistentStoragePath(dataDir);
   profile->setCachePath(cacheDir);
   profile->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
@@ -345,11 +351,11 @@ int main(int argc, char **argv) {
   profile->setSpellCheckEnabled(false);
 
   g_adblock = new AdBlock();
-  g_adblock->on = qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" && !signinMode();
-  g_adblock->passAll = signinMode();
+  g_adblock->on = qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" && !signinMode() && !ytMode();
+  g_adblock->passAll = signinMode() || ytMode();
   profile->setUrlRequestInterceptor(g_adblock);
 
-  QFile f(":/bridge.js");
+  QFile f(ytMode() ? ":/ytm.js" : ":/bridge.js");
   if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "bridge script missing\n"); return 3; }
   const QString bridgeSource = QString::fromUtf8(f.readAll());
   // The bridge starts with the blocker's current state: installed again on
@@ -365,11 +371,12 @@ int main(int argc, char **argv) {
     profile->scripts()->insert(s);
   };
   // The bridge drives the player; the sign-in pages get nothing injected.
-  if (!signinMode()) installBridge(g_adblock->on);
+  // (YouTube Music: its ad blocker lives in its page script; no request of it is blocked.)
+  if (!signinMode()) installBridge(ytMode() ? qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" : g_adblock->on.load());
 
   Window win;
   g_mainWindow = &win;
-  win.setWindowTitle(signinMode() ? "Sign in to Spotify · Liquify" : "Liquify · Spotify");
+  win.setWindowTitle(signinMode() ? "Sign in to Spotify · Liquify" : ytMode() ? "Liquify · YouTube Music" : "Liquify · Spotify");
   win.setWindowIcon(QIcon::fromTheme(appId));
   if (signinMode()) win.resize(500, 840); else win.resize(1000, 760);
   auto *view = new QWebEngineView(&win);
@@ -476,6 +483,13 @@ int main(int argc, char **argv) {
     settle->setSingleShot(true);
     settle->setInterval(qEnvironmentVariableIsSet("LIQUIFY_WEB_SIGNIN_SETTLE_MS") ? qEnvironmentVariableIntValue("LIQUIFY_WEB_SIGNIN_SETTLE_MS") : 1200);
     QObject::connect(settle, &QTimer::timeout, &win, showWin);
+    // A page that never settles (a slow or stalled network, a script that keeps it
+    // busy): the window comes up anyway, so the person sees where it is (a silent
+    // check reports that the person is needed instead).
+    auto *stall = new QTimer(&app);
+    stall->setSingleShot(true);
+    QObject::connect(stall, &QTimer::timeout, &win, showWin);
+    stall->start(hiddenOnly ? 20000 : 8000);
     g_onSigninRedirect = [&win, settle]() {
       if (redirected) return;
       redirected = true;
@@ -595,6 +609,20 @@ int main(int argc, char **argv) {
       emitLine({{"type", "adblock"}, {"on", on}, {"blocked", g_adblock->blocked.load()}});
     }
     else if (cmd == "reload") { view->load(QUrl(startUrl())); }
+    // YouTube Music: its search for a song, with what Liquify wants after #lqy= (ytm.js
+    // reads it). Only YouTube Music's own search address.
+    else if (cmd == "load" && ytMode()) {
+      const QString url = c.value("url").toString();
+      if (!(url.startsWith(kYtSearch) || url.startsWith(kYtWatch)) || url.size() > 4000) { emitLine({{"type", "error"}, {"message", "bad address"}}); return; }
+      if (g_setActive) g_setActive(true);
+      view->load(QUrl(url));
+    }
+    else if (cmd == "ytm" && ytMode()) {
+      const QString op = c.value("op").toString();
+      if (op != "play" && op != "pause" && op != "seek" && op != "stop" && op != "go") return;
+      const double t = qBound(0.0, c.value("t").toDouble(), 24 * 3600.0);
+      page->runJavaScript(QString("window.__lqy && window.__lqy.act('%1', %2)").arg(op).arg(t));
+    }
     else if (cmd == "rest") { page->runJavaScript("window.__liquify && window.__liquify.rest()"); }
     else if (cmd == "quit") { win.reallyQuit = true; app.quit(); }
   };

@@ -58,7 +58,7 @@
       configurable: true, enumerable: d.enumerable,
       // The page reads back what it set (it may compare before setting again).
       get() { const v = d.get.call(this); return this.__liquifyAdSrc && v === silent ? this.__liquifyAdSrc : v; },
-      set(v) { d.set.call(this, swapAd(this, v)); },
+      set(v) { R.srcAt = Date.now(); d.set.call(this, swapAd(this, v)); },
     });
     const setAttr = Element.prototype.setAttribute;
     Element.prototype.setAttribute = function (name, value) {
@@ -344,7 +344,8 @@
   // A start that hasn't happened yet (openAndPlay waiting for its page or
   // row). Returns whether there was one.
   const cancelPending = () => {
-    let had = !!(R.pending && R.pending.play);
+    let had = !!(R.pending && R.pending.play) || !!R.fastPending;
+    R.fastPending = null;
     try {
       const s = JSON.parse(sessionStorage.getItem("liquify.pending") || "null");
       had = had || !!(s && s.play);
@@ -492,10 +493,87 @@
   // Open a page inside the single-page app (no reload; playback continues),
   // then start it: at row `index` (0-based) when given, else with the
   // page's play button. Survives a full reload via sessionStorage.
+  // ---------------------------------------------------------------- the player's own interface
+  // Spotify's page hands its player's interface (`playerAPI`) to its components through a
+  // React provider. Asked directly, a list starts at its row in ~1.6 s (measured, Dec 2026):
+  // no page to open, no row to wait for, scroll to and press (1.5-2.8 s, and the step that
+  // failed now and then). Found once; null until the page has it (the old way then).
+  let playerApi = null;
+  const findPlayerApi = () => {
+    if (playerApi) return playerApi;
+    try {
+      const main = document.getElementById("main");
+      if (!main) return null;
+      const host = [main, ...main.children].find((n) => Object.keys(n).some((k) => k.startsWith("__reactContainer$")))
+        || [...main.querySelectorAll("*")].find((n) => Object.keys(n).some((k) => k.startsWith("__reactContainer$") || k.startsWith("__reactFiber$")));
+      if (!host) return null;
+      const key = Object.keys(host).find((k) => k.startsWith("__reactContainer$") || k.startsWith("__reactFiber$"));
+      const stack = [host[key]];
+      for (let n = 0; stack.length && n < 40000; n++) {
+        const f = stack.pop();
+        if (!f) continue;
+        const a = f.memoizedProps && f.memoizedProps.playerAPI;
+        if (a && typeof a.play === "function" && typeof a.getState === "function") return (playerApi = a);
+        if (f.child) stack.push(f.child);
+        if (f.sibling) stack.push(f.sibling);
+      }
+    } catch (e) {}
+    return null;
+  };
+  R.findPlayerApi = findPlayerApi;
+  const contextOf = (path, a) => {
+    const m = /^\/(playlist|album|artist|track)\/([A-Za-z0-9]{22})$/.exec(path);
+    if (m) return "spotify:" + m[1] + ":" + m[2];
+    if (path === "/collection/tracks") return a._likedSongsUri || null;
+    return null;
+  };
+  // Lists the interface can start (a show or an episode goes the old way, and Liked Songs
+  // too when the page doesn't say what it calls them).
+  const startable = (path) => {
+    const a = findPlayerApi();
+    return a ? !!contextOf(path, a) : /^\/(playlist|album|artist|track)\/[A-Za-z0-9]{22}$/.test(path) || path === "/collection/tracks";
+  };
+  // A start through the interface: true when it was asked (the old way otherwise).
+  const fastStart = (path, index, uri) => {
+    const a = findPlayerApi();
+    const ctx = a && contextOf(path, a);
+    if (!ctx) return false;
+    // A playlist's or album's row by its place (the same song twice stays apart);
+    // Liked Songs by the song (its order is Spotify's to keep).
+    const opts = /^\/track\//.test(path) ? {} : path !== "/collection/tracks" && Number.isInteger(index) ? { skipTo: { index } } : uri ? { skipTo: { uri } } : {};
+    R.pending = null;
+    try { sessionStorage.removeItem("liquify.pending"); } catch (e) {}
+    const t0 = Date.now();
+    R.fastLast = { key: path + "#" + index + "#" + uri, t: t0 };
+    watchStart(now());
+    a.play({ uri: ctx }, {}, opts).catch((e) => send({ type: "error", message: "Spotify didn't start that (" + (e && e.message || e) + "). Try again." }));
+    send({ type: "started", index: Number.isInteger(index) ? index : null, fast: true, ms: Date.now() - t0 });
+    return true;
+  };
+
   R.openAndPlay = (path, play, index, uri, linked) => {
     // A page opened ahead of time (Liquify shows that list, so a click in
     // it starts at once) never replaces a start or a search under way.
     if (!play && ((R.pending && R.pending.play) || R.searching)) return;
+    // Starts go to the player's interface: a page opened ahead is no use then.
+    if (!play && findPlayerApi()) return;
+    // (Not before the page has settled its own session, nor while another device has
+    // the playback: the old way handles both.)
+    // The same start asked again within seconds: the quick way didn't take, so the old one.
+    const last = R.fastLast;
+    const again = !!last && last.key === path + "#" + index + "#" + uri && Date.now() - last.t > 1500 && Date.now() - last.t < 15000;
+    if (play && !again && !R.seekOnStart && !remoteDevice() && !R.slowStart && startable(path) && (findPlayerApi() || location.hostname === "open.spotify.com")) {
+      R.userPaused = false;
+      R.pausedAt = 0;
+      R.waitingPlay = null;
+      R.resuming = null;
+      if (settled() && fastStart(path, index, uri)) return;
+      // A page still starting: the start waits for it (tryPending), then goes the
+      // quick way; past 8 s without the interface, the old way.
+      R.fastPending = { path, index, uri, linked, t: Date.now() };
+      kick();
+      return;
+    }
     if (play) {
       R.userPaused = false;
       R.pausedAt = 0;
@@ -542,7 +620,7 @@
       tryPending();
       let stored = null;
       try { stored = sessionStorage.getItem("liquify.pending"); } catch (e) {}
-      if (!R.pending && !stored) { clearInterval(fast); fast = null; }
+      if (!R.pending && !stored && !R.fastPending) { clearInterval(fast); fast = null; }
     }, 60);
   };
 
@@ -639,12 +717,21 @@
     if (isSettled) return true;
     if (R.handlers.play && !handlersAt) handlersAt = Date.now();
     if (ms && ms.metadata && ms.metadata.title && !restoredAt) restoredAt = Date.now();
-    isSettled = (restoredAt && Date.now() - restoredAt > 600) || (handlersAt && Date.now() - handlersAt > 4000) || performance.now() > 20000;
+    isSettled = (restoredAt && Date.now() - restoredAt > 600) || (handlersAt && Date.now() - handlersAt > 4000) || performance.now() > 8000;
     return isSettled;
   };
   R.settled = settled;
 
   const tryPending = () => {
+    const f = R.fastPending;
+    if (f) {
+      if (settled() && !remoteDevice() && fastStart(f.path, f.index, f.uri)) { R.fastPending = null; return; }
+      if (Date.now() - f.t < 8000 && !remoteDevice() && startable(f.path)) return;
+      R.fastPending = null;
+      R.slowStart = true;
+      try { R.openAndPlay(f.path, true, f.index, f.uri, f.linked); } finally { R.slowStart = false; }
+      return;
+    }
     let p = R.pending;
     if (!p) {
       // A start that survived a full page load (kept, so its scroll state lasts).
@@ -653,7 +740,7 @@
     }
     if (!p) return;
     const done = () => { R.pending = null; try { sessionStorage.removeItem("liquify.pending"); } catch (e) {} };
-    if (Date.now() - p.t > 25000) {
+    if (Date.now() - p.t > 12000) {
       done();
       if (p.play) send({ type: "error", message: "Spotify didn't start that in time. Try again." });
       return;
@@ -676,6 +763,11 @@
       }
       return;
     }
+    // A song's own page: Spotify loads that song by itself ~1 s after the page opens
+    // (paused). Play pressed before that started the song (or the one loaded before)
+    // and then Spotify's own load put it back to 0:00 (seen on the phone, Dec 2026: a
+    // jump half a second in, every time). So the press waits for that load (2.5 s at most: seen at up to 2.25 s; Spotify then mostly starts the song itself).
+    if (/^\/track\//.test(p.path) && !(R.srcAt > p.t) && Date.now() - p.t < 2500) return;
     const btn = headerPlay();
     if (!btn || btn.disabled) return;
     done();
@@ -697,7 +789,7 @@
   // nothing is pressed: a slow start would otherwise resume the old song.
   const position = () => { const b = barPosition(); return b ? b.position : R.pos ? R.pos.position : null; };
   const now = () => ({ title: ms && ms.metadata ? ms.metadata.title : null, pos: position() });
-  const watchStart = (before, again) => { R.verify = { at: Date.now(), before, started: null, retried: false, again: again || null, pressedAgain: false }; };
+  const watchStart = (before, again) => { R.verify = { at: Date.now(), before, started: null, startedAt: 0, rewound: false, retried: false, again: again || null, pressedAgain: false }; };
   const norm = (t) => (t || "").toLowerCase().replace(/\s+/g, " ").trim();
   const checkStart = (pb) => {
     const v = R.verify;
@@ -711,7 +803,18 @@
       // position back near 0:00. From then on, play can only mean it;
       // what it does next is judged from the following report.
       const fresh = n.title !== v.before.title || (v.before.pos != null && v.before.pos > 2 && n.pos != null && n.pos < 2);
-      if (n.title && fresh) { v.started = n.title; return; }
+      if (n.title && fresh) { v.started = n.title; v.startedAt = Date.now(); return; }
+      // The song asked for was the one Spotify had loaded (restored where it was left):
+      // pressing it plays on from there. A song picked starts at its beginning.
+      const asked = v.again && v.again.title ? v.again.title : (/^\/track\//.test(location.pathname) ? pageSnap().title : "");
+      if (n.title && asked && norm(n.title) === norm(asked) && pb === "playing" && n.pos != null && n.pos > 3 && Date.now() - v.at > 800 && !v.rewound) {
+        v.rewound = true;
+        v.started = n.title;
+        v.startedAt = Date.now();
+        R.act("seekto", { seekTime: 0 });
+        send({ type: "rewound" });
+        return;
+      }
       // Nothing happened at all: Spotify ignored the press (seen live now
       // and then, just after it restored its last session). One more press
       // of that row after 4.5 s, and only when the song asked for isn't the
@@ -1230,6 +1333,12 @@
       const fresh = () => before === null || !before.includes(resultSig());
       await waitFor(() => onPath(base) && ((fresh() && ($('main [data-encore-id="listRow"]') || $('[data-testid="search-tracks-result"] [data-testid="tracklist-row"]') || $('[data-testid="top-result-card"]'))) || noResults()), 9000);
       if (stale()) return;
+      // Seen on a page that had just loaded (Dec 2026): the search's address was in, its
+      // rows not yet (the overview read as empty while 50 rows came a moment later).
+      // Its "No results found" can also show for a moment while results load: rows that
+      // come in time still count.
+      if (!listRows().length) await waitFor(() => listRows().length > 0 || $('[data-testid="top-result-card"]'), noResults() ? 2500 : 4000);
+      if (stale()) return;
       const list = listRows().length > 0;
       // The logged-out page's shelves fill in just after its songs; the
       // logged-in list renders over a few frames: read it once it holds still.
@@ -1239,7 +1348,7 @@
         await waitFor(() => { const n = listRows().length; still = n === seen ? still + 1 : 0; seen = n; return still >= 3; }, 1500);
       }
       if (stale()) return;
-      const empty = noResults();
+      const empty = !list && !$('[data-testid="top-result-card"]') && noResults();
       R.lastSig = resultSig();
       send({
         type: "search", id, phase: 1, empty,

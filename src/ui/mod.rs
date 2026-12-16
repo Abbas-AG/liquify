@@ -23,7 +23,7 @@ use crate::core::catalog::{self, Me};
 use crate::core::library::Library;
 use crate::core::model::{self, Art, Card, CardKind, Track};
 use crate::core::spotify_api::Spotify;
-use crate::playback::{NowPlaying, Player, Source};
+use crate::playback::{NowPlaying, Player};
 use parking_lot::Mutex;
 use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
@@ -169,6 +169,13 @@ pub(crate) struct Ctx {
     /// Playlists, Artists, Saved albums.
     pub home_spotify: [Option<UiSection>; 7],
     pub home_local: Vec<UiSection>,
+    /// Home's YouTube Music sections (kept between visits; refreshed on each).
+    pub home_youtube: Vec<UiSection>,
+    /// The row the pointer last came onto (list, index).
+    pub hovered: Option<(String, usize)>,
+    /// YouTube Music's Home as last read, and when.
+    pub home_youtube_shelves: Vec<crate::core::youtube::Shelf>,
+    pub home_youtube_at: Option<std::time::Instant>,
     /// Songs in the queue that Smart Shuffle added (marked there).
     pub queue_picks: std::collections::HashSet<String>,
     pub home_pending: usize,
@@ -419,6 +426,14 @@ impl Ctx {
         true
     }
 
+    /// A song shown in any list, by URI.
+    pub fn track_by_uri(&self, uri: &str) -> Option<Track> {
+        self.lists.values().find_map(|d| match d {
+            ListData::Rows { items, .. } => items.iter().find(|t| t.uri == uri).cloned(),
+            _ => None,
+        })
+    }
+
     pub fn rows(&self, list: &str) -> Option<(&[Track], Option<&String>)> {
         match self.lists.get(list)? {
             ListData::Rows { items, context, .. } => Some((items, context.as_ref())),
@@ -436,7 +451,7 @@ impl Ctx {
     fn ui_card(&mut self, list: &str, i: usize, c: &Card) -> UiCard {
         let size = self.thumb_px(176.0);
         let cached = self.images.get(&(c.art.key(), size));
-        let liked = c.kind == CardKind::Liked;
+        let liked = c.kind == CardKind::Liked || c.uri == crate::core::youtube::LIKED;
         let img = cached.or_else(|| liked.then(liked_cover));
         UiCard {
             list: ss(list),
@@ -482,6 +497,7 @@ impl Ctx {
             active,
             liked: self.liked_cache.get(&t.uri).copied().unwrap_or(false),
             local: t.is_local(),
+            youtube: crate::core::youtube::is_youtube(&t.uri),
             pick: list == "queue" && self.queue_picks.contains(t.target()),
         }
     }
@@ -589,7 +605,10 @@ impl Ctx {
     /// Android, the media notification) from the like cache: every change of the cache
     /// passes through here (via `refresh_rows`), so they never disagree with the rows.
     pub fn sync_np_liked(&mut self) {
-        let can = self.np.active() && self.np.source == Source::Spotify && self.np.target.starts_with("spotify:track:") && self.svc.spotify.has_refresh_token();
+        // (YouTube Music's songs are saved in Liquify itself: no account needed.)
+        let can = self.np.active()
+            && ((self.np.target.starts_with("spotify:track:") && self.svc.spotify.has_refresh_token())
+                || crate::core::youtube::is_youtube(&self.np.target));
         let liked = can && self.liked_cache.get(&self.np.target).copied().unwrap_or(false);
         if let Some(ui) = self.ui() {
             let s = ui.global::<State>();
@@ -689,6 +708,9 @@ impl Ctx {
 
     pub fn navigate_dir(&mut self, page: Page, push: bool, dir: i32) {
         self.page_failed = false;
+        // A list (album, playlist, artist…) opening or closing slides in; tabs swap at once.
+        let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings);
+        let slide = !(tab(&page) && tab(&self.page));
         if push && self.page != page {
             let prev = std::mem::replace(&mut self.page, page.clone());
             self.back.push(prev);
@@ -710,7 +732,7 @@ impl Ctx {
         s.set_nav_dir(dir);
         s.set_np_expanded(false);
         // enter transition: jump to the "entering" pose, then animate in
-        s.set_entering(true);
+        s.set_entering(slide);
         s.set_page(ss(page.slint_name()));
         slint::Timer::single_shot(std::time::Duration::from_millis(16), || {
             on(|c| {
@@ -756,14 +778,43 @@ pub(crate) const SPOTIFY_PLAYER_SIGNIN: &str = "liquify:spotify-player-signin";
 /// wouldn't let them through in Liquify's window).
 pub(crate) const SPOTIFY_BROWSER_SIGNIN: &str = "liquify:spotify-browser-signin";
 
-/// Gradient cover for "Liked Songs".
+/// Cover for "Liked Songs": Liquify's violet gradient with a white heart (as Spotify's
+/// apps show it), drawn at 256 px so it stays sharp on the phone's big tiles.
 fn liked_cover() -> slint::Image {
-    let n = 96u32;
+    thread_local! {
+        // Drawn once: every card list built afterwards shares it.
+        static COVER: slint::Image = draw_liked_cover();
+    }
+    COVER.with(|c| c.clone())
+}
+
+fn draw_liked_cover() -> slint::Image {
+    let n = 256u32;
     let mut buf = SharedPixelBuffer::<slint::Rgba8Pixel>::new(n, n);
+    let nf = n as f32;
+    // The heart (x² + y² − 1)³ − x²y³ ≤ 0, centred, ~44 % of the tile wide.
+    let scale = nf * 0.19;
+    let (cx, cy) = (nf * 0.5, nf * 0.53);
+    let inside = |x: f32, y: f32| {
+        let (hx, hy) = ((x - cx) / scale, (cy - y) / scale);
+        let a = hx * hx + hy * hy - 1.0;
+        a * a * a - hx * hx * hy * hy * hy <= 0.0
+    };
+    const SS: u32 = 4; // 4×4 samples a pixel: a smooth edge
     for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
-        let (x, y) = ((i as u32 % n) as f32 / n as f32, (i as u32 / n) as f32 / n as f32);
-        let t = (x + y) / 2.0;
-        *px = slint::Rgba8Pixel { r: (90.0 + 60.0 * t) as u8, g: (70.0 + 30.0 * (1.0 - t)) as u8, b: (235.0 - 40.0 * t) as u8, a: 255 };
+        let (ix, iy) = (i as u32 % n, i as u32 / n);
+        let t = (ix as f32 / nf + iy as f32 / nf) / 2.0;
+        let bg = [90.0 + 60.0 * t, 70.0 + 30.0 * (1.0 - t), 235.0 - 40.0 * t];
+        let mut cover = 0u32;
+        for sy in 0..SS {
+            for sx in 0..SS {
+                let (x, y) = (ix as f32 + (sx as f32 + 0.5) / SS as f32, iy as f32 + (sy as f32 + 0.5) / SS as f32);
+                cover += u32::from(inside(x, y));
+            }
+        }
+        let k = cover as f32 / (SS * SS) as f32;
+        let mix = |c: f32| (c + (255.0 - c) * k).round().clamp(0.0, 255.0) as u8;
+        *px = slint::Rgba8Pixel { r: mix(bg[0]), g: mix(bg[1]), b: mix(bg[2]), a: 255 };
     }
     slint::Image::from_rgba8(buf)
 }
@@ -812,6 +863,10 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         page_failed: false,
         home_spotify: Default::default(),
         home_local: vec![],
+        home_youtube: vec![],
+        hovered: None,
+        home_youtube_shelves: vec![],
+        home_youtube_at: None,
         queue_picks: Default::default(),
         home_pending: 0,
         home_failures: vec![],
@@ -836,6 +891,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
     CTX.with(|c| *c.borrow_mut() = Some(ctx));
     actions::wire(&ui);
     install_input_hook(&ui);
+    wake_snow(&ui.global::<State>());
     watch_system_preferences();
     nowplaying::start(&ui, np_rx, notices);
     net::start();
@@ -844,12 +900,19 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         updates::start(&rt);
     }
     with(|c| {
+        pages::load_youtube_likes(c);
+        // The song played last, paused, when it was from Liquify's own queue (YouTube
+        // Music or local music; Spotify's player restores its own).
+        let last = c.svc.library.lock().history_recent(1).ok().and_then(|h| h.into_iter().next());
+        if let Some(h) = last {
+            c.svc.player.restore_queue(&h.target);
+        }
         c.navigate(Page::Home, false);
         pages::refresh_me(c);
         // Signed out by Spotify (not by the person: their sign-out clears
         // the saved session), e.g. while Liquify was closed: sign in again
         // quietly. Never in tests, which run on their own profiles.
-        if !c.svc.spotify.has_refresh_token() && std::env::var_os("LIQUIFY_TEST_NO_SIGNIN").is_none() {
+        if !c.svc.spotify.has_refresh_token() && !crate::core::config::load_settings().signed_out && std::env::var_os("LIQUIFY_TEST_NO_SIGNIN").is_none() {
             actions::sign_in(c, actions::SignInVia::Silent);
         }
         // Incremental: only files whose mtime changed are re-read.
@@ -1057,6 +1120,13 @@ fn test_hooks(c: &mut Ctx) {
                     let s = ui.global::<State>();
                     match what.split_once(':') {
                         Some(("open", id)) => c.navigate(Page::Playlist(id.to_string()), true),
+                        Some(("seek", ms)) => actions::seek_to(c, ms.parse().unwrap_or(0)),
+                        Some(("toggle-setting", t)) => {
+                            if let Some((name, v)) = t.split_once(':') {
+                                s.invoke_set_toggle(ss(name), v == "on");
+                            }
+                        }
+                        Some(("link", uri)) => actions::sys(c, crate::system::SysCmd::OpenUri(uri.replace("%3A", ":"))),
                         Some(("card", id)) => pages::play_card(c, Card { kind: CardKind::Playlist, id: id.into(), uri: format!("spotify:playlist:{id}"), title: String::new(), subtitle: String::new(), art: Art::None }),
                         Some(("page", p)) => {
                             let (page, section) = p.split_once(':').unwrap_or((p, ""));
@@ -1121,6 +1191,7 @@ fn test_hooks(c: &mut Ctx) {
                         _ => match what.as_str() {
                             "play" => s.invoke_detail_play(),
                             "shuffleplay" => s.invoke_detail_shuffle(),
+                            "smartplay" => s.invoke_detail_smart(),
                             "shuffle" => s.invoke_toggle_shuffle(),
                             "repeat" => s.invoke_cycle_repeat(),
                             "next" => s.invoke_next(),
@@ -1473,20 +1544,27 @@ fn install_input_hook(ui: &AppWindow) {
     // song, or one stopped while idle gets ready to play on (asked at most
     // every 5 s; the player decides).
     let mut asked: Option<std::time::Instant> = None;
-    let mut prewarm = move || {
+    // `sure`: the window got the focus or a click (someone is certainly there; a pointer
+    // only passing over it isn't, and an unused pre-warm holds those back for a while).
+    let mut prewarm = move |sure: bool| {
         if asked.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(5)) {
             return;
         }
         asked = Some(std::time::Instant::now());
         if let Some((rt, player)) = with(|c| (c.svc.rt.clone(), c.svc.player.clone())) {
-            rt.spawn(async move { player.prewarm().await });
+            rt.spawn(async move { player.prewarm_if(sure).await });
         }
     };
     ui.window().on_winit_window_event(move |window, event| {
         let Some(ui) = weak.upgrade() else { return EventResult::Propagate };
         let s = ui.global::<State>();
-        if matches!(event, WindowEvent::Focused(true) | WindowEvent::CursorMoved { .. }) {
-            prewarm();
+        match event {
+            WindowEvent::Focused(true) | WindowEvent::MouseInput { state: ElementState::Pressed, .. } => prewarm(true),
+            WindowEvent::CursorMoved { .. } => prewarm(false),
+            _ => {}
+        }
+        if matches!(event, WindowEvent::Focused(true) | WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::MouseWheel { .. }) {
+            wake_snow(&s);
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {
@@ -1534,6 +1612,13 @@ fn install_input_hook(ui: &AppWindow) {
     i_slint_backend_android_activity::set_pointer_hook(move |p, phase| {
         let Some(ui) = weak.upgrade() else { return };
         let s = ui.global::<State>();
+        wake_snow(&s);
+        // A finger on Liquify: Spotify's player gets ready if it was stopped while idle,
+        // so the song about to be picked doesn't wait for it (it did, seconds to half a
+        // minute, when only Liquify's start warmed it).
+        if phase == PointerPhase::Down {
+            prewarm_now();
+        }
         if phase == PointerPhase::Down && s.get_menu_open() {
             let menu = interaction::Rect {
                 x: s.get_menu_x(),
@@ -1546,6 +1631,62 @@ fn install_input_hook(ui: &AppWindow) {
             }
         }
     });
+}
+
+/// Android: Liquify left the screen. A text field that kept the focus (Search) would bring
+/// the keyboard back up by itself on return, over the player bar; the focus goes back to
+/// the window instead.
+#[cfg(target_os = "android")]
+pub(crate) fn release_text_focus() {
+    with_ctx(|c| {
+        if let Some(ui) = c.ui() {
+            ui.invoke_focus_root();
+        }
+    });
+}
+
+thread_local! {
+    /// Settles the snow 20 s after the last touch or pointer move (see `wake_snow`).
+    static SNOW_SLEEP: slint::Timer = slint::Timer::default();
+    static SNOW_WOKEN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
+}
+
+/// Someone touched or pointed at Liquify: the snow falls (again), for 20 s from now.
+fn wake_snow(s: &State) {
+    if !s.get_snow_awake() {
+        s.set_snow_awake(true);
+    }
+    // The timer restarts at most once a second (a drag sends many events).
+    let now = std::time::Instant::now();
+    if SNOW_WOKEN.with(|w| w.get().is_some_and(|t| now.duration_since(t) < std::time::Duration::from_secs(1))) {
+        return;
+    }
+    SNOW_WOKEN.with(|w| w.set(Some(now)));
+    SNOW_SLEEP.with(|t| {
+        t.start(slint::TimerMode::SingleShot, std::time::Duration::from_secs(20), || {
+            on(|c| {
+                if let Some(ui) = c.ui() {
+                    ui.global::<State>().set_snow_awake(false);
+                }
+            })
+        })
+    });
+}
+
+/// The person is at Liquify (Android: back in it, or a finger on it): Spotify's player
+/// starts ahead of play if it was stopped (asked at most every 5 s; the player decides).
+#[cfg(target_os = "android")]
+pub(crate) fn prewarm_now() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    if now.saturating_sub(ASKED.load(Ordering::Relaxed)) < 5 {
+        return;
+    }
+    ASKED.store(now, Ordering::Relaxed);
+    if let Some((rt, player)) = with(|c| (c.svc.rt.clone(), c.svc.player.clone())) {
+        rt.spawn(async move { player.prewarm_if(true).await });
+    }
 }
 
 /// Android: the phone's dark theme (its night mode, read at start by `android_main`).
@@ -1611,6 +1752,13 @@ fn watch_system_preferences() {
     });
 }
 
+/// Lyrics mostly written right to left (their lines' first letters are Arabic or Hebrew).
+pub(crate) fn lyrics_rtl(lines: &[crate::core::lyrics::Line]) -> bool {
+    let rtl = |t: &str| t.chars().find(|c| c.is_alphabetic()).is_some_and(|c| matches!(c as u32, 0x0590..=0x08FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF));
+    let (r, all) = lines.iter().filter(|l| l.text.chars().any(char::is_alphabetic)).fold((0, 0), |(r, n), l| (r + rtl(&l.text) as usize, n + 1));
+    all > 0 && r * 2 > all
+}
+
 pub(crate) fn lyric_lines(lines: &[crate::core::lyrics::Line]) -> ModelRc<LyricLine> {
     ModelRc::new(VecModel::from(lines.iter().map(|l| LyricLine { text: ss(&l.text), ms: l.ms.min(i32::MAX as u64) as i32 }).collect::<Vec<_>>()))
 }
@@ -1655,4 +1803,16 @@ pub fn sys_command(c: &mut Ctx, cmd: crate::system::SysCmd) {
 #[cfg(not(target_os = "android"))]
 pub fn nowplaying_ticks() -> u32 {
     nowplaying::TICKS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod lyrics_tests {
+    #[test]
+    fn right_to_left_lyrics_are_told_apart() {
+        use crate::core::lyrics::Line;
+        let l = |t: &str| Line { ms: 0, text: t.into() };
+        assert!(super::lyrics_rtl(&[l("بتذكر آخر مرة"), l(""), l("Yeah"), l("كيفك إنت")]));
+        assert!(!super::lyrics_rtl(&[l("Yeah"), l("I've been tryna call"), l("שלום")]));
+        assert!(!super::lyrics_rtl(&[]));
+    }
 }

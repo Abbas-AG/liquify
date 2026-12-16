@@ -22,6 +22,8 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 /// The page's bridge, as the desktop's player builds it in (player/resources.qrc).
 const BRIDGE: &str = include_str!("../player/bridge.js");
+/// YouTube Music's (songs Spotify keeps from this country; see player/ytm.js).
+const YTM_BRIDGE: &str = include_str!("../player/ytm.js");
 const CLASS_NAME: &str = "io.github.abbas_ag.liquify.WebPlayerHost";
 
 static APP: Mutex<Option<slint::android::AndroidApp>> = Mutex::new(None);
@@ -94,7 +96,7 @@ pub fn start(config: &serde_json::Value) -> Result<(Host, Writer, std::io::PipeR
     SINKS.lock().insert(id, Sink { out: writer, closed: closed.clone() });
     let res = with_env(|env, activity| {
         let class = host_class(env, activity)?;
-        let bridge = env.new_string(BRIDGE)?;
+        let bridge = env.new_string(if config["mode"] == "ytmusic" { YTM_BRIDGE } else { BRIDGE })?;
         let config = env.new_string(config.to_string())?;
         env.call_static_method(
             <&JClass>::from(class.as_obj()),
@@ -136,6 +138,18 @@ pub fn import_session(cookies: &serde_json::Value) -> Result<()> {
         return Err(anyhow!("couldn't hand the sign-in to Spotify's player"));
     }
     Ok(())
+}
+
+/// The camera, to scan the computer's "Set up your phone" code (`ScanActivity`); what it
+/// reads comes back through [`take_pair_link`] when Liquify is in front again.
+pub fn scan_code() -> Result<()> {
+    with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.abbas_ag.liquify.ScanActivity")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.call_static_method(&JClass::from(class), "open", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        Ok(())
+    })
 }
 
 /// The pairing link `PairActivity` holds for Liquify (the computer's code opened it), once.

@@ -91,6 +91,22 @@ pub(crate) fn wire(ui: &AppWindow) {
             add_to_playlist_picker(c, "np-current", 0, x, y);
         });
     });
+    s.on_row_hover(|list, i| {
+        on(move |c| {
+            let key = (list.to_string(), i as usize);
+            c.hovered = Some(key.clone());
+            // Resting there a moment (not passing over it): its audio address is found.
+            slint::Timer::single_shot(std::time::Duration::from_millis(220), move || {
+                on(move |c| {
+                    if c.hovered.as_ref() == Some(&key)
+                        && let Some(t) = c.rows(&key.0).and_then(|(r, _)| r.get(key.1))
+                    {
+                        c.svc.player.warm(t);
+                    }
+                })
+            });
+        })
+    });
     s.on_like_row(|list, i| {
         on(move |c| {
             if let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(i as usize)).cloned() {
@@ -145,6 +161,21 @@ pub(crate) fn wire(ui: &AppWindow) {
         })
     });
     s.on_search(|q| on(move |c| pages::search(c, q.to_string())));
+    s.on_set_music_source(|v| {
+        on(move |c| {
+            let v = if v == "youtube" { "youtube" } else { "spotify" };
+            update_settings(c, |s| s.music_source = v.to_string());
+            if let Some(ui) = c.ui() {
+                let s = ui.global::<State>();
+                s.set_music_source(ss(v));
+                s.set_error_kind(ss(""));
+            }
+            c.svc.player.set_youtube_first(v == "youtube");
+            c.home_spotify = Default::default();
+            c.home_youtube.clear();
+            c.reload();
+        })
+    });
     s.on_search_recent(|q| {
         on(move |c| {
             if let Some(ui) = c.ui() {
@@ -217,20 +248,21 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_open_np_album(|| {
         on(move |c| {
             let np = c.np.clone();
-            match np.source {
-                Source::Local if !np.album_uri.is_empty() => c.navigate(Page::LocalAlbum(np.album_uri), true),
-                Source::Spotify => {
-                    if let Some(("album", id)) = crate::core::model::split_uri(&np.album_uri) {
-                        c.navigate(Page::Album(id.to_string()), true);
-                    }
-                }
-                _ => {}
+            if crate::core::youtube::is_youtube(&np.album_uri) {
+                c.navigate(Page::Album(np.album_uri), true);
+            } else if let Some(("album", id)) = crate::core::model::split_uri(&np.album_uri) {
+                c.navigate(Page::Album(id.to_string()), true);
+            } else if np.source == Source::Local && !np.album_uri.is_empty() {
+                c.navigate(Page::LocalAlbum(np.album_uri), true);
             }
         });
     });
     s.on_open_np_artist(|| {
         on(move |c| {
-            if let Some(("artist", id)) = crate::core::model::split_uri(&c.np.artist_uri.clone()) {
+            let uri = c.np.artist_uri.clone();
+            if crate::core::youtube::is_youtube(&uri) {
+                c.navigate(Page::Artist(uri), true);
+            } else if let Some(("artist", id)) = crate::core::model::split_uri(&uri) {
                 c.navigate(Page::Artist(id.to_string()), true);
             }
         });
@@ -266,6 +298,12 @@ pub(crate) fn wire(ui: &AppWindow) {
     });
     s.on_login_player(|| on(|c| sign_in(c, SignInVia::Window)));
     s.on_pair_phone(|| on(pair_phone));
+    #[cfg(target_os = "android")]
+    s.on_scan_code(|| {
+        if let Err(e) = crate::android_web::scan_code() {
+            on(move |c| c.error(e));
+        }
+    });
     s.on_pair_close(|| on(pair_close));
     s.on_logout(|| on(logout));
     // The plan as Spotify reports it for the account. (This used to forget
@@ -377,6 +415,9 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "snowfall" => s.snowfall = v,
                 "free-web-player" => s.free_web_player = v,
                 "block-ads" => s.block_ads = v,
+                "youtube-fallback" => s.youtube_fallback = v,
+                "youtube-all" => s.youtube_all = v,
+                "youtube-adblock" => s.youtube_adblock = v,
                 "effects" => s.effects.enabled = v,
                 "update-checks" => s.update_checks = v,
                 _ => {}
@@ -385,6 +426,11 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "block-ads" => {
                     let p = c.svc.player.clone();
                     run(c, async move { p.set_adblock(v).await });
+                }
+                "youtube-adblock" => c.svc.player.ytm.settings_changed(),
+                "youtube-all" => {
+                    let p = c.svc.player.clone();
+                    run(c, async move { p.set_youtube_all(v).await });
                 }
                 "effects" => {
                     FX.with(|f| f.borrow_mut().enabled = v);
@@ -588,7 +634,13 @@ pub(crate) fn play_row(c: &mut Ctx, list: &str, idx: usize) {
     let Some((items, ctx)) = c.rows(list) else { return };
     let items = items.to_vec();
     let ctx = ctx.cloned();
-    player_cmd!(c, |p| p.play_list(items, idx, ctx));
+    // (A song Spotify keeps from this country plays from elsewhere: Player::play_index.)
+    player_cmd!(c, |p| p.play_index(items, idx, ctx));
+}
+
+/// YouTube Music's search for `t` (the listener's own YouTube Music, in its app or site).
+pub(crate) fn youtube_music_link(t: &crate::core::model::Track) -> String {
+    crate::playback::elsewhere::youtube_music_link(t)
 }
 
 /// Shuffle's first song: any of `candidates` (indices into `rows`) but the
@@ -630,7 +682,9 @@ fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
     let rows = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
     let playing = if c.np.active() { c.np.target.clone() } else { String::new() };
     let uri = c.detail.uri.clone();
-    let all_local = !rows.is_empty() && rows.iter().all(|t| t.is_local());
+    // Local files and YouTube Music (Spotify's lists too, when it plays everything):
+    // Liquify's own queue.
+    let all_local = !rows.is_empty() && (c.svc.player.youtube_all() || rows.iter().all(|t| t.is_local() || crate::core::youtube::is_youtube(&t.uri)));
     // The player bar's shuffle shows the new state at once.
     c.intents.want_shuffle(shuffle, Instant::now());
     c.intents.want_smart(smart, Instant::now());
@@ -643,10 +697,7 @@ fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
         let start = if shuffle { shuffle_start(&rows, &all, &playing).unwrap_or(0) } else { 0 };
         let p = c.svc.player.clone();
         starting(c, key, kind, async move {
-            p.set_shuffle(shuffle).await?;
-            p.play_list(rows, start, None).await?;
-            // (Playing local music now: Smart Shuffle's picks for this list.)
-            p.set_smart_shuffle(smart).await
+            p.play_list_as(rows, start, Some(uri).filter(|u| !u.is_empty()), shuffle, smart).await
         });
         return;
     }
@@ -970,13 +1021,16 @@ fn open_bitrate_picker(c: &mut Ctx, x: f32, y: f32) {
 
 /// The song playing in or out of Liked Songs (Now Playing's heart, the media notification's).
 fn like_current(c: &mut Ctx) {
-    if c.np.active() && c.np.target.starts_with("spotify:track:") {
+    if c.np.active() && (c.np.target.starts_with("spotify:track:") || crate::core::youtube::is_youtube(&c.np.target)) {
         let u = c.np.target.clone();
         toggle_like(c, u);
     }
 }
 
 fn toggle_like(c: &mut Ctx, uri: String) {
+    if crate::core::youtube::is_youtube(&uri) {
+        return save_youtube(c, uri);
+    }
     if !uri.starts_with("spotify:") {
         return;
     }
@@ -994,6 +1048,38 @@ fn toggle_like(c: &mut Ctx, uri: String) {
             c.refresh_rows();
             c.error(e);
         }
+    });
+}
+
+/// A YouTube Music song saved in Liquify's own library (or taken out): its "Liked songs".
+fn save_youtube(c: &mut Ctx, uri: String) {
+    // The song as a row shows it, else as it plays.
+    let t = c.track_by_uri(&uri).or_else(|| {
+        (c.np.target == uri).then(|| crate::core::model::Track {
+            id: crate::core::youtube::video_id(&uri).unwrap_or("").to_string(),
+            uri: uri.clone(),
+            title: c.np.title.clone(),
+            artists: vec![(c.np.artist.clone(), c.np.artist_uri.clone())],
+            album: c.np.album.clone(),
+            album_id: c.np.album_uri.clone(),
+            album_uri: c.np.album_uri.clone(),
+            duration_ms: c.np.duration_ms,
+            playable: true,
+            art: c.np.art.clone(),
+            quality: "YouTube Music".into(),
+            ..Default::default()
+        })
+    });
+    let Some(t) = t else { return };
+    let now = !c.liked_cache.get(&uri).copied().unwrap_or(false);
+    c.liked_cache.insert(uri, now);
+    c.refresh_rows();
+    let lib = c.svc.library.clone();
+    c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().save_track(&t, now)).await? }, move |c, r| match r {
+        Ok(()) => {
+            c.toast(if now { "Saved to your YouTube Music likes" } else { "Removed from your YouTube Music likes" }, false);
+        }
+        Err(e) => c.error(e),
     });
 }
 
@@ -1061,6 +1147,15 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
             e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
         }
         e.push(menu_entry("folder", "Show in folder", ic.get_folder(), false));
+    } else if crate::core::youtube::is_youtube(&t.uri) {
+        e.push(menu_entry("radio", "Start radio", ic.get_queue(), false));
+        if !t.album_id.is_empty() {
+            e.push(menu_entry("album", "Go to album", ic.get_album(), false));
+        }
+        if t.artists.first().is_some_and(|(_, id)| !id.is_empty()) {
+            e.push(menu_entry("artist", "Go to artist", ic.get_artist(), false));
+        }
+        e.push(menu_entry("open-youtube", "Open in YouTube Music", ic.get_globe(), false));
     } else {
         if !t.album_id.is_empty() {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
@@ -1075,6 +1170,10 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
             e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
         }
         e.push(menu_entry("open-web", "Open in Spotify web", ic.get_globe(), false));
+        // Kept from this country by Spotify: the listener's YouTube Music has it.
+        if !t.playable {
+            e.push(menu_entry("youtube-music", "Find on YouTube Music", ic.get_globe(), false));
+        }
     }
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
@@ -1203,8 +1302,18 @@ fn menu_pick(c: &mut Ctx, id: &str) {
         }
         "open-web" => {
             if let Some((kind, tid)) = crate::core::model::split_uri(&t.uri) {
-                let _ = std::process::Command::new("xdg-open").arg(format!("https://open.spotify.com/{kind}/{tid}")).spawn();
+                crate::open_url(&format!("https://open.spotify.com/{kind}/{tid}"));
             }
+        }
+        "youtube-music" => crate::open_url(&youtube_music_link(&t)),
+        "open-youtube" => {
+            if let Some(v) = crate::core::youtube::video_id(&t.uri) {
+                crate::open_url(&format!("https://music.youtube.com/watch?v={v}"));
+            }
+        }
+        "radio" => {
+            let card = Card { kind: CardKind::Track, id: t.uri.clone(), uri: t.uri.clone(), ..Default::default() };
+            pages::play_card(c, card);
         }
         "add-spotify" | "add-local" => {
             let Some(ui) = c.ui() else { return };
@@ -1402,7 +1511,31 @@ enum SignInEnd {
     Cancelled,
     /// A silent attempt found no live Spotify session.
     NeedsUser,
+    /// A silent attempt made way for the person's own (they pressed Sign in meanwhile).
+    Superseded,
     Failed(anyhow::Error),
+}
+
+/// How long a silent sign-in may take before it counts as needing the person: Spotify's
+/// page with a live session redirects in a few seconds; one that hangs (no network, a
+/// stalled page) must not hold the Sign in buttons.
+const SILENT_SIGNIN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The person pressed Sign in while a silent sign-in ran: theirs, once that one ends.
+static SIGNIN_NEXT: std::sync::Mutex<Option<SignInVia>> = std::sync::Mutex::new(None);
+/// Ends a silent sign-in early (see SIGNIN_NEXT).
+static SIGNIN_YIELD: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(tokio::sync::Notify::new);
+
+/// Remembers whether the person signed out themselves (then Liquify doesn't sign in again
+/// by itself when it starts).
+fn set_signed_out(on: bool) {
+    let mut st = config::load_settings();
+    if st.signed_out != on {
+        st.signed_out = on;
+        if let Err(e) = config::save_settings(&st) {
+            log::warn!("saving settings failed: {e}");
+        }
+    }
 }
 
 /// Signs in to Spotify (see [`SignInVia`]). The account sign-in happens in
@@ -1415,28 +1548,39 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
     let s = ui.global::<State>();
     let engine = c.svc.player.engine.clone();
     if s.get_logging_in() {
+        if silent {
+            return;
+        }
+        // A quiet sign-in is running (Liquify just started, or Spotify ended the saved
+        // login): it makes way for the person's own at once.
+        if s.get_login_stage() == "silent" {
+            *SIGNIN_NEXT.lock().unwrap() = Some(via);
+            SIGNIN_YIELD.notify_waiters();
+            s.set_login_stage(ss("opening"));
+            return;
+        }
         // A second click: Spotify's page is somewhere; bring it forward.
-        if !silent {
-            let reopen = (s.get_login_stage() == "browser").then(|| BROWSER_SIGNIN.lock().unwrap().clone()).flatten();
-            if let Some(url) = reopen {
-                crate::open_url(&url);
-            } else if !engine.show_signin() {
-                c.toast("Signing in to Spotify…", false);
-            }
+        let reopen = (s.get_login_stage() == "browser").then(|| BROWSER_SIGNIN.lock().unwrap().clone()).flatten();
+        if let Some(url) = reopen {
+            crate::open_url(&url);
+        } else if !engine.show_signin() {
+            c.toast("Signing in to Spotify…", false);
         }
         return;
     }
     if silent && !crate::playback::spotify_engine::web_profile_has_session() {
         return;
     }
+    *SIGNIN_NEXT.lock().unwrap() = None;
     s.set_logging_in(true);
     s.set_login_stage(ss(if silent { "silent" } else { "opening" }));
     let sp = c.svc.spotify.clone();
+    let all_youtube = c.svc.player.youtube_all();
     c.spawn(
         async move {
             let pending = sp.begin_login().await.map_err(SignInEnd::Failed)?;
             let in_browser = via == SignInVia::Browser && open_in_browser(pending.url()).await;
-            log::info!("sign-in: waiting for Spotify's page ({})", if in_browser { "browser" } else { "window" });
+            log::info!("sign-in: waiting for Spotify's page ({})", if in_browser { "browser" } else if silent { "quietly" } else { "window" });
             let window = if in_browser {
                 *BROWSER_SIGNIN.lock().unwrap() = Some(pending.url().to_string());
                 set_login_stage("browser");
@@ -1458,33 +1602,48 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                     Err(e) => return Err(SignInEnd::Failed(e)),
                 }
             };
-            let mut why = None;
+            let why = std::sync::Arc::new(std::sync::Mutex::new(None));
             let ended = {
-                let why = &mut why;
+                let why = why.clone();
                 async move {
                     let Some(mut rx) = window else { return std::future::pending().await };
-                    loop {
-                        let st = rx.borrow_and_update().clone();
-                        use crate::playback::spotify_engine::SignIn;
-                        match st {
-                            SignIn::Shown => set_login_stage("window"),
-                            SignIn::Redirected => set_login_stage("finishing"),
-                            SignIn::Closed => {
-                                *why = Some(SignInEnd::Cancelled);
-                                return "Sign-in cancelled".to_string();
+                    let watch = async {
+                        loop {
+                            let st = rx.borrow_and_update().clone();
+                            use crate::playback::spotify_engine::SignIn;
+                            match st {
+                                SignIn::Shown => set_login_stage("window"),
+                                SignIn::Redirected => set_login_stage("finishing"),
+                                SignIn::Closed => return (SignInEnd::Cancelled, "Sign-in cancelled".to_string()),
+                                SignIn::NeedsUser => return (SignInEnd::NeedsUser, "Spotify needs you to sign in".to_string()),
+                                SignIn::Failed(m) => return (SignInEnd::Failed(anyhow::anyhow!("{m}")), m),
+                                SignIn::Loading => {}
                             }
-                            SignIn::NeedsUser => {
-                                *why = Some(SignInEnd::NeedsUser);
-                                return "Spotify needs you to sign in".to_string();
+                            if rx.changed().await.is_err() {
+                                return (SignInEnd::Cancelled, "Sign-in cancelled".to_string());
                             }
-                            SignIn::Failed(m) => return m,
-                            SignIn::Loading => {}
                         }
-                        if rx.changed().await.is_err() {
-                            *why = Some(SignInEnd::Cancelled);
-                            return "Sign-in cancelled".to_string();
+                    };
+                    let (end, msg) = if silent {
+                        // Registered before the check, so a press at any moment is seen.
+                        let yielded = SIGNIN_YIELD.notified();
+                        tokio::pin!(yielded);
+                        yielded.as_mut().enable();
+                        let pressed = SIGNIN_NEXT.lock().unwrap().is_some();
+                        tokio::select! {
+                            _ = std::future::ready(()), if pressed => (SignInEnd::Superseded, "Making way for your sign-in".to_string()),
+                            r = watch => r,
+                            _ = yielded => (SignInEnd::Superseded, "Making way for your sign-in".to_string()),
+                            _ = tokio::time::sleep(SILENT_SIGNIN_LIMIT) => {
+                                log::warn!("sign-in: the quiet sign-in took too long; leaving it to the person");
+                                (SignInEnd::NeedsUser, "Spotify's page didn't answer".to_string())
+                            }
                         }
-                    }
+                    } else {
+                        watch.await
+                    };
+                    *why.lock().unwrap() = Some(end);
+                    msg
                 }
             };
             let token = sp.finish_login(pending, ended).await;
@@ -1493,30 +1652,35 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
             engine.close_signin().await;
             let token = match token {
                 Ok(t) => t,
-                Err(e) => return Err(why.unwrap_or(SignInEnd::Failed(e))),
+                Err(e) => return Err(why.lock().unwrap().take().unwrap_or(SignInEnd::Failed(e))),
             };
             set_login_stage("finishing");
-            let me = catalog::me(&sp).await.ok();
-            log::info!("sign-in: account {}, starting playback", me.as_ref().map_or("unknown".into(), |m| m.product.clone()));
-            let hint = me.as_ref().map(|m| m.product.clone()).filter(|p| !p.is_empty());
-            engine.start(Some(token), hint).await.map_err(SignInEnd::Failed)?;
-            // Spotify Free: start its player now, already signed in, so the
-            // first song starts at once. Signed in in the browser, the
-            // player has its own sign-in still to do: its window comes next.
-            if engine.is_webplayer() {
-                if in_browser {
-                    arm_player_signin();
+            // Signed in is signed in: the rest (the account's plan, which picks the player, and
+            // the player itself, ~10 s in all) goes on behind it. A player that doesn't start
+            // now starts on the first play, and says why there.
+            tokio::spawn(async move {
+                let me = tokio::time::timeout(std::time::Duration::from_secs(10), catalog::me(&sp)).await.ok().and_then(|r| r.ok());
+                log::info!("sign-in: account {}, starting playback", me.as_ref().map_or("unknown".into(), |m| m.product.clone()));
+                let hint = me.map(|m| m.product).filter(|p| !p.is_empty());
+                if let Err(e) = engine.start(Some(token), hint).await {
+                    log::warn!("sign-in: the player didn't start yet: {e:#}");
                 }
-                let e = engine.clone();
-                tokio::spawn(async move {
-                    if let Err(err) = e.use_webplayer().await {
+                // Spotify's web player: started now, already signed in, so the first song
+                // starts at once. (Not when everything plays from YouTube Music.) Signed in
+                // in the browser, the player has its own sign-in still to do: its window
+                // comes next.
+                if engine.is_webplayer() && !all_youtube {
+                    if in_browser {
+                        arm_player_signin();
+                    }
+                    if let Err(err) = engine.use_webplayer().await {
                         log::warn!("starting Spotify's player after sign-in: {err:#}");
                     }
-                });
-            }
-            Ok(me.map(|m| m.name).unwrap_or_default())
+                }
+            });
+            Ok(())
         },
-        move |c, r: Result<String, SignInEnd>| {
+        move |c, r: Result<(), SignInEnd>| {
             *BROWSER_SIGNIN.lock().unwrap() = None;
             if let Some(ui) = c.ui() {
                 let s = ui.global::<State>();
@@ -1524,16 +1688,26 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                 s.set_login_stage(ss(""));
                 s.set_logged_in(c.svc.spotify.has_refresh_token());
             }
+            // The person pressed Sign in while this one ran quietly: theirs now (unless
+            // this one signed in after all).
+            let next = SIGNIN_NEXT.lock().unwrap().take();
+            if let (Some(next), false) = (next, r.is_ok()) {
+                sign_in(c, next);
+                return;
+            }
             match r {
-                Ok(name) => {
+                Ok(()) => {
+                    set_signed_out(false);
                     if !silent {
                         raise(c);
                     }
-                    let msg = if name.is_empty() { "Signed in to Spotify".to_string() } else { format!("Signed in as {name}") };
-                    c.toast(msg, false);
+                    c.toast("Signed in to Spotify", false);
+                    // (Home shows Spotify from now on, unless YouTube Music was chosen.)
+                    load_settings_into_ui_ctx(c);
                     pages::refresh_me(c);
                     c.reload();
                 }
+                Err(SignInEnd::Superseded) => {}
                 #[cfg(not(target_os = "android"))]
                 Err(SignInEnd::Cancelled) if via == SignInVia::Window => {
                     c.toast_link("Sign-in cancelled. Stuck on Spotify's check?", "Use your browser", super::SPOTIFY_BROWSER_SIGNIN.to_string());
@@ -1546,7 +1720,16 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                     log::warn!("signing in again with the saved session failed: {e:#}");
                     c.toast_link("Spotify needs you to sign in again.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
                 }
-                Err(SignInEnd::Failed(e)) => c.error(e),
+                Err(SignInEnd::Failed(e)) => {
+                    log::warn!("sign-in failed: {e:#}");
+                    // Another way in, right from the message: the browser on a computer
+                    // (Spotify's check there knows the person), the same page again on a phone.
+                    #[cfg(not(target_os = "android"))]
+                    let (action, link) = if via == SignInVia::Window { ("Use your browser", super::SPOTIFY_BROWSER_SIGNIN) } else { ("Try again", super::SPOTIFY_SIGNIN) };
+                    #[cfg(target_os = "android")]
+                    let (action, link) = ("Try again", super::SPOTIFY_SIGNIN);
+                    c.toast_link(format!("Sign-in didn't finish: {e:#}"), action, link.to_string());
+                }
             }
         },
     );
@@ -1669,7 +1852,7 @@ pub(crate) fn pair_from_link(c: &mut Ctx, link: String) {
             return;
         }
     };
-    c.toast("Signing in with your computer…", false);
+    c.toast("Signing in with your computer. If Spotify asks, tap Continue.", false);
     c.spawn(
         async move { tokio::task::spawn_blocking(move || crate::android_web::import_session(&cookies)).await? },
         |c, r: anyhow::Result<()>| match r {
@@ -1689,20 +1872,10 @@ pub(crate) fn pair_from_link(c: &mut Ctx, link: String) {
 }
 
 fn logout(c: &mut Ctx) {
+    set_signed_out(true);
     let engine = c.svc.player.engine.clone();
     let sp = c.svc.spotify.clone();
-    c.me = None;
-    c.liked_cache.clear();
-    c.my_playlists.clear();
-    if let Some(ui) = c.ui() {
-        let s = ui.global::<State>();
-        s.set_logged_in(false);
-        s.set_user_name(ss(""));
-        s.set_has_user_avatar(false);
-        s.set_user_avatar(slint::Image::default());
-        s.set_plan(ss(""));
-        s.set_free_plan(false);
-    }
+    show_signed_out(c);
     c.spawn(
         async move {
             engine.logout().await;
@@ -1712,10 +1885,34 @@ fn logout(c: &mut Ctx) {
             if let Err(e) = r {
                 c.error(e);
             }
+            // Again: the player's last reports while it was signed out still had the plan,
+            // and said so (the Sign in button then only came back after a restart).
+            show_signed_out(c);
             c.toast("Signed out", false);
+            load_settings_into_ui_ctx(c);
             c.reload();
         },
     );
+}
+
+/// The account's name, picture, plan, likes and playlists go from everywhere.
+fn show_signed_out(c: &mut Ctx) {
+    c.me = None;
+    // (YouTube Music's are Liquify's own: they stay.)
+    c.liked_cache.retain(|u, _| crate::core::youtube::is_youtube(u));
+    c.my_playlists.clear();
+    c.home_spotify = Default::default();
+    if let Some(ui) = c.ui() {
+        let s = ui.global::<State>();
+        s.set_logged_in(false);
+        s.set_user_name(ss(""));
+        s.set_has_user_avatar(false);
+        s.set_user_avatar(slint::Image::default());
+        s.set_plan(ss(""));
+        s.set_free_plan(false);
+        s.set_player_needs_login(false);
+        s.set_engine_state(ss(""));
+    }
 }
 
 // ------------------------------------------------------------------ settings
@@ -1778,6 +1975,17 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_reduce_transparency(st.reduce_transparency);
     s.set_s_free_web_player(st.free_web_player);
     s.set_s_block_ads(st.block_ads);
+    s.set_s_youtube_fallback(st.youtube_fallback);
+    s.set_s_youtube_all(st.youtube_all);
+    s.set_s_youtube_adblock(st.youtube_adblock);
+    // YouTube Music until Spotify is signed in, unless one was chosen.
+    let source = match st.music_source.as_str() {
+        "" if !c.svc.spotify.has_refresh_token() => "youtube",
+        "" => "spotify",
+        v => v,
+    };
+    s.set_music_source(ss(source));
+    c.svc.player.set_youtube_first(source == "youtube");
     s.set_s_update_checks(st.update_checks);
     {
         let fx = st.effects.clone().sanitized();

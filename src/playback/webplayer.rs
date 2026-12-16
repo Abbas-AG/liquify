@@ -65,6 +65,9 @@ pub enum Mode {
     /// once (no session in the profile), `hidden` never shows it and
     /// reports `needs_user` instead (a silent check of a saved session).
     SignIn { url: String, show: bool, hidden: bool },
+    /// YouTube Music's web player (player/ytm.js), without a window, for songs Spotify
+    /// keeps from the listener's country (see playback/ytmusic.rs).
+    YtMusic,
 }
 
 /// Where the player component lives: next to the Liquify binary (dev builds,
@@ -403,7 +406,7 @@ impl WebPlayer {
     /// while effects are on).
     #[allow(clippy::too_many_arguments)]
     pub fn start(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mode: Mode, adblock: bool, no_images: bool, sink: Option<String>, volume: u8, emit: Emit, on_status: Arc<dyn Fn(WebStatus) + Send + Sync>) -> Result<Self> {
-        let headless = mode == Mode::Headless;
+        let headless = matches!(mode, Mode::Headless | Mode::YtMusic);
         let (proc_, stdin, stdout, pid) = launch(widevine, data, cache, &mode, adblock, no_images, sink)?;
         let wp = Self {
             inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
@@ -462,7 +465,10 @@ fn launch(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mod
         None => cmd.env_remove("PULSE_SINK"),
     };
     match mode {
-        Mode::Headless => {
+        Mode::Headless | Mode::YtMusic => {
+            if *mode == Mode::YtMusic {
+                cmd.env("LIQUIFY_WEB_YTMUSIC", "1");
+            }
             // No window anywhere: Qt's offscreen platform, without the
             // OpenGL it would set up through the X server (that loaded
             // the whole graphics driver: ~22 MB, measured with NVIDIA's).
@@ -492,6 +498,7 @@ fn launch(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mod
 fn launch(_widevine: Option<&std::path::Path>, _data: PathBuf, _cache: PathBuf, mode: &Mode, adblock: bool, no_images: bool, _sink: Option<String>) -> Result<Launched> {
     let config = match mode {
         Mode::Headless => json!({"mode": "headless", "adblock": adblock, "no_images": no_images}),
+        Mode::YtMusic => json!({"mode": "ytmusic", "adblock": adblock, "no_images": no_images}),
         Mode::SignIn { url, show, hidden } => json!({"mode": "signin", "url": url, "show": show, "hidden": hidden}),
     };
     let (host, writer, reader) = crate::android_web::start(&config)?;
@@ -641,6 +648,25 @@ impl WebPlayer {
             // start goes on), shown the same way.
             Some("notice") => emit(json!({"type": "error", "message": v["message"]})),
             Some("show_liquify") | Some("signin") => emit(v.clone()),
+            // YouTube Music's player (ytm.js): its audio goes where Spotify's does once it
+            // plays (the effects chain, Liquify's volume), and its reports go on to Liquify.
+            Some(t) if t.starts_with("ytm_") => {
+                let now_playing = v["playing"] == true;
+                let started = self.inner.lock().as_mut().is_some_and(|i| !std::mem::replace(&mut i.playing, now_playing) && now_playing);
+                #[cfg(not(target_os = "android"))]
+                if started {
+                    let me = self.clone();
+                    std::thread::spawn(move || {
+                        me.volume_to_new_streams();
+                        if crate::core::config::load_settings().effects.enabled {
+                            me.route(Some(super::effects::SINK));
+                        }
+                    });
+                }
+                #[cfg(target_os = "android")]
+                let _ = started;
+                emit(v.clone());
+            }
             Some("open_external") => {
                 if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
                     #[cfg(not(target_os = "android"))]
@@ -682,6 +708,16 @@ impl WebPlayer {
 
     pub fn show(&self) -> Result<()> {
         self.write(json!({"cmd": "show"}))
+    }
+
+    /// A command for YouTube Music's player (`load`, `ytm`), as it is.
+    pub fn command(&self, msg: Value) -> Result<()> {
+        self.write(msg)
+    }
+
+    /// Liquify's volume for this player's audio (desktop: its own streams).
+    pub fn volume(&self, pct: u8) -> Result<()> {
+        self.set_volume(pct)
     }
 
     pub fn send(&self, cmd: &Value) -> Result<()> {

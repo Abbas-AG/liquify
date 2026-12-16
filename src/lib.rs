@@ -327,6 +327,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
         rt.spawn_blocking(move || a.prune_disk());
     }
     let (player, np_rx, notices) = Player::new(library.clone());
+    player.set_elsewhere(crate::playback::elsewhere::Elsewhere::new((*spotify).clone(), library.clone(), player.engine.clone()));
     log::debug!("startup: settings, library, player at {} ms", started.elapsed().as_millis());
     let (sys_tx, mut sys_rx) = tokio::sync::mpsc::unbounded_channel();
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build, package and sign an arm64 APK from a Rust cdylib crate (NativeActivity, no Gradle).
 #
-#   android/build-apk.sh <crate-dir> <AndroidManifest.xml> <out.apk> [release|debug]
+#   android/build-apk.sh <crate-dir> <AndroidManifest.xml> <out.apk> [release|debug|profiling]
 #
 # The crate's library is built as a shared library (cdylib) whatever its Cargo.toml says.
 # CARGO_TARGET_DIR is honoured (default <crate-dir>/target). A `res` folder next to the
@@ -31,6 +31,8 @@ name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$crate/Cargo.toml" | head -1)"
 lib="lib${name//-/_}.so"
 flags=(); dir=debug
 if [[ $profile == release ]]; then flags=(--release); dir=release; fi
+# profiling: optimized with symbols (Cargo's [profile.profiling]), for simpleperf.
+if [[ $profile == profiling ]]; then flags=(--profile profiling); dir=profiling; fi
 
 echo "==> cargo rustc ($profile) $name for aarch64-linux-android"
 cargo rustc --manifest-path "$crate/Cargo.toml" --target aarch64-linux-android --lib --crate-type cdylib "${flags[@]}"
@@ -57,23 +59,30 @@ fi
 assets=()
 if [[ -d "$(dirname "$manifest")/assets" ]]; then assets=(-A "$(dirname "$manifest")/assets"); fi
 
+# Releases aren't debuggable. LIQUIFY_DEBUGGABLE=1 makes a test build (run-as, the web
+# player's DevTools): never publish one.
+debug=()
+if [[ -n ${LIQUIFY_DEBUGGABLE:-} ]]; then debug=(--debug-mode); fi
+
 echo "==> aapt2 link"
 "$bt/aapt2" link --manifest "$manifest" -I "$LIQUIFY_ANDROID_JAR" -o "$work/base.apk" \
-    --min-sdk-version "$LIQUIFY_ANDROID_API" --target-sdk-version 36 "${assets[@]}" "${res[@]}"
+    --min-sdk-version "$LIQUIFY_ANDROID_API" --target-sdk-version 36 "${debug[@]}" "${assets[@]}" "${res[@]}"
 # Native libraries stored uncompressed so they can be mapped straight from the APK.
 (cd "$work" && zip -q -0 -r base.apk lib)
 
 if [[ -d "$(dirname "$manifest")/java" ]]; then
     echo "==> javac + d8"
     mkdir -p "$work/classes"
-    # androidx.webkit (the web player's bridge injection), compiled against and dexed in.
-    webkit="$("$(dirname "$0")/fetch-androidx.sh")"
+    # androidx.webkit (the web player's bridge injection) and ZXing (the sign-in code's
+    # scanner), compiled against and dexed in.
+    webkit="$("$here/fetch-androidx.sh")"
+    zxing="$("$here/fetch-zxing.sh")"
     find "$(dirname "$manifest")/java" -name '*.java' > "$work/sources.txt"
-    javac --release 11 -Xlint:-options -encoding UTF-8 -classpath "$LIQUIFY_ANDROID_JAR:$webkit" \
+    javac --release 11 -Xlint:-options -encoding UTF-8 -classpath "$LIQUIFY_ANDROID_JAR:$webkit:$zxing" \
         -d "$work/classes" @"$work/sources.txt"
     find "$work/classes" -name '*.class' > "$work/classes.txt"
     "$bt/d8" --release --min-api "$LIQUIFY_ANDROID_API" --lib "$LIQUIFY_ANDROID_JAR" \
-        --output "$work" @"$work/classes.txt" "$webkit"
+        --output "$work" @"$work/classes.txt" "$webkit" "$zxing"
     (cd "$work" && zip -q base.apk classes.dex)
 fi
 

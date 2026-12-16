@@ -149,6 +149,20 @@ impl Queue {
         }
     }
 
+    /// More of the list playing (a long one loads page by page): after its songs, or
+    /// anywhere in what's still to come when shuffled. (Not with Smart Shuffle's picks in.)
+    pub fn extend(&mut self, more: Vec<Track>) {
+        if self.picks > 0 {
+            return;
+        }
+        let from = self.items.len();
+        self.items.extend(more);
+        self.order.extend(from..self.items.len());
+        if self.shuffle && self.pos + 1 < self.order.len() {
+            self.order[self.pos + 1..].shuffle(&mut rand::rng());
+        }
+    }
+
     pub fn add_next(&mut self, t: Track) {
         self.up_next.push(t);
     }
@@ -288,6 +302,21 @@ mod tests {
     }
     fn title(t: Option<&Track>) -> String {
         t.map(|t| t.title.clone()).unwrap_or_else(|| "-".into())
+    }
+
+    #[test]
+    fn a_list_still_loading_joins_what_is_to_come() {
+        let mut q = Queue::default();
+        q.set(tracks(2), 1);
+        q.extend(tracks(5).split_off(2));
+        assert_eq!(q.upcoming(9).iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["t2", "t3", "t4"]);
+        // Shuffled: every song once, the one playing untouched.
+        q.set_shuffle(true);
+        q.extend(tracks(9).split_off(5));
+        assert_eq!(title(q.current()), "t1");
+        let mut up: Vec<String> = q.upcoming(99).iter().map(|t| t.title.clone()).collect();
+        up.sort();
+        assert_eq!(up, ["t0", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]);
     }
 
     #[test]

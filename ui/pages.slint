@@ -17,7 +17,7 @@ component ContentCard inherits Rectangle {
 // Room under every page for the floating player bar (on a phone, also for
 // the navigation bar beneath it and the gesture bar).
 global Page {
-    out property <length> bottom: State.phone ? State.safe-bottom + 186px : 120px;
+    out property <length> bottom: State.phone ? State.safe-bottom + 190px : 120px;
     out property <length> side: State.width-class == 0 ? 22px : 34px;
 }
 
@@ -49,6 +49,21 @@ component PageHeader inherits HorizontalLayout {
     }
     @children
     VerticalLayout { alignment: center; StatusPill { } }
+}
+
+// Where Home and Search take their music from: Spotify or YouTube Music.
+component SourceSwitch inherits HorizontalLayout {
+    // Beside a short title (Search): narrower, "YouTube" for short.
+    in property <bool> compact;
+    alignment: start;
+    GlassTabs {
+        width: min(330px, root.width);
+        item-min: root.compact ? 94px : 120px;
+        labels: ["Spotify", root.compact ? "YouTube" : "YouTube Music"];
+        values: ["spotify", "youtube"];
+        current: State.music-source;
+        picked(v) => { State.set-music-source(v); }
+    }
 }
 
 // What to show when Spotify data can't load and nothing is cached.
@@ -89,7 +104,6 @@ export component CardGrid inherits Rectangle {
                     if (r - 1) * root.cols + c < root.cards.length: CardTile {
                         card: root.cards[(r - 1) * root.cols + c];
                         art-size: root.art;
-                        appear-index: c;
                     }
                 }
             }
@@ -113,8 +127,22 @@ component ConnectButton inherits GlassButton {
     tint: Theme.accent;
     foreground: Theme.on-accent;
     // While signing in it brings Spotify's page forward.
-    enabled: !State.logging-in || State.login-stage == "window" || State.login-stage == "browser";
+    // A quiet sign-in (at start) makes way for a press at once.
+    enabled: !State.logging-in || State.login-stage == "window" || State.login-stage == "browser" || State.login-stage == "silent";
     clicked => { State.login(); }
+}
+
+// A phone's two ways in: Spotify's page here, or the code Liquify shows on a computer
+// that's signed in already (no password; Google accounts too).
+component PhoneSignIn inherits VerticalLayout {
+    spacing: 10px;
+    ConnectButton { height: 46px; }
+    GlassButton {
+        height: 46px;
+        text: "Scan the code on your computer";
+        enabled: !State.logging-in || State.login-stage == "silent";
+        clicked => { State.scan-code(); }
+    }
 }
 
 // Liquify Frozen: a string of Christmas lights across Home's top. It hangs in swags
@@ -123,6 +151,10 @@ component ConnectButton inherits GlassButton {
 // same at any window size. The bulbs twinkle with the winter clock (still, and lit,
 // when the snow doesn't fall).
 component ChristmasLights inherits Rectangle {
+    // Drawn into a layer of its own, kept while nothing in it changes: the snow moves 60
+    // times a second, the bulbs only 4 (State.winter-slow). Measured on the phone: the
+    // lights redrawn with every snow frame were 13 % of its work.
+    cache-rendering-hint: true;
     property <int> swags: max(2, round(root.width / (State.phone ? 170px : 230px)));
     property <length> sw: root.width / root.swags;
     property <length> dip: clamp(root.sw * 0.12, 10px, 26px);
@@ -157,7 +189,7 @@ component ChristmasLights inherits Rectangle {
         property <length> wx: swag * root.sw + u * root.sw;
         property <length> wy: 3px + root.dip * 4 * u * (1 - u);
         property <color> c: root.colours[Math.mod(i * 4 + swag, 6)];
-        property <float> beat: 0.7 + 0.3 * Math.sin((State.winter-t * (70 + Math.mod(i * 37, 60)) + i * 53) * 1deg);
+        property <float> beat: 0.7 + 0.3 * Math.sin((State.winter-slow * (70 + Math.mod(i * 37, 60)) + i * 53) * 1deg);
         x: wx - 6px;
         y: wy - 2px;
         width: 12px;
@@ -208,13 +240,14 @@ export component HomePage inherits Rectangle {
             width: fl.width;
             padding-left: Page.side;
             padding-right: Page.side;
-            padding-top: 28px;
+            padding-top: State.phone ? 14px : 28px;
             padding-bottom: Page.bottom;
-            spacing: 30px;
+            spacing: State.phone ? 22px : 30px;
             alignment: start;
             if State.frozen: ChristmasLights { }
             PageHeader { title: State.greeting; caption: State.date-text; }
-            if !State.logged-in: ContentCard {
+            SourceSwitch { }
+            if !State.logged-in && State.music-source == "spotify": ContentCard {
                 height: hero.preferred-height;
                 border-radius: Theme.r-xl;
                 // The button sits beside the text; on a phone, beneath it.
@@ -233,31 +266,40 @@ export component HomePage inherits Rectangle {
                                     : State.login-stage == "window"
                                     ? (State.phone ? "Sign in on Spotify's page. Use your email there: Google's sign-in doesn't work inside apps." : "Sign in on Spotify's page in the small window that opened.")
                                     : State.phone
-                                    ? "Signed in on your computer? There, open Settings → Account → Set up your phone and scan the code with this phone's camera: no password. Or sign in here once with your email."
+                                    ? "Sign in here with your Spotify email. Or scan the code on your computer: there, Liquify shows it in Settings → Account → Set up your phone. No password, and Google accounts work too."
                                     : "Sign in once with your Spotify account, in Liquify's window: that's all Liquify and its player need. Premium and Free both play inside Liquify. Local music works without an account.";
                                 font-size: 13.5px; color: Theme.text-2; wrap: word-wrap;
                             }
                         }
                         if !State.phone: ConnectButton { y: (parent.height - self.height) / 2; }
                     }
-                    if State.phone: ConnectButton { }
+                    if State.phone: PhoneSignIn { }
                 }
             }
             // skeleton while the first load is in flight
-            if State.spotify-loading && State.logged-in: VerticalLayout {
+            if State.spotify-loading && (State.logged-in || State.music-source == "youtube"): VerticalLayout {
                 spacing: 16px;
                 Shimmer { height: 22px; width: 200px; radius: 8px; }
                 SkeletonRow { }
                 Shimmer { height: 22px; width: 160px; radius: 8px; }
                 SkeletonRow { round: true; }
             }
-            if !State.spotify-loading && State.logged-in && State.error-kind != "": SpotifyUnavailable { section: "home"; }
-            for s[si] in State.home-sections: VerticalLayout {
+            if !State.spotify-loading && State.logged-in && State.music-source == "spotify" && State.error-kind != "": SpotifyUnavailable { section: "home"; }
+            if !State.spotify-loading && State.music-source == "youtube" && State.error-kind != "": EmptyState {
+                icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
+                title: State.error-kind == "offline" ? "You're offline" : "YouTube Music didn't answer";
+                text: State.error-kind == "offline" ? "Liquify will load this as soon as the connection is back. Your local music keeps working." : State.error;
+                action2: "Local music";
+                act2 => { State.navigate("local"); }
+            }
+            // Each section is kept as a layer while nothing in it changes (nothing here is
+            // glass): the snow behind redraws the window 60 times a second, and redrawing
+            // these with it was most of that work (measured on the phone).
+            for s[si] in State.home-sections: Rectangle {
+                cache-rendering-hint: true;
+                height: sec.preferred-height;
+              sec := VerticalLayout {
                 spacing: 14px;
-                property <bool> shown;
-                init => { shown = true; }
-                opacity: shown ? 1 : 0;
-                animate opacity { duration: 380ms; delay: min(si, 6) * 60ms; easing: ease-out; }
                 SectionTitle { text: s.title; }
                 if s.style == "quick": quick := Rectangle {
                     property <int> cols: State.width-class == 0 ? 1 : State.width-class == 1 ? 2 : 3;
@@ -274,6 +316,7 @@ export component HomePage inherits Rectangle {
                 if s.style == "rows": VerticalLayout {
                     for r in s.rows: TrackRow { data: r; show-album: true; }
                 }
+              }
             }
         }
     }
@@ -283,10 +326,11 @@ export component HomePage inherits Rectangle {
 // ------------------------------------------------------------------ Search
 component Reveal inherits VerticalLayout {
     in property <int> order;
+    // (Results that come in while typing: a quick fade, all at once.)
     property <bool> shown;
     init => { shown = true; }
     opacity: shown ? 1 : 0;
-    animate opacity { duration: 300ms; delay: order * 45ms; easing: ease-out; }
+    animate opacity { duration: Motion.full ? 120ms : 0ms; easing: ease-out; }
     spacing: 10px;
 }
 
@@ -323,10 +367,62 @@ component RecentSearch inherits Rectangle {
     }
 }
 
+// The best match of a search (an artist, album or playlist): large, first, one tap away.
+component TopResult inherits Rectangle {
+    in property <Card> card;
+    height: 116px;
+    init => { if !card.has-image && card.title != "" { State.card-art(card.list, card.index, 92px); } }
+    ta := Tap {
+        clicked => { State.open-card(root.card); }
+        Rectangle {
+            transform-scale: ta.pressed ? 0.985 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
+            Rectangle {
+                border-radius: Theme.r-lg;
+                background: ta.pressed ? Theme.fill-3 : ta.has-hover ? Theme.fill-2 : Theme.fill-1;
+                animate background { duration: Motion.fade; }
+                border-width: 1px;
+                border-color: Theme.separator;
+            }
+            HorizontalLayout {
+                padding: 12px;
+                padding-right: 16px;
+                spacing: 16px;
+                Artwork {
+                    width: 92px;
+                    height: 92px;
+                    radius: root.card.round ? 46px : 14px;
+                    source: root.card.image;
+                    has-image: root.card.has-image;
+                    round: root.card.round;
+                    shimmer: false;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text { text: root.card.title; font-size: 22px; font-weight: 750; color: Theme.text; overflow: elide; font-family: Theme.display-font; letter-spacing: -0.3px; }
+                    Text {
+                        text: (root.card.kind == "artist" ? "Artist" : root.card.kind == "playlist" ? "Playlist" : "Album") + (root.card.subtitle != "" ? " · " + root.card.subtitle : "");
+                        font-size: 13.5px;
+                        color: Theme.text-2;
+                        overflow: elide;
+                    }
+                }
+                PlayButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 48px;
+                    clicked => { State.play-card(root.card); }
+                }
+            }
+        }
+    }
+}
+
 export component SearchPage inherits Rectangle {
     property <bool> has-query: State.search-text != "";
     property <string> f: State.search-filter;
-    property <bool> any-results: State.search-tracks.length + State.search-local-tracks.length + State.search-library-tracks.length
+    property <bool> any-results: State.search-top.length + State.search-tracks.length + State.search-local-tracks.length + State.search-library-tracks.length
         + State.search-artists.length + State.search-albums.length + State.search-playlists.length + State.search-local.length
         + State.search-library-albums.length + State.search-library-artists.length + State.search-browsed.length > 0;
     fl := Flickable {
@@ -339,10 +435,10 @@ export component SearchPage inherits Rectangle {
             padding-bottom: Page.bottom;
             spacing: 22px;
             alignment: start;
-            PageHeader { title: "Search"; }
+            PageHeader { title: "Search"; VerticalLayout { alignment: center; SourceSwitch { compact: true; width: 196px; } } }
             field := GlassField {
                 icon: Icons.search;
-                placeholder: State.phone ? "Songs, artists, albums and more" : "Songs, artists, albums, playlists and your local files";
+                placeholder: State.music-source == "youtube" ? (State.phone ? "Search YouTube Music" : "Songs, artists, albums and playlists on YouTube Music, and your local files") : State.phone ? "Songs, artists, albums and more" : "Songs, artists, albums, playlists and your local files";
                 text: State.search-text;
                 edited(t) => { State.search-text = t; State.search(t); }
                 accepted(t) => { State.search(t); }
@@ -374,7 +470,7 @@ export component SearchPage inherits Rectangle {
             if !root.has-query && State.recent-searches.length == 0: EmptyState {
                 icon: Icons.search;
                 title: "Find something to play";
-                text: "Results from your library appear instantly; Spotify's catalogue follows as you type.";
+                text: State.music-source == "youtube" ? "YouTube Music's catalogue answers as you type, no account needed." : "Results from your library appear instantly; Spotify's catalogue follows as you type.";
             }
             if root.has-query && State.search-busy && !root.any-results: VerticalLayout {
                 spacing: 18px;
@@ -394,6 +490,11 @@ export component SearchPage inherits Rectangle {
             }
             if root.has-query && (f == "all" || f == "artists") && State.search-library-artists.length > 0: Reveal { order: 1; SectionTitle { text: "Artists you follow"; } CardRow { cards: State.search-library-artists; art-size: 148px; } }
             if root.has-query && (f == "all" || f == "albums") && State.search-library-albums.length > 0: Reveal { order: 1; SectionTitle { text: "Your albums"; } CardRow { cards: State.search-library-albums; } }
+            if f == "all" && State.search-top.length > 0: Reveal {
+                order: 1;
+                SectionTitle { text: "Top result"; }
+                TopResult { card: State.search-top[0]; }
+            }
             if (f == "all" || f == "songs") && State.search-tracks.length > 0: Reveal {
                 order: 2;
                 SectionTitle { text: "Songs"; }
@@ -447,12 +548,14 @@ export component LibraryPage inherits Rectangle {
                 picked(v) => { State.set-library-tab(v); }
             }
         }
-        if !State.logged-in: EmptyState {
+        // (Signed out, saved YouTube Music songs still show.)
+        if !State.logged-in && State.grid-cards.length == 0: EmptyState {
             icon: Icons.library;
             title: "Your Spotify library lives here";
             text: "Sign in with Spotify to see your playlists, albums and artists.";
-            action: State.login-label;
+            action: State.phone ? "" : State.login-label;
             act => { State.login(); }
+            if State.phone: PhoneSignIn { padding-top: 8px; }
         }
         if State.logged-in && State.loading && State.grid-cards.length == 0: SkeletonGrid { }
         if State.logged-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": SpotifyUnavailable {
@@ -698,7 +801,6 @@ export component DetailPage inherits Rectangle {
                     if item.ci * root.cols + c < State.d-cards.length: CardTile {
                         card: State.d-cards[item.ci * root.cols + c];
                         art-size: root.art;
-                        appear-index: c;
                     }
                 }
             }
@@ -1073,7 +1175,7 @@ export component SettingsPage inherits Rectangle {
             if State.phone && !root.listing: SectionHeader { title: root.section-title(State.settings-section); }
             if root.listing: Group {
                 SectionLink { icon: Icons.artist; title: "Account"; value: "account"; detail: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in to Spotify") : "Not signed in"; }
-                SectionLink { icon: Icons.play; title: "Playback"; value: "playback"; detail: "Quality, loudness, the audio cache"; }
+                SectionLink { icon: Icons.play; title: "Playback"; value: "playback"; detail: State.s-youtube-all ? "Everything from YouTube Music" : "YouTube Music for everything, quality, loudness"; }
                 SectionLink { icon: Icons.volume; title: "Sound"; value: "sound"; detail: State.fx-enabled ? "Effects on · " + State.fx-preset-label : "Bass boost, equaliser, stereo width"; }
                 SectionLink { icon: Icons.library; title: "Library"; value: "library"; detail: "Music folders, importing"; }
                 SectionLink { icon: Icons.sun; title: "Display"; value: "desktop"; detail: "Dark or light, transparency, motion"; }
@@ -1102,7 +1204,7 @@ export component SettingsPage inherits Rectangle {
                                 ? (State.plan != "" ? "Spotify " + State.plan + " · " : "") + "Sign in once more on Spotify's page, so Spotify's player can play your music here."
                                 : State.plan != "" ? "Spotify " + State.plan + " · " + State.engine-state : State.engine-state)
                             : State.phone
-                            ? "Signed in on your computer? There, open Settings → Account → Set up your phone and scan the code with this phone's camera: no password. Or sign in here with your email (Google's sign-in doesn't work inside apps)."
+                            ? "Sign in here with your Spotify email (Google's sign-in doesn't work inside apps), or scan the code from Liquify on your computer: Settings → Account → Set up your phone."
                             : "One sign-in with your Spotify account, on Spotify's page in Liquify's window: that's all Liquify and its player need. No developer account or setup.";
                         last: !State.free-plan;
                         if State.logged-in && !State.phone: ActionButton { text: "Re-check plan"; clicked => { State.recheck-plan(); } }
@@ -1121,19 +1223,24 @@ export component SettingsPage inherits Rectangle {
                             icon: Icons.logout;
                             clicked => { if State.logged-in { State.logout(); } else { State.login(); } }
                         }
+                        if State.phone && !State.logged-in: ActionButton {
+                            text: "Scan code";
+                            enabled: !State.logging-in || State.login-stage == "silent";
+                            clicked => { State.scan-code(); }
+                        }
                     }
                     if State.logged-in && !State.phone: SettingRow {
                         title: "Set up your phone";
-                        detail: "Liquify on your phone signs in with this account: scan a code with the phone's camera. No password, no Wi-Fi setup, and Google accounts work too.";
+                        detail: "Liquify on your phone signs in with this account: tap Scan the code on your computer there. No password, no Wi-Fi setup, and Google accounts work too.";
                         ActionButton { text: "Show code"; has-icon: true; icon: Icons.sparkle; clicked => { State.pair-phone(); } }
                     }
-                    if State.free-plan && !State.phone: SettingRow {
-                        title: "Spotify Free playback";
-                        detail: "Built in: Spotify's own player runs hidden inside Liquify while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle.";
+                    if State.free-plan && !State.phone && (State.plan != "Premium" || State.player-needs-login): SettingRow {
+                        title: State.plan == "Premium" ? "Spotify's player" : "Spotify Free playback";
+                        detail: State.plan == "Premium" ? "Spotify's own player, hidden inside Liquify, plays your Spotify music and needs you to sign in once more." : "Built in: Spotify's own player runs hidden inside Liquify while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle.";
                         ActionButton { text: State.logging-in ? State.login-label : "Sign in to the player"; clicked => { State.login-player(); } }
                     }
-                    // Ads only reach a Free account (a phone shows what applies to it).
-                    if State.free-plan && (!State.phone || State.plan != "Premium"): SettingRow {
+                    // Ads only reach a Free account.
+                    if State.free-plan && State.plan != "Premium": SettingRow {
                         title: "Block ads";
                         detail: "Blocks ad requests in Spotify's player; an ad that still gets through is muted and skipped. Song plays are still reported to Spotify, so artists are paid. Against Spotify's terms of use.";
                         GlassSwitch { label: "Block ads"; checked: State.s-block-ads; toggled(v) => { State.set-toggle("block-ads", v); } }
@@ -1149,6 +1256,11 @@ export component SettingsPage inherits Rectangle {
 
             if root.section == "playback": SettingsSection {
                 Group {
+                    SettingRow {
+                        title: "Play everything from YouTube Music";
+                        detail: "Spotify's songs too: your playlists and likes stay Spotify's, and the sound comes from YouTube Music on Liquify's own player. Songs start faster, Spotify's hidden player never runs, and memory and battery use drop. Spotify doesn't count these plays.";
+                        GlassSwitch { label: "Play everything from YouTube Music"; checked: State.s-youtube-all; toggled(v) => { State.set-toggle("youtube-all", v); } }
+                    }
                     if !State.phone: SettingRow {
                         title: "Output device";
                         detail: "PipeWire sink for local files and Spotify Premium.";
@@ -1168,6 +1280,16 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingRow { title: "Volume normalisation (Premium)"; detail: "Even out loudness between Spotify tracks."; GlassSwitch { label: "Volume normalisation (Premium)"; checked: State.s-normalisation; toggled(v) => { State.set-toggle("normalisation", v); } } }
                     SettingRow { title: "Bit-perfect sample rate (local files)"; detail: "Reopen the output at each file's native rate instead of resampling."; GlassSwitch { label: "Bit-perfect sample rate (local files)"; checked: State.s-match-rate; toggled(v) => { State.set-toggle("match-rate", v); } } }
+                    if !State.s-youtube-all: SettingRow {
+                        title: "Songs Spotify doesn't have here";
+                        detail: "A song Spotify keeps from your country plays from another Spotify release of it, your own copy in Local Music or, with this on, YouTube Music (signed out, with its ads). Then your list goes on.";
+                        GlassSwitch { label: "Play songs Spotify doesn't have here from YouTube Music"; checked: State.s-youtube-fallback; toggled(v) => { State.set-toggle("youtube-fallback", v); } }
+                    }
+                    if State.s-youtube-fallback && !State.s-youtube-all: SettingRow {
+                        title: "Block YouTube Music's ads";
+                        detail: "Ads are taken out before YouTube's player sees them; one that still comes is muted and skipped. Against YouTube's terms of use.";
+                        GlassSwitch { label: "Block YouTube Music's ads"; checked: State.s-youtube-adblock; toggled(v) => { State.set-toggle("youtube-adblock", v); } }
+                    }
                     if !State.phone: SettingRow { title: "Pause when the computer sleeps"; GlassSwitch { label: "Pause when the computer sleeps"; checked: State.s-pause-on-sleep; toggled(v) => { State.set-toggle("pause-on-sleep", v); } } }
                     SettingRow {
                         title: "Spotify audio cache";

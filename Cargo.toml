@@ -1,6 +1,6 @@
 [package]
 name = "liquify"
-version = "0.1.0-beta"
+version = "0.2.0-beta"
 edition = "2024"
 description = "Native Rust music player for Linux: Spotify (native browsing for all plans; Premium in-app via librespot; Free via Spotify's own player, built in and headless) and local files"
 license = "MIT"
@@ -14,7 +14,7 @@ slint = { version = "1.19", default-features = false, features = ["std", "compat
 
 # ---- async + networking
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "io-util", "process", "fs"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form", "query"] }
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "form", "query", "gzip"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 url = "2"
 

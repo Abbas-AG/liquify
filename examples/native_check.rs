@@ -75,6 +75,66 @@ async fn main() {
         b.shutdown();
         return;
     }
+    // TRACKS=<track uris>: per song, Spotify's availability rules for this account here
+    // (country codes only as "included or not").
+    if let Ok(uris) = std::env::var("TRACKS") {
+        let m = b.market().expect("market");
+        let uris: Vec<String> = uris.split(',').map(str::to_string).collect();
+        for t in b.raw_tracks(&uris).await.expect("tracks") {
+            let here = |r: &librespot_protocol::metadata::Restriction| if r.has_countries_allowed() { format!("allowed(incl={})", r.countries_allowed().as_bytes().chunks(2).any(|c| c == m.country.as_bytes())) } else if r.has_countries_forbidden() { format!("forbidden(incl={})", r.countries_forbidden().as_bytes().chunks(2).any(|c| c == m.country.as_bytes())) } else { "none".into() };
+            let rs: Vec<String> = t.restriction.iter().map(|r| format!("{:?}/{:?}:{}", r.catalogue_str, r.catalogue.iter().map(|c| format!("{:?}", c.enum_value_or_default())).collect::<Vec<_>>(), here(r))).collect();
+            let alts: Vec<String> = t.alternative.iter().map(|a| format!("{} restr={:?} files={}", native::gid_uri("track", a.gid()).unwrap_or_default(), a.restriction.iter().map(|r| here(r)).collect::<Vec<_>>(), a.file.len())).collect();
+            let isrc: Vec<String> = t.external_id.iter().map(|e| format!("{}={}", e.type_(), e.id())).collect();
+            println!("{} files={} restr={rs:?} alts={alts:?} ids={isrc:?} verdict={:?}", native::gid_uri("track", t.gid()).unwrap_or_default(), t.file.len(), native::unavailable(&t, &m));
+        }
+        b.shutdown();
+        return;
+    }
+    // ARTIST=<id> TITLE=<words>: the artist's releases holding a song of that title, each
+    // with its verdict here (looks for another version of an unavailable song).
+    if let (Ok(artist), Ok(title)) = (std::env::var("ARTIST"), std::env::var("TITLE")) {
+        let m = b.market().expect("market");
+        let t0 = Instant::now();
+        let mut albums = vec![];
+        for kind in ["album,single,compilation,appears_on"] {
+            let v = b.get(&format!("/artists/{artist}/albums?include_groups={kind}&limit=50"), None).await;
+            println!("albums answer: {}", v.as_ref().map(|r| r.as_ref().map(|v| v["items"].as_array().map(|a| a.len()).unwrap_or(0).to_string()).unwrap_or_else(|e| format!("{e:#}"))).unwrap_or("not native".into()));
+            if let Some(Ok(v)) = v { albums.extend(v["items"].as_array().cloned().unwrap_or_default()); }
+        }
+        let tl = title.to_lowercase();
+        let mut found = 0;
+        for a in &albums {
+            let Some(id) = a["id"].as_str() else { continue };
+            let Some(Ok(al)) = b.get(&format!("/albums/{id}"), None).await else { println!("  album {id}: no answer"); continue };
+            if std::env::var("DEBUG").is_ok() { println!("  {:?} {:?}: {:?}", a["name"], a["album_type"], al["tracks"]["items"].as_array().map(|x| x.iter().map(|t| t["name"].as_str().unwrap_or("?").to_string()).take(3).collect::<Vec<_>>())); }
+            let uris: Vec<String> = al["tracks"]["items"].as_array().into_iter().flatten().filter(|t| t["name"].as_str().is_some_and(|n| n.to_lowercase().contains(&tl))).filter_map(|t| t["uri"].as_str().map(str::to_string)).collect();
+            if uris.is_empty() { continue }
+            for t in b.raw_tracks(&uris).await.expect("tracks") {
+                found += 1;
+                println!("  {} on {:?} ({}) isrc={:?} verdict={:?}", native::gid_uri("track", t.gid()).unwrap_or_default(), a["name"], a["album_type"], t.external_id.iter().map(|e| e.id().to_string()).collect::<Vec<_>>(), native::unavailable(&t, &m));
+            }
+        }
+        println!("{} releases, {found} matching songs, {:?}", albums.len(), t0.elapsed());
+        b.shutdown();
+        return;
+    }
+    // STANDIN=<playlist ids>: for each song Spotify keeps from this account here, whether
+    // another release plays (Browse::stand_in), and how long finding out took.
+    if let Ok(ids) = std::env::var("STANDIN") {
+        let m = b.market().expect("market");
+        for id in ids.split(',') {
+            let snap = b.playlist_snapshot(id).await.expect("snapshot");
+            let uris: Vec<String> = snap.uris.iter().filter(|u| u.starts_with("spotify:track:")).cloned().collect();
+            for t in b.raw_tracks(&uris).await.expect("tracks").iter().filter(|t| native::unavailable(t, &m).is_some()) {
+                let u = native::gid_uri("track", t.gid()).unwrap_or_default();
+                let t0 = Instant::now();
+                let r = b.stand_in(&u, &[]).await;
+                println!("{u} {:?} -> {:?} in {:?}", t.name(), r.as_ref().map_err(|e| format!("{e:#}")), t0.elapsed());
+            }
+        }
+        b.shutdown();
+        return;
+    }
     // AVAIL=<playlist ids>: how many songs Spotify's availability rules
     // keep from this account here (counts only).
     if let Ok(ids) = std::env::var("AVAIL") {

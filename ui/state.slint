@@ -29,6 +29,7 @@ export struct Row {
     active: bool,      // this row is the playing track
     liked: bool,
     local: bool,
+    youtube: bool,     // a YouTube Music song (saved in Liquify; no playlists)
     pick: bool,        // Smart Shuffle added it (a recommendation)
 }
 
@@ -111,6 +112,7 @@ export global State {
         : login-stage == "window" ? (phone ? "Continue on Spotify's page" : "Continue in the Spotify window")
         : login-stage == "browser" ? "Continue in your browser"
         : login-stage == "opening" ? "Opening Spotify…"
+        : login-stage == "silent" ? "Sign in with Spotify"
         : "Signing in…";
     in property <string> user-name;
     // The account's profile picture, next to its name (sidebar, Settings).
@@ -134,6 +136,8 @@ export global State {
     in property <[Card]> search-artists;
     in property <[Card]> search-albums;
     in property <[Card]> search-playlists;
+    // YouTube Music's best match when it's an artist, album or playlist (0 or 1 card).
+    in property <[Card]> search-top;
     in property <[Card]> search-local;
     in property <[Row]> search-local-tracks;
     // Instant results from what's already stored (no network).
@@ -145,6 +149,8 @@ export global State {
     in property <string> search-note;
     in property <[string]> recent-searches;
     in-out property <string> search-filter: "all";   // all|songs|artists|albums|playlists|local
+    // What Home and Search show: "spotify" or "youtube" (YouTube Music).
+    in-out property <string> music-source: "spotify";
     callback search-recent(string);
     callback search-forget(string);
     callback search-clear-recent();
@@ -225,6 +231,8 @@ export global State {
     in property <bool> np-can-seek: true;
     in property <bool> np-has-album;
     in property <bool> np-has-artist;
+    // The song playing is YouTube Music's (saved in Liquify; no playlists).
+    in-out property <bool> np-youtube;
     in-out property <int> volume: 70;
     in property <bool> shuffle;
     // Smart Shuffle (shuffle with recommended songs mixed in) is on.
@@ -243,9 +251,14 @@ export global State {
     // Liquify Frozen's winter look (Settings → Display) and its snowfall.
     in property <bool> frozen: true;
     in property <bool> snowfall: true;
+    // Someone touched or pointed at Liquify in the last 20 s (the snow falls meanwhile).
+    in-out property <bool> snow-awake: true;
     // The winter clock (seconds) the snowfall's timer moves on: the Christmas lights
     // twinkle with it (and stay still when it doesn't run).
     in-out property <float> winter-t;
+    // The same clock in quarter seconds, for what may move in steps (the Christmas
+    // lights): what follows it is drawn again 4 times a second, not 60.
+    in-out property <float> winter-slow;
     in property <color> base: #161826;
     in property <bool> translucent;
     // Faint grain tiled over the backdrop (dithers its gradients; art.rs).
@@ -276,6 +289,8 @@ export global State {
     in property <int> lyric-index: -1;
     in property <string> lyrics-status;
     in property <bool> lyrics-synced;
+    // Lyrics written right to left (Arabic, Hebrew…): lines aligned to the right.
+    in property <bool> lyrics-rtl;
     in-out property <bool> mini-mode;
 
     in property <[MenuEntry]> menu-entries;
@@ -293,6 +308,9 @@ export global State {
     in property <string> toast-action;
     in property <bool> s-free-web-player;
     in property <bool> s-block-ads;
+    in property <bool> s-youtube-fallback;
+    in property <bool> s-youtube-all;       // everything plays from YouTube Music
+    in property <bool> s-youtube-adblock;
     in property <bool> s-update-checks;
     // Updates (Settings → About): "" | checking | latest | available |
     // downloading | installing | installed
@@ -354,11 +372,13 @@ export global State {
     callback play-row(string, int);
     callback row-menu(string, int, length, length);
     callback like-row(string, int);
+    callback row-hover(string, int);
     // The song's "+": its playlist picker, opened under the button at (x, y).
     callback add-row-to-playlist(string, int, length, length);
     callback add-current-to-playlist(length, length);
     callback menu-pick(string);
     callback search(string);
+    callback set-music-source(string);
     callback detail-play();
     callback detail-shuffle();
     callback detail-smart();
@@ -416,6 +436,8 @@ export global State {
     in property <image> pair-qr;
     in property <int> pair-seconds;          // left before the code hides itself
     callback pair-phone();
+    // The phone's side: the camera, on the computer's code (ScanActivity.java).
+    callback scan-code();
     callback pair-close();
     callback logout();
     callback recheck-plan();

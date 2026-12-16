@@ -5,7 +5,9 @@ import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 
 /**
  * Keeps Liquify in the foreground while a song is loaded, so Android lets it play on in
@@ -39,5 +41,20 @@ public final class PlaybackService extends Service {
     @Override
     public IBinder onBind(Intent intent) {
         return null;
+    }
+
+    /**
+     * Liquify swiped away from the recent apps: it stops altogether, as the listener asked
+     * (Dec 2026), music included. Its players close first (each saves its cookies, the
+     * sign-ins), the notification goes, and then the process: with it the media session,
+     * and so the lock screen's controls and HONOR's Magic Capsule that follow it.
+     */
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        WebPlayerHost.closeAll();
+        if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
+        else stopForeground(true);
+        stopSelf();
+        new Handler(Looper.getMainLooper()).postDelayed(() -> android.os.Process.killProcess(android.os.Process.myPid()), 400);
     }
 }

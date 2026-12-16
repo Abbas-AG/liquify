@@ -518,6 +518,8 @@ export component GlassTabs inherits Rectangle {
     // Icons instead of the labels (which stay the accessible names); a
     // shadow under the bar for one that floats (the phone's navigation).
     in property <[image]> icons;
+    // A small caption under each icon (the phone's navigation: icons alone say little).
+    in property <bool> captions;
     in property <length> icon-size: 22px;
     in property <bool> elevated;
     callback picked(string);
@@ -655,13 +657,24 @@ export component GlassTabs inherits Rectangle {
         clicked => { if root.values[i] != root.current { State.haptic(0); root.picked(root.values[i]); } }
         if root.icons.length > i: Image {
             x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
+            y: root.captions ? (parent.height - self.height - 14px) / 2 : (parent.height - self.height) / 2;
             width: root.icon-size;
             height: root.icon-size;
             source: root.icons[i];
             colorize: i == root.lit ? Theme.accent : Theme.text;
             opacity: i == root.lit ? 1 : 0.72;
             animate opacity { duration: Motion.fade; }
+        }
+        if root.icons.length > i && root.captions: Text {
+            y: (parent.height + root.icon-size - 14px) / 2 + 2px;
+            width: parent.width;
+            height: 12px;
+            text: label;
+            font-size: 10.5px;
+            font-weight: i == root.lit ? 650 : 520;
+            color: i == root.lit ? Theme.accent : Theme.text-2;
+            horizontal-alignment: center;
+            overflow: elide;
         }
         if root.icons.length <= i: Text {
             text: label;

@@ -2,17 +2,18 @@
 <component type="desktop-application">
   <id>io.github.Abbas_AG.Riffle</id>
   <name>Liquify</name>
-  <summary>Your music and Spotify, in liquid glass</summary>
+  <summary>Your music, Spotify and YouTube Music, in liquid glass</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <developer id="io.github.abbas_ag">
     <name>Abbas-AG</name>
   </developer>
   <description>
-    <p>Liquify is a fast native music player for your own files and for Spotify, with an interface made of liquid glass that draws at your display's refresh rate and nothing at all while idle.</p>
+    <p>Liquify is a fast native music player for your own files, Spotify and YouTube Music, with an interface made of liquid glass that draws at your display's refresh rate and nothing at all while idle.</p>
     <ul>
       <li>Local music: FLAC, ALAC, WAV, AIFF, MP3, Ogg Vorbis, AAC and WavPack, gapless and bit-transparent</li>
       <li>Spotify Premium plays inside Liquify; Spotify Free plays full songs through Spotify's own player, built in and hidden</li>
+      <li>YouTube Music without an account, on Liquify's own player; it can play your Spotify library too</li>
       <li>One sign-in, sound effects (bass boost, equaliser, width, reverb), lyrics, media keys, tray and notifications</li>
     </ul>
   </description>
@@ -25,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" type="stable" date="2026-12-16">
+      <description><p>Liquify Frozen 0.2.0 (beta). YouTube Music is built in, no account needed, and can play everything, your Spotify library included. Quicker sign-in, sign-out that signs out, Spotify songs that start sooner, snow.</p></description>
+    </release>
     <release version="6.0.1" date="2026-11-29">
       <description><p>Your Spotify profile picture next to your name; the first song starts sooner, with a loading spinner while it's on its way. Spotify's player gives its memory back when nothing plays and picks up where you were when you press play; it is lighter while it runs (no graphics driver, no pictures for Premium); no second Chromium player in the desktop's media controls.</p></description>
     </release>

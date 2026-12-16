@@ -1,6 +1,6 @@
 # Liquify on Android
 
-The Android port lives on the `android` branch. It is the same app as on the desktop:
+The same app as on the desktop:
 `src/lib.rs` is all of Liquify; the desktop binary (`src/main.rs`) calls `run_desktop`,
 and Android loads the library and enters at `android_main` (`src/android.rs`). The UI is
 the same Slint UI, Liquid Glass included, drawn by the same patched femtovg renderer.
@@ -27,9 +27,10 @@ adb install -r liquify.apk
 (`~/Android/keys/liquify-dev.jks`, created on first use, never committed): keep it, Android
 only installs an update over an app signed with the same key.
 
-The package is `io.github.abbas_ag.liquify`. The debug build is `android:debuggable`, so its
-log can be read on phones that scramble logcat: `adb shell run-as io.github.abbas_ag.liquify
-cat files/liquify.log`.
+The package is `io.github.abbas_ag.liquify`. Releases aren't debuggable. For a test build set
+`LIQUIFY_DEBUGGABLE=1`: its log can then be read on phones that scramble logcat (`adb shell
+run-as io.github.abbas_ag.liquify cat files/liquify.log`) and the web player's page through
+Chrome's DevTools. Never publish one.
 
 ## How it fits together
 
@@ -62,17 +63,18 @@ cat files/liquify.log`.
   class) holds the media notification in the foreground, so Android keeps Liquify playing in
   the background; a partial wake lock is held while it plays.
 
-## Status
+- **Signing in**: on Spotify's page in a window of Liquify's (`WebPlayerHost`, mode
+  `signin`), or with the code a signed-in Liquify shows on a computer (`core/pairing.rs`).
+  `ScanActivity` reads it with the camera (ZXing, fetched by `android/fetch-zxing.sh`) and
+  hands it to `PairActivity`, where a link from the phone's own camera app arrives too.
+- **Spotify's player** is its web player in an Android WebView (Widevine), driven by the same
+  bridge as the desktop's (`src/android_web.rs`, `WebPlayerHost`, `player/bridge.js`).
+- **YouTube Music and local files** play on Liquify's own engine through AAudio.
 
-Phases: 0 the toolchain and Liquid Glass on a phone; 1 the app and local music; 2 Spotify
-sign-in and browsing; 3 Spotify Premium playback (librespot, with an Android audio output);
-4 Spotify's web player engine in an Android WebView (Widevine), in place of the desktop's
-Qt WebEngine helper.
+## Not there yet
 
-Phases 0 and 1 work on a phone (HONOR, Android 17): the whole UI at 120 Hz, the local
-library, playback through AAudio, background playback with the media notification and
-lock-screen controls. Not there yet: choosing other folders (Android hands out `content://`
-URIs), the equalizer and room effects (PipeWire on the desktop), output devices, Spotify.
+Choosing other folders (Android hands out `content://` URIs), reverb (PipeWire on the
+desktop) and landscape.
 
 On phones whose refresh-rate setting lets the system pick (HONOR's "Dynamic"), animations
 that start a few seconds after the last touch can run at 60 Hz: the app votes for the top
