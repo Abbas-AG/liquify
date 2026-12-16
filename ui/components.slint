@@ -885,11 +885,12 @@ export component Notice inherits Rectangle {
 // Subtle network status: "Spotify is busy · retrying in 42 s".
 export component StatusPill inherits GlassSurface {
     in property <bool> show: State.net-visible;
+    in property <length> max-w: 100000px;   // longer text is cut short with "…"
     material: 2;
     radius: 18px;
     elevated: true;
     height: 36px;
-    width: lay.preferred-width;
+    width: min(lay.preferred-width, root.max-w);
     fade: show ? 1 : 0;
     transform-scale: show ? 1.0 : 0.85;
     animate fade { duration: Motion.fade; }
@@ -910,6 +911,7 @@ export component StatusPill inherits GlassSurface {
             color: Theme.text-2;
             font-size: 12.5px;
             vertical-alignment: center;
+            overflow: elide;
         }
     }
 }

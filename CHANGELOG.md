@@ -2,6 +2,12 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.2.1 (beta) — Everything from YouTube Music, by default
+
+- **Play everything from YouTube Music is on by default** (*Settings → Playback*): Spotify's songs start faster, its hidden player never runs, and memory and battery use drop. Updating switches it on once, also if it was off in 0.2.0 (where off was the default); switch it off afterwards and it stays off. Spotify doesn't count these plays.
+- **Swiping the cover always changes the song** (phone). A song that YouTube Music's web player had to play ignored swipes: its cover flew off and left an empty place for a few seconds. Swipes work there now, with the covers either side ready like everywhere else, and a swipe to a song with the same cover no longer waits for a new one.
+- **The "Spotify is busy" and "Offline" messages no longer push the page off the screen** (phone): they float above the player instead of squeezing into the page's title row.
+
 ## Frozen 0.2.0 (beta) — YouTube Music, built in
 
 - **Play everything from YouTube Music** (*Settings → Playback*): Spotify's songs too. Your playlists, likes, covers and queue stay Spotify's; the sound comes from YouTube Music, on Liquify's own engine, gapless, with the equaliser and Smart Shuffle. Each song is found once by title, artist and length (119 of 120 songs of a real library) and remembered. Spotify's hidden player never starts, which saves about 510 MB and 5 % of a core on a computer while music plays. Switched on in the middle of a song, it goes on from the same place. A song YouTube Music doesn't have is played by Spotify's player, then your list goes on. Spotify doesn't count these plays.

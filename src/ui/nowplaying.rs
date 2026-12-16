@@ -225,6 +225,8 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
 
     if art_changed {
         load_np_art(c, np.art.clone());
+    } else if track_changed {
+        s.set_np_art_kept(s.get_np_art_kept() + 1);
     }
     if track_changed {
         c.refresh_rows();
@@ -386,6 +388,7 @@ fn load_np_art(c: &mut Ctx, art: Art) {
         let s = ui.global::<State>();
         s.set_np_has_art(false);
         s.set_bg_has_art(false);
+        s.set_np_art_kept(s.get_np_art_kept() + 1);
         return;
     }
     let cache = c.svc.art.clone();
@@ -432,7 +435,10 @@ fn load_np_art(c: &mut Ctx, art: Art) {
                     s.set_np_art(thumb.as_ref().map(super::to_image).unwrap_or(img));
                     s.set_np_has_art(true);
                 }
-                Err(_) => s.set_np_has_art(false),
+                Err(_) => {
+                    s.set_np_has_art(false);
+                    s.set_np_art_kept(s.get_np_art_kept() + 1);
+                }
             }
             c.art_serial += 1;
             s.set_np_art_serial(c.art_serial);

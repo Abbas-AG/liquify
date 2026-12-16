@@ -204,6 +204,7 @@ export global State {
     in property <image> np-art;
     in property <bool> np-has-art;
     in property <int> np-art-serial;        // bumps on artwork change (animations)
+    in property <int> np-art-kept;          // bumps when a new song brings no new cover (the same one, or none)
     // Song change motion: which way it went (1 next, -1 previous, 0 picked),
     // the titles it left, and one frame of "entering" when titles / cover
     // change (the first pose of their animations; nowplaying::entering).

@@ -2,8 +2,8 @@
 <!-- Liquify for Android (branch `android`, docs/ANDROID.md). Built by android/build-apk.sh. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.abbas_ag.liquify"
-    android:versionCode="7"
-    android:versionName="0.2.0-beta (Frozen)">
+    android:versionCode="8"
+    android:versionName="0.2.1-beta (Frozen)">
 
     <!-- Spotify, artwork, lyrics, update checks -->
     <uses-permission android:name="android.permission.INTERNET" />

@@ -1750,6 +1750,13 @@ impl Player {
     /// knows the list and plays it in order: (list, row, context).
     fn list_step(&self, step: isize) -> Option<(Vec<Track>, usize, Option<String>)> {
         let g = self.inner.lock();
+        let to = Self::list_row(&g, step)?;
+        let l = g.list.as_ref()?;
+        Some((l.tracks.clone(), to, l.context.clone()))
+    }
+
+    /// [`Player::list_step`]'s row.
+    fn list_row(g: &Inner, step: isize) -> Option<usize> {
         let l = g.list.as_ref()?;
         if g.np.shuffle && g.stand_in.is_none() && g.np.source == Source::Spotify {
             return None; // Spotify's shuffled order isn't known here
@@ -1758,8 +1765,7 @@ impl Player {
             Some(si) => si.next.checked_sub(1)?,
             None => row_of(&l.tracks, &g.np.target)?,
         };
-        let to = here.checked_add_signed(step)?;
-        (to < l.tracks.len()).then(|| (l.tracks.clone(), to, l.context.clone()))
+        here.checked_add_signed(step).filter(|&to| to < l.tracks.len())
     }
 
     /// Next/Previous in a list Liquify knows: a song Spotify keeps from here is played in
@@ -1782,7 +1788,8 @@ impl Player {
 
     /// The songs either side of the one playing, as a swipe reaches them: (previous,
     /// next). Local files: the queue's own order. Spotify: the list playback was started
-    /// from, while Spotify doesn't shuffle (its shuffled order isn't known here).
+    /// from, while Spotify doesn't shuffle (its shuffled order isn't known here). YouTube
+    /// Music's web player: the list the song stands in.
     pub fn neighbors(&self) -> (Option<Track>, Option<Track>) {
         let g = self.inner.lock();
         match g.np.source {
@@ -1790,6 +1797,10 @@ impl Player {
             Source::Spotify if !g.np.shuffle && !g.np.ad => {
                 let Some(i) = g.web_list.iter().position(|t| !g.np.target.is_empty() && t.uri == g.np.target) else { return (None, None) };
                 (i.checked_sub(1).and_then(|p| g.web_list.get(p)).cloned(), g.web_list.get(i + 1).cloned())
+            }
+            Source::YouTube => {
+                let at = |step| Self::list_row(&g, step).and_then(|i| g.list.as_ref()?.tracks.get(i).cloned());
+                (at(-1), at(1))
             }
             _ => (None, None),
         }
@@ -1837,6 +1848,10 @@ impl Player {
                 self.load_own(&t);
             }
             return Ok(());
+        }
+        // A song YouTube Music's web player plays (or is still getting ready).
+        if self.source() == Source::YouTube {
+            return if dir > 0 { self.next().await } else { self.back(false).await };
         }
         if self.source() != Source::Spotify {
             return Ok(());
@@ -2298,31 +2313,33 @@ impl Player {
                 }
                 Ok(())
             }
-            Source::Spotify | Source::YouTube => {
-                // Past its first seconds, Previous starts the song over (as everywhere).
-                let past_start = self.now().position_now() > 3000;
-                let back = if past_start { None } else { self.inner.lock().back_to.take() };
-                if let Some((tracks, to, context)) = back {
-                    if self.source() == Source::YouTube {
-                        self.ytm.stop();
-                    }
-                    return self.play_index(tracks, to, context).await;
-                }
-                if !past_start && let Some((tracks, to, context)) = self.list_step(-1) {
-                    if self.source() == Source::YouTube {
-                        self.ytm.stop();
-                    }
-                    return self.step_to(tracks, to, context, -1).await;
-                }
-                match self.source() {
-                    Source::YouTube => {
-                        self.ytm.act("seek", Some(0.0));
-                        Ok(())
-                    }
-                    _ => self.engine_cmd(json!({"command": "skip_prev"})).await,
-                }
-            }
+            // Past its first seconds, Previous starts the song over (as everywhere).
+            Source::Spotify | Source::YouTube => self.back(self.now().position_now() > 3000).await,
             Source::None => Ok(()),
+        }
+    }
+
+    /// Previous through a web player: the song over (`past_start`), or the one before it.
+    async fn back(&self, past_start: bool) -> Result<()> {
+        let back = if past_start { None } else { self.inner.lock().back_to.take() };
+        if let Some((tracks, to, context)) = back {
+            if self.source() == Source::YouTube {
+                self.ytm.stop();
+            }
+            return self.play_index(tracks, to, context).await;
+        }
+        if !past_start && let Some((tracks, to, context)) = self.list_step(-1) {
+            if self.source() == Source::YouTube {
+                self.ytm.stop();
+            }
+            return self.step_to(tracks, to, context, -1).await;
+        }
+        match self.source() {
+            Source::YouTube => {
+                self.ytm.act("seek", Some(0.0));
+                Ok(())
+            }
+            _ => self.engine_cmd(json!({"command": "skip_prev"})).await,
         }
     }
 
@@ -2771,6 +2788,34 @@ mod tests {
         });
         assert!(rx.recv_timeout(std::time::Duration::from_secs(3)).is_ok(), "the player locked up");
         assert_eq!(p.now().title, "liquifytst2");
+    }
+
+    /// Live bug (0.2.0, phone): a song YouTube Music's web player had to play ignored
+    /// swipes, so its cover flew off and nothing came.
+    #[tokio::test]
+    async fn a_swipe_moves_on_from_a_song_youtube_musics_web_player_plays() {
+        let lib = Arc::new(Mutex::new(Library::open_in_memory().unwrap()));
+        let (p, _np, _notices) = Player::new(lib);
+        let yt = |id: &str| Track { uri: format!("ytmusic:track:{id}"), id: id.into(), title: id.into(), playable: true, ..Default::default() };
+        let list = vec![yt("liquifytst1"), yt("liquifytst2"), yt("liquifytst3")];
+        let at_the_second = || {
+            let mut g = p.inner.lock();
+            g.np.source = Source::YouTube;
+            g.np.title = "liquifytst2".into();
+            g.np.target = "ytmusic:track:liquifytst2".into();
+            // (Well into the song: a swipe back still goes to the one before.)
+            g.np.position_ms = 60_000;
+            g.list = Some(ListPlay { tracks: list.clone(), context: None });
+            g.stand_in = Some(StandIn { uri: g.np.target.clone(), title: g.np.title.clone(), seen: true, tracks: list.clone(), next: 2, context: None });
+            g.back_to = None;
+        };
+        for (dir, to) in [(1, "liquifytst3"), (-1, "liquifytst1")] {
+            at_the_second();
+            let (prev, next) = p.neighbors();
+            assert_eq!((prev.unwrap().title.as_str(), next.unwrap().title.as_str()), ("liquifytst1", "liquifytst3"), "the covers either side");
+            p.swipe(dir).await.unwrap();
+            assert_eq!(p.now().title, to);
+        }
     }
 
     /// Everything from YouTube Music: a Spotify list is Liquify's own queue, shown as

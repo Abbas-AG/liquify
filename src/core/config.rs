@@ -98,6 +98,10 @@ pub struct Settings {
     /// Everything plays from YouTube Music on Liquify's own engine, Spotify's songs too
     /// (found by name, artist and length): Spotify's player never starts for them.
     pub youtube_all: bool,
+    /// The setting above went from off to on by default (0.2.1), once (see
+    /// [`load_settings_at_start`]). Missing in a file = saved before that.
+    #[serde(default)]
+    pub youtube_all_moved: bool,
     /// Liquify's ad blocker in YouTube Music's player (player/ytm.js).
     pub youtube_adblock: bool,
     /// What Home and Search show: "spotify" or "youtube" (YouTube Music); "" = YouTube
@@ -187,7 +191,8 @@ impl Default for Settings {
             last_tier: String::new(),
             signed_out: false,
             youtube_fallback: true,
-            youtube_all: false,
+            youtube_all: true,
+            youtube_all_moved: true,
             youtube_adblock: true,
             music_source: String::new(),
             librespot_failed_at: 0,
@@ -259,6 +264,26 @@ fn write_private(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
 pub fn load_settings() -> Settings {
     read_json(&config_dir().join("settings.json"))
 }
+/// The settings as Liquify starts, with what changed its default since they were saved.
+pub fn load_settings_at_start() -> Settings {
+    let mut s = load_settings();
+    if move_youtube_all(&mut s)
+        && let Err(e) = save_settings(&s)
+    {
+        log::warn!("could not save the settings: {e:#}");
+    }
+    s
+}
+/// 0.2.0 wrote its default (off) into every settings file, so an "off" from then is
+/// nobody's choice; one saved since is, and stays.
+fn move_youtube_all(s: &mut Settings) -> bool {
+    if s.youtube_all_moved {
+        return false;
+    }
+    s.youtube_all = true;
+    s.youtube_all_moved = true;
+    true
+}
 pub fn save_settings(s: &Settings) -> Result<()> {
     write_private(&config_dir().join("settings.json"), &serde_json::to_vec_pretty(s)?, 0o644)
 }
@@ -290,5 +315,14 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"client_id":"abc","bitrate":160}"#).unwrap();
         assert_eq!(s.bitrate, 160);
         assert_eq!(s.cache_size_mb, 1024);
+    }
+    #[test]
+    fn everything_from_youtube_music_turns_on_once_and_off_stays_off() {
+        let mut s: Settings = serde_json::from_str(r#"{"youtube_all":false}"#).unwrap();
+        assert!(move_youtube_all(&mut s) && s.youtube_all, "0.2.0's default");
+        s.youtube_all = false;
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!move_youtube_all(&mut s) && !s.youtube_all, "switched off since");
+        assert!(Settings::default().youtube_all && !move_youtube_all(&mut Settings::default()), "a new install");
     }
 }

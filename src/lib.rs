@@ -318,7 +318,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
     let _guard = rt.enter();
     log::debug!("startup: runtime at {} ms", started.elapsed().as_millis());
 
-    let settings = config::load_settings();
+    let settings = config::load_settings_at_start();
     let library = Arc::new(Mutex::new(Library::open(&config::data_dir().join("library.sqlite3"))?));
     let spotify = Arc::new(Spotify::new());
     let art = Arc::new(ArtCache::new(spotify.http().clone(), config::cache_dir().join("art")));

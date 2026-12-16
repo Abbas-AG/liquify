@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.1" type="stable" date="2026-12-16">
+      <description><p>Liquify Frozen 0.2.1 (beta). Everything plays from YouTube Music by default, your Spotify library included (switch it off in Settings, Playback). On phones, swiping the cover always moves to the next song, and the "Spotify is busy" message no longer pushes the page aside.</p></description>
+    </release>
     <release version="0.2.0" type="stable" date="2026-12-16">
       <description><p>Liquify Frozen 0.2.0 (beta). YouTube Music is built in, no account needed, and can play everything, your Spotify library included. Quicker sign-in, sign-out that signs out, Spotify songs that start sooner, snow.</p></description>
     </release>

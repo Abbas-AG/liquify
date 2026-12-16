@@ -1,7 +1,7 @@
 import { State, Card, Row, Section, LyricLine, MenuEntry, Choice } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
-import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText } from "components.slint";
+import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
 import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage } from "pages.slint";
 
 export { State, Theme, Icons }
@@ -1026,6 +1026,14 @@ component NowPlaying inherits Rectangle {
             if root.glide-done { root.end-swipe(); }
         }
     }
+    // A song that brings no new cover (the same album's, or none): nothing to wait for.
+    property <int> art-kept: State.np-art-kept;
+    changed art-kept => {
+        if root.swipe-commit != 0 {
+            root.art-came = true;
+            if root.glide-done { root.end-swipe(); }
+        }
+    }
     snap-timer := Timer { interval: 60ms; running: false; triggered => { self.running = false; root.swipe-snap = false; root.take-neighbours(); } }
     // The arrival from the other side: one frame placed there, then in.
     enter-timer := Timer {
@@ -1637,8 +1645,16 @@ export component AppWindow inherits Window {
                 size-class: root.bar-class;
             }
 
-            // toast
-            GlassSurface {
+            // On a phone there's no room for it in a page's title row: it floats
+            // above the player (and above a toast), over whichever page is open.
+            if root.phone: StatusPill {
+                max-w: parent.width - 32px;
+                x: (parent.width - self.width) / 2;
+                y: (State.toast-visible ? toast.y : player-bar.y) - self.height - 14px;
+                animate y { duration: Motion.release; easing: spring(0.25); }
+            }
+
+            toast := GlassSurface {
                 property <bool> show: State.toast-visible;
                 // A phone gives a message the screen's width and a second line
                 // rather than cutting it short.

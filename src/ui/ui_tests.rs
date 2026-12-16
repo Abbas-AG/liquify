@@ -242,6 +242,63 @@ fn touch_tap_plays_a_song_once_and_a_long_press_opens_its_menu() {
     assert_eq!(taken(&log), ["row-menu grid-rows 1"], "a long press opens the row's menu only");
 }
 
+/// A swipe to a song that brings no new cover (the same album's): the cover that flew off
+/// comes back at once. It used to leave an empty place for 2.5 seconds.
+#[test]
+fn a_swipe_to_a_song_with_the_same_cover_shows_it_again_at_once() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    ui.window().set_size(slint::LogicalSize::new(422.0, 944.0));
+    s.set_np_active(true);
+    s.set_np_playing(true);
+    s.set_np_has_art(true);
+    s.set_np_can_next(true);
+    s.set_np_expanded(true);
+    let swiped = Rc::new(RefCell::new(0));
+    {
+        let n = swiped.clone();
+        s.on_swipe(move |d| *n.borrow_mut() += d);
+    }
+    settle();
+    let cover = || ElementHandle::find_by_element_id(&ui, "NowPlaying::art").next().expect("the cover");
+    let rest = rect(&cover());
+    let (x, y) = center(&cover());
+    drag(&ui, x + 100.0, y, x - 100.0, y);
+    assert_eq!(*swiped.borrow(), 1, "on to the next song");
+    mock_elapsed_time(Duration::from_millis(450));
+    assert!(cover().computed_opacity() < 0.01, "off it flies: the next cover isn't known");
+    s.set_np_art_kept(s.get_np_art_kept() + 1);
+    mock_elapsed_time(Duration::from_millis(16));
+    mock_elapsed_time(Duration::from_millis(50));
+    mock_elapsed_time(Duration::from_millis(600));
+    assert!(cover().computed_opacity() > 0.99 && (rect(&cover()).0 - rest.0).abs() < 1.0, "back in its place");
+}
+
+/// Live bug (0.2.0, phone): "Spotify is busy" sat in Search's title row and pushed the
+/// whole page wider than the screen.
+#[test]
+fn the_network_message_leaves_a_phones_page_where_it_is() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    ui.window().set_size(slint::LogicalSize::new(422.0, 944.0));
+    s.set_page("search".into());
+    settle();
+    let switch = || {
+        let tab = |l: &str| rect(&ElementHandle::find_by_accessible_label(&ui, l).find(|e| visible(e) && e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab)).unwrap());
+        (tab("Spotify"), tab("YouTube"))
+    };
+    let before = switch();
+    assert!(before.0.0 > 0.0 && before.1.0 + before.1.2 <= 422.0, "on the screen: {before:?}");
+    s.set_net_visible(true);
+    s.set_net_kind("limited".into());
+    s.set_net_text("Spotify is busy · 12 changes waiting".into());
+    s.set_net_countdown(42);
+    settle();
+    assert_eq!(switch(), before);
+}
+
 #[test]
 fn one_click_selects_a_song_and_a_double_click_plays_it_once() {
     let (ui, log) = app();

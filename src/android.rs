@@ -357,7 +357,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         .build()?;
     let _guard = rt.enter();
 
-    let mut settings = config::load_settings();
+    let mut settings = config::load_settings_at_start();
     // Once: the old 5 minutes before Spotify's player rests become the phone's 30 (a song
     // started after it rested waited for its ~5 s boot).
     if !settings.phone_idle_30 {

@@ -21,7 +21,8 @@ global Page {
     out property <length> side: State.width-class == 0 ? 22px : 34px;
 }
 
-// Large title + optional caption; the network pill sits on the right.
+// Large title + optional caption; the network pill sits on the right (on a phone it
+// floats above the player instead, see app.slint: here it pushed the row off the screen).
 component PageHeader inherits HorizontalLayout {
     in property <string> title;
     in property <string> caption;
@@ -48,7 +49,7 @@ component PageHeader inherits HorizontalLayout {
         }
     }
     @children
-    VerticalLayout { alignment: center; StatusPill { } }
+    if !State.phone: VerticalLayout { alignment: center; StatusPill { } }
 }
 
 // Where Home and Search take their music from: Spotify or YouTube Music.
@@ -712,7 +713,7 @@ component DetailHeader inherits Rectangle {
             }
         }
     }
-    StatusPill { x: parent.width - self.width - 28px; y: 28px; }
+    if !State.phone: StatusPill { x: parent.width - self.width - 28px; y: 28px; }
 }
 
 // "Recommended songs" with what they're based on, and Refresh for others.

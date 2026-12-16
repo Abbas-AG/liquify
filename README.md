@@ -45,10 +45,15 @@ When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, 
 
 ---
 
-## 🆕 New in 0.2.0
+## 🆕 New in 0.2.1
+
+- 🔀 **Everything plays from YouTube Music, out of the box.** Your Spotify playlists, covers and hearts stay, and Spotify's hidden player never has to start. Prefer Spotify's own sound? [One switch](#-play-everything-from-youtube-music).
+- 👆 **Swiping the cover always moves on** to the next song on your phone, and the "Spotify is busy" message stays out of the way.
+
+And from 0.2.0:
 
 - 🟥 **YouTube Music, built in.** No account. Home, search, albums, playlists, artists, radio and lyrics, played by Liquify's own engine.
-- 🔀 **Play *everything* from YouTube Music.** One switch, and your Spotify playlists play from there too: same lists, same covers, same hearts. Spotify's hidden player never starts, which saves about 510 MB of memory on a computer.
+- 🪶 **Spotify songs from YouTube Music too**: same lists, same covers, same hearts, and about 510 MB less memory on a computer.
 - 📱 **Two ways to sign in on your phone**: Spotify's page, or scan a code from your computer.
 - ⚡ **Quicker everywhere**: you're in a second after signing in, and Spotify songs start in about 2 s.
 - 🌍 **Songs Spotify doesn't have in your country** play anyway, from another release of them or from YouTube Music.
@@ -97,9 +102,9 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 |  |  |
 |---|---|
 | 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack: gapless and bit-perfect |
-| 🟢 **Spotify Premium and Free** | Full songs, through Spotify's own player running hidden inside Liquify. No browser, no Spotify app |
+| 🟢 **Spotify Premium and Free** | Your library with full songs, no Spotify app needed |
 | 🟥 **YouTube Music** | Songs start in about a second, the next one is ready before you press Next, and played songs stay on your device for offline |
-| 🔀 **One or the other** | Spotify's library with Spotify's sound, or with YouTube Music's |
+| 🔀 **One or the other** | Spotify's library with YouTube Music's sound (the default), or through Spotify's own player running hidden inside Liquify |
 | 🫧 **Liquid Glass** | Real refracting glass, jelly sliders, springy switches, light that follows your pointer |
 | 🚀 **Fast** | Draws at your screen's refresh rate (60 → 280 Hz) and uses next to nothing when idle |
 | 🎚️ **Sound** | Bass boost, 7-band EQ with presets, stereo width, reverb (reverb on Linux only) |
@@ -124,7 +129,7 @@ You only need this for Spotify. Local music and YouTube Music work without it.
 
 ## 🔀 Play everything from YouTube Music
 
-*Settings → Playback → Play everything from YouTube Music.*
+On by default. To hear Spotify songs from Spotify instead, switch it off in *Settings → Playback → Play everything from YouTube Music*.
 
 <img src="docs/screenshots/play-from-youtube.webp" alt="The switch in Settings">
 
@@ -152,10 +157,10 @@ Good for: less memory and battery, gapless playback, the equaliser on everything
 ## 🤔 FAQ
 
 **Does Spotify Free really play full songs?**<br>
-Yes. Liquify runs Spotify's own web player as a hidden engine, signed in as you.
+Yes. They play from YouTube Music, or, with that switched off, through Spotify's own web player running as a hidden engine, signed in as you.
 
 **What about ads?**<br>
-Spotify Free has ads. Liquify has an optional ad blocker (Settings → Account, on by default) that swaps ad audio for silence. It's against Spotify's terms of use, so switch it off if you'd rather keep the ads. YouTube Music's songs are played directly, without its web player, which is against YouTube's terms too.
+Spotify Free has ads when its songs play through Spotify's player. Liquify has an optional ad blocker (Settings → Account, on by default) that swaps ad audio for silence. It's against Spotify's terms of use, so switch it off if you'd rather keep the ads. YouTube Music's songs are played directly, without its web player, which is against YouTube's terms too.
 
 **Some songs have a little globe?**<br>
 Spotify doesn't have them in your country. Liquify plays another release of the same recording, your own copy, or YouTube Music's.
@@ -170,7 +175,7 @@ Liquify reads `~/Music` by default (on Android: Music and Download). Add other f
 `flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name.
 
 **No sound with Spotify at first?**<br>
-On Linux the first Spotify song downloads Google's Widevine module, as Firefox does. Give it a few seconds on the first go.
+On Linux the first song through Spotify's own player downloads Google's Widevine module, as Firefox does. Give it a few seconds on the first go.
 
 **It's a beta?**<br>
 Yes. If something breaks: Settings → About → *Save log*, then [open an issue](https://github.com/Abbas-AG/liquify/issues).
