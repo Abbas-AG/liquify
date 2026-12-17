@@ -299,6 +299,40 @@ fn the_network_message_leaves_a_phones_page_where_it_is() {
     assert_eq!(switch(), before);
 }
 
+/// Live bug (0.3.0, phone): YouTube Music's button kept the width of "Sign in" once it said
+/// "Sign out", which was cut off.
+#[test]
+fn the_youtube_music_button_fits_what_it_says_after_signing_in() {
+    for (w, h, touch) in [(422.0, 944.0, true), (1280.0, 820.0, false)] {
+        let (ui, _log) = app();
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+        let s = ui.global::<State>();
+        s.set_touch(touch);
+        s.set_logged_in(true);
+        s.set_settings_list(false);
+        s.set_settings_section("account".into());
+        s.set_page("settings".into());
+        settle();
+        // (Spotify's own Sign out is above it.)
+        let button = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).filter(visible).map(|e| rect(&e)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or_else(|| panic!("no {label} button"));
+        button("Sign in");
+        s.set_yt_signing_in(true);
+        settle();
+        s.set_yt_signing_in(false);
+        s.set_yt_signed_in(true);
+        s.set_yt_name("AG".into());
+        settle();
+        let after = button("Sign out");
+        s.set_page("home".into());
+        settle();
+        s.set_page("settings".into());
+        settle();
+        let fresh = button("Sign out");
+        println!("{w}: after signing in {after:?}, fresh {fresh:?}");
+        assert!((after.2 - fresh.2).abs() < 0.5 && (after.0 - fresh.0).abs() < 0.5 && (after.1 - fresh.1).abs() < 0.5, "{after:?} {fresh:?}");
+    }
+}
+
 #[test]
 fn one_click_selects_a_song_and_a_double_click_plays_it_once() {
     let (ui, log) = app();

@@ -16,7 +16,7 @@ use librespot_core::{
     SpotifyUri, authentication::Credentials, cache::Cache, config::DeviceType, session::Session,
 };
 use librespot_metadata::audio::{AudioItem, UniqueFields};
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 use librespot_playback::config::AudioFormat;
 use librespot_playback::{
     audio_backend,
@@ -621,6 +621,15 @@ impl Engine {
     /// Free plans: run Spotify's own web player inside Liquify, headless.
     pub async fn use_webplayer(&self) -> Result<()> {
         self.stop_librespot();
+        if !super::webplayer::AVAILABLE {
+            // (Spotify's songs then play from YouTube Music: see `Player::youtube_all`.)
+            let mut i = self.inner.lock();
+            i.status.backend = "webplayer".into();
+            (i.status.connecting, i.status.connected, i.status.error) = (false, true, None);
+            drop(i);
+            self.emit_status();
+            return Ok(());
+        }
         if self.inner.lock().web.as_ref().is_some_and(|w| w.status().running) {
             self.inner.lock().status.backend = "webplayer".into();
             self.emit_status();
@@ -828,6 +837,12 @@ impl Engine {
         }
     }
 
+    /// Spotify's songs can play here: its web player runs on this system, or librespot is
+    /// connected.
+    pub fn can_play(&self) -> bool {
+        super::webplayer::AVAILABLE || (self.status().connected && !self.is_webplayer())
+    }
+
     /// The Free route (Spotify's web player) is the one selected.
     pub fn is_webplayer(&self) -> bool {
         self.inner.lock().status.backend == "webplayer"
@@ -885,15 +900,15 @@ impl Engine {
         };
         let mixer_fn = mixer::find(Some("softvol")).ok_or_else(|| anyhow!("software mixer unavailable"))?;
         let mixer = mixer_fn(MixerConfig::default()).map_err(|e| anyhow!("mixer: {e}"))?;
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_os = "linux")]
         let make_sink = {
             let backend = audio_backend::find(Some("pulseaudio".into())).ok_or_else(|| anyhow!("PulseAudio/PipeWire backend unavailable"))?;
             // With effects on, librespot plays into the effects chain, which goes on to the device.
             let device = if settings.effects.enabled { Some(super::effects::SINK.to_string()) } else { Some(settings.output_device.trim().to_string()).filter(|d| !d.is_empty()) };
             move || backend(device, AudioFormat::default())
         };
-        // Android: Liquify's own output (rodio, AAudio), see android_sink.rs.
-        #[cfg(target_os = "android")]
+        // Android, Windows: Liquify's own output (rodio: AAudio, WASAPI), see android_sink.rs.
+        #[cfg(not(target_os = "linux"))]
         let make_sink = || -> Box<dyn audio_backend::Sink> { Box::new(super::android_sink::AndroidSink::new()) };
         let player = Player::new(player_config, session.clone(), mixer.get_soft_volume(), make_sink);
         let mut events = player.get_player_event_channel();

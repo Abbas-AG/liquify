@@ -41,6 +41,9 @@ export struct Section {
     rows: [Row],
 }
 
+// One of Wrapped's tiles: "Longest streak", "12 days", "with music every day".
+export struct WrappedFact { label: string, value: string, note: string }
+
 export struct LyricLine { text: string, ms: int }
 
 export struct MenuEntry { id: string, label: string, icon: image, danger: bool, checked: bool }
@@ -61,6 +64,8 @@ export global State {
     // A touch screen (Android): what follows a drag tracks the finger
     // directly; a spring trailing under a finger reads as lag (Motion.touch).
     in property <bool> touch;
+    // Windows: no web players, PipeWire or KWin, so nothing about them is offered.
+    in property <bool> windows;
     // Track selection: a single click selects a row, a double click plays it.
     in-out property <string> sel-list;
     in-out property <int> sel-index: -1;
@@ -125,9 +130,31 @@ export global State {
     in property <string> engine-state;      // short human status
     in property <bool> webplayer-running;
 
+    // The listener's own YouTube Music account (core/ytaccount.rs).
+    in property <bool> yt-signed-in;
+    in property <bool> yt-signing-in;
+    in property <string> yt-name;
+    callback yt-login();
+    callback yt-logout();
+
     // ------------------------------------------------------------ home
     in property <string> greeting;
     in property <[Section]> home-sections;
+
+    // ------------------------------------------------------------ Wrapped (core/wrapped.rs)
+    in property <[string]> w-period-labels;
+    in property <[string]> w-periods;
+    in property <string> w-period;
+    in property <bool> w-empty;             // nothing played in the period
+    in property <string> w-minutes;
+    in property <string> w-summary;
+    in property <[WrappedFact]> w-facts;
+    in property <[float]> w-months;         // minutes by month, January first ([] = not a year)
+    in property <float> w-months-max;
+    in property <[Row]> w-songs;
+    in property <[Card]> w-artists;
+    in property <[Card]> w-albums;
+    callback set-wrapped-period(string);
 
     // ------------------------------------------------------------ search
     in-out property <string> search-text;

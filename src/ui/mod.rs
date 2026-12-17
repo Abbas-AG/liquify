@@ -40,20 +40,20 @@ pub struct Services {
     pub player: Player,
     pub library: Arc<Mutex<Library>>,
     pub art: Arc<ArtCache>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "linux")]
     pub session_bus: Arc<tokio::sync::OnceCell<zbus::Connection>>,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "linux")]
     pub tray: Arc<std::sync::OnceLock<ksni::Handle<crate::system::tray::LiquifyTray>>>,
 }
 
 /// Hand freed heap back to the OS. glibc keeps it mapped until asked; Android's allocator
 /// returns freed pages by itself.
 pub(crate) fn trim_heap() -> i32 {
-    #[cfg(target_env = "gnu")]
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         unsafe { libc::malloc_trim(0) }
     }
-    #[cfg(not(target_env = "gnu"))]
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
     {
         0
     }
@@ -72,6 +72,8 @@ pub enum Page {
     Artist(String),
     LocalAlbum(String),
     LocalPlaylist(i64),
+    /// What was listened to over a year (core/wrapped.rs).
+    Wrapped,
 }
 
 impl Page {
@@ -82,6 +84,7 @@ impl Page {
             Page::Library => "library",
             Page::Local => "local",
             Page::Settings => "settings",
+            Page::Wrapped => "wrapped",
             _ => "detail",
         }
     }
@@ -198,6 +201,8 @@ pub(crate) struct Ctx {
     /// Songs the user liked or unliked this session: a library check
     /// started before the click must not overwrite what they chose.
     pub liked_touched: HashSet<String>,
+    /// The YouTube Music songs saved in Liquify (`liked_cache` also has the account's).
+    pub yt_saved: HashSet<String>,
     pub devices: Vec<crate::core::devices::OutputDevice>,
     /// What the user asked of playback and the engine hasn't confirmed.
     pub intents: interaction::Intents,
@@ -381,6 +386,10 @@ impl Ctx {
 
     pub fn set_rows(&mut self, list: &str, tracks: Vec<Track>, context: Option<String>) -> ModelRc<UiRow> {
         let model = Rc::new(VecModel::from(tracks.iter().enumerate().map(|(i, t)| self.ui_row(list, i, t)).collect::<Vec<_>>()));
+        if list == "detail" || list == "search:tracks" {
+            let _rt = self.svc.rt.enter();
+            self.svc.player.look_up(&tracks);
+        }
         self.lists.insert(list.to_string(), ListData::Rows { model: model.clone(), items: tracks, context });
         self.art_inflight.retain(|(l, _)| l != list);
         ModelRc::from(model)
@@ -451,7 +460,7 @@ impl Ctx {
     fn ui_card(&mut self, list: &str, i: usize, c: &Card) -> UiCard {
         let size = self.thumb_px(176.0);
         let cached = self.images.get(&(c.art.key(), size));
-        let liked = c.kind == CardKind::Liked || c.uri == crate::core::youtube::LIKED;
+        let liked = c.kind == CardKind::Liked || c.uri == crate::core::youtube::LIKED || (c.uri == crate::core::youtube::LIKED_MUSIC && c.art.is_none());
         let img = cached.or_else(|| liked.then(liked_cover));
         UiCard {
             list: ss(list),
@@ -485,7 +494,7 @@ impl Ctx {
                 _ => artists,
             }),
             album: ss(&t.album),
-            duration: ss(model::fmt_duration(t.duration_ms)),
+            duration: ss(if t.duration_ms > 0 { model::fmt_duration(t.duration_ms) } else { String::new() }),
             number: ss(match t.number {
                 Some(n) if list == "detail" && self.detail.album_numbers => n.to_string(),
                 _ => (i + 1).to_string(),
@@ -709,7 +718,7 @@ impl Ctx {
     pub fn navigate_dir(&mut self, page: Page, push: bool, dir: i32) {
         self.page_failed = false;
         // A list (album, playlist, artist…) opening or closing slides in; tabs swap at once.
-        let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings);
+        let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped);
         let slide = !(tab(&page) && tab(&self.page));
         if push && self.page != page {
             let prev = std::mem::replace(&mut self.page, page.clone());
@@ -826,6 +835,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
     {
         let s = ui.global::<State>();
         s.set_version(ss(env!("CARGO_PKG_VERSION").replace("-beta", " beta")));
+        s.set_windows(cfg!(windows));
         s.set_translucent(settings.window_blur);
         s.set_grain(to_image(&crate::core::art::grain_tile()));
         s.set_volume(settings.local_volume as i32);
@@ -881,6 +891,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         starting: None,
         update: None,
         liked_touched: HashSet::new(),
+        yt_saved: HashSet::new(),
         devices: vec![],
         intents: interaction::Intents::default(),
         volume_pending: None,
@@ -1047,6 +1058,7 @@ fn test_hooks(c: &mut Ctx) {
             "local" => Page::Local,
             "settings" => Page::Settings,
             "liked" => Page::Liked,
+            "wrapped" => Page::Wrapped,
             _ => Page::Home,
         };
         c.navigate(page, true);
@@ -1120,6 +1132,15 @@ fn test_hooks(c: &mut Ctx) {
                     let s = ui.global::<State>();
                     match what.split_once(':') {
                         Some(("open", id)) => c.navigate(Page::Playlist(id.to_string()), true),
+                        // The phone's layout on a computer, and a YouTube Music account without one.
+                        Some(("state", "touch")) => s.set_touch(true),
+                        Some(("state", "settings-section")) => s.set_settings_list(false),
+                        Some(("state", "yt-signing-in")) => s.set_yt_signing_in(true),
+                        Some(("state", "yt-signed-in")) => {
+                            s.set_yt_signing_in(false);
+                            s.set_yt_signed_in(true);
+                            s.set_yt_name(ss("AG"));
+                        }
                         Some(("seek", ms)) => actions::seek_to(c, ms.parse().unwrap_or(0)),
                         Some(("toggle-setting", t)) => {
                             if let Some((name, v)) = t.split_once(':') {
@@ -1140,6 +1161,7 @@ fn test_hooks(c: &mut Ctx) {
                                 "library" => Page::Library,
                                 "local" => Page::Local,
                                 "settings" => Page::Settings,
+                                "wrapped" => Page::Wrapped,
                                 _ => Page::Home,
                             };
                             c.navigate(pg, true);
@@ -1489,22 +1511,41 @@ pub fn plan_label(tier: &str) -> String {
     }
 }
 
+/// The time here and now (through libc: no time zone crate needed).
+fn local_tm() -> libc::tm {
+    // SAFETY: plain C calls on values of our own.
+    unsafe {
+        let t = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        #[cfg(unix)]
+        libc::localtime_r(&t, &mut tm);
+        #[cfg(windows)]
+        libc::localtime_s(&mut tm, &t);
+        tm
+    }
+}
+
+const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/// `2026-12-17` as "17 December".
+pub(crate) fn day_text(date: &str) -> String {
+    let mut p = date.split('-').skip(1).filter_map(|x| x.parse::<usize>().ok());
+    match (p.next(), p.next()) {
+        (Some(m @ 1..=12), Some(d)) => format!("{d} {}", MONTHS[m - 1]),
+        _ => date.to_string(),
+    }
+}
+
 /// "Thursday, 19 November" in the local time zone.
 pub(crate) fn date_text() -> String {
-    let t = unsafe { libc::time(std::ptr::null_mut()) };
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&t, &mut tm) };
+    let tm = local_tm();
     const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     format!("{}, {} {}", DAYS[tm.tm_wday.clamp(0, 6) as usize], tm.tm_mday, MONTHS[tm.tm_mon.clamp(0, 11) as usize])
 }
 
 /// (month 1-12, day, hour) here and now.
 fn local_time() -> (u32, u32, u32) {
-    // localtime_r via libc: no timezone crate needed.
-    let t = unsafe { libc::time(std::ptr::null_mut()) };
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    unsafe { libc::localtime_r(&t, &mut tm) };
+    let tm = local_tm();
     (tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_hour as u32)
 }
 
@@ -1701,9 +1742,23 @@ fn watch_system_preferences() {
     });
 }
 
+/// Windows' light/dark and "animation effects" settings: now, and when Windows says one
+/// changed (windows_shell.rs).
+#[cfg(windows)]
+fn watch_system_preferences() {
+    follow_windows_preferences();
+}
+#[cfg(windows)]
+pub fn follow_windows_preferences() {
+    on(|c| {
+        (c.system_dark, c.system_reduce_motion) = crate::system::windows_shell::preferences();
+        actions::apply_appearance(c);
+    });
+}
+
 /// Follows the desktop's light/dark preference and its "no animations"
 /// setting through the XDG settings portal, at start and as they change.
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 fn watch_system_preferences() {
     let Some(rt) = with(|c| c.svc.rt.clone()) else { return };
     rt.spawn(async move {

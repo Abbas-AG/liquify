@@ -146,6 +146,12 @@ pub fn songs<N: std::fmt::Display + PartialEq + From<u8>>(n: N) -> String {
     if n == N::from(1) { "1 song".into() } else { format!("{n} songs") }
 }
 
+/// `1,234,567`
+pub fn thousands(n: u64) -> String {
+    let d = n.to_string();
+    d.bytes().enumerate().flat_map(|(i, b)| [(i > 0 && (d.len() - i) % 3 == 0).then_some(','), Some(b as char)]).flatten().collect()
+}
+
 /// `1 hr 4 min`, `38 min`.
 pub fn fmt_total(ms: u64) -> String {
     let min = (ms + 30_000) / 60_000;

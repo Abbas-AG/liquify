@@ -6,12 +6,13 @@
 
 ### Your music, Spotify and YouTube Music, in liquid glass. 🫧🎧
 
-A native music player for Linux and Android that feels like jelly and runs like a rocket.<br>
-Your own files, Spotify (Premium *and* Free) and YouTube Music with no account, in one buttery-smooth app.
+A native music player for Linux, Android and Windows that feels like jelly and runs like a rocket.<br>
+Your own files, Spotify (Premium *and* Free) and YouTube Music (with your account, or with none), in one buttery-smooth app.
 
 [![Download](https://img.shields.io/github/v/release/Abbas-AG/liquify?label=download&color=8b5cf6&style=for-the-badge)](https://github.com/Abbas-AG/liquify/releases/latest)
 ![Linux](https://img.shields.io/badge/Linux-any%20distro-1793d1?style=for-the-badge&logo=linux&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-8%2B-3ddc84?style=for-the-badge&logo=android&logoColor=white)
+![Windows](https://img.shields.io/badge/Windows-early%20build-0078d4?style=for-the-badge)
 ![Rust](https://img.shields.io/badge/made%20with-Rust-dea584?style=for-the-badge&logo=rust&logoColor=white)
 ![MIT](https://img.shields.io/badge/license-MIT-22c55e?style=for-the-badge)
 
@@ -33,6 +34,8 @@ It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have 
 
 **Android** 8 or newer (64-bit ARM): download **[liquify.apk](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.apk)** and open it. Android asks once to allow apps from your browser.
 
+**Windows** 10 or 11 (64-bit), an early build: download **[liquify.exe](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.exe)** and run it, there's nothing to install. It isn't signed, so Windows asks once (*More info → Run anyway*). It has only been tested under Wine so far: [what works and what to expect](docs/WINDOWS.md).
+
 <details>
 <summary><b>Rather click than type on Linux?</b></summary>
 
@@ -41,11 +44,18 @@ It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have 
 
 </details>
 
-When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, one click installs it and restarts.
+When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, one click installs it and restarts; elsewhere it opens the download page.
 
 ---
 
-## 🆕 New in 0.2.1
+## 🆕 New in 0.3.0
+
+- 🟥 **Your own YouTube Music.** Sign in and your playlists, albums, artists and likes are in Library, with a Home made for you. Still optional.
+- 🎁 **Wrapped, all year round.** Minutes, top songs and artists, streaks. It counts everything Liquify plays, and stays on your device.
+- 🪟 **Windows** (early): one `liquify.exe`, no browser inside. [What to expect](docs/WINDOWS.md).
+- 🛟 **Music that doesn't stop**: a lost connection, a dead sound device or a deleted video no longer ends your list.
+
+And from 0.2.1:
 
 - 🔀 **Everything plays from YouTube Music, out of the box.** Your Spotify playlists, covers and hearts stay, and Spotify's hidden player never has to start. Prefer Spotify's own sound? [One switch](#-play-everything-from-youtube-music).
 - 👆 **Swiping the cover always moves on** to the next song on your phone, and the "Spotify is busy" message stays out of the way.
@@ -78,6 +88,12 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 <td align="center"><sub>Album pages, with songs that go with them</sub></td>
 <td align="center"><sub>Drag the EQ, crank the bass</sub></td>
 </tr>
+<tr>
+<td colspan="2"><img src="docs/screenshots/wrapped.webp" alt="Wrapped: minutes of music, top artist, streak and top songs"></td>
+</tr>
+<tr>
+<td colspan="2" align="center"><sub>Wrapped, any day of the year</sub></td>
+</tr>
 </table>
 
 ### On your phone
@@ -103,7 +119,9 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 |---|---|
 | 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack: gapless and bit-perfect |
 | 🟢 **Spotify Premium and Free** | Your library with full songs, no Spotify app needed |
-| 🟥 **YouTube Music** | Songs start in about a second, the next one is ready before you press Next, and played songs stay on your device for offline |
+| 🟥 **YouTube Music** | Songs start in about a second, the next one is ready before you press Next, and played songs stay on your device for offline. Sign in for your own library, likes and Home, or don't |
+| 🎁 **Wrapped** | Your minutes, top songs, artists and albums, and streaks, whenever you like |
+| 🛟 **Keeps playing** | A lost connection, a sound device that goes away or a deleted video doesn't end your music |
 | 🔀 **One or the other** | Spotify's library with YouTube Music's sound (the default), or through Spotify's own player running hidden inside Liquify |
 | 🫧 **Liquid Glass** | Real refracting glass, jelly sliders, springy switches, light that follows your pointer |
 | 🚀 **Fast** | Draws at your screen's refresh rate (60 → 280 Hz) and uses next to nothing when idle |
@@ -112,11 +130,13 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 
 ---
 
-## 🔑 Signing in to Spotify
+## 🔑 Signing in
 
-You only need this for Spotify. Local music and YouTube Music work without it.
+Nothing needs an account except Spotify. Local music and YouTube Music work without one.
 
-**On a computer:** click *Sign in with Spotify*. Spotify's own page opens in a small window. Sign in, press *Continue*, done.
+### Spotify
+
+**On a computer:** click *Sign in with Spotify*. Spotify's own page opens (in a small window, or in your browser). Sign in, press *Continue*, done.
 
 **On a phone**, pick one:
 
@@ -124,6 +144,12 @@ You only need this for Spotify. Local music and YouTube Music work without it.
 2. **Scan the code on your computer**: if Liquify on your computer is signed in, open *Settings → Account → Set up your phone* there and point your phone at the code. No password, and Google accounts work too.
 
 > The code *is* your sign-in: anyone who scans it is signed in as you. It hides itself after two minutes. Don't share pictures of it.
+
+### YouTube Music
+
+*Settings → Account → YouTube Music → Sign in*, on a computer or a phone. Google's own page opens; sign in there and the window closes by itself.
+
+Your playlists, albums and artists are then in *Library → YouTube Music*, Home is made for you, and a heart on a YouTube Music song likes it on your account too. Searching and playing stay signed out, so what you play isn't added to your YouTube history.
 
 ---
 
@@ -135,7 +161,15 @@ On by default. To hear Spotify songs from Spotify instead, switch it off in *Set
 
 Liquify finds each of your Spotify songs on YouTube Music by title, artist and length (119 of 120 in a real library), remembers it, and plays it on its own engine. Playlists, likes and covers stay Spotify's. The rare song that isn't there plays on Spotify's player, and your list goes on after it.
 
-Good for: less memory and battery, gapless playback, the equaliser on everything, and songs missing on Spotify in your country. The catch: Spotify doesn't count these plays, so they don't shape its recommendations or your Wrapped.
+Good for: less memory and battery, gapless playback, the equaliser on everything, and songs missing on Spotify in your country. The catch: Spotify doesn't count these plays, so they don't shape its recommendations or its Wrapped. Liquify's own Wrapped counts them.
+
+---
+
+## 🎁 Wrapped
+
+In the sidebar, or the button on Home on a phone: a year, the last 30 days, or all time. It counts everything Liquify plays, from 30 seconds on: your files, YouTube Music, and Spotify's songs wherever their sound came from.
+
+It's worked out on your device, from what that device played, and nothing is sent anywhere. Your computer and your phone each have their own.
 
 ---
 
@@ -166,13 +200,13 @@ Spotify Free has ads when its songs play through Spotify's player. Liquify has a
 Spotify doesn't have them in your country. Liquify plays another release of the same recording, your own copy, or YouTube Music's.
 
 **Is my login safe?**<br>
-You sign in on Spotify's own page, none of Liquify's code runs on it, and Liquify never sees your password. It keeps Spotify's tokens in your home folder (on Android: its private storage), readable only by you.
+You sign in on Spotify's or Google's own page, and Liquify doesn't read your password. It keeps the sign-ins themselves (Spotify's tokens, and the session cookies of YouTube Music) in your home folder (on Android: its private storage), readable only by you. *Sign out* deletes them.
 
 **Where is my music?**<br>
-Liquify reads `~/Music` by default (on Android: Music and Download). Add other folders in Settings → Library on Linux.
+Liquify reads `~/Music` by default (on Android: Music and Download). Add other folders in Settings → Library on a computer.
 
 **How do I uninstall?**<br>
-`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name.
+`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name. On Windows, delete `liquify.exe` and the `liquify` folders in `%APPDATA%` and `%LOCALAPPDATA%`.
 
 **No sound with Spotify at first?**<br>
 On Linux the first song through Spotify's own player downloads Google's Widevine module, as Firefox does. Give it a few seconds on the first go.
@@ -221,6 +255,12 @@ cargo test
 <summary><b>Android</b></summary>
 
 See **[docs/ANDROID.md](docs/ANDROID.md)**.
+</details>
+
+<details>
+<summary><b>Windows (built on Linux)</b></summary>
+
+See **[docs/WINDOWS.md](docs/WINDOWS.md)**.
 </details>
 
 Curious how it all works — the glass renderer, the Spotify engine, the measurements? Read **[docs/TECHNICAL.md](docs/TECHNICAL.md)**. What changed: **[CHANGELOG.md](CHANGELOG.md)**.

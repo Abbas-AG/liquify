@@ -373,6 +373,7 @@ impl Effects {
     pub fn stop(&self) {
         if let Some(mut r) = self.running.lock().take() {
             // SAFETY: plain kill(2) of our own child.
+            #[cfg(unix)]
             unsafe { libc::kill(r.child.id() as i32, libc::SIGTERM) };
             let _ = r.child.wait();
             log::info!("effects off");

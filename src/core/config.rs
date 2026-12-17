@@ -9,6 +9,7 @@ use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
@@ -167,9 +168,11 @@ impl Default for Settings {
         #[cfg(target_os = "android")]
         let import_dir = music_dirs[0].clone();
         #[cfg(not(target_os = "android"))]
-        let host = fs::read_to_string("/etc/hostname")
-            .map(|s| s.trim().to_string())
-            .unwrap_or_else(|_| "Linux".into());
+        let host = if cfg!(windows) {
+            std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into())
+        } else {
+            fs::read_to_string("/etc/hostname").map(|s| s.trim().to_string()).unwrap_or_else(|_| "Linux".into())
+        };
         #[cfg(not(target_os = "android"))]
         let music_dirs = vec![
             dirs::audio_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join("Music")).to_string_lossy().into_owned(),
@@ -186,7 +189,8 @@ impl Default for Settings {
             close_to_tray: true,
             music_dirs,
             import_dir,
-            match_sample_rate: true,
+            // (Windows mixes everything at the device's own rate.)
+            match_sample_rate: !cfg!(windows),
             local_volume: 70,
             last_tier: String::new(),
             signed_out: false,
@@ -242,27 +246,41 @@ fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
     }
 }
 
-fn write_private(path: &Path, contents: &[u8], mode: u32) -> Result<()> {
+/// (On Windows the user's own folders are only theirs already.)
+pub(crate) fn write_private(path: &Path, contents: &[u8], #[cfg_attr(windows, allow(unused_variables))] mode: u32) -> Result<()> {
     fs::create_dir_all(path.parent().unwrap())?;
     let tmp = path.with_extension("tmp");
     {
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(mode)
-            .open(&tmp)
+        let mut o = fs::OpenOptions::new();
+        o.create(true).write(true).truncate(true);
+        #[cfg(unix)]
+        o.mode(mode);
+        let mut f = o.open(&tmp)
             .with_context(|| format!("open {}", tmp.display()))?;
         f.write_all(contents)?;
         f.sync_all()?;
     }
+    #[cfg(unix)]
     fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
     fs::rename(&tmp, path)?;
     Ok(())
 }
 
+/// The settings as last read or saved, by file (asked for at every song, report and click:
+/// the file is read once).
+static SETTINGS: parking_lot::Mutex<Option<(PathBuf, Settings)>> = parking_lot::Mutex::new(None);
+
 pub fn load_settings() -> Settings {
-    read_json(&config_dir().join("settings.json"))
+    let path = config_dir().join("settings.json");
+    let mut g = SETTINGS.lock();
+    if let Some((p, s)) = g.as_ref()
+        && *p == path
+    {
+        return s.clone();
+    }
+    let s: Settings = read_json(&path);
+    *g = Some((path, s.clone()));
+    s
 }
 /// The settings as Liquify starts, with what changed its default since they were saved.
 pub fn load_settings_at_start() -> Settings {
@@ -285,7 +303,10 @@ fn move_youtube_all(s: &mut Settings) -> bool {
     true
 }
 pub fn save_settings(s: &Settings) -> Result<()> {
-    write_private(&config_dir().join("settings.json"), &serde_json::to_vec_pretty(s)?, 0o644)
+    let path = config_dir().join("settings.json");
+    write_private(&path, &serde_json::to_vec_pretty(s)?, 0o644)?;
+    *SETTINGS.lock() = Some((path, s.clone()));
+    Ok(())
 }
 pub fn secrets_path() -> PathBuf {
     config_dir().join("secrets.json")
@@ -300,6 +321,7 @@ pub fn save_secrets_at(p: &Path, s: &Secrets) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     #[test]
     fn secrets_file_is_private() {
         let dir = std::env::temp_dir().join(format!("liquify-test-{}", std::process::id()));

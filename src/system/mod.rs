@@ -4,27 +4,33 @@
 //! D-Bus through zbus on the shared tokio runtime (no extra event loops).
 //!
 //! On Android there is no D-Bus: those modules are left out, and Android's own
-//! equivalents live in `android` (`portal` stands in for the file chooser).
+//! equivalents live in `android` (`portal` stands in for the file chooser). Windows' are in
+//! `windows_shell` and its own `portal`.
 
 pub mod display;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
 pub mod logbuf;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub mod mpris;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub mod notify;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub mod portal;
 #[cfg(target_os = "android")]
 #[path = "android_portal.rs"]
 pub mod portal;
+#[cfg(windows)]
+#[path = "windows_portal.rs"]
+pub mod portal;
 pub mod sandbox;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub mod sleep;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub mod tray;
 pub mod update;
+#[cfg(windows)]
+pub mod windows_shell;
 
 use crate::playback::Repeat;
 

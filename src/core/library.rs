@@ -48,6 +48,25 @@ pub struct ScanReport {
     pub errors: Vec<String>,
 }
 
+/// A song that started playing, as the history keeps it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Play {
+    /// "local" | "spotify" | "youtube"
+    pub source: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub target: String,
+    /// The first of its artists, by name and page ("" in entries from before 0.3).
+    pub main_artist: String,
+    pub artist_uri: String,
+    /// Its album's page (a local album's key).
+    pub album_uri: String,
+    /// The cover's address ("" for local files).
+    pub art: String,
+    pub duration_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct HistoryEntry {
     pub source: String,
@@ -192,6 +211,21 @@ impl Library {
              CREATE TABLE IF NOT EXISTS saved_tracks(uri TEXT PRIMARY KEY, json TEXT NOT NULL,
                added_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));",
         )?;
+        // 0.3: what Wrapped counts (see core/wrapped.rs). Plays from before have no time
+        // listened: the time to the next play stands for it, 4 minutes at most.
+        if conn.prepare("SELECT ms FROM history LIMIT 0").is_err() {
+            conn.execute_batch(
+                "BEGIN;
+                 ALTER TABLE history ADD COLUMN ms INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE history ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;
+                 ALTER TABLE history ADD COLUMN main_artist TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE history ADD COLUMN artist_uri TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE history ADD COLUMN album_uri TEXT NOT NULL DEFAULT '';
+                 ALTER TABLE history ADD COLUMN art TEXT NOT NULL DEFAULT '';
+                 UPDATE history SET ms = 1000 * MAX(0, MIN(240, COALESCE((SELECT n.played_at FROM history n WHERE n.id > history.id ORDER BY n.id LIMIT 1) - played_at, 240)));
+                 COMMIT;",
+            )?;
+        }
         Ok(Self { conn })
     }
 
@@ -431,18 +465,66 @@ impl Library {
         Ok(())
     }
 
-    pub fn history_add(&self, source: &str, title: &str, artist: &str, album: &str, target: &str) -> Result<()> {
+    pub fn history_add(&self, p: &Play) -> Result<()> {
         self.conn.execute(
-            "INSERT INTO history(source,title,artist,album,target) VALUES(?1,?2,?3,?4,?5)",
-            params![source, title, artist, album, target],
+            "INSERT INTO history(source,title,artist,album,target,main_artist,artist_uri,album_uri,art,duration_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+            params![p.source, p.title, p.artist, p.album, p.target, p.main_artist, p.artist_uri, p.album_uri, p.art, p.duration_ms as i64],
         )?;
-        self.conn.execute("DELETE FROM history WHERE id <= (SELECT id FROM history ORDER BY id DESC LIMIT 1 OFFSET 2000)", [])?;
+        // (Years of listening, some tens of MB at the very most.)
+        self.conn.execute("DELETE FROM history WHERE id <= (SELECT MAX(id) FROM history) - 200000", [])?;
         Ok(())
+    }
+    /// `ms` more listened to the song of the last entry.
+    pub fn history_heard(&self, ms: u64) -> Result<()> {
+        if ms > 0 {
+            self.conn.execute("UPDATE history SET ms = ms + ?1 WHERE id = (SELECT MAX(id) FROM history)", [ms as i64])?;
+        }
+        Ok(())
+    }
+    /// Every play since `from` (unix seconds) and before `to`, oldest first, for Wrapped.
+    pub fn history_between(&self, from: i64, to: i64) -> Result<Vec<super::wrapped::Heard>> {
+        let mut st = self.conn.prepare(
+            "SELECT source,title,artist,album,target,main_artist,artist_uri,art,duration_ms,ms,album_uri,
+                    strftime('%Y-%m-%d',played_at,'unixepoch','localtime'), CAST(strftime('%H',played_at,'unixepoch','localtime') AS INTEGER),
+                    CAST(julianday(played_at,'unixepoch','localtime') + 0.5 AS INTEGER)
+             FROM history WHERE played_at >= ?1 AND played_at < ?2 ORDER BY id",
+        )?;
+        let rows = st.query_map([from, to], |r| {
+            Ok(super::wrapped::Heard {
+                play: Play {
+                    source: r.get(0)?,
+                    title: r.get(1)?,
+                    artist: r.get(2)?,
+                    album: r.get(3)?,
+                    target: r.get(4)?,
+                    main_artist: r.get(5)?,
+                    artist_uri: r.get(6)?,
+                    art: r.get(7)?,
+                    duration_ms: r.get::<_, i64>(8)?.max(0) as u64,
+                    album_uri: r.get(10)?,
+                },
+                ms: r.get::<_, i64>(9)?.max(0) as u64,
+                date: r.get(11)?,
+                hour: r.get(12)?,
+                day: r.get(13)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// The years (local time) with plays in them, newest first.
+    pub fn history_years(&self) -> Result<Vec<i32>> {
+        let mut st = self.conn.prepare("SELECT DISTINCT CAST(strftime('%Y',played_at,'unixepoch','localtime') AS INTEGER) AS y FROM history ORDER BY y DESC")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    /// The first second of a year, local time (unix).
+    pub fn year_start(&self, year: i32) -> i64 {
+        self.conn.query_row("SELECT CAST(strftime('%s', ?1, 'utc') AS INTEGER)", [format!("{year:04}-01-01 00:00:00")], |r| r.get(0)).unwrap_or(0)
     }
     /// Most recent distinct plays, newest first: (source, title, artist, album, target, played_at).
     pub fn history_recent(&self, limit: usize) -> Result<Vec<HistoryEntry>> {
         let mut st = self.conn.prepare(
-            "SELECT source,title,artist,album,target,MAX(played_at) AS t FROM history GROUP BY target ORDER BY t DESC, MAX(id) DESC LIMIT ?1",
+            "SELECT source,title,artist,album,target,MAX(played_at) AS t FROM (SELECT * FROM history ORDER BY id DESC LIMIT 2000) GROUP BY target ORDER BY t DESC, MAX(id) DESC LIMIT ?1",
         )?;
         let rows = st.query_map([limit as i64], |r| {
             Ok(HistoryEntry { source: r.get(0)?, title: r.get(1)?, artist: r.get(2)?, album: r.get(3)?, target: r.get(4)?, played_at: r.get(5)? })
@@ -451,7 +533,7 @@ impl Library {
     }
     /// How often each song was played (by path or URI), for recommendations.
     pub fn play_counts(&self) -> Result<std::collections::HashMap<String, u32>> {
-        let mut st = self.conn.prepare("SELECT target, COUNT(*) FROM history GROUP BY target")?;
+        let mut st = self.conn.prepare("SELECT target, COUNT(*) FROM (SELECT target FROM history ORDER BY id DESC LIMIT 5000) GROUP BY target")?;
         let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as u32)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
@@ -472,13 +554,37 @@ mod tests {
     #[test]
     fn history_dedupes_and_orders() {
         let l = Library::open_in_memory().unwrap();
-        l.history_add("local", "A", "x", "y", "/a.flac").unwrap();
-        l.history_add("spotify", "B", "x", "y", "spotify:track:b").unwrap();
-        l.history_add("local", "A", "x", "y", "/a.flac").unwrap();
+        let p = |source: &str, title: &str, target: &str| Play { source: source.into(), title: title.into(), artist: "x".into(), target: target.into(), ..Default::default() };
+        l.history_add(&p("local", "A", "/a.flac")).unwrap();
+        l.history_add(&p("spotify", "B", "spotify:track:b")).unwrap();
+        l.history_heard(5000).unwrap();
+        l.history_add(&p("local", "A", "/a.flac")).unwrap();
+        let heard = l.history_between(0, i64::MAX).unwrap();
+        assert_eq!(heard.iter().map(|h| h.ms).collect::<Vec<_>>(), [0, 5000, 0], "the time is the song's that played");
+        assert_eq!(l.history_years().unwrap().len(), 1);
         let h = l.history_recent(10).unwrap();
         assert_eq!(h.len(), 2);
         assert_eq!(h[0].target, "/a.flac");
         assert_eq!(h[1].source, "spotify");
+    }
+
+    #[test]
+    fn a_history_from_before_wrapped_gets_its_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("l.sqlite3");
+        Connection::open(&p).unwrap().execute_batch(
+            "CREATE TABLE history(id INTEGER PRIMARY KEY, played_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
+               source TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, target TEXT NOT NULL);
+             INSERT INTO history(played_at,source,title,artist,album,target) VALUES(1000,'local','A','x','y','/a'),(1012,'local','B','x','y','/b'),(9000,'local','C','x','y','/c');",
+        ).unwrap();
+        for _ in 0..2 {
+            let l = Library::open(&p).unwrap();
+            let ms: Vec<u64> = l.history_between(0, i64::MAX).unwrap().iter().map(|h| h.ms).collect();
+            assert_eq!(ms, [12_000, 240_000, 240_000], "skipped after 12 s; then at most 4 minutes; done once");
+        }
+        let l = Library::open(&p).unwrap();
+        let y = l.year_start(2026);
+        assert!((1_767_139_200..=1_767_312_000).contains(&y), "{y}");
     }
 
     #[test]

@@ -22,7 +22,6 @@ use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 #[cfg(not(target_os = "android"))]
@@ -69,6 +68,10 @@ pub enum Mode {
     /// keeps from the listener's country (see playback/ytmusic.rs).
     YtMusic,
 }
+
+/// Spotify's and YouTube Music's web players run on this system (not on Windows, where
+/// Liquify plays everything itself: no browser engine to ship or to run).
+pub const AVAILABLE: bool = !cfg!(windows);
 
 /// Where the player component lives: next to the Liquify binary (dev builds,
 /// `LIQUIFY_PLAYER_BIN`), else the packaged location.
@@ -357,9 +360,11 @@ struct Inner {
 /// ends after `thread_keep_alive`): Spotify stopped about 10 s later.
 /// A helper process that ends with Liquify (PR_SET_PDEATHSIG), started from
 /// the launcher thread (see [`spawn_from_launcher`]).
-pub(crate) fn spawn_child(mut cmd: Command) -> std::io::Result<Child> {
+pub(crate) fn spawn_child(#[cfg_attr(windows, allow(unused_mut))] mut cmd: Command) -> std::io::Result<Child> {
     // SAFETY: prctl is async-signal-safe; it only affects the child.
+    #[cfg(unix)]
     unsafe {
+        use std::os::unix::process::CommandExt;
         cmd.pre_exec(|| {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
             Ok(())
@@ -444,8 +449,11 @@ fn launch(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mod
     let bin = player_binary().ok_or_else(|| anyhow!("Liquify's web-player component (liquify-player) is missing; reinstall Liquify"))?;
     std::fs::create_dir_all(&data)?;
     std::fs::create_dir_all(&cache)?;
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
+    }
     let mut cmd = Command::new(&bin);
     cmd.env("LIQUIFY_WEB_DATA", &data)
         .env("LIQUIFY_WEB_CACHE", &cache)
@@ -647,7 +655,7 @@ impl WebPlayer {
             // Something the listener should know that isn't a failure (the
             // start goes on), shown the same way.
             Some("notice") => emit(json!({"type": "error", "message": v["message"]})),
-            Some("show_liquify") | Some("signin") => emit(v.clone()),
+            Some("show_liquify") | Some("signin") | Some("yt_session") => emit(v.clone()),
             // YouTube Music's player (ytm.js): its audio goes where Spotify's does once it
             // plays (the effects chain, Liquify's volume), and its reports go on to Liquify.
             Some(t) if t.starts_with("ytm_") => {

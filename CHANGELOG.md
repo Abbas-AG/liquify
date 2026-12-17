@@ -2,6 +2,20 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.3.0 (beta) — Your YouTube Music, Wrapped, and Windows
+
+- **Sign in to YouTube Music** (*Settings → Account*, or Library → YouTube Music): your playlists, albums, artists and Liked Music are in Library, Home is yours, and a heart on a YouTube Music song likes it on your account too. It's Google's own page; Liquify keeps the sign-in in a private file and no password. Searching and playing stay signed out, so nothing you play is added to your YouTube history. Optional, as before.
+- **Wrapped, all year** (the sidebar; on a phone, the button on Home): your minutes, top songs, artists and albums, longest streak, biggest day and minutes by month, for a year, the last 30 days or ever. It counts everything Liquify plays, Spotify's songs included wherever their sound came from, which Spotify's own Wrapped can't see. A play counts from 30 seconds, as on Spotify. It's made on your device from Liquify's history (which now keeps years instead of the last 2,000 plays), and nothing is sent to Spotify. Plays from before this version have estimated times.
+- **Liquify for Windows** (first build, 10 and 11): one `liquify.exe`, no browser engine in it. YouTube Music, your files, and your Spotify library played from YouTube Music, with media keys and a tray icon. Tested under Wine only so far, see [docs/WINDOWS.md](docs/WINDOWS.md).
+- **The music doesn't stop**:
+  - The network going away in the middle of a song cut it short and skipped it, and while one was loading it stopped the music for good. Now a song waits and goes on where it was, the next song already on your device plays meanwhile if there is one, and covers that didn't load come later.
+  - When the sound output died (PipeWire restarting, a device going away), Liquify could stay silent until it was restarted, with a core kept busy and the log filling up. It opens the output again by itself.
+  - A song whose video was taken down is found again under another one, and a song that can't play at all is skipped instead of stopping the list.
+  - At the end of a list the radio is ready before the last song is over, so there's no gap, and Previous goes back through it.
+- **Fixed**: changing the queue in a song's last seconds could play the old next song, named after its file; seeking while a song was still downloading could move the next one; a song that ended while another was loading skipped it; songs you play often were dropped from the cache first.
+- **Quicker**: the first songs of a list you open are looked up before you tap one (~0.5 s less, mostly felt on phones), two quick Nexts don't wait, and a computer keeps 1 GB of songs (400 MB before).
+- Addresses, which can hold your IP, no longer get into problem reports.
+
 ## Frozen 0.2.1 (beta) — Everything from YouTube Music, by default
 
 - **Play everything from YouTube Music is on by default** (*Settings → Playback*): Spotify's songs start faster, its hidden player never runs, and memory and battery use drop. Updating switches it on once, also if it was off in 0.2.0 (where off was the default); switch it off afterwards and it stays off. Spotify doesn't count these plays.

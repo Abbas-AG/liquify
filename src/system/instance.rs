@@ -3,9 +3,48 @@
 
 use super::{SysCmd, SysTx};
 use std::io::Write;
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
+#[cfg(unix)]
+use tokio::net::UnixListener as Listener;
+#[cfg(windows)]
+use tokio::net::TcpListener as Listener;
 
+/// The running Liquify, if there's one.
+#[cfg(unix)]
+fn connect() -> Option<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(socket_path()).ok()
+}
+/// Windows: a port of this computer's own, named in a file only this user reads, with a
+/// word that goes first (other programs can reach the port, not the file).
+#[cfg(windows)]
+fn connect() -> Option<std::net::TcpStream> {
+    let file = std::fs::read_to_string(socket_path()).ok()?;
+    let (port, word) = file.split_once(' ')?;
+    let mut s = std::net::TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port.parse().ok()?).into(), std::time::Duration::from_millis(500)).ok()?;
+    writeln!(s, "{word}").ok()?;
+    Some(s)
+}
+
+#[cfg(unix)]
+fn bind(path: &std::path::Path) -> std::io::Result<(Listener, String)> {
+    Ok((Listener::bind(path)?, String::new()))
+}
+#[cfg(windows)]
+fn bind(path: &std::path::Path) -> std::io::Result<(Listener, String)> {
+    let l = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+    l.set_nonblocking(true)?;
+    let word = format!("{:032x}", rand::random::<u128>());
+    std::fs::write(path, format!("{} {word}", l.local_addr()?.port()))?;
+    Ok((Listener::from_std(l)?, word))
+}
+
+#[cfg(windows)]
+pub fn socket_path() -> PathBuf {
+    let dir = crate::core::config::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    dir.join("instance")
+}
+#[cfg(unix)]
 pub fn socket_path() -> PathBuf {
     let mut dir = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     // In a Flatpak each launch gets a runtime directory of its own; its
@@ -24,8 +63,8 @@ pub fn socket_path() -> PathBuf {
 /// True if another instance was found; it is asked to show itself and to
 /// play `files` (if any).
 pub fn signal_existing(files: &[String], uri: Option<&str>) -> bool {
-    match UnixStream::connect(socket_path()) {
-        Ok(mut s) => {
+    match connect() {
+        Some(mut s) => {
             // A playback control from the launcher's menu (`--play-pause`…)
             // acts without bringing the window up.
             if let Some(c) = control_arg() {
@@ -40,7 +79,7 @@ pub fn signal_existing(files: &[String], uri: Option<&str>) -> bool {
             }
             s.write_all(msg.as_bytes()).is_ok()
         }
-        Err(_) => false,
+        None => false,
     }
 }
 
@@ -81,7 +120,7 @@ pub fn parse_message(msg: &str) -> Vec<SysCmd> {
 pub fn listen(tx: SysTx) {
     let path = socket_path();
     let _ = std::fs::remove_file(&path);
-    let listener = match tokio::net::UnixListener::bind(&path) {
+    let (listener, word) = match bind(&path) {
         Ok(l) => l,
         Err(e) => {
             log::warn!("single-instance socket unavailable: {e}");
@@ -94,7 +133,9 @@ pub fn listen(tx: SysTx) {
             let Ok((mut s, _)) = listener.accept().await else { continue };
             let mut buf = Vec::new();
             let _ = tokio::time::timeout(std::time::Duration::from_secs(1), (&mut s).take(64 * 1024).read_to_end(&mut buf)).await;
-            for cmd in parse_message(&String::from_utf8_lossy(&buf)) {
+            let text = String::from_utf8_lossy(&buf);
+            let Some(text) = text.strip_prefix(&word) else { continue };
+            for cmd in parse_message(text) {
                 let _ = tx.send(cmd);
             }
         }

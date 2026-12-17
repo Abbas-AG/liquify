@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 /// The effects run here rather than in PipeWire.
-pub const IN_APP_EFFECTS: bool = cfg!(target_os = "android");
+pub const IN_APP_EFFECTS: bool = !cfg!(target_os = "linux");
 
 // ------------------------------------------------------------------ filters
 

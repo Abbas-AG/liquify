@@ -93,9 +93,9 @@ public final class WebPlayerHost {
         MAIN.post(() -> {
             try {
                 JSONObject c = new JSONObject(config);
-                boolean yt = "ytmusic".equals(c.optString("mode"));
+                boolean yt = "ytmusic".equals(c.optString("mode")) || c.optString("url").startsWith(GOOGLE);
                 // The one of the same kind goes (Spotify's player and its sign-in share a profile).
-                for (WebPlayerHost h : new ArrayList<>(HOSTS.values())) if (h.ytmusic == yt) h.close();
+                for (WebPlayerHost h : new ArrayList<>(HOSTS.values())) if ((h.ytmusic || h.google) == yt) h.close();
                 HOSTS.put(gen, new WebPlayerHost(activity, gen, bridge, c));
             } catch (Throwable t) {
                 HOSTS.remove(gen);
@@ -213,6 +213,12 @@ public final class WebPlayerHost {
     private final boolean signin, hiddenOnly;
     /** YouTube Music's web player (player/ytm.js), for songs Spotify keeps from this country. */
     private final boolean ytmusic;
+    /**
+     * The sign-in is Google's, for YouTube Music (src/playback/ytlogin.rs): once it's
+     * through, the session's cookies go to Liquify and out of the WebView.
+     */
+    private final boolean google;
+    private static final String GOOGLE = "https://accounts.google.com/";
     private final String signinUrl;
     private final boolean noImages;
     private volatile boolean adblock;
@@ -257,7 +263,8 @@ public final class WebPlayerHost {
         this.signin = "signin".equals(c.optString("mode"));
         this.ytmusic = "ytmusic".equals(c.optString("mode"));
         String url = c.optString("url", "");
-        this.signinUrl = url.startsWith("https://accounts.spotify.com/") ? url : "";
+        this.google = signin && url.startsWith(GOOGLE);
+        this.signinUrl = url.startsWith("https://accounts.spotify.com/") || google ? url : "";
         this.hiddenOnly = signin && c.optBoolean("hidden");
         this.noImages = !signin && c.optBoolean("no_images");
         // The ad blocker: Spotify's requests here (shouldInterceptRequest); YouTube Music's
@@ -272,7 +279,7 @@ public final class WebPlayerHost {
         lp = new WindowManager.LayoutParams();
         lp.format = PixelFormat.TRANSLUCENT;
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.setTitle(signin ? "Liquify · Spotify sign-in" : ytmusic ? "Liquify · YouTube Music" : "Liquify · Spotify player");
+        lp.setTitle(google ? "Liquify · YouTube Music sign-in" : signin ? "Liquify · Spotify sign-in" : ytmusic ? "Liquify · YouTube Music" : "Liquify · Spotify player");
         // Liquify's own window's child: it comes and goes with Liquify and never decides the
         // system bars. Before Liquify's window is up (no token yet), a window of the app's.
         IBinder token = activity.getWindow().getDecorView().getWindowToken();
@@ -356,8 +363,13 @@ public final class WebPlayerHost {
         s.setBlockNetworkImage(noImages);
         // Chromium on Linux, as the desktop's player is: Spotify serves its desktop web
         // player (which the bridge knows), and the sign-in's browser is the player's.
-        s.setUserAgentString(desktopAgent(s.getUserAgentString()));
-        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+        // (Google's sign-in gets the phone's own, and its page for phones.)
+        if (google) {
+            s.setUseWideViewPort(true);
+        } else {
+            s.setUserAgentString(desktopAgent(s.getUserAgentString()));
+        }
+        if (!google && WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
             UserAgentMetadata m = WebSettingsCompat.getUserAgentMetadata(s);
             List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
             for (UserAgentMetadata.BrandVersion b : m.getBrandVersionList())
@@ -436,7 +448,7 @@ public final class WebPlayerHost {
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(activity);
-        title.setText("Sign in to Spotify");
+        title.setText(google ? "Sign in to YouTube Music" : "Sign in to Spotify");
         title.setTextColor(0xFFFFFFFF);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -444,7 +456,7 @@ public final class WebPlayerHost {
         // Google refuses its sign-in inside apps (an anti-phishing rule); Spotify's email
         // sign-in (a code by email, or a password) works for every account, Google's too.
         TextView hint = new TextView(activity);
-        hint.setText("Use your email: Google's sign-in doesn't work inside apps.");
+        hint.setText(google ? "On Google's own page. Liquify keeps only the sign-in, not your password." : "Use your email: Google's sign-in doesn't work inside apps.");
         hint.setTextColor(0xFFB3B3B3);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         words.addView(hint);
@@ -582,6 +594,25 @@ public final class WebPlayerHost {
         settling = false;
         setSigninVisible(false, true);
         emit(obj("type", "signin", "state", "redirect"));
+    }
+
+    /** Google's sign-in is through (YouTube Music's page is up, with the account's cookies). */
+    private void handOver(String url) {
+        if (!google || redirected || !url.startsWith("https://music.youtube.com")) return;
+        CookieManager cm = CookieManager.getInstance();
+        String line = cm.getCookie("https://music.youtube.com");
+        if (line == null || !line.contains("SAPISID=") || !line.contains("LOGIN_INFO=")) return;
+        onSigninRedirect();
+        web.loadUrl("about:blank");
+        emit(obj("type", "yt_session", "cookie", line));
+        // One holder of the session: Liquify. (YouTube Music's web player here, for songs its
+        // catalogue doesn't hand out, stays signed out.)
+        for (String c : line.split(";")) {
+            String name = c.trim().split("=", 2)[0];
+            for (String where : new String[] {"; Domain=.youtube.com", ""})
+                cm.setCookie("https://music.youtube.com", name + "=; Max-Age=0; Path=/; Secure" + where);
+        }
+        cm.flush();
     }
 
     private void cancelSignin() {
@@ -897,6 +928,7 @@ public final class WebPlayerHost {
             emit(obj("type", "load", "ok", !mainFrameFailed));
             if (!signin) return;
             if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(); return; }
+            handOver(url);
             if (mainFrameFailed) {   // an error page: the person should see it, and can retry
                 if (retry != null) retry.setVisibility(View.VISIBLE);
                 showSignin();

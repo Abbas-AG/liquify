@@ -74,7 +74,7 @@ fn on_notice(c: &mut Ctx, n: Notice) {
             let free = st.backend == "webplayer";
             s.set_free_plan(free);
             s.set_player_needs_login(
-                free && st.web.logged_in != Some(true)
+                free && crate::playback::webplayer::AVAILABLE && st.web.logged_in != Some(true)
                     && (st.web.needs_login || st.web.logged_in == Some(false) || !crate::playback::spotify_engine::web_profile_has_session()),
             );
             s.set_webplayer_running(st.web.running);
@@ -98,6 +98,7 @@ fn on_notice(c: &mut Ctx, n: Notice) {
             } else {
                 "Not connected".into()
             };
+            let state = if cfg!(windows) && free { "its songs play from YouTube Music".to_string() } else { state };
             s.set_engine_state(ss(state));
             // Liquify just started with its window in front, and Spotify
             // plays through its web player: that starts now, ahead of the
@@ -438,6 +439,15 @@ fn load_np_art(c: &mut Ctx, art: Art) {
                 Err(_) => {
                     s.set_np_has_art(false);
                     s.set_np_art_kept(s.get_np_art_kept() + 1);
+                    // (The network was away: asked again while the song plays.)
+                    let art = art.clone();
+                    Timer::single_shot(Duration::from_secs(5), move || {
+                        on(move |c| {
+                            if c.np.art == art && c.np.playing {
+                                load_np_art(c, art);
+                            }
+                        })
+                    });
                 }
             }
             c.art_serial += 1;
@@ -726,7 +736,10 @@ pub(crate) fn load_queue(c: &mut Ctx) {
 #[cfg(target_os = "android")]
 fn notify(_c: &mut Ctx, _np: NowPlaying) {}
 
-#[cfg(not(target_os = "android"))]
+/// (Windows shows the song in its own media controls.)
+#[cfg(windows)]
+fn notify(_c: &mut Ctx, _np: NowPlaying) {}
+#[cfg(target_os = "linux")]
 fn notify(c: &mut Ctx, np: NowPlaying) {
     if !np.active() || np.ad || np.title.is_empty() || !crate::core::config::load_settings().notifications {
         return;
@@ -767,7 +780,7 @@ fn notify(c: &mut Ctx, np: NowPlaying) {
 
 /// A local song's cover for its notification: one small file per song in
 /// the cache (the 8 newest kept).
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 fn notify_cover(path: &str, bytes: &[u8]) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let dir = crate::core::config::cache_dir().join("notify");

@@ -19,6 +19,7 @@ use std::io::BufReader;
 use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,11 @@ pub enum LocalEvent {
     Position(u64),
     /// The last queued file finished and nothing follows.
     Ended,
+    /// The song waits for its next part to download (true), or goes on.
+    Waiting(bool),
+    /// A YouTube Music song stopped at this position, well before its end: its download was
+    /// cut off (the network went away).
+    Cut(u64),
     Error(String),
 }
 
@@ -53,10 +59,13 @@ enum Cmd {
     Play,
     Pause,
     Stop,
+    Hold,
     Seek(u64),
     Volume(u8),
     Device(String),
     MatchRate(bool),
+    /// The output reports that it's gone (see [`open_sink`]).
+    Lost,
 }
 
 pub type Listener = Arc<dyn Fn(LocalEvent) + Send + Sync>;
@@ -82,14 +91,35 @@ fn set_pipewire_target(node: &str) {
     }
 }
 
-fn open_sink(rate: Option<u32>) -> Result<MixerDeviceSink, String> {
-    let builder = DeviceSinkBuilder::from_default_device().map_err(|e| e.to_string())?;
+/// `lost` hears (once) when the output reports that it's gone.
+fn open_sink(rate: Option<u32>, lost: &Sender<Cmd>) -> Result<MixerDeviceSink, String> {
+    let (lost, told) = (lost.clone(), Arc::new(AtomicBool::new(false)));
+    let builder = DeviceSinkBuilder::from_default_device().map_err(|e| e.to_string())?.with_error_callback(move |e| {
+        use rodio::cpal::ErrorKind;
+        // (A late buffer, or a move to another device, plays on by itself.)
+        if matches!(e.kind(), ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied) {
+            return log::debug!("sound output: {e}");
+        }
+        // Said once: a dead ALSA stream reports it as fast as it can (measured: 180,000
+        // times a second, 142 MB of log in 7 s) until it's closed.
+        if !told.swap(true, Ordering::Relaxed) {
+            log::warn!("sound output: {e}");
+            let _ = lost.send(Cmd::Lost);
+        }
+    });
     let mut sink = match rate.and_then(NonZero::new) {
         Some(r) => builder.with_sample_rate(r).open_sink_or_fallback(),
         None => builder.open_sink_or_fallback(),
     }
     .map_err(|e| e.to_string())?;
     sink.log_on_drop(false);
+    // With no real device there yet (PipeWire just started), ALSA's default takes anything
+    // and the fallback opens it at its widest (seen: 60 channels at 384 kHz, silent).
+    let c = sink.config();
+    let (channels, rate) = (c.channel_count().get(), c.sample_rate().get());
+    if channels > 8 || !(8_000..=384_000).contains(&rate) || (channels > 2 && rate > 192_000) {
+        return Err(format!("no real device yet (offered {channels} channels at {rate} Hz)"));
+    }
     Ok(sink)
 }
 
@@ -138,10 +168,10 @@ impl LocalAudio {
     pub fn new(listener: Listener, volume: u8, device: String, match_rate: bool) -> Self {
         let (tx, rx) = mpsc::channel::<Cmd>();
         let state = Arc::new(Mutex::new(LocalState { volume, ..Default::default() }));
-        let st = state.clone();
+        let (st, lost) = (state.clone(), tx.clone());
         std::thread::Builder::new()
             .name("liquify-audio".into())
-            .spawn(move || Engine::new(listener, st, volume, device, match_rate).run(rx))
+            .spawn(move || Engine::new(listener, st, volume, device, match_rate, lost).run(rx))
             .expect("spawn audio thread");
         Self { tx, state }
     }
@@ -165,6 +195,10 @@ impl LocalAudio {
     }
     pub fn stop(&self) {
         let _ = self.tx.send(Cmd::Stop);
+    }
+    /// Silence now, the output kept open: another song is on its way.
+    pub fn hold(&self) {
+        let _ = self.tx.send(Cmd::Hold);
     }
     pub fn seek(&self, ms: u64) {
         let _ = self.tx.send(Cmd::Seek(ms));
@@ -195,10 +229,38 @@ struct Engine {
     /// Next file already appended to the rodio queue: (path, duration).
     appended: Option<(PathBuf, u64)>,
     last_pos_emit: Instant,
+    /// The position last seen moving, and when: one that stands still while playing means
+    /// the sound output is gone (PipeWire restarted, a USB headset pulled out).
+    moved: (u64, Instant),
+    /// The song stands still until its next part is in (told with `Waiting`).
+    waiting: bool,
+    /// Opening the output again after that, so many times by now.
+    revived: u32,
+    /// For the output to say it's gone (see [`open_sink`]).
+    lost: Sender<Cmd>,
+    /// The output went while the song was paused: Play goes on with it.
+    put_down: bool,
+    /// The song waits for a sound output, and hasn't been announced (`Started`) yet.
+    unannounced: bool,
+    /// Where in the song the decoder was when it joined the output (the player counts from
+    /// there).
+    offset: u64,
+}
+
+/// Playing without moving for this long: the output is opened again.
+const STUCK: Duration = Duration::from_secs(3);
+/// No output to open: tried again this much later,
+const REOPEN: Duration = Duration::from_secs(1);
+/// so many times before playback gives up.
+const REVIVE_TRIES: u32 = 60;
+
+/// A song that stopped here was cut off (not just a length that's a little off).
+fn cut_short(pos: u64, dur: u64) -> bool {
+    dur > 0 && pos + 5000 < dur
 }
 
 impl Engine {
-    fn new(listener: Listener, state: Arc<Mutex<LocalState>>, volume: u8, device: String, match_rate: bool) -> Self {
+    fn new(listener: Listener, state: Arc<Mutex<LocalState>>, volume: u8, device: String, match_rate: bool, lost: Sender<Cmd>) -> Self {
         set_pipewire_target(&device);
         Self {
             listener,
@@ -213,7 +275,19 @@ impl Engine {
             next: None,
             appended: None,
             last_pos_emit: Instant::now(),
+            moved: (0, Instant::now()),
+            waiting: false,
+            revived: 0,
+            lost,
+            put_down: false,
+            unannounced: false,
+            offset: 0,
         }
+    }
+
+    /// Where the song is (ms).
+    fn pos(&self) -> u64 {
+        self.player.as_ref().map_or(0, |p| self.offset + p.get_pos().as_millis() as u64)
     }
 
     fn emit(&self, e: LocalEvent) {
@@ -224,41 +298,56 @@ impl Engine {
         let want = if self.match_rate { rate } else { 0 };
         if self.sink.as_ref().is_none_or(|(_, r)| *r != want) {
             self.sink = None; // close before reopening on the same device
-            let s = open_sink((want != 0).then_some(want)).or_else(|e| {
+            let s = open_sink((want != 0).then_some(want), &self.lost).or_else(|e| {
                 log::warn!("could not open output at {want} Hz ({e}); using device default");
-                open_sink(None)
+                open_sink(None, &self.lost)
             })?;
             self.sink = Some((s, want));
         }
         Ok(self.sink.as_ref().unwrap().0.config().sample_rate().get())
     }
 
+    /// The song playing ends here.
+    fn leave(&mut self) {
+        if let Some(p) = self.player.take() {
+            p.stop();
+        }
+        (self.waiting, self.put_down) = (false, false);
+        crate::core::youtube::let_go();
+    }
+
     fn start(&mut self, path: PathBuf, start_ms: u64, autoplay: bool) {
+        self.unannounced = false;
         self.start_as(path, start_ms, autoplay, true)
     }
 
     /// `announce`: a new song (Started); false when the same one is opened again (another
     /// output device, a seek that needed the whole file).
     fn start_as(&mut self, path: PathBuf, start_ms: u64, autoplay: bool, announce: bool) {
-        if let Some(p) = self.player.take() {
-            p.stop();
-        }
+        self.leave();
         self.appended = None;
+        // (A song that waited for an output is still to be announced when it starts.)
+        let announce = announce || std::mem::take(&mut self.unannounced);
+        let mut no_output = false;
         let res = (|| -> Result<(), String> {
             let o = open_file(&path)?;
-            let out_rate = self.ensure_sink(o.rate)?;
+            let out_rate = self.ensure_sink(o.rate).inspect_err(|_| no_output = true)?;
             let p = Player::connect_new(self.sink.as_ref().unwrap().0.mixer());
             p.pause();
             p.set_volume(gain(self.volume));
-            p.append(super::dsp::FxSource::new(o.dec));
-            if start_ms > 0 {
-                let _ = p.try_seek(Duration::from_millis(start_ms));
-            }
+            let mut source = super::dsp::FxSource::new(o.dec);
+            // (Before it joins the output: the player's own seek waits for the output to
+            // carry it out, for good when that has died, and no song played after that
+            // until Liquify was restarted.)
+            let start_ms = if start_ms > 0 && source.try_seek(Duration::from_millis(start_ms)).is_ok() { start_ms } else { 0 };
+            self.offset = start_ms;
+            p.append(source);
             if autoplay {
                 p.play();
             }
             self.player = Some(p);
             self.playing = autoplay;
+            self.moved = (start_ms, Instant::now());
             self.current = Some(path.clone());
             *self.state.lock() = LocalState {
                 path: Some(path.clone()),
@@ -277,7 +366,23 @@ impl Engine {
             self.emit(LocalEvent::Playing(autoplay));
             Ok(())
         })();
+        // No sound output right now (PipeWire restarting): the song starts once there is one.
+        if let Err(e) = &res
+            && no_output
+            && autoplay
+            && self.revived < REVIVE_TRIES
+        {
+            log::warn!("no sound output: {e}; “{}” starts when there is one", path.file_name().unwrap_or_default().to_string_lossy());
+            self.unannounced = announce;
+            self.playing = true;
+            self.moved = (start_ms, Instant::now());
+            self.current = Some(path);
+            let mut s = self.state.lock();
+            (s.playing, s.position_ms) = (true, start_ms);
+            return;
+        }
         if let Err(e) = res {
+            self.revived = 0;
             self.playing = false;
             self.current = None;
             self.state.lock().playing = false;
@@ -318,11 +423,52 @@ impl Engine {
         }
     }
 
+    /// The output stopped taking sound: opened again, and the song goes on where it was. Tried
+    /// every few seconds for a minute (PipeWire restarting, a headset plugged back in).
+    fn revive(&mut self) {
+        let Some(path) = self.current.clone() else { return };
+        let pos = self.state.lock().position_ms;
+        self.revived += 1;
+        log::info!("opening the sound output again ({} of {REVIVE_TRIES})", self.revived);
+        self.leave();
+        self.sink = None;
+        let tries = self.revived;
+        self.start_as(path, pos, true, false);
+        if self.playing {
+            self.revived = tries;
+        }
+    }
+
     fn tick(&mut self) {
-        let Some(p) = &self.player else { return };
-        let pos = p.get_pos().as_millis() as u64;
+        let Some(p) = &self.player else {
+            // (The output didn't open again yet: see `revive`.)
+            if self.playing && self.moved.1.elapsed() >= REOPEN {
+                self.revive();
+            }
+            return;
+        };
+        let pos = self.pos();
         let count = p.len();
-        self.state.lock().position_ms = pos;
+        let before = std::mem::replace(&mut self.state.lock().position_ms, pos);
+        if self.playing && !p.empty() {
+            if pos != self.moved.0 {
+                self.moved = (pos, Instant::now());
+                self.revived = 0;
+                if std::mem::take(&mut self.waiting) {
+                    self.emit(LocalEvent::Position(pos));
+                    self.emit(LocalEvent::Waiting(false));
+                }
+            } else if !self.waiting && self.moved.1.elapsed() >= Duration::from_millis(700) && self.current.as_ref().is_some_and(|c| crate::core::youtube::downloading(c)) {
+                self.waiting = true;
+                self.emit(LocalEvent::Position(pos));
+                self.emit(LocalEvent::Waiting(true));
+            } else if self.moved.1.elapsed() >= STUCK
+                // (A song waiting for its next part stands still too.)
+                && self.current.as_ref().is_none_or(|c| !crate::core::youtube::downloading(c))
+            {
+                return self.revive();
+            }
+        }
         // Gapless hand-over: len() drops back to 1 once the first source is
         // dropped, i.e. the appended file is now the one playing.
         if let Some((path, dur)) = self.appended.clone()
@@ -332,6 +478,8 @@ impl Engine {
             self.current = Some(path.clone());
             self.appended = None;
             self.next = None;
+            self.offset = 0;
+            let pos = self.pos();
             {
                 let mut s = self.state.lock();
                 s.path = Some(path.clone());
@@ -347,7 +495,17 @@ impl Engine {
             self.playing = false;
             self.player = None;
             self.appended = None;
-            self.state.lock().playing = false;
+            let dur = {
+                let mut s = self.state.lock();
+                s.playing = false;
+                s.duration_ms
+            };
+            let at = pos.max(before);
+            if self.current.as_ref().is_some_and(|c| crate::core::youtube::is_audio_file(c)) && cut_short(at, dur) {
+                log::warn!("the song stopped at {} s of {} s: its download was cut off", at / 1000, dur / 1000);
+                self.emit(LocalEvent::Cut(at));
+                return;
+            }
             self.emit(LocalEvent::Playing(false));
             self.emit(LocalEvent::Ended);
             return;
@@ -379,11 +537,17 @@ impl Engine {
                 Some(Cmd::SetNext(n)) => {
                     if self.next != n {
                         self.next = n;
-                        // A different next file than the appended one: the
-                        // appended source can't be removed from rodio's queue,
-                        // so only reset the "don't retry" sentinel.
+                        // (An empty path is the "don't retry" mark: see maybe_append_next.)
                         if self.appended.as_ref().is_some_and(|(p, _)| p.as_os_str().is_empty()) {
                             self.appended = None;
+                        } else if self.appended.is_some()
+                            && let Some(path) = self.current.clone().filter(|p| !crate::core::youtube::downloading(p))
+                        {
+                            // The queue changed in the song's last seconds: opened again at
+                            // its place, without the song that isn't next anymore (it used to
+                            // play all the same, under its file's name).
+                            let (pos, playing) = (self.pos(), self.playing);
+                            self.start_as(path, pos, playing, false);
                         }
                     }
                 }
@@ -391,11 +555,14 @@ impl Engine {
                     if let Some(p) = &self.player {
                         p.play();
                         self.playing = true;
+                        self.moved.1 = Instant::now();
                         self.state.lock().playing = true;
                         self.emit(LocalEvent::Playing(true));
                     } else if let Some(path) = self.current.clone() {
                         let pos = self.state.lock().position_ms;
-                        self.start(path, pos, true);
+                        let announce = !self.put_down;
+                        self.revived = 0;
+                        self.start_as(path, pos, true, announce);
                     }
                 }
                 Some(Cmd::Pause) => {
@@ -407,9 +574,7 @@ impl Engine {
                     self.emit(LocalEvent::Playing(false));
                 }
                 Some(Cmd::Stop) => {
-                    if let Some(p) = self.player.take() {
-                        p.stop();
-                    }
+                    self.leave();
                     self.playing = false;
                     self.current = None;
                     self.next = None;
@@ -420,21 +585,18 @@ impl Engine {
                     *self.state.lock() = LocalState { volume: v, ..Default::default() };
                     self.emit(LocalEvent::Playing(false));
                 }
+                Some(Cmd::Hold) => {
+                    self.leave();
+                    self.playing = false;
+                    (self.current, self.next, self.appended, self.unannounced) = (None, None, None, false);
+                    self.state.lock().playing = false;
+                }
                 Some(Cmd::Seek(ms)) => {
-                    if let Some(p) = &self.player {
-                        // A song that started while downloading: opened again from its
-                        // whole file, there (if it's in by now).
-                        if p.try_seek(Duration::from_millis(ms)).is_err()
-                            && let Some(path) = self.current.clone()
-                            && crate::core::youtube::is_audio_file(&path)
-                            && crate::core::youtube::growing(&path).is_none()
-                            && path.exists()
-                        {
-                            let playing = self.playing;
-                            self.start_as(path, ms, playing, false);
-                        }
-                        self.state.lock().position_ms = ms;
-                        self.emit(LocalEvent::Position(ms));
+                    // (Opened again there: see `start_as`. One still downloading can't seek;
+                    // the controller waits for all of it first.)
+                    if let Some(path) = self.current.clone().filter(|p| self.player.is_some() && !crate::core::youtube::downloading(p)) {
+                        let playing = self.playing;
+                        self.start_as(path, ms, playing, false);
                     }
                 }
                 Some(Cmd::Volume(v)) => {
@@ -445,15 +607,28 @@ impl Engine {
                     self.state.lock().volume = v;
                 }
                 Some(Cmd::MatchRate(on)) => self.match_rate = on,
+                // (One closed meanwhile, or opened again since, has nothing to say.)
+                Some(Cmd::Lost) if self.sink.is_some() => {
+                    if self.playing && self.player.is_some() {
+                        self.revive();
+                    } else {
+                        let (pos, song) = (self.pos(), self.player.is_some());
+                        self.leave();
+                        self.sink = None;
+                        if song {
+                            self.state.lock().position_ms = pos;
+                            self.put_down = true;
+                        }
+                    }
+                }
+                Some(Cmd::Lost) => {}
                 Some(Cmd::Device(node)) => {
                     self.device = node;
                     set_pipewire_target(&self.device);
                     // Reopen on the new device, resuming where we were.
-                    let pos = self.player.as_ref().map(|p| p.get_pos().as_millis() as u64).unwrap_or(0);
+                    let pos = self.pos();
                     let was_playing = self.playing;
-                    if let Some(p) = self.player.take() {
-                        p.stop();
-                    }
+                    self.leave();
                     self.sink = None;
                     if let Some(path) = self.current.clone() {
                         self.start_as(path, pos, was_playing, false);
@@ -469,6 +644,13 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_cut_off_is_told_from_one_that_ended() {
+        assert!(cut_short(60_000, 200_000));
+        assert!(!cut_short(197_000, 200_000) && !cut_short(200_500, 200_000), "ended, its length a little off");
+        assert!(!cut_short(10_000, 0), "length unknown");
+    }
 
     #[test]
     fn gain_curve() {

@@ -2,7 +2,7 @@ import { State, Card, Row, Section, LyricLine, MenuEntry, Choice } from "state.s
 import { Theme, Icons, Motion } from "theme.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
-import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage } from "pages.slint";
+import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage } from "pages.slint";
 
 export { State, Theme, Icons }
 
@@ -415,15 +415,16 @@ component Sidebar inherits Rectangle {
         : State.page == "library" && State.library-tab == "playlists" ? 2
         : State.page == "library" && State.library-tab == "albums" ? 3
         : State.page == "library" && State.library-tab == "artists" ? 4
-        : State.page == "local" ? 5
-        : State.page == "settings" ? 6 : -1;
+        : State.page == "wrapped" ? 5
+        : State.page == "local" ? 6
+        : State.page == "settings" ? 7 : -1;
     // item tops, measured from the layout below
     property <length> top: 66px;
     property <length> item-h: 40px;
     property <length> gap: 2px;
     property <length> section: 34px;
     property <length> target: root.top + max(0, root.sel) * (root.item-h + root.gap)
-        + (root.sel >= 2 ? root.section : 0px) + (root.sel >= 5 ? 14px : 0px) + (root.sel >= 6 ? 14px : 0px);
+        + (root.sel >= 2 ? root.section : 0px) + (root.sel >= 6 ? 14px : 0px) + (root.sel >= 7 ? 14px : 0px);
     // The lens's leading edge goes on the quicker spring, its trailing edge
     // on the softer one: it stretches toward where it's going and settles.
     property <bool> down;
@@ -511,10 +512,11 @@ component Sidebar inherits Rectangle {
         NavItem { icon: Icons.playlist; label: "Playlists"; collapsed: root.collapsed; selected: root.sel == 2; clicked => { State.set-library-tab("playlists"); State.navigate("library"); } }
         NavItem { icon: Icons.album; label: "Albums"; collapsed: root.collapsed; selected: root.sel == 3; clicked => { State.set-library-tab("albums"); State.navigate("library"); } }
         NavItem { icon: Icons.artist; label: "Artists"; collapsed: root.collapsed; selected: root.sel == 4; clicked => { State.set-library-tab("artists"); State.navigate("library"); } }
+        NavItem { icon: Icons.sparkle; label: "Wrapped"; collapsed: root.collapsed; selected: root.sel == 5; clicked => { State.navigate("wrapped"); } }
         Rectangle { height: 14px - root.gap; Rectangle { x: 12px; width: parent.width - 24px; height: 1px; y: 6px; background: Theme.separator; } }
-        NavItem { icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 5; clicked => { State.navigate("local"); } }
+        NavItem { icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("local"); } }
         Rectangle { height: 14px - root.gap; }
-        NavItem { icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("settings"); } }
+        NavItem { icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 7; clicked => { State.navigate("settings"); } }
     }
     // expand (collapsed) and the account chip
     VerticalLayout {
@@ -1615,6 +1617,7 @@ export component AppWindow inherits Window {
                     if State.page == "local": LocalPage { }
                     if State.page == "detail": DetailPage { }
                     if State.page == "settings": SettingsPage { }
+                    if State.page == "wrapped": WrappedPage { }
                 }
             }
 

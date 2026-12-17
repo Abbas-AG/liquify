@@ -163,6 +163,17 @@ impl Queue {
         }
     }
 
+    /// Songs to go on with after the list's last one, in their order.
+    pub fn go_on_with(&mut self, more: Vec<Track>) {
+        if self.picks > 0 {
+            // (Smart Shuffle's picks stay the list's tail: see `is_pick`.)
+            return self.up_next.extend(more);
+        }
+        let from = self.items.len();
+        self.items.extend(more);
+        self.order.extend(from..self.items.len());
+    }
+
     pub fn add_next(&mut self, t: Track) {
         self.up_next.push(t);
     }
@@ -302,6 +313,20 @@ mod tests {
     }
     fn title(t: Option<&Track>) -> String {
         t.map(|t| t.title.clone()).unwrap_or_else(|| "-".into())
+    }
+
+    #[test]
+    fn the_radio_goes_on_in_order_and_back() {
+        let t = |id: &str| Track { uri: id.into(), ..Default::default() };
+        let mut q = Queue::default();
+        q.set(vec![t("a"), t("b")], 0);
+        q.set_shuffle(true);
+        q.next(true);
+        assert!(q.peek_next().is_none());
+        q.go_on_with(vec![t("r1"), t("r2")]);
+        assert_eq!(q.next(true).unwrap().uri, "r1");
+        assert_eq!(q.next(true).unwrap().uri, "r2");
+        assert_eq!(q.prev().unwrap().uri, "r1", "Previous goes back through the radio");
     }
 
     #[test]

@@ -40,11 +40,16 @@ pub static RESIZING: AtomicBool = AtomicBool::new(false);
 
 /// Hand a URL to the desktop (xdg-open): the Spotify login page, and
 /// open.spotify.com links, which open in Spotify's app when it's installed.
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub fn open_url(url: &str) {
     if let Ok(mut child) = std::process::Command::new("xdg-open").arg(url).spawn() {
         std::thread::spawn(move || child.wait());
     }
+}
+
+#[cfg(windows)]
+pub fn open_url(url: &str) {
+    system::windows_shell::open(url);
 }
 
 /// Android: an ACTION_VIEW intent (browser, or Spotify's app for its links), started on
@@ -107,7 +112,7 @@ pub async fn connect_engine(spotify: &Spotify, engine: &Engine) -> anyhow::Resul
 /// default it also initialises Mesa (and LLVM) while probing vendors, which
 /// costs ~55 MB of private memory that is never used. Skipped when any other
 /// GPU driver is present (hybrid laptops) or the user set the variable.
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 fn prefer_nvidia_egl() {
     const NV: &str = "/usr/share/glvnd/egl_vendor.d/10_nvidia.json";
     if std::env::var_os("__EGL_VENDOR_LIBRARY_FILENAMES").is_some() || !std::path::Path::new(NV).exists() {
@@ -264,6 +269,19 @@ impl FrameStats {
     }
 }
 
+/// Inter, Liquify's typeface (Windows doesn't have it): in the program itself, unpacked once
+/// for Slint, which reads SLINT_FONT_PATH when it first lays out text. Other scripts come
+/// from Windows' own fonts.
+#[cfg(windows)]
+fn fonts_for_windows() {
+    const INTER: &[u8] = include_bytes!("../packaging/android/assets/fonts/Inter.ttc");
+    let file = config::data_dir().join("Inter.ttc");
+    if std::fs::metadata(&file).is_ok_and(|m| m.len() == INTER.len() as u64) || (std::fs::create_dir_all(config::data_dir()).is_ok() && std::fs::write(&file, INTER).is_ok()) {
+        // SAFETY: called first thing in main, before any thread exists.
+        unsafe { std::env::set_var("SLINT_FONT_PATH", &file) };
+    }
+}
+
 /// The desktop app: everything `main` used to do.
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() -> anyhow::Result<()> {
@@ -272,17 +290,27 @@ pub fn run_desktop() -> anyhow::Result<()> {
     // main one and every worker shares the second. glibc's default (8 per
     // core) let each tokio/blocking thread grow an arena of its own whose
     // freed memory stayed mapped: 15 MB more PSS at idle, measured.
+    #[cfg(target_os = "linux")]
     unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
     // Profiling (dev only): lets a sampler such as eu-stack attach although
     // it isn't Liquify's parent (Yama ptrace_scope 1).
+    #[cfg(target_os = "linux")]
     if std::env::var_os("LIQUIFY_ALLOW_PTRACE").is_some() {
         unsafe { libc::prctl(libc::PR_SET_PTRACER, libc::PR_SET_PTRACER_ANY) };
     }
+    #[cfg(target_os = "linux")]
     prefer_nvidia_egl();
+    #[cfg(windows)]
+    {
+        system::windows_shell::init();
+        fonts_for_windows();
+    }
     install_crypto_provider();
     // Riffle's folders become Liquify's (first start after the rename).
+    #[cfg(target_os = "linux")]
     let moved = core::migrate::from_riffle();
     system::logbuf::init("warn,liquify=info");
+    #[cfg(target_os = "linux")]
     for m in moved {
         log::info!("{m}");
     }
@@ -338,10 +366,18 @@ pub fn run_desktop() -> anyhow::Result<()> {
         .backend_name("winit".into())
         .renderer_name("femtovg".into())
         .with_winit_window_attributes_hook(move |attrs| {
-            use winit::platform::wayland::WindowAttributesExtWayland;
-            use winit::platform::x11::WindowAttributesExtX11;
-            let attrs = WindowAttributesExtWayland::with_name(attrs, system::sandbox::app_id(), "liquify");
-            let attrs = WindowAttributesExtX11::with_name(attrs, system::sandbox::app_id(), "Liquify");
+            #[cfg(target_os = "linux")]
+            let attrs = {
+                use winit::platform::wayland::WindowAttributesExtWayland;
+                use winit::platform::x11::WindowAttributesExtX11;
+                let attrs = WindowAttributesExtWayland::with_name(attrs, system::sandbox::app_id(), "liquify");
+                WindowAttributesExtX11::with_name(attrs, system::sandbox::app_id(), "Liquify")
+            };
+            #[cfg(windows)]
+            let attrs = {
+                use winit::platform::windows::IconExtWindows;
+                attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok())
+            };
             let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(w as f64, h as f64));
             if blur { attrs.with_transparent(true).with_blur(true) } else { attrs }
         })
@@ -353,9 +389,12 @@ pub fn run_desktop() -> anyhow::Result<()> {
         player: player.clone(),
         library: library.clone(),
         art,
+        #[cfg(target_os = "linux")]
         session_bus: Arc::new(tokio::sync::OnceCell::new()),
+        #[cfg(target_os = "linux")]
         tray: Arc::new(std::sync::OnceLock::new()),
     };
+    #[cfg(target_os = "linux")]
     let tray_cell = svc.tray.clone();
     log::debug!("startup: backend at {} ms", started.elapsed().as_millis());
     let window = ui::build(svc, np_rx.clone(), notices)?;
@@ -363,7 +402,11 @@ pub fn run_desktop() -> anyhow::Result<()> {
 
     // ---- desktop integration
     system::instance::listen(sys_tx.clone());
+    #[cfg(windows)]
+    system::windows_shell::spawn(sys_tx.clone(), np_rx);
+    #[cfg(target_os = "linux")]
     system::sleep::watch(sys_tx.clone());
+    #[cfg(target_os = "linux")]
     {
         let lib = library.clone();
         system::mpris::spawn(sys_tx.clone(), np_rx, move |path| {
@@ -372,6 +415,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
             crate::core::library::artwork_for_path(&p)
         });
     }
+    #[cfg(target_os = "linux")]
     {
         let tx = sys_tx.clone();
         rt.spawn(async move {
@@ -498,6 +542,8 @@ pub fn run_desktop() -> anyhow::Result<()> {
     ui::shutdown();
     player.shutdown();
     system::instance::cleanup();
+    #[cfg(windows)]
+    system::windows_shell::cleanup();
     drop(window);
     rt.shutdown_timeout(std::time::Duration::from_secs(2));
     Ok(())

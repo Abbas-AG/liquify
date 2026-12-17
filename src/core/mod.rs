@@ -8,7 +8,7 @@ pub mod devices;
 pub mod library;
 pub mod lyrics;
 pub mod metastore;
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub mod migrate;
 pub mod model;
 pub mod native;
@@ -16,5 +16,7 @@ pub mod pairing;
 pub mod recommend;
 pub mod spotify_api;
 pub mod webcache;
+pub mod wrapped;
 pub mod writes;
 pub mod youtube;
+pub mod ytaccount;

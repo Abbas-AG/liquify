@@ -10,6 +10,7 @@
 
 use super::catalog::{Header, SearchResults};
 use super::model::{Art, Card, CardKind, Track};
+use super::ytaccount::Account;
 use anyhow::{Result, anyhow, bail};
 use futures_util::FutureExt;
 use futures_util::future::{BoxFuture, Shared};
@@ -25,6 +26,8 @@ const ORIGIN: &str = "https://music.youtube.com";
 pub const PREFIX: &str = "ytmusic:";
 /// The YouTube Music songs saved in Liquify (its heart, without an account): a list of its own.
 pub const LIKED: &str = "ytmusic:playlist:liked";
+/// The account's own "Liked Music".
+pub const LIKED_MUSIC: &str = "ytmusic:playlist:VLLM";
 
 struct Client {
     name: &'static str,
@@ -65,7 +68,7 @@ const IOS_MUSIC: Client = Client {
 
 const FILTER_SONGS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
 /// What the cache of downloaded songs may hold (oldest played go first).
-const CACHE_BYTES: u64 = 400 * 1024 * 1024;
+const CACHE_BYTES: u64 = if cfg!(target_os = "android") { 400 } else { 1024 } * 1024 * 1024;
 
 pub fn is_youtube(uri: &str) -> bool {
     uri.starts_with(PREFIX)
@@ -97,6 +100,11 @@ fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Whether a Spotify song was looked for already (found or not).
+pub fn looked_up(uri: &str) -> bool {
+    known_match(uri).is_some()
+}
+
 /// The match known for a Spotify song: None = not looked for yet (or long ago).
 fn known_match(uri: &str) -> Option<Option<String>> {
     let (id, at) = MATCHES.lock().get(uri).cloned()?;
@@ -126,9 +134,9 @@ fn remember_match(uri: &str, id: &str) {
 }
 
 /// The video a song's audio comes from: a YouTube Music song's own, or the match found for
-/// a Spotify one (see [`YouTube::match_song`]).
+/// a Spotify one (see [`YouTube::match_song`]), or for one whose own video went away.
 pub fn id_of(t: &Track) -> Option<String> {
-    video_id(&t.uri).map(str::to_string).or_else(|| known_match(&t.uri).flatten())
+    known_match(&t.uri).flatten().or_else(|| video_id(&t.uri).map(str::to_string))
 }
 
 /// Where a song's audio is kept once downloaded.
@@ -139,6 +147,53 @@ pub fn audio_path(video_id: &str) -> PathBuf {
 /// A YouTube Music song's file (one of [`audio_path`]'s).
 pub fn is_audio_file(path: &std::path::Path) -> bool {
     path.parent() == Some(dir().as_path()) && path.extension().is_some_and(|e| e == "m4a")
+}
+
+/// `t`'s song was played just now: the cache keeps it longest (the oldest played go first).
+pub fn touch(path: &std::path::Path) {
+    let _ = std::fs::File::options().append(true).open(path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+}
+
+/// (Without the address: googlevideo's carry the listener's own IP, and the log goes into
+/// problem reports.)
+fn unreachable(e: reqwest::Error) -> anyhow::Error {
+    anyhow!("Couldn't reach YouTube Music ({})", e.without_url())
+}
+
+/// The network is away (not an answer Liquify didn't like): worth waiting for.
+pub fn offline(e: &anyhow::Error) -> bool {
+    let e = format!("{e:#}");
+    e.contains("Couldn't reach") || e.contains("cut off")
+}
+
+/// YouTube Music won't play this video here (taken down, blocked): another one may.
+pub fn refused(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("won't play this here")
+}
+
+// One file written and read at several places at once.
+#[cfg(unix)]
+fn write_at(f: &std::fs::File, b: &[u8], at: u64) -> std::io::Result<()> {
+    std::os::unix::fs::FileExt::write_all_at(f, b, at)
+}
+#[cfg(unix)]
+fn read_at(f: &std::fs::File, b: &mut [u8], at: u64) -> std::io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(f, b, at)
+}
+#[cfg(windows)]
+fn write_at(f: &std::fs::File, mut b: &[u8], mut at: u64) -> std::io::Result<()> {
+    while !b.is_empty() {
+        let n = std::os::windows::fs::FileExt::seek_write(f, b, at)?;
+        if n == 0 {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        (b, at) = (&b[n..], at + n as u64);
+    }
+    Ok(())
+}
+#[cfg(windows)]
+fn read_at(f: &std::fs::File, b: &mut [u8], at: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(f, b, at)
 }
 
 type Download = Shared<BoxFuture<'static, Result<PathBuf, String>>>;
@@ -169,7 +224,13 @@ struct Inner {
     searches: Mutex<HashMap<String, (std::time::Instant, SearchResults)>>,
     /// The web app's current version, once YouTube refused the one built in.
     web_version: Mutex<Option<String>>,
+    /// The listener's own account, once signed in.
+    account: Mutex<Option<Account>>,
 }
+
+/// What a library call gets when Google ended the session (a changed password, a sign-out
+/// elsewhere).
+pub const SESSION_ENDED: &str = "Your YouTube Music sign-in has ended. Sign in again in Settings → Account.";
 
 /// How long an audio address found ahead is used (googlevideo's last about 6 hours).
 const URL_FRESH: Duration = Duration::from_secs(60 * 60);
@@ -189,7 +250,7 @@ impl Default for YouTube {
 impl YouTube {
     pub fn new() -> Self {
         let http = crate::http_client_builder().connect_timeout(Duration::from_secs(8)).build().unwrap_or_default();
-        Self(Arc::new(Inner { http, visitor: tokio::sync::Mutex::new(None), downloads: Mutex::new(HashMap::new()), pages: Mutex::new(HashMap::new()), urls: Mutex::new(HashMap::new()), searches: Mutex::new(HashMap::new()), web_version: Mutex::new(None) }))
+        Self(Arc::new(Inner { http, visitor: tokio::sync::Mutex::new(None), downloads: Mutex::new(HashMap::new()), pages: Mutex::new(HashMap::new()), urls: Mutex::new(HashMap::new()), searches: Mutex::new(HashMap::new()), web_version: Mutex::new(None), account: Mutex::new(Account::load()) }))
     }
 
     /// YouTube's anonymous session: kept on disk for a month (one request saved per start).
@@ -263,6 +324,14 @@ impl YouTube {
         for (k, v) in c.extra {
             client[*k] = json!(v);
         }
+        // Signed in: what is the listener's own (their pages, likes) is asked for as them.
+        // Searches and streams aren't (they'd land in their history, Spotify's matches too).
+        let own = c.name == WEB_REMIX.name && (endpoint == "browse" || endpoint.starts_with("like/") || endpoint.starts_with("account/"));
+        let mut account = if own { self.0.account.lock().clone() } else { None };
+        // (Their library and likes can't be had any other way; a page can.)
+        let only_theirs = endpoint != "browse" || body["browseId"].as_str().is_some_and(|id| id.starts_with("FEmusic_li") || id == "VLLM");
+        // (The next page of a list: the older kind of token is read from the address.)
+        let more = body["continuation"].as_str().map(|t| url::form_urlencoded::byte_serialize(t.as_bytes()).collect::<String>()).map(|t| format!("&ctoken={t}&continuation={t}&type=next")).unwrap_or_default();
         body["context"] = json!({"client": client, "user": {"lockedSafetyMode": false}, "request": {"useSsl": true, "internalExperimentFlags": []}});
         // A dropped connection or a busy server is asked once more, a moment later.
         let mut last = anyhow!("no answer");
@@ -273,7 +342,7 @@ impl YouTube {
             let mut req = self
                 .0
                 .http
-                .post(format!("{API}{endpoint}?prettyPrint=false"))
+                .post(format!("{API}{endpoint}?prettyPrint=false{more}"))
                 .header("x-youtube-client-name", c.id)
                 .header("x-youtube-client-version", &version)
                 .header("x-origin", ORIGIN)
@@ -285,30 +354,166 @@ impl YouTube {
             if !visitor.is_empty() {
                 req = req.header("x-goog-visitor-id", &visitor);
             }
+            if let Some(a) = &account {
+                req = req.header("cookie", a.cookie_header()).header("authorization", a.authorization(ORIGIN, unix_now())?).header("x-goog-authuser", "0").header("origin", ORIGIN);
+            }
             match req.send().await {
-                Ok(r) if r.status().is_success() => match r.json::<Value>().await {
-                    Ok(v) => {
-                        // No session yet (sw.js_data didn't give one): every answer carries one.
-                        if visitor.is_empty()
-                            && let Some(vd) = v["responseContext"]["visitorData"].as_str().filter(|s| s.starts_with("Cg"))
-                        {
-                            let mut g = self.0.visitor.lock().await;
-                            if g.as_ref().is_none_or(|(v, _)| v.is_empty()) {
-                                *g = Some((vd.to_string(), gl.clone()));
-                                let _ = std::fs::create_dir_all(dir());
-                                let _ = std::fs::write(dir().join("visitor"), format!("{vd}\n{gl}"));
-                            }
-                        }
-                        return Ok(v);
+                Ok(r) if r.status().is_success() => {
+                    if account.is_some() {
+                        self.renew(r.headers());
                     }
-                    Err(e) => last = anyhow!("YouTube Music's answer was cut off ({e})"),
-                },
+                    match r.json::<Value>().await {
+                        Ok(v) => {
+                            // No session yet (sw.js_data didn't give one): every answer carries one.
+                            if visitor.is_empty()
+                                && let Some(vd) = v["responseContext"]["visitorData"].as_str().filter(|s| s.starts_with("Cg"))
+                            {
+                                let mut g = self.0.visitor.lock().await;
+                                if g.as_ref().is_none_or(|(v, _)| v.is_empty()) {
+                                    *g = Some((vd.to_string(), gl.clone()));
+                                    let _ = std::fs::create_dir_all(dir());
+                                    let _ = std::fs::write(dir().join("visitor"), format!("{vd}\n{gl}"));
+                                }
+                            }
+                            return Ok(v);
+                        }
+                        Err(e) => last = anyhow!("YouTube Music's answer was cut off ({})", e.without_url()),
+                    }
+                }
+                Ok(r) if account.is_some() && matches!(r.status().as_u16(), 401 | 403) => {
+                    if only_theirs || attempt > 0 {
+                        bail!(SESSION_ENDED);
+                    }
+                    // Google ended the session: the page as anyone sees it.
+                    account = None;
+                }
                 Ok(r) if r.status().is_server_error() || r.status().as_u16() == 429 => last = anyhow!("YouTube Music answered {}", r.status()),
                 Ok(r) => bail!("YouTube Music answered {}", r.status()),
-                Err(e) => last = anyhow!("Couldn't reach YouTube Music ({e})"),
+                Err(e) => last = unreachable(e),
             }
         }
         Err(last)
+    }
+
+    // ------------------------------------------------------------ the listener's account
+
+    /// The account signed in: (name, picture).
+    pub fn account(&self) -> Option<(String, String)> {
+        self.0.account.lock().as_ref().map(|a| (a.name.clone(), a.photo.clone()))
+    }
+
+    /// The cookies Google renewed with an answer.
+    fn renew(&self, headers: &reqwest::header::HeaderMap) {
+        let mut g = self.0.account.lock();
+        let Some(a) = g.as_mut() else { return };
+        let changed = headers.get_all("set-cookie").iter().filter_map(|h| h.to_str().ok()).fold(false, |c, h| a.renew(h) | c);
+        if changed && let Err(e) = a.save() {
+            log::warn!("YouTube Music account: {e:#}");
+        }
+    }
+
+    /// What was shown for the account before (or without one) goes.
+    fn forget_pages(&self) {
+        self.0.pages.lock().clear();
+        let _ = std::fs::remove_file(dir().join("home.json"));
+    }
+
+    /// Signs in with the session of Google's sign-in page (a `Cookie:` line): its name.
+    pub async fn sign_in(&self, cookies: &str) -> Result<String> {
+        *self.0.account.lock() = Some(Account::from_cookies(cookies)?);
+        let named = async {
+            let v = self.call(&WEB_REMIX, "account/account_menu", json!({})).await?;
+            let h = find(&v, "activeAccountHeaderRenderer").ok_or_else(|| anyhow!("YouTube Music didn't take the sign-in"))?;
+            let photo = match thumb(&h["accountPhoto"]) {
+                Art::Url(u) => u,
+                _ => String::new(),
+            };
+            Ok::<_, anyhow::Error>((text(&h["accountName"]), photo))
+        };
+        let (name, photo) = match named.await {
+            Ok(n) => n,
+            Err(e) => {
+                *self.0.account.lock() = None;
+                return Err(e);
+            }
+        };
+        self.forget_pages();
+        let mut g = self.0.account.lock();
+        if let Some(a) = g.as_mut() {
+            (a.name, a.photo) = (name.clone(), photo);
+            a.save()?;
+        }
+        log::info!("signed in to YouTube Music");
+        Ok(name)
+    }
+
+    pub fn sign_out(&self) {
+        *self.0.account.lock() = None;
+        Account::forget();
+        self.forget_pages();
+    }
+
+    /// The listener's library: "playlists" (Liked Music first), "albums" or "artists".
+    pub async fn library(&self, tab: &str) -> Result<Vec<Card>> {
+        if self.account().is_none() {
+            bail!("Not signed in to YouTube Music");
+        }
+        let ids: &[&str] = match tab {
+            "albums" => &["FEmusic_liked_albums"],
+            // (The ones subscribed to, then the ones of saved songs.)
+            "artists" => &["FEmusic_library_corpus_artists", "FEmusic_library_corpus_track_artists"],
+            _ => &["FEmusic_liked_playlists"],
+        };
+        let lists = futures_util::future::join_all(ids.iter().map(|id| self.library_list(id))).await;
+        let mut out: Vec<Card> = vec![];
+        let mut failed = None;
+        for l in lists {
+            match l {
+                Ok(l) => out.extend(l.into_iter().filter(|c| c.kind != CardKind::Track)),
+                Err(e) => failed = Some(e),
+            }
+        }
+        if let Some(e) = failed.filter(|_| out.is_empty()) {
+            return Err(e);
+        }
+        let mut seen = std::collections::HashSet::new();
+        // (Episodes for Later is podcasts'.)
+        out.retain(|c| !c.uri.ends_with(":VLSE") && seen.insert(c.uri.clone()));
+        Ok(out)
+    }
+
+    /// Every card of one of the library's lists, page by page.
+    async fn library_list(&self, id: &str) -> Result<Vec<Card>> {
+        let v = self.browse(id).await?;
+        // Signed out meanwhile, YouTube Music shows a page that asks to sign in.
+        if !logged_in(&v) {
+            bail!(SESSION_ENDED);
+        }
+        let mut out: Vec<Card> = items(&v["contents"]).into_iter().filter_map(Item::card).collect();
+        let mut token = continuation(&v["contents"]);
+        for _ in 0..20 {
+            let Some(t) = token.take() else { break };
+            let Ok(v) = self.call(&WEB_REMIX, "browse", json!({"continuation": t})).await else { break };
+            let got: Vec<Card> = items(&v).into_iter().filter_map(Item::card).collect();
+            if got.is_empty() {
+                break;
+            }
+            out.extend(got);
+            token = continuation(&v);
+        }
+        Ok(out)
+    }
+
+    /// The account's liked songs, newest first (up to about 500), for their hearts.
+    pub async fn liked(&self) -> Result<Vec<Track>> {
+        self.playlist_now(LIKED_MUSIC, 4).await.map(|(_, t)| t)
+    }
+
+    /// Likes a song on the account, or takes the like back.
+    pub async fn like(&self, video_id: &str, on: bool) -> Result<()> {
+        self.call(&WEB_REMIX, if on { "like/like" } else { "like/removelike" }, json!({"target": {"videoId": video_id}})).await?;
+        self.0.pages.lock().remove(LIKED_MUSIC);
+        Ok(())
     }
 
     async fn browse(&self, id: &str) -> Result<Value> {
@@ -419,15 +624,15 @@ impl YouTube {
             // A name spelled another way ("Wa Dallaa", "w Dalaa"): the same artist and the
             // same length to the second, among the first answers.
             let spelled = *i < 3 && t.duration_ms > 0 && near(1500);
-            artist && near(4000) && (title || spelled)
+            c.playable && artist && near(4000) && (title || spelled)
         }).map(|(_, c)| c))
     }
 
     /// The video a song plays from (see [`id_of`]), looked for when it isn't known yet:
     /// among YouTube Music's songs, then everything it has (videos, uploads). None: not there.
     pub async fn match_song(&self, t: &Track) -> Result<Option<String>> {
-        if let Some(id) = video_id(&t.uri) {
-            return Ok(Some(id.to_string()));
+        if let Some(id) = id_of(t) {
+            return Ok(Some(id));
         }
         if let Some(known) = known_match(&t.uri) {
             return Ok(known);
@@ -438,6 +643,17 @@ impl YouTube {
         };
         let id = found.as_ref().and_then(|c| video_id(&c.uri)).unwrap_or_default().to_string();
         remember_match(&t.uri, &id);
+        Ok((!id.is_empty()).then_some(id))
+    }
+
+    /// Another video for a song whose match (`gone`) YouTube Music doesn't play anymore (taken
+    /// down, blocked here), remembered in its place. None: nothing else is that song.
+    pub async fn match_another(&self, t: &Track, gone: &str) -> Result<Option<String>> {
+        let r = self.search(&super::super::playback::elsewhere::song_query(t)).await?;
+        let id = r.tracks.iter().filter(|c| same_song(t, c, 12_000)).filter_map(|c| video_id(&c.uri)).find(|id| *id != gone).unwrap_or_default().to_string();
+        if !id.is_empty() || !is_youtube(&t.uri) {
+            remember_match(&t.uri, &id);
+        }
         Ok((!id.is_empty()).then_some(id))
     }
 
@@ -483,6 +699,14 @@ impl YouTube {
         }
         let home = home?;
         let mut shelves = shelves_of(&home);
+        // Signed in, Home goes on with the listener's own shelves (mixes, listen again).
+        let mut token = if self.account().is_some() { continuation(&home["contents"]) } else { None };
+        for _ in 0..2 {
+            let Some(t) = token.take() else { break };
+            let Ok(v) = self.call(&WEB_REMIX, "browse", json!({"continuation": t})).await else { break };
+            shelves.extend(shelves_of(&v));
+            token = continuation(&v);
+        }
         if let Ok(e) = &explore {
             shelves.extend(shelves_of(e).into_iter().filter(|s| s.0.starts_with("New albums")));
         }
@@ -670,8 +894,7 @@ impl YouTube {
     pub async fn audio_file(&self, video_id: &str) -> Result<PathBuf> {
         let path = audio_path(video_id);
         if path.metadata().is_ok_and(|m| m.len() > 0) {
-            // Recently played: kept longest (the cache drops the oldest first).
-            let _ = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+            touch(&path);
             return Ok(path);
         }
         self.download_task(video_id).await.map_err(|e| anyhow!(e))
@@ -717,22 +940,20 @@ impl YouTube {
     async fn download(&self, video_id: &str) -> Result<PathBuf> {
         let t0 = std::time::Instant::now();
         let ahead = self.0.urls.lock().remove(video_id).filter(|(at, _, _)| at.elapsed() < URL_FRESH);
-        let r = match ahead {
-            Some((_, url, len)) => match self.fetch_audio(video_id, &url, len).await {
-                // The address found ahead belongs to the network it was found on (googlevideo
-                // ties it to the address asking): on another one (Wi-Fi to mobile, a VPN) it's
-                // refused, and a new one is asked for.
-                Err(e) if format!("{e:#}").contains("403") => {
-                    log::info!("YouTube Music: the audio address found ahead was refused; asking again");
-                    let (url, len) = self.audio_url_now(video_id).await?;
-                    self.fetch_audio(video_id, &url, len).await
-                }
-                r => r,
-            },
-            None => {
+        let (url, len) = match ahead {
+            Some((_, url, len)) => (url, len),
+            None => self.audio_url_now(video_id).await?,
+        };
+        let r = match self.fetch_audio(video_id, &url, len).await {
+            // An address belongs to the network it was found on (googlevideo ties it to the
+            // address asking), and lasts some hours: on another network (Wi-Fi to mobile, a
+            // VPN), or too late, it's refused, and a new one is asked for.
+            Err(e) if format!("{e:#}").contains("403") => {
+                log::info!("YouTube Music: the audio address was refused; asking again");
                 let (url, len) = self.audio_url_now(video_id).await?;
                 self.fetch_audio(video_id, &url, len).await
             }
+            r => r,
         };
         if let Ok(p) = &r {
             log::info!("YouTube Music: {video_id} downloaded ({} KB) in {} ms", p.metadata().map(|m| m.len() / 1024).unwrap_or(0), t0.elapsed().as_millis());
@@ -753,38 +974,51 @@ impl YouTube {
         const PART: u64 = 1024 * 1024;
         let parts = len.div_ceil(PART).clamp(1, 8);
         let size = len.div_ceil(parts);
-        let partial = Arc::new(Partial { len, size, part: part_path.clone(), state: std::sync::Mutex::new((vec![0; parts as usize], None)), cv: std::sync::Condvar::new() });
+        let partial = Arc::new(Partial { len, size, part: part_path.clone(), state: std::sync::Mutex::new((vec![0; parts as usize], None)), cv: std::sync::Condvar::new(), left: Default::default() });
         PARTIALS.lock().insert(path.clone(), partial.clone());
         let fetch = |i: u64| {
             let (http, url, file, partial) = (self.0.http.clone(), url.clone(), file.clone(), partial.clone());
             async move {
                 let (a, b) = (i * size, ((i + 1) * size).min(len) - 1);
                 let mut last = anyhow!("no answer");
-                // A part cut off goes on from where it stopped.
-                for _ in 0..3 {
+                // A part cut off goes on from where it stopped: again at once, then with
+                // longer waits (a network away for half a minute), counted from the last
+                // byte that came.
+                let mut tries = 0;
+                while tries < PART_WAITS.len() {
                     let from = a + partial.done(i);
                     if from > b {
                         return Ok(());
                     }
-                    let r = http.get(&url).header("user-agent", VISIONOS.ua).header("range", format!("bytes={from}-{b}")).timeout(Duration::from_secs(60)).send().await;
+                    tokio::time::sleep(PART_WAITS[tries]).await;
+                    tries += 1;
+                    let r = http.get(&url).header("user-agent", VISIONOS.ua).header("range", format!("bytes={from}-{b}")).timeout(Duration::from_secs(120)).send().await;
                     match r {
+                        // (A connection that died without a word is given up after 6 s.)
                         Ok(mut r) if r.status().as_u16() == 206 => loop {
-                            match r.chunk().await {
-                                Ok(Some(bytes)) => {
+                            match tokio::time::timeout(Duration::from_secs(6), r.chunk()).await {
+                                Ok(Ok(Some(bytes))) => {
                                     let at = a + partial.done(i);
                                     let n = (bytes.len() as u64).min(b + 1 - at) as usize;
-                                    std::os::unix::fs::FileExt::write_all_at(&*file, &bytes[..n], at)?;
+                                    write_at(&file, &bytes[..n], at)?;
                                     partial.add(i, n as u64);
+                                    tries = 0;
                                 }
-                                Ok(None) => break,
-                                Err(e) => {
-                                    last = e.into();
+                                Ok(Ok(None)) => break,
+                                Ok(Err(e)) => {
+                                    last = unreachable(e);
+                                    break;
+                                }
+                                Err(_) => {
+                                    last = anyhow!("Couldn't reach YouTube Music (the download stalled)");
                                     break;
                                 }
                             }
                         },
+                        // Refused for good: not asked again with the same address.
+                        Ok(r) if r.status().as_u16() == 403 => bail!("googlevideo answered {}", r.status()),
                         Ok(r) => last = anyhow!("googlevideo answered {}", r.status()),
-                        Err(e) => last = e.into(),
+                        Err(e) => last = unreachable(e),
                     }
                 }
                 if a + partial.done(i) > b { Ok(()) } else { Err(last) }
@@ -898,6 +1132,9 @@ fn prune() {
 /// the first fragments).
 const START_BYTES: u64 = 128 * 1024;
 
+/// Waits before each try of a part of a download that brings nothing.
+const PART_WAITS: [Duration; 7] = [Duration::ZERO, Duration::from_millis(300), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(12)];
+
 /// Downloads under way, by the file they become (the audio engine reads them as they come).
 static PARTIALS: std::sync::LazyLock<Mutex<HashMap<PathBuf, Arc<Partial>>>> = std::sync::LazyLock::new(Default::default);
 
@@ -910,6 +1147,8 @@ struct Partial {
     /// Bytes in, per part; and the end (Ok, or why it failed).
     state: std::sync::Mutex<(Vec<u64>, Option<Result<(), String>>)>,
     cv: std::sync::Condvar,
+    /// How often the audio engine left a song while this came in (see [`let_go`]).
+    left: std::sync::atomic::AtomicU64,
 }
 
 impl Partial {
@@ -941,20 +1180,25 @@ impl Partial {
     fn available(&self) -> u64 {
         self.state.lock().map(|g| self.prefix(&g.0)).unwrap_or(0)
     }
-    /// Waits until there's something past `pos` (or the download ended): how far it is in.
-    fn wait_past(&self, pos: u64) -> std::io::Result<u64> {
+    /// Waits until there's something past `pos` (or the download ended, which it does by
+    /// itself after about half a minute without a network): how far it is in. `reader`:
+    /// `left` when the reader was made.
+    fn wait_past(&self, pos: u64, reader: u64) -> std::io::Result<u64> {
         let mut g = self.state.lock().map_err(|_| std::io::Error::other("download state"))?;
         loop {
             let avail = self.prefix(&g.0);
             if avail > pos {
                 return Ok(avail);
             }
+            if self.left.load(std::sync::atomic::Ordering::Acquire) != reader {
+                return Err(std::io::Error::other("another song plays"));
+            }
             match &g.1 {
                 Some(Ok(())) => return Ok(avail),
                 Some(Err(e)) => return Err(std::io::Error::other(e.clone())),
                 None => {}
             }
-            let (next, timeout) = self.cv.wait_timeout(g, Duration::from_secs(8)).map_err(|_| std::io::Error::other("download state"))?;
+            let (next, timeout) = self.cv.wait_timeout(g, Duration::from_secs(60)).map_err(|_| std::io::Error::other("download state"))?;
             if timeout.timed_out() && self.prefix(&next.0) <= pos {
                 return Err(std::io::Error::new(std::io::ErrorKind::TimedOut, "the download stalled"));
             }
@@ -963,8 +1207,20 @@ impl Partial {
     }
 }
 
+/// The audio engine leaves the song it plays: reads of it still waiting for their part end
+/// now (they happen on the thread all sound comes from, the next song's too).
+pub fn let_go() {
+    for p in PARTIALS.lock().values() {
+        // (Under its lock: a reader is either before its check or already waiting.)
+        let _g = p.state.lock();
+        p.left.fetch_add(1, std::sync::atomic::Ordering::Release);
+        p.cv.notify_all();
+    }
+}
+
 /// A song's file while it's still downloading (reads wait for the part they need).
 pub struct Growing {
+    reader: u64,
     file: std::fs::File,
     pos: u64,
     partial: Arc<Partial>,
@@ -981,7 +1237,7 @@ pub fn growing(path: &std::path::Path) -> Option<(Growing, u64)> {
     let partial = PARTIALS.lock().get(path).cloned()?;
     let file = std::fs::File::open(&partial.part).ok()?;
     let len = partial.len;
-    Some((Growing { file, pos: 0, partial }, len))
+    Some((Growing { reader: partial.left.load(std::sync::atomic::Ordering::Acquire), file, pos: 0, partial }, len))
 }
 
 impl std::io::Read for Growing {
@@ -989,12 +1245,12 @@ impl std::io::Read for Growing {
         if self.pos >= self.partial.len || buf.is_empty() {
             return Ok(0);
         }
-        let avail = self.partial.wait_past(self.pos)?;
+        let avail = self.partial.wait_past(self.pos, self.reader)?;
         if avail <= self.pos {
             return Ok(0);
         }
         let n = (buf.len() as u64).min(avail - self.pos) as usize;
-        let n = std::os::unix::fs::FileExt::read_at(&self.file, &mut buf[..n], self.pos)?;
+        let n = read_at(&self.file, &mut buf[..n], self.pos)?;
         self.pos += n as u64;
         Ok(n)
     }
@@ -1116,6 +1372,13 @@ fn continuation(v: &Value) -> Option<String> {
     find(v, "continuationCommand").and_then(|c| c["token"].as_str()).or_else(|| find(v, "nextContinuationData").and_then(|c| c["continuation"].as_str())).map(str::to_string)
 }
 
+/// Whether YouTube answered as the account (it says so with every answer).
+fn logged_in(v: &Value) -> bool {
+    let mut params = vec![];
+    find_all(&v["responseContext"]["serviceTrackingParams"], "params", &mut params);
+    !params.iter().filter_map(|p| p.as_array()).flatten().any(|p| p["key"] == "logged_in" && p["value"] == "0")
+}
+
 /// The largest picture of a thumbnail (YouTube lists them smallest first).
 fn thumb(v: &Value) -> Art {
     find(v, "thumbnails").and_then(|t| t.as_array()).and_then(|a| a.last()).and_then(|t| t["url"].as_str()).map(|u| Art::Url(if u.starts_with("//") { format!("https:{u}") } else { u.to_string() })).unwrap_or_default()
@@ -1132,6 +1395,10 @@ fn browse_target(nav: &Value) -> Option<(CardKind, String)> {
         "MUSIC_PAGE_TYPE_ALBUM" | "MUSIC_PAGE_TYPE_AUDIOBOOK" => CardKind::Album,
         "MUSIC_PAGE_TYPE_PLAYLIST" => CardKind::Playlist,
         "MUSIC_PAGE_TYPE_ARTIST" => CardKind::Artist,
+        // (An artist of the library: the same one behind a prefix.)
+        "MUSIC_PAGE_TYPE_LIBRARY_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL" if id.trim_start_matches("MPLA").starts_with("UC") => {
+            return Some((CardKind::Artist, format!("{PREFIX}artist:{}", id.trim_start_matches("MPLA"))));
+        }
         "" if id.starts_with("MPRE") => CardKind::Album,
         "" if id.starts_with("UC") => CardKind::Artist,
         "" if id.starts_with("VL") || id.starts_with("PL") || id.starts_with("RD") || id.starts_with("OLAK") => CardKind::Playlist,
@@ -1411,6 +1678,21 @@ mod tests {
     }
 
     #[test]
+    fn a_library_page_is_its_cards() {
+        let tile = |t: &str, id: &str, pt: &str| json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": t}]}, "subtitle": {"runs": [{"text": "Auto playlist"}]},
+            "navigationEndpoint": run("", Some((id, pt)))["navigationEndpoint"]}});
+        let v = json!({"gridRenderer": {"items": [
+            {"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "New playlist"}]}, "navigationEndpoint": {"createPlaylistEndpoint": {}}}},
+            tile("Liked Music", "VLLM", "MUSIC_PAGE_TYPE_PLAYLIST"),
+            tile("Mine", "VLPLx", "MUSIC_PAGE_TYPE_PLAYLIST"),
+            tile("Fairuz", "MPLAUCabc", "MUSIC_PAGE_TYPE_LIBRARY_ARTIST")]}});
+        let cards: Vec<Card> = items(&v).into_iter().filter_map(Item::card).collect();
+        assert_eq!(cards.iter().map(|c| c.uri.as_str()).collect::<Vec<_>>(), [LIKED_MUSIC, "ytmusic:playlist:VLPLx", "ytmusic:artist:UCabc"]);
+        let said = |v: &str| json!({"responseContext": {"serviceTrackingParams": [{"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": v}]}]}});
+        assert!(logged_in(&said("1")) && !logged_in(&said("0")) && logged_in(&json!({})));
+    }
+
+    #[test]
     fn radio_rows_and_plain_artists() {
         let r = json!({"videoId": "v1", "title": {"runs": [{"text": "Save Your Tears"}]}, "lengthText": {"runs": [{"text": "3:36"}]},
             "longBylineText": {"runs": [run("The Weeknd", Some(("UC1", "MUSIC_PAGE_TYPE_ARTIST"))), run(" • ", None), run("After Hours", Some(("MPREb_2", "MUSIC_PAGE_TYPE_ALBUM"))), run(" • ", None), run("2020", None)]}});
@@ -1443,8 +1725,9 @@ mod tests {
         let data: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(&part, vec![0u8; data.len()]).unwrap();
         let size = 3_000;
-        let p = Arc::new(Partial { len: data.len() as u64, size, part: part.clone(), state: std::sync::Mutex::new((vec![0; 4], None)), cv: std::sync::Condvar::new() });
-        let mut g = Growing { file: std::fs::File::open(&part).unwrap(), pos: 0, partial: p.clone() };
+        let p = Arc::new(Partial { len: data.len() as u64, size, part: part.clone(), state: std::sync::Mutex::new((vec![0; 4], None)), cv: std::sync::Condvar::new(), left: Default::default() });
+        let reader = 0;
+        let mut g = Growing { reader, file: std::fs::File::open(&part).unwrap(), pos: 0, partial: p.clone() };
         // The last parts come in first, the first one last: reads wait for it.
         let (w, d) = (p.clone(), data.clone());
         let filler = std::thread::spawn(move || {
@@ -1452,7 +1735,7 @@ mod tests {
             for i in [3u64, 1, 2, 0] {
                 std::thread::sleep(Duration::from_millis(30));
                 let (a, b) = ((i * size) as usize, (((i + 1) * size) as usize).min(d.len()));
-                std::os::unix::fs::FileExt::write_all_at(&f, &d[a..b], a as u64).unwrap();
+                write_at(&f, &d[a..b], a as u64).unwrap();
                 w.add(i, (b - a) as u64);
             }
             w.finish(Ok(()));
@@ -1467,9 +1750,18 @@ mod tests {
         g.read_to_end(&mut tail).unwrap();
         assert_eq!(tail, data[9_990..]);
         // A download that fails ends the reads with its error.
-        let p2 = Arc::new(Partial { len: 10, size: 10, part, state: std::sync::Mutex::new((vec![0], None)), cv: std::sync::Condvar::new() });
+        let p2 = Arc::new(Partial { len: 10, size: 10, part: part.clone(), state: std::sync::Mutex::new((vec![0], None)), cv: std::sync::Condvar::new(), left: Default::default() });
         p2.finish(Err("cut".into()));
-        assert!(p2.wait_past(0).is_err());
+        assert!(p2.wait_past(0, reader).is_err());
+        // Another song plays: a read still waiting ends at once.
+        let p3 = Arc::new(Partial { len: 10, size: 10, part: part.clone(), state: std::sync::Mutex::new((vec![0], None)), cv: std::sync::Condvar::new(), left: Default::default() });
+        PARTIALS.lock().insert(part.clone(), p3.clone());
+        let waiting = std::thread::spawn(move || p3.wait_past(0, reader).is_err());
+        std::thread::sleep(Duration::from_millis(50));
+        let t = std::time::Instant::now();
+        let_go();
+        assert!(waiting.join().unwrap() && t.elapsed() < Duration::from_secs(1));
+        PARTIALS.lock().remove(&part);
     }
 
     #[test]

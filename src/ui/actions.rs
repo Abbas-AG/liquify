@@ -39,6 +39,13 @@ macro_rules! player_cmd {
     }};
 }
 
+fn search_for(c: &mut Ctx, q: &str) {
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_search_text(ss(q));
+    }
+    c.navigate(Page::Search, true);
+}
+
 pub(crate) fn wire(ui: &AppWindow) {
     let s = ui.global::<State>();
 
@@ -49,6 +56,7 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "library" => Page::Library,
                 "local" => Page::Local,
                 "settings" => Page::Settings,
+                "wrapped" => Page::Wrapped,
                 _ => Page::Home,
             };
             // Re-selecting the library from the sidebar with another tab reloads it.
@@ -66,12 +74,19 @@ pub(crate) fn wire(ui: &AppWindow) {
             if card.list.starts_with("search:") {
                 remember_current_search(c);
             }
+            // (Wrapped knows an artist by name alone when no page came with the song.)
+            if card.id.is_empty() && card.list.starts_with("wrapped:") {
+                return search_for(c, &card.title);
+            }
             pages::open_card(c, &card.kind, &card.id)
         })
     });
     s.on_play_card(|card| {
         on(move |c| {
             let full = c.card(&card.list, card.index as usize).cloned().unwrap_or_else(|| card_from_ui(&card));
+            if full.id.is_empty() && card.list.starts_with("wrapped:") {
+                return search_for(c, &card.title);
+            }
             pages::play_card(c, full);
         });
     });
@@ -160,6 +175,7 @@ pub(crate) fn wire(ui: &AppWindow) {
             apply_appearance(c);
         })
     });
+    s.on_set_wrapped_period(|p| on(move |c| pages::wrapped(c, Some(p.to_string()))));
     s.on_search(|q| on(move |c| pages::search(c, q.to_string())));
     s.on_set_music_source(|v| {
         on(move |c| {
@@ -287,6 +303,8 @@ pub(crate) fn wire(ui: &AppWindow) {
 
     // ---- account
     s.on_login(|| on(login));
+    s.on_yt_login(|| on(youtube_sign_in));
+    s.on_yt_logout(|| on(youtube_sign_out));
     s.on_save_log(|| {
         on(|c| match crate::system::logbuf::save("Liquify", env!("CARGO_PKG_VERSION")) {
             Ok(path) => {
@@ -1074,13 +1092,81 @@ fn save_youtube(c: &mut Ctx, uri: String) {
     let now = !c.liked_cache.get(&uri).copied().unwrap_or(false);
     c.liked_cache.insert(uri, now);
     c.refresh_rows();
-    let lib = c.svc.library.clone();
-    c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().save_track(&t, now)).await? }, move |c, r| match r {
-        Ok(()) => {
-            c.toast(if now { "Saved to your YouTube Music likes" } else { "Removed from your YouTube Music likes" }, false);
-        }
-        Err(e) => c.error(e),
-    });
+    if now {
+        c.yt_saved.insert(t.uri.clone());
+    } else {
+        c.yt_saved.remove(&t.uri);
+    }
+    let (lib, yt) = (c.svc.library.clone(), c.svc.player.youtube.clone());
+    let id = crate::core::youtube::video_id(&t.uri).unwrap_or("").to_string();
+    c.spawn(
+        async move {
+            tokio::task::spawn_blocking(move || lib.lock().save_track(&t, now)).await??;
+            // On the account too, when one is signed in (saved here either way).
+            if yt.account().is_some() { yt.like(&id, now).await } else { Ok(()) }
+        },
+        move |c, r| match r {
+            Ok(()) => c.toast(if now { "Saved to your YouTube Music likes" } else { "Removed from your YouTube Music likes" }, false),
+            Err(e) => c.toast(format!("Kept in Liquify only: {e:#}"), true),
+        },
+    );
+}
+
+/// Signs in to the person's own YouTube Music, on Google's page (playback/ytlogin.rs).
+fn youtube_sign_in(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    if s.get_yt_signing_in() {
+        return;
+    }
+    s.set_yt_signing_in(true);
+    let yt = c.svc.player.youtube.clone();
+    c.spawn(
+        async move {
+            let session = crate::playback::ytlogin::sign_in().await?;
+            yt.sign_in(&session).await
+        },
+        |c, r| {
+            // (The account first: the button never goes back to "Sign in" in between.)
+            show_youtube_account(c);
+            let Some(ui) = c.ui() else { return };
+            ui.global::<State>().set_yt_signing_in(false);
+            match r {
+                Ok(name) => {
+                    c.toast(if name.is_empty() { "Signed in to YouTube Music".to_string() } else { format!("Signed in to YouTube Music as {name}") }, false);
+                    pages::load_account_likes(c);
+                    // Its pages are the account's from here on.
+                    (c.home_youtube_at, c.home_youtube_shelves) = (None, vec![]);
+                    c.home_youtube.clear();
+                    if matches!(c.page, Page::Home | Page::Library) {
+                        c.reload();
+                    }
+                }
+                Err(e) if e.to_string() == crate::playback::ytlogin::CLOSED => {}
+                Err(e) => c.toast(format!("YouTube Music sign-in: {e:#}"), true),
+            }
+        },
+    );
+}
+
+fn youtube_sign_out(c: &mut Ctx) {
+    c.svc.player.youtube.sign_out();
+    let saved = std::mem::take(&mut c.yt_saved);
+    c.liked_cache.retain(|u, _| !crate::core::youtube::is_youtube(u) || saved.contains(u));
+    c.yt_saved = saved;
+    (c.home_youtube_at, c.home_youtube_shelves) = (None, vec![]);
+    c.home_youtube.clear();
+    show_youtube_account(c);
+    c.refresh_rows();
+    c.toast("Signed out of YouTube Music", false);
+}
+
+fn show_youtube_account(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let account = c.svc.player.youtube.account();
+    s.set_yt_signed_in(account.is_some());
+    s.set_yt_name(ss(account.map(|a| a.0).unwrap_or_default()));
 }
 
 fn toggle_mute(c: &mut Ctx) {
@@ -1543,6 +1629,12 @@ fn set_signed_out(on: bool) {
 /// Spotify component signs in the web player Free plays through (and
 /// opens nothing at all when the session saved there is still live).
 pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
+    // Windows: no sign-in window of Liquify's own (nor a session in it to look for).
+    #[cfg(windows)]
+    let via = match via {
+        SignInVia::Silent => return,
+        _ => SignInVia::Browser,
+    };
     let silent = via == SignInVia::Silent;
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
@@ -1978,6 +2070,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_s_youtube_fallback(st.youtube_fallback);
     s.set_s_youtube_all(st.youtube_all);
     s.set_s_youtube_adblock(st.youtube_adblock);
+    show_youtube_account(c);
     // YouTube Music until Spotify is signed in, unless one was chosen.
     let source = match st.music_source.as_str() {
         "" if !c.svc.spotify.has_refresh_token() => "youtube",
@@ -2263,12 +2356,13 @@ pub(crate) fn show_hide(c: &mut Ctx) {
     }
 }
 
-/// Android has no tray (the media notification takes its place).
-#[cfg(target_os = "android")]
+/// Android has no tray (the media notification takes its place); Windows' follows the song
+/// by itself (windows_shell.rs).
+#[cfg(not(target_os = "linux"))]
 pub(crate) fn update_tray(_c: &mut Ctx, _free: Option<bool>) {}
 
 /// Keep the tray menu's Play/Pause label and tooltip current.
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
 pub(crate) fn update_tray(c: &mut Ctx, free: Option<bool>) {
     let Some(h) = c.svc.tray.get().cloned() else { return };
     let playing = c.np.playing;

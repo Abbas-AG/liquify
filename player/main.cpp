@@ -35,6 +35,10 @@
 #include <QWebEngineView>
 #include <QWebEngineFullScreenRequest>
 #include <QWebEngineUrlRequestInterceptor>
+#include <QWebEngineCookieStore>
+#include <QWebEngineClientHints>
+#include <QNetworkCookie>
+#include <QMap>
 #include <QJsonArray>
 #include <atomic>
 #include <cerrno>
@@ -188,7 +192,7 @@ static QString signinUrl() {
   static const QString u = [] {
     const QString v = qEnvironmentVariable("LIQUIFY_WEB_SIGNIN_URL");
     if (v.isEmpty()) return QString();
-    if (v.startsWith("https://accounts.spotify.com/")) return v;
+    if (v.startsWith("https://accounts.spotify.com/") || v.startsWith("https://accounts.google.com/")) return v;
     // Tests: a local stand-in for Spotify's accounts page.
     if (qEnvironmentVariableIsSet("LIQUIFY_WEB_TEST_URL") && v.startsWith("http://127.0.0.1:")) return v;
     fprintf(stderr, "refusing sign-in URL\n");
@@ -197,6 +201,9 @@ static QString signinUrl() {
   return u;
 }
 static bool signinMode() { return qEnvironmentVariableIsSet("LIQUIFY_WEB_SIGNIN_URL"); }
+// The sign-in is Google's, for YouTube Music (src/playback/ytlogin.rs): once it's through,
+// the session's cookies go to Liquify, and nothing of it stays here.
+static bool googleSignin() { return signinUrl().startsWith("https://accounts.google.com/"); }
 // LIQUIFY_WEB_YTMUSIC: YouTube Music's web player (player/ytm.js), for songs Spotify keeps
 // from the listener's country. Its own profile; nothing of it is blocked (its ads play).
 static bool ytMode() { return qEnvironmentVariableIsSet("LIQUIFY_WEB_YTMUSIC"); }
@@ -334,12 +341,15 @@ int main(int argc, char **argv) {
   // Persistent, Liquify-only profile: the web player's own login cookies live here.
   // (Named before Riffle became Liquify; the name is internal, and keeping it
   // keeps the profile's Spotify sign-in exactly as it was.)
-  auto *profile = new QWebEngineProfile(ytMode() ? "liquify-ytmusic" : "riffle-spotify", &app);
-  profile->setPersistentStoragePath(dataDir);
-  profile->setCachePath(cacheDir);
-  profile->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
-  profile->setHttpCacheType(QWebEngineProfile::DiskHttpCache);
-  profile->setHttpCacheMaximumSize(256 * 1024 * 1024);
+  // (Google's sign-in: a profile in memory only.)
+  auto *profile = googleSignin() ? new QWebEngineProfile(&app) : new QWebEngineProfile(ytMode() ? "liquify-ytmusic" : "riffle-spotify", &app);
+  if (!googleSignin()) {
+    profile->setPersistentStoragePath(dataDir);
+    profile->setCachePath(cacheDir);
+    profile->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
+    profile->setHttpCacheType(QWebEngineProfile::DiskHttpCache);
+    profile->setHttpCacheMaximumSize(256 * 1024 * 1024);
+  }
   // English UI: the bridge reads the player's (English) control labels.
   profile->setHttpAcceptLanguage("en-US,en;q=0.9");
   // The Chromium this is, without Qt's "QtWebEngine/x" token: sites see
@@ -348,6 +358,12 @@ int main(int argc, char **argv) {
   // embedded browser and some people could never get past it (Nov 2026).
   // Both modes use it, so the player's session is the sign-in's browser.
   profile->setHttpUserAgent(profile->httpUserAgent().remove(QRegularExpression(" QtWebEngine/\\S+")));
+  // Google's page turns away a Chromium that isn't Chrome ("This browser or app may not be
+  // secure"), and lets a Firefox through: the same way qutebrowser signs in, also Qt's.
+  if (googleSignin()) {
+    profile->setHttpUserAgent("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0");
+    profile->clientHints()->setAllClientHintsEnabled(false);
+  }
   profile->setSpellCheckEnabled(false);
 
   g_adblock = new AdBlock();
@@ -376,7 +392,7 @@ int main(int argc, char **argv) {
 
   Window win;
   g_mainWindow = &win;
-  win.setWindowTitle(signinMode() ? "Sign in to Spotify · Liquify" : ytMode() ? "Liquify · YouTube Music" : "Liquify · Spotify");
+  win.setWindowTitle(googleSignin() ? "Sign in to YouTube Music · Liquify" : signinMode() ? "Sign in to Spotify · Liquify" : ytMode() ? "Liquify · YouTube Music" : "Liquify · Spotify");
   win.setWindowIcon(QIcon::fromTheme(appId));
   if (signinMode()) win.resize(500, 840); else win.resize(1000, 760);
   auto *view = new QWebEngineView(&win);
@@ -507,6 +523,27 @@ int main(int argc, char **argv) {
       if (!ok) { showWin(); return; }   // an error page: the person should see it
       settle->start();
     });
+    if (googleSignin()) {
+      // YouTube Music's cookies as the page gets them; handed over once its own page is up
+      // with the account's among them.
+      static QMap<QString, QString> jar;
+      QObject::connect(profile->cookieStore(), &QWebEngineCookieStore::cookieAdded, &app, [](const QNetworkCookie &c) {
+        if (c.domain() == ".youtube.com" || c.domain() == "music.youtube.com") jar[QString::fromUtf8(c.name())] = QString::fromUtf8(c.value());
+      });
+      auto handOver = [page, &win]() {
+        if (redirected || page->url().host() != "music.youtube.com" || !jar.contains("SAPISID") || !jar.contains("LOGIN_INFO")) return;
+        redirected = true;
+        win.hide();
+        QStringList line;
+        for (auto it = jar.cbegin(); it != jar.cend(); ++it) line << it.key() + "=" + it.value();
+        emitLine({{"type", "yt_session"}, {"cookie", line.join("; ")}});
+      };
+      // ("This browser or app may not be secure": Liquify goes on in the person's browser.)
+      QObject::connect(page, &QWebEnginePage::urlChanged, &app, [](const QUrl &u) {
+        if (u.host() == "accounts.google.com" && u.path().endsWith("/rejected")) emitLine({{"type", "yt_session"}, {"refused", true}});
+      });
+      QObject::connect(page, &QWebEnginePage::loadFinished, &app, [handOver](bool) { QTimer::singleShot(400, qApp, handOver); });
+    }
     if (signinUrl().isEmpty()) emitLine({{"type", "signin"}, {"state", "failed"}, {"message", "bad sign-in address"}});
     else if (qEnvironmentVariableIsSet("LIQUIFY_WEB_SIGNIN_SHOW")) showWin();
   } else if (qEnvironmentVariableIsSet("LIQUIFY_WEB_SHOW")) win.show();
