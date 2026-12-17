@@ -13,7 +13,7 @@
     <ul>
       <li>Local music: FLAC, ALAC, WAV, AIFF, MP3, Ogg Vorbis, AAC and WavPack, gapless and bit-transparent</li>
       <li>Spotify Premium plays inside Liquify; Spotify Free plays full songs through Spotify's own player, built in and hidden</li>
-      <li>YouTube Music without an account, on Liquify's own player; it can play your Spotify library too</li>
+      <li>YouTube Music with your account or without one, on Liquify's own player; it can play your Spotify library too</li>
       <li>One sign-in, sound effects (bass boost, equaliser, width, reverb), lyrics, media keys, tray and notifications</li>
     </ul>
   </description>
@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" type="stable" date="2026-12-18">
+      <description><p>Liquify Frozen 0.3.0 (beta). Sign in to YouTube Music for your own library, likes and Home (optional); Wrapped, all year round, counting everything Liquify plays; and music that goes on through a lost connection, a sound device that goes away or a deleted video.</p></description>
+    </release>
     <release version="0.2.1" type="stable" date="2026-12-16">
       <description><p>Liquify Frozen 0.2.1 (beta). Everything plays from YouTube Music by default, your Spotify library included (switch it off in Settings, Playback). On phones, swiping the cover always moves to the next song, and the "Spotify is busy" message no longer pushes the page aside.</p></description>
     </release>
