@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" type="stable" date="2026-12-18">
+      <description><p>Liquify Frozen 0.3.1 (beta). A mini player made only of liquid glass, floating over your desktop; Liquify's own title bar; on Windows, set up like an installed app and Spotify's sign-in fixed.</p></description>
+    </release>
     <release version="0.3.0" type="stable" date="2026-12-18">
       <description><p>Liquify Frozen 0.3.0 (beta). Sign in to YouTube Music for your own library, likes and Home (optional); Wrapped, all year round, counting everything Liquify plays; and music that goes on through a lost connection, a sound device that goes away or a deleted video.</p></description>
     </release>
