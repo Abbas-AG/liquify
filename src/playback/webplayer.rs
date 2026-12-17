@@ -677,9 +677,6 @@ impl WebPlayer {
             }
             Some("open_external") => {
                 if let Some(u) = v["url"].as_str().filter(|u| u.starts_with("https://")) {
-                    #[cfg(not(target_os = "android"))]
-                    let _ = Command::new("xdg-open").arg(u).spawn();
-                    #[cfg(target_os = "android")]
                     crate::open_url(u);
                 }
             }

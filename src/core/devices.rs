@@ -36,6 +36,9 @@ pub fn parse_pw_dump(json: &str) -> Vec<OutputDevice> {
 }
 
 pub fn list_output_devices() -> Vec<OutputDevice> {
+    if !cfg!(target_os = "linux") {
+        return vec![];
+    }
     match crate::system::sandbox::command("pw-dump").output() {
         Ok(o) if o.status.success() => parse_pw_dump(&String::from_utf8_lossy(&o.stdout)),
         _ => vec![],

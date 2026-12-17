@@ -1067,7 +1067,8 @@ component NowPlaying inherits Rectangle {
         y: 16px + State.safe-top;
         height: 44px;
         padding-left: 18px;
-        padding-right: 18px;
+        // (Clear of the window's own buttons, top right.)
+        padding-right: State.phone ? 18px : 136px;
         spacing: 10px;
         GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.chevron-down; icon-size: 20px; clicked => { State.np-expanded = false; } }
         VerticalLayout {
@@ -1426,26 +1427,94 @@ component NowPlaying inherits Rectangle {
     }
 }
 
+// ------------------------------------------------------------------ Title bar
+// Minimize, maximize and close, in Liquify's glass, at the window's top right.
+component WindowButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked();
+    width: 30px;
+    height: 28px;
+    ta := Tap {
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+        Rectangle {
+            border-radius: 14px;
+            background: root.danger ? #e5484d : Theme.text;
+            opacity: ta.pressed ? (root.danger ? 1 : 0.16) : ta.has-hover ? (root.danger ? 0.9 : 0.1) : 0;
+            animate opacity { duration: Motion.fade; }
+        }
+        Icon {
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            source: root.icon;
+            width: 13px;
+            height: 13px;
+            tint: root.danger && (ta.has-hover || ta.pressed) ? #ffffff : Theme.text-2;
+        }
+    }
+}
+
+component WindowButtons inherits Rectangle {
+    width: row.preferred-width;
+    height: 36px;
+    GlassSurface { material: 2; radius: 18px; elevated: true; }
+    row := HorizontalLayout {
+        padding: 4px;
+        spacing: 2px;
+        WindowButton { label: "Minimize"; icon: Icons.minimize; clicked => { State.window-minimize(); } }
+        WindowButton { label: State.maximized ? "Restore" : "Maximize"; icon: State.maximized ? Icons.restore : Icons.maximize; clicked => { State.window-maximize(); } }
+        WindowButton { label: "Close"; icon: Icons.close; danger: true; clicked => { State.window-close(); } }
+    }
+}
+
 // ------------------------------------------------------------------ Mini player (window mode)
+// Only the liquid player floats on the desktop: the window around it is transparent and
+// has no frame; it's moved by its empty parts.
 component MiniPlayer inherits Rectangle {
     property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
     property <bool> shown;
+    // Windows' own glass is the whole window, with its corners: the player is the window.
+    property <length> inset: State.windows ? 0px : 10px;
+    property <length> radius: State.windows ? 8px : 26px;
     init => { shown = true; }
-    Backdrop { }
-    BassLight { cx: parent.width / 2; cy: parent.height * 0.4; size: max(parent.width, parent.height) * 1.1; }
-    Snowfall { count: 26; crystals: 4; }
+    // Behind the clear glass: the desktop, blurred by the system, through a light tint (more
+    // of it where nothing blurs), and the song's light pulsing with its bass.
+    Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: parent.width - 2 * root.inset;
+        height: parent.height - 2 * root.inset;
+        border-radius: root.radius;
+        clip: true;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: Motion.slow-fade; }
+        Rectangle {
+            background: Theme.dark ? #0b0d14 : #f2f4fa;
+            opacity: State.mini-blur ? (Theme.dark ? 0.34 : 0.4) : 0.84;
+            animate opacity { duration: Motion.slow-fade; }
+        }
+        BassLight { cx: parent.width * 0.2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.9; strength: 0.8; }
+    }
     GlassSurface {
-        x: 8px;
-        y: 8px;
-        width: parent.width - 16px;
-        height: parent.height - 16px;
-        radius: 26px;
+        x: root.inset;
+        y: root.inset;
+        width: parent.width - 2 * root.inset;
+        height: parent.height - 2 * root.inset;
+        radius: root.radius;
         material: 2;
         interactive: true;
+        elevated: true;
         fade: root.shown ? 1 : 0;
         transform-scale: root.shown ? 1.0 : 0.94;
         animate fade { duration: Motion.fade; }
         animate transform-scale { duration: Motion.release; easing: spring(0.3); }
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+            }
+        }
         HorizontalLayout {
             padding: 12px;
             spacing: 14px;
@@ -1472,7 +1541,8 @@ component MiniPlayer inherits Rectangle {
                     ToolbarButton { icon: Icons.next; size: 34px; icon-size: 18px; enabled: State.np-can-next; clicked => { State.next(); } }
                     Rectangle { horizontal-stretch: 1; }
                     if State.np-can-like: ToolbarButton { label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.like-current(); } }
-                    ToolbarButton { icon: Icons.expand; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
+                    ToolbarButton { label: "Back to the full window"; icon: Icons.expand; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
+                    ToolbarButton { label: "Close"; icon: Icons.close; size: 34px; icon-size: 13px; tint: Theme.text-2; clicked => { State.window-close(); } }
                 }
             }
         }
@@ -1541,7 +1611,12 @@ export component AppWindow inherits Window {
     preferred-height: 820px;
     min-width: State.mini-mode ? 340px : 420px;
     min-height: State.mini-mode ? 130px : 520px;
-    background: State.translucent ? transparent : Theme.base;
+    // A computer: Liquify's own title bar (WindowButtons, the drag strip), the edges still
+    // resize it. The mini player is only its glass, always in front.
+    no-frame: !State.touch;
+    resize-border-width: State.mini-mode || State.maximized ? 0px : 6px;
+    always-on-top: State.mini-mode;
+    background: State.translucent || State.mini-mode ? transparent : Theme.base;
     default-font-family: Theme.font;
     default-font-size: 14px;
 
@@ -1634,6 +1709,15 @@ export component AppWindow inherits Window {
                 y: root.nav-y;
                 width: parent.width - 20px;
                 height: root.nav-h;
+            }
+
+            // The top edge moves the window (twice quickly: maximize), as a title bar does.
+            if !root.phone: TouchArea {
+                height: 24px;
+                y: 0;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+                }
             }
 
             player-bar := PlayerBar {
@@ -1793,6 +1877,8 @@ export component AppWindow inherits Window {
                     }
                 }
             }
+            // Above everything, the full player too.
+            if !root.phone: WindowButtons { x: parent.width - self.width - 10px; y: 6px; }
         }
 
         if State.mini-mode: MiniPlayer { }

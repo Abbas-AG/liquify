@@ -114,7 +114,15 @@ async fn in_browser_at(browser: &std::path::Path, start: &str, done: &str, need:
         .spawn()?;
     let r = tokio::select! {
         r = session_in(&profile, done, need) => r,
-        _ = child.wait() => Err(anyhow!(CLOSED)),
+        // (Some start their window in another process and end: closed is when it doesn't
+        // answer either, see `session_in`. None came up at all:)
+        _ = async {
+            let _ = child.wait().await;
+            tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+            if profile.join("DevToolsActivePort").exists() {
+                std::future::pending::<()>().await;
+            }
+        } => Err(anyhow!(CLOSED)),
         _ = tokio::time::sleep(std::time::Duration::from_secs(15 * 60)) => Err(anyhow!(CLOSED)),
     };
     let _ = child.kill().await;
@@ -132,6 +140,7 @@ async fn in_browser_at(browser: &std::path::Path, start: &str, done: &str, need:
 async fn session_in(profile: &std::path::Path, done: &str, need: &[&str]) -> Result<String> {
     use serde_json::Value;
     let http = reqwest::Client::new();
+    let mut gone = 0;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
         // The port the browser chose, and its own address there.
@@ -139,7 +148,15 @@ async fn session_in(profile: &std::path::Path, done: &str, need: &[&str]) -> Res
         let mut lines = port.lines();
         let (Some(port), Some(path)) = (lines.next(), lines.next()) else { continue };
         // Only looked at from outside until the person is through: which pages are open.
-        let Ok(r) = http.get(format!("http://127.0.0.1:{port}/json/list")).timeout(std::time::Duration::from_secs(3)).send().await else { continue };
+        let Ok(r) = http.get(format!("http://127.0.0.1:{port}/json/list")).timeout(std::time::Duration::from_secs(3)).send().await else {
+            // The window was closed: nobody answers at its port anymore (asked for 3 s).
+            gone += 1;
+            if gone > 6 {
+                return Err(anyhow!(CLOSED));
+            }
+            continue;
+        };
+        gone = 0;
         let Ok(pages) = r.json::<Value>().await else { continue };
         if !pages.as_array().is_some_and(|p| p.iter().any(|p| p["url"].as_str().is_some_and(|u| u.starts_with(done)))) {
             continue;
@@ -152,8 +169,19 @@ async fn session_in(profile: &std::path::Path, done: &str, need: &[&str]) -> Res
             .filter_map(|c| Some((c["name"].as_str()?.to_string(), c["value"].as_str()?.to_string())))
             .collect();
         if need.iter().all(|n| line.iter().any(|(c, _)| c == n)) {
+            close(&format!("ws://127.0.0.1:{port}{path}")).await;
             return Ok(line.into_iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; "));
         }
+    }
+}
+
+/// Closes the browser's window, as its own button does.
+#[cfg(not(target_os = "android"))]
+async fn close(ws: &str) {
+    use futures_util::SinkExt;
+    if let Ok((mut s, _)) = tokio_tungstenite::connect_async(ws).await {
+        let _ = s.send(tokio_tungstenite::tungstenite::Message::text(r#"{"id":2,"method":"Browser.close"}"#)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     }
 }
 
@@ -182,6 +210,7 @@ async fn cookies_of(ws: &str) -> Result<Vec<serde_json::Value>> {
 mod tests {
     /// `LIQUIFY_TEST_BROWSER=<chromium> cargo test -- --ignored a_browser_hands_over`: the
     /// way through a browser's window, against a page of the test's own that sets cookies.
+    #[cfg(unix)]
     #[tokio::test]
     #[ignore]
     async fn a_browser_hands_over_its_session() {
@@ -203,9 +232,17 @@ mod tests {
                 let _ = s.write_all(r.as_bytes()).await;
             }
         });
-        let got = super::in_browser_at(browser.as_ref(), &format!("{at}/start"), &format!("{at}/music/"), &["SAPISID", "LOGIN_INFO"], &["--headless=new"]).await.unwrap();
-        let mut got: Vec<&str> = got.split("; ").collect();
-        got.sort();
-        assert_eq!(got, ["LOGIN_INFO=x:y", "SAPISID=abc"]);
+        // The browser itself, and one that starts its window in another process and ends (as
+        // Edge can): that isn't the window being closed.
+        let dir = tempfile::tempdir().unwrap();
+        let launcher = dir.path().join("launcher");
+        std::fs::write(&launcher, format!("#!/bin/sh\nsetsid {browser} \"$@\" >/dev/null 2>&1 &\n")).unwrap();
+        std::fs::set_permissions(&launcher, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        for b in [std::path::PathBuf::from(&browser), launcher] {
+            let got = super::in_browser_at(&b, &format!("{at}/start"), &format!("{at}/music/"), &["SAPISID", "LOGIN_INFO"], &["--headless=new"]).await.unwrap();
+            let mut got: Vec<&str> = got.split("; ").collect();
+            got.sort();
+            assert_eq!(got, ["LOGIN_INFO=x:y", "SAPISID=abc"]);
+        }
     }
 }

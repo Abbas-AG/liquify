@@ -449,6 +449,15 @@ export global State {
     callback queue-remove(int);
     callback queue-clear();
     callback toggle-mini();
+    // Liquify's own title bar (a computer): the window is maximized, and what its buttons
+    // and its empty top edge do.
+    in property <bool> maximized;
+    // The system blurs what's behind the mini player (KWin, Windows): its glass stays clear.
+    in property <bool> mini-blur;
+    callback window-drag();
+    callback window-minimize();
+    callback window-maximize();
+    callback window-close();
     callback show-spotify-window();
 
     callback login();

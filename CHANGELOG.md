@@ -2,6 +2,16 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.3.1 (beta) — A liquid mini player, Liquify's own title bar, Windows at home
+
+- **The mini player is only its glass**, floating on the desktop with nothing around it, in front of other windows: what's behind it shows through, softly blurred, with the song's light and the glass's rim and highlights, and it moves wherever you drag it. The blur is the system's: KWin's on Plasma (6.8's new background effect, or the older one), Windows 11's acrylic, Windows 10's blur; elsewhere the glass is tinted instead.
+- **Liquify's own title bar** on Linux and Windows: minimize, maximize and close in glass at the top right, the top edge moves the window (twice to maximize), the edges resize it.
+- **Windows sets Liquify up like an installed app** the first time it runs: *Play with Liquify* when you right-click music files (several at once play as one list), Liquify in *Open with*, a Start menu entry, a desktop shortcut (once: delete it and it stays deleted), and an entry in *Settings → Apps* whose *Uninstall* removes all of it. For you only, no administrator needed; it keeps its copy in your AppData, so the downloaded file can go.
+- **Windows: Sign in with Spotify works.** The button tried to open the sign-in with a Linux tool and then gave up with "liquify-player is missing" (reported from the first real Windows PC). Spotify's page now opens in your default browser (Edge when none is set), and Liquify carries on by itself when you're done.
+- **Windows:** *Open folder* opens the folder, problem reports say which Windows it is and open with the right characters, *About* shows the memory in use, files opened with Liquify are found in your library, and a Premium account Spotify won't give its keys to is told the truth (its songs play from YouTube Music there).
+- Starting Liquify several times at once (several files opened together) opens one window.
+- Signing in to YouTube Music in a browser window copes with browsers that start their window in another process (Edge can), and the window closes once you're signed in.
+
 ## Frozen 0.3.0 (beta) — Your YouTube Music, Wrapped, and Windows
 
 - **Sign in to YouTube Music** (*Settings → Account*, or Library → YouTube Music): your playlists, albums, artists and Liked Music are in Library, Home is yours, and a heart on a YouTube Music song likes it on your account too. It's Google's own page; Liquify keeps the sign-in in a private file and no password. Searching and playing stay signed out, so nothing you play is added to your YouTube history. Optional, as before.

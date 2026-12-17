@@ -297,6 +297,26 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_queue_remove(|i| on(move |c| c.svc.player.local_remove(i as usize)));
     s.on_queue_clear(|| on(move |c| c.svc.player.local_clear()));
     s.on_toggle_mini(|| on(toggle_mini));
+    s.on_window_drag(|| on(window_drag));
+    s.on_window_minimize(|| {
+        on(|c| {
+            if let Some(ui) = c.ui() {
+                ui.window().set_minimized(true);
+            }
+        })
+    });
+    s.on_window_maximize(|| on(toggle_maximized));
+    s.on_window_close(|| {
+        on(|c| {
+            // (Closing the mini player brings the full window back next time.)
+            if c.ui().is_some_and(|ui| ui.global::<State>().get_mini_mode()) {
+                toggle_mini(c);
+            }
+            if let Some(ui) = c.ui() {
+                ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
+            }
+        })
+    });
     s.on_show_spotify_window(|| on(login));
     s.on_check_updates(|| on(|c| super::updates::check(c, true)));
     s.on_install_update(|| on(super::updates::install));
@@ -309,7 +329,7 @@ pub(crate) fn wire(ui: &AppWindow) {
         on(|c| match crate::system::logbuf::save("Liquify", env!("CARGO_PKG_VERSION")) {
             Ok(path) => {
                 log::info!("problem report saved to {}", path.display());
-                c.toast_link("Problem report saved", "Open", format!("file://{}", path.display()));
+                c.toast_link("Problem report saved", "Open", url::Url::from_file_path(&path).map(String::from).unwrap_or_default());
             }
             Err(e) => c.error(anyhow::anyhow!("Couldn't save the log: {e}")),
         })
@@ -1383,7 +1403,7 @@ fn menu_pick(c: &mut Ctx, id: &str) {
         "like" => toggle_like(c, t.uri.clone()),
         "folder" => {
             if let Some(dir) = std::path::Path::new(&t.path).parent() {
-                let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+                crate::open_url(&dir.to_string_lossy());
             }
         }
         "open-web" => {
@@ -1556,7 +1576,15 @@ async fn open_in_browser(url: &str) -> bool {
     true
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(windows)]
+async fn open_in_browser(url: &str) -> bool {
+    use crate::system::windows_shell::open;
+    let url = url.to_string();
+    // (No default browser set: Edge, which is always there.)
+    tokio::task::spawn_blocking(move || open(&url).join().unwrap_or(false) || open(&format!("microsoft-edge:{url}")).join().unwrap_or(false)).await.unwrap_or(false)
+}
+
+#[cfg(target_os = "linux")]
 async fn open_in_browser(url: &str) -> bool {
     let child = tokio::process::Command::new("xdg-open").arg(url).stdin(std::process::Stdio::null()).spawn();
     let mut child = match child {
@@ -1672,6 +1700,9 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
         async move {
             let pending = sp.begin_login().await.map_err(SignInEnd::Failed)?;
             let in_browser = via == SignInVia::Browser && open_in_browser(pending.url()).await;
+            if !in_browser && !crate::playback::webplayer::AVAILABLE {
+                return Err(SignInEnd::Failed(anyhow::anyhow!("your browser didn't open. Choose a default browser in Windows' settings")));
+            }
             log::info!("sign-in: waiting for Spotify's page ({})", if in_browser { "browser" } else if silent { "quietly" } else { "window" });
             let window = if in_browser {
                 *BROWSER_SIGNIN.lock().unwrap() = Some(pending.url().to_string());
@@ -2126,6 +2157,11 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     });
 }
 
+#[cfg(windows)]
+pub fn rss_mb() -> Option<f64> {
+    crate::system::windows_shell::memory().map(|b| b as f64 / 1_048_576.0)
+}
+#[cfg(not(windows))]
 pub fn rss_mb() -> Option<f64> {
     let s = std::fs::read_to_string("/proc/self/status").ok()?;
     let kb: f64 = s.lines().find(|l| l.starts_with("VmRSS:"))?.split_whitespace().nth(1)?.parse().ok()?;
@@ -2308,15 +2344,107 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
             });
         });
     };
-    if s.get_mini_mode() {
+    let mini = !s.get_mini_mode();
+    // (Windows' glass is the window: the player is all of it.)
+    let (mini_w, mini_h, inset, radius): (f32, f32, f32, f32) = if cfg!(windows) { (420.0, 130.0, 0.0, 8.0) } else { (440.0, 150.0, 10.0, 26.0) };
+    if !mini {
         s.set_mini_mode(false);
         resize(c.saved_size.take().unwrap_or(slint::LogicalSize::new(1280.0, 820.0)));
     } else {
+        if w.is_maximized() {
+            w.set_maximized(false);
+        }
         c.saved_size = Some(w.size().to_logical(w.scale_factor()));
         s.set_np_expanded(false);
         s.set_mini_mode(true);
-        resize(slint::LogicalSize::new(440.0, 150.0));
+        resize(slint::LogicalSize::new(mini_w, mini_h));
     }
+    // The desktop softly through the mini player: the system blurs behind it, in its shape
+    // (the whole window's blur, a setting on KWin, goes meanwhile: it would show the window).
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        let blur = config::load_settings().window_blur;
+        let shape = mini.then_some((inset as f64, inset as f64, (mini_w - 2.0 * inset) as f64, (mini_h - 2.0 * inset) as f64, radius as f64));
+        let on = w
+            .with_winit_window(|w| {
+                if blur {
+                    w.set_blur(!mini);
+                }
+                crate::system::window_glass::set(w, shape)
+            })
+            .unwrap_or(false);
+        s.set_mini_blur(on);
+    }
+}
+
+/// A press on the window's empty top edge (or the mini player's glass): the window follows
+/// the pointer; a second press right after maximizes it, or restores it.
+fn window_drag(c: &mut Ctx) {
+    thread_local! {
+        static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
+    }
+    let Some(ui) = c.ui() else { return };
+    let again = LAST.with(|l| l.replace(Some(Instant::now())).is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(400)));
+    if again && !ui.global::<State>().get_mini_mode() {
+        LAST.with(|l| l.set(None));
+        return toggle_maximized(c);
+    }
+    // The system moves the window from here, and keeps the button's release: Liquify is told
+    // it now, or the edge stays held, and every click after it moved the window again (seen
+    // on Plasma, Dec 2026). After this press is handled, while the button is still down.
+    #[cfg(not(target_os = "android"))]
+    {
+        let s = ui.global::<State>();
+        let position = slint::LogicalPosition::new(s.get_pointer_x(), s.get_pointer_y());
+        let weak = ui.as_weak();
+        let _ = slint::invoke_from_event_loop(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            ui.window().dispatch_event(slint::platform::WindowEvent::PointerReleased { position, button: slint::platform::PointerEventButton::Left });
+            use slint::winit_030::WinitWindowAccessor;
+            ui.window().with_winit_window(|w| {
+                if let Err(e) = w.drag_window() {
+                    log::debug!("moving the window: {e}");
+                }
+            });
+        });
+    }
+}
+
+fn toggle_maximized(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let w = ui.window();
+    w.set_maximized(!w.is_maximized());
+}
+
+/// Local files to play now (opened with Liquify), as one list.
+fn open_files(c: &mut Ctx, files: Vec<String>) {
+    let (lib, p) = (c.svc.library.clone(), c.svc.player.clone());
+    c.spawn(
+        async move {
+            let tracks = tokio::task::spawn_blocking(move || {
+                let l = lib.lock();
+                files
+                    .iter()
+                    .filter_map(|f| {
+                        let t = l.track_by_path(f).ok().flatten().or_else(|| crate::core::library::read_track(std::path::Path::new(f)).ok())?;
+                        Some(pages::local_track(&t))
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .await
+            .unwrap_or_default();
+            if tracks.is_empty() {
+                anyhow::bail!("Liquify can't play those files");
+            }
+            p.play_list(tracks, 0, None).await
+        },
+        |c, r| {
+            if let Err(e) = r {
+                c.error(e);
+            }
+        },
+    );
 }
 
 pub(crate) fn raise(c: &mut Ctx) {
@@ -2415,32 +2543,25 @@ pub(crate) fn sys(c: &mut Ctx, cmd: SysCmd) {
         SysCmd::OpenSpotifyWindow => login(c),
         SysCmd::Quit => quit(),
         SysCmd::Open(files) => {
-            let lib = c.svc.library.clone();
-            c.spawn(
-                async move {
-                    let tracks = tokio::task::spawn_blocking(move || {
-                        let l = lib.lock();
-                        files
-                            .iter()
-                            .filter_map(|f| {
-                                let t = l.track_by_path(f).ok().flatten().or_else(|| crate::core::library::read_track(std::path::Path::new(f)).ok())?;
-                                Some(pages::local_track(&t))
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .await
-                    .unwrap_or_default();
-                    if tracks.is_empty() {
-                        anyhow::bail!("Liquify can't play those files");
-                    }
-                    p.play_list(tracks, 0, None).await
-                },
-                |c, r| {
-                    if let Err(e) = r {
-                        c.error(e);
-                    }
-                },
-            );
+            // Windows starts Liquify once per file when several are opened at once: the ones
+            // that come together play as one list, in their names' order.
+            thread_local! {
+                static GATHERED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+            }
+            let first = GATHERED.with(|g| {
+                let mut g = g.borrow_mut();
+                let first = g.is_empty();
+                g.extend(files);
+                first
+            });
+            if first {
+                slint::Timer::single_shot(std::time::Duration::from_millis(350), || {
+                    let mut files = GATHERED.with(|g| std::mem::take(&mut *g.borrow_mut()));
+                    files.sort();
+                    files.dedup();
+                    on(move |c| open_files(c, files));
+                });
+            }
         }
         SysCmd::OpenUri(uri) => open_link(c, uri),
         SysCmd::Sleep(going) => {

@@ -49,7 +49,7 @@ pub fn open_url(url: &str) {
 
 #[cfg(windows)]
 pub fn open_url(url: &str) {
-    system::windows_shell::open(url);
+    let _ = system::windows_shell::open(url);
 }
 
 /// Android: an ACTION_VIEW intent (browser, or Spotify's app for its links), started on
@@ -325,13 +325,24 @@ pub fn run_desktop() -> anyhow::Result<()> {
         .filter(|a| !a.starts_with("--"))
         .filter_map(|a| if a.starts_with("file://") { url::Url::parse(&a).ok()?.to_file_path().ok() } else { Some(std::path::PathBuf::from(a)) })
         .filter(|p| p.is_file() && crate::core::library::is_audio(p))
-        .filter_map(|p| std::fs::canonicalize(p).ok())
+        // (Windows' canonical form, \\?\C:\…, isn't how the library names its files.)
+        .filter_map(|p| if cfg!(windows) { std::path::absolute(p).ok() } else { std::fs::canonicalize(p).ok() })
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     let spotify_uri = std::env::args().skip(1).find_map(|a| crate::core::model::parse_spotify_link(&a));
+    #[cfg(windows)]
+    if std::env::args().any(|a| a == "--uninstall") {
+        system::windows_install::uninstall();
+        return Ok(());
+    }
     if system::instance::signal_existing(&files, spotify_uri.as_deref()) {
         log::info!("Liquify is already running; asked it to show its window");
         return Ok(());
+    }
+
+    #[cfg(windows)]
+    if std::env::var_os("LIQUIFY_NO_INSTALL").is_none() {
+        let _ = std::thread::Builder::new().name("liquify-setup".into()).spawn(system::windows_install::setup);
     }
 
     // Small runtime: 2 workers is plenty for a music player's I/O; blocking
@@ -373,10 +384,12 @@ pub fn run_desktop() -> anyhow::Result<()> {
                 let attrs = WindowAttributesExtWayland::with_name(attrs, system::sandbox::app_id(), "liquify");
                 WindowAttributesExtX11::with_name(attrs, system::sandbox::app_id(), "Liquify")
             };
+            // (Liquify's own title bar: Windows still gives the frameless window its shadow
+            // and round corners.)
             #[cfg(windows)]
             let attrs = {
-                use winit::platform::windows::IconExtWindows;
-                attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok())
+                use winit::platform::windows::{CornerPreference, IconExtWindows, WindowAttributesExtWindows};
+                attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok()).with_undecorated_shadow(true).with_corner_preference(CornerPreference::Round)
             };
             let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(w as f64, h as f64));
             if blur { attrs.with_transparent(true).with_blur(true) } else { attrs }

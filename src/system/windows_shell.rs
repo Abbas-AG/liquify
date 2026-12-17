@@ -16,7 +16,10 @@ use windows::Media::{
 use windows::Storage::Streams::RandomAccessStreamReference;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
+use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::System::WinRT::{ISystemMediaTransportControlsInterop, RO_INIT_MULTITHREADED, RoInitialize};
 use windows::Win32::UI::Shell::{NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, SetCurrentProcessExplicitAppUserModelID, Shell_NotifyIconW, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -43,9 +46,40 @@ pub fn init() {
     let _ = unsafe { SetCurrentProcessExplicitAppUserModelID(w!("Liquify")) };
 }
 
-/// Opens an address (or a file) with what Windows opens it with.
-pub fn open(target: &str) {
-    unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(target), None, None, SW_SHOWNORMAL) };
+/// Opens an address, a file or a folder with what Windows opens it with; joined, whether
+/// something did. (On a thread of its own, set up for COM, which what opens it may need.)
+pub fn open(target: &str) -> std::thread::JoinHandle<bool> {
+    let target = HSTRING::from(target);
+    std::thread::spawn(move || unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        // (Its answer is a number above 32 when it worked.)
+        let r = ShellExecuteW(None, w!("open"), &target, None, None, SW_SHOWNORMAL).0 as isize;
+        if r <= 32 {
+            log::warn!("Windows couldn't open it (code {r})");
+        }
+        r > 32
+    })
+}
+
+/// `Windows 11 24H2 (build 26100)`, for problem reports.
+pub fn version() -> String {
+    let read = |name: PCWSTR| {
+        let mut b = [0u16; 64];
+        let mut size = size_of_val(&b) as u32;
+        let r = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"), name, RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut size)) };
+        if r.is_err() { String::new() } else { String::from_utf16_lossy(&b).trim_end_matches('\0').to_string() }
+    };
+    let build = read(w!("CurrentBuild"));
+    // (Windows 11 still calls itself 10 there.)
+    let name = if build.parse::<u32>().is_ok_and(|b| b >= 22000) { "Windows 11" } else { "Windows 10" };
+    format!("{name} {} (build {build})", read(w!("DisplayVersion")))
+}
+
+/// The memory Liquify uses (bytes).
+pub fn memory() -> Option<usize> {
+    let mut m = PROCESS_MEMORY_COUNTERS::default();
+    unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut m, size_of::<PROCESS_MEMORY_COUNTERS>() as u32) }.ok()?;
+    Some(m.WorkingSetSize)
 }
 
 /// (dark, animations off), as set in Windows.

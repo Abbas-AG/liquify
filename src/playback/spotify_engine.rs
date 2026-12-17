@@ -602,7 +602,12 @@ impl Engine {
                 let mut s = config::load_settings();
                 s.librespot_failed_at = unix_now();
                 let _ = config::save_settings(&s);
-                self.emit(json!({"type": "takeover", "message": "Spotify only lets this account play through its own player, so Liquify uses Spotify's web player (still Premium, no ads)."}));
+                let message = if super::webplayer::AVAILABLE {
+                    "Spotify only lets this account play through its own player, so Liquify uses Spotify's web player (still Premium, no ads)."
+                } else {
+                    "Spotify only lets this account play through its own apps, so its songs play from YouTube Music here."
+                };
+                self.emit(json!({"type": "takeover", "message": message}));
             }
         }
         let again = {
@@ -611,6 +616,11 @@ impl Engine {
             i.last_start.take()
         };
         self.select_webplayer();
+        if !super::webplayer::AVAILABLE {
+            // (The next play goes to YouTube Music: see `Player::youtube_all`.)
+            self.emit(json!({"type": "playback_changed", "status": "idle"}));
+            return;
+        }
         if let Some(cmd) = again
             && let Err(e) = self.send(cmd).await
         {

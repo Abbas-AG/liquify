@@ -1,0 +1,202 @@
+//! Windows: Liquify sets itself up the way an installed program is, from the one
+//! liquify.exe, at every start (quick, and it follows the file if it was moved):
+//!
+//! - a copy in `%LOCALAPPDATA%\Programs\Liquify`, which everything below points to (the
+//!   downloaded file can go);
+//! - "Play with Liquify" when music files are right-clicked, and Liquify in "Open with";
+//! - a shortcut in the Start menu, and one on the desktop the first time (deleted, it stays
+//!   deleted);
+//! - an entry in Settings → Apps, whose Uninstall runs `liquify.exe --uninstall`.
+//!
+//! All of it for this user only (no administrator).
+
+use std::path::{Path, PathBuf};
+use windows::Win32::Foundation::ERROR_SUCCESS;
+use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
+use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile};
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW};
+use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
+use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KNOWN_FOLDER_FLAG, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
+use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantClear};
+use windows::Win32::System::Variant::VT_LPWSTR;
+use windows::Win32::UI::Shell::SHStrDupW;
+use windows::core::{HSTRING, Interface, PCWSTR, w};
+
+/// The music files Liquify plays.
+const TYPES: [&str; 12] = [".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".opus", ".wav", ".aif", ".aiff", ".wv", ".mp4"];
+const VERB: &str = "Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\Liquify";
+const APP: &str = "Software\\Classes\\Applications\\liquify.exe";
+const UNINSTALL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Liquify";
+
+fn programs() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("Programs").join("Liquify")
+}
+
+/// A known folder of this user's (the desktop, the Start menu's programs).
+fn folder(id: &windows::core::GUID) -> Option<PathBuf> {
+    unsafe {
+        let p = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None).ok()?;
+        let path = p.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(p.0 as _));
+        path
+    }
+}
+
+fn set(path: &str, name: &str, value: &str) -> bool {
+    let wide: Vec<u16> = value.encode_utf16().chain([0]).collect();
+    // SAFETY: the bytes of `wide`, which lives until the call returns.
+    let bytes = unsafe { std::slice::from_raw_parts(wide.as_ptr().cast::<u8>(), wide.len() * 2) };
+    put(path, name, REG_SZ.0, bytes)
+}
+
+fn put(path: &str, name: &str, kind: u32, bytes: &[u8]) -> bool {
+    let mut key = HKEY::default();
+    unsafe {
+        if RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None) != ERROR_SUCCESS {
+            return false;
+        }
+        let name = HSTRING::from(name);
+        let ok = RegSetValueExW(key, if name.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) }, None, windows::Win32::System::Registry::REG_VALUE_TYPE(kind), Some(bytes)) == ERROR_SUCCESS;
+        let _ = RegCloseKey(key);
+        ok
+    }
+}
+
+fn remove(path: &str) {
+    unsafe {
+        let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(path));
+    }
+}
+
+/// A shortcut to `target` at `lnk`, as Liquify (its name groups its windows and media
+/// controls with it).
+unsafe fn shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        link.SetPath(&HSTRING::from(target.as_os_str()))?;
+        link.SetIconLocation(&HSTRING::from(target.as_os_str()), 0)?;
+        link.SetDescription(w!("Your music, Spotify and YouTube Music, in liquid glass"))?;
+        if let Ok(store) = link.cast::<IPropertyStore>() {
+            // A text value (VT_LPWSTR) in memory COM frees.
+            let mut id = PROPVARIANT {
+                Anonymous: PROPVARIANT_0 {
+                    Anonymous: std::mem::ManuallyDrop::new(PROPVARIANT_0_0 { vt: VT_LPWSTR, wReserved1: 0, wReserved2: 0, wReserved3: 0, Anonymous: PROPVARIANT_0_0_0 { pwszVal: SHStrDupW(w!("Liquify"))? } }),
+                },
+            };
+            let r = store.SetValue(&PKEY_AppUserModel_ID, &id).and_then(|_| store.Commit());
+            let _ = PropVariantClear(&mut id);
+            r?;
+        }
+        link.cast::<IPersistFile>()?.Save(&HSTRING::from(lnk.as_os_str()), true)
+    }
+}
+
+/// The program Liquify runs as from now on: the copy in Programs, made or brought up to
+/// date from this one (a running copy can't be replaced: the next start does it).
+fn install_copy() -> PathBuf {
+    let Ok(me) = std::env::current_exe() else { return PathBuf::new() };
+    let dir = programs();
+    let target = dir.join("liquify.exe");
+    if me == target {
+        return target;
+    }
+    let same = |a: &Path, b: &Path| a.metadata().ok().map(|m| m.len()) == b.metadata().ok().map(|m| m.len()) && std::fs::read(a).ok() == std::fs::read(b).ok();
+    if !(target.exists() && same(&me, &target)) {
+        let tmp = dir.join("liquify.exe.new");
+        let copied = std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&me, &tmp)).and_then(|_| std::fs::rename(&tmp, &target));
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(&tmp);
+            log::info!("Liquify's copy in Programs stays as it is ({e})");
+        }
+    }
+    if target.exists() { target } else { me }
+}
+
+/// Everything at the top of this file. On a thread of its own, at start.
+pub fn setup() {
+    let exe = install_copy();
+    if exe.as_os_str().is_empty() {
+        return;
+    }
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let exe_s = exe.to_string_lossy().into_owned();
+    let open = format!("\"{exe_s}\" \"%1\"");
+    let icon = format!("\"{exe_s}\",0");
+    // Right-click → Play with Liquify, on each kind of music file.
+    for ext in TYPES {
+        let verb = VERB.replace("{ext}", ext);
+        set(&verb, "", "Play with Liquify");
+        set(&verb, "Icon", &icon);
+        // (Several files at once: each comes as its own start, and Liquify plays them as one list.)
+        set(&verb, "MultiSelectModel", "Player");
+        set(&format!("{verb}\\command"), "", &open);
+    }
+    // "Open with" knows it, for the same files.
+    set(APP, "FriendlyAppName", "Liquify");
+    set(&format!("{APP}\\DefaultIcon"), "", &icon);
+    set(&format!("{APP}\\shell\\open\\command"), "", &open);
+    for ext in TYPES {
+        set(&format!("{APP}\\SupportedTypes"), ext, "");
+    }
+    // Settings → Apps.
+    let dir = exe.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+    set(UNINSTALL, "DisplayName", "Liquify Frozen");
+    set(UNINSTALL, "DisplayVersion", env!("CARGO_PKG_VERSION"));
+    set(UNINSTALL, "Publisher", "Abbas-AG");
+    set(UNINSTALL, "DisplayIcon", &icon);
+    set(UNINSTALL, "InstallLocation", &dir);
+    set(UNINSTALL, "UninstallString", &format!("\"{exe_s}\" --uninstall"));
+    set(UNINSTALL, "URLInfoAbout", "https://github.com/Abbas-AG/liquify");
+    for flag in ["NoModify", "NoRepair"] {
+        put(UNINSTALL, flag, REG_DWORD.0, &1u32.to_le_bytes());
+    }
+    let kb = exe.metadata().map(|m| (m.len() / 1024) as u32).unwrap_or(0);
+    put(UNINSTALL, "EstimatedSize", REG_DWORD.0, &kb.to_le_bytes());
+    // The Start menu's shortcut always; the desktop's once (one deleted stays deleted).
+    let marker = crate::core::config::data_dir().join("desktop-shortcut");
+    for (place, always) in [(folder(&FOLDERID_Programs), true), (folder(&FOLDERID_Desktop), false)] {
+        let Some(place) = place else { continue };
+        let lnk = place.join("Liquify.lnk");
+        if always || !marker.exists() || lnk.exists() {
+            if let Err(e) = unsafe { shortcut(&lnk, &exe) } {
+                log::warn!("shortcut {}: {e}", lnk.display());
+            } else if !always {
+                let _ = std::fs::write(&marker, b"");
+            }
+        }
+    }
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    log::info!("Windows: Liquify is set up from {exe_s}");
+}
+
+/// `liquify.exe --uninstall` (Settings → Apps → Uninstall): everything [`setup`] made goes;
+/// the music library, settings and sign-ins stay (for a reinstall), in the folders named.
+pub fn uninstall() {
+    super::instance::control("quit");
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    for ext in TYPES {
+        remove(&VERB.replace("{ext}", ext));
+    }
+    remove(APP);
+    remove(UNINSTALL);
+    for place in [folder(&FOLDERID_Programs), folder(&FOLDERID_Desktop)].into_iter().flatten() {
+        let _ = std::fs::remove_file(place.join("Liquify.lnk"));
+    }
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    // The program itself goes once this one has ended (a running program can't be deleted).
+    let dir = programs();
+    if dir.exists() {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd")
+            .args(["/c", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "rmdir", "/s", "/q"])
+            .arg(&dir)
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .spawn();
+    }
+    let kept = crate::core::config::data_dir();
+    let text = HSTRING::from(format!("Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too).", kept.display()));
+    unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION) };
+}

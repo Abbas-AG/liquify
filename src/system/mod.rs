@@ -29,6 +29,10 @@ pub mod sleep;
 #[cfg(target_os = "linux")]
 pub mod tray;
 pub mod update;
+#[cfg(not(target_os = "android"))]
+pub mod window_glass;
+#[cfg(windows)]
+pub mod windows_install;
 #[cfg(windows)]
 pub mod windows_shell;
 

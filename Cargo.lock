@@ -3466,7 +3466,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "liquify"
-version = "0.3.0-beta"
+version = "0.3.1-beta"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3508,6 +3508,10 @@ dependencies = [
  "tokio-tungstenite",
  "url",
  "walkdir",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols",
+ "wayland-protocols-plasma",
  "windows 0.62.2",
  "winit",
  "zbus 5.19.0",

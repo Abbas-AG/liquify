@@ -94,6 +94,12 @@ pub fn save(app: &str, version: &str) -> std::io::Result<PathBuf> {
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let path = dir.join(format!("{}-log-{secs}.txt", app.to_lowercase()));
     let mut f = std::fs::File::create(&path)?;
+    // (Windows' browsers take a text file without this mark for an old encoding.)
+    #[cfg(windows)]
+    f.write_all("\u{feff}".as_bytes())?;
+    #[cfg(windows)]
+    let os = super::windows_shell::version();
+    #[cfg(not(windows))]
     let os = std::fs::read_to_string("/etc/os-release")
         .ok()
         .and_then(|s| s.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=").map(|v| v.trim_matches('"').to_string())))
@@ -101,7 +107,9 @@ pub fn save(app: &str, version: &str) -> std::io::Result<PathBuf> {
     let var = |k: &str| std::env::var(k).unwrap_or_default();
     writeln!(f, "{app} {version}")?;
     writeln!(f, "System: {os}{}", if std::env::var_os("FLATPAK_ID").is_some() { " (Flatpak)" } else { "" })?;
-    writeln!(f, "Desktop: {} {}", var("XDG_CURRENT_DESKTOP"), var("XDG_SESSION_TYPE"))?;
+    if cfg!(target_os = "linux") {
+        writeln!(f, "Desktop: {} {}", var("XDG_CURRENT_DESKTOP"), var("XDG_SESSION_TYPE"))?;
+    }
     let s = crate::core::config::load_settings();
     writeln!(f, "Spotify plan: {}", if s.last_tier.is_empty() { "unknown" } else { s.last_tier.as_str() })?;
     writeln!(f, "Times are UTC.\n")?;

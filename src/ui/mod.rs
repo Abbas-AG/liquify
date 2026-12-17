@@ -1134,6 +1134,7 @@ fn test_hooks(c: &mut Ctx) {
                         Some(("open", id)) => c.navigate(Page::Playlist(id.to_string()), true),
                         // The phone's layout on a computer, and a YouTube Music account without one.
                         Some(("state", "touch")) => s.set_touch(true),
+                        Some(("state", "mini")) => actions::toggle_mini(c),
                         Some(("state", "settings-section")) => s.set_settings_list(false),
                         Some(("state", "yt-signing-in")) => s.set_yt_signing_in(true),
                         Some(("state", "yt-signed-in")) => {
@@ -1606,6 +1607,9 @@ fn install_input_hook(ui: &AppWindow) {
         }
         if matches!(event, WindowEvent::Focused(true) | WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::MouseWheel { .. }) {
             wake_snow(&s);
+        }
+        if matches!(event, WindowEvent::Resized(_)) && s.get_maximized() != window.is_maximized() {
+            s.set_maximized(window.is_maximized());
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {

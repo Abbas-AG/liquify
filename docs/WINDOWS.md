@@ -17,6 +17,16 @@ Liquify plays everything on its own engine:
 Signing in to Spotify happens in the default browser; signing in to YouTube Music in a window
 of Edge or Chrome with a profile of its own, removed afterwards (`playback/ytlogin.rs`).
 
+## Set up like an installed program
+
+There's no installer: the first start does what one would (`src/system/windows_install.rs`), for
+the user only, no administrator. It copies liquify.exe to `%LOCALAPPDATA%\Programs\Liquify` and
+points everything there: *Play with Liquify* on music files (right-click), *Open with*, a Start
+menu shortcut, a desktop shortcut the first time (a deleted one stays deleted), and an entry in
+*Settings → Apps*. Its *Uninstall* runs `liquify.exe --uninstall`, which removes all of that and
+keeps the library, settings and sign-ins in `%APPDATA%\liquify`. Each start brings it up to date
+(a newer liquify.exe replaces the copy). `LIQUIFY_NO_INSTALL=1` skips it.
+
 ## Where the desktop integration is
 
 `src/system/windows_shell.rs`: one hidden window on one thread receives everything Windows has
@@ -41,6 +51,7 @@ LLVM_MINGW=/path/to/llvm-mingw packaging/build-windows.sh liquify.exe
 
 ## Checked
 
-Under Wine 11 only so far (Dec 2026): window, glass, fonts, search, Home, playback, storage.
-Wine has no media controls and no Edge, so those two, the tray icon and sleep have not been
-seen working on a real Windows yet.
+Under Wine 11 (Dec 2026): window, title bar, mini player, glass, fonts, search, Home, playback,
+storage, the setup and its uninstall, and signing in to Spotify through the default browser.
+On a real Windows PC (0.3.0): it starts and plays. Not seen on a real Windows yet: the media
+controls, the tray icon, sleep, the acrylic behind the mini player, YouTube Music's sign-in in Edge.

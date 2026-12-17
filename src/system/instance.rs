@@ -9,6 +9,12 @@ use tokio::net::UnixListener as Listener;
 #[cfg(windows)]
 use tokio::net::TcpListener as Listener;
 
+/// Tells the running Liquify `what` (`quit`, `play-pause`…), if one runs.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn control(what: &str) -> bool {
+    connect().is_some_and(|mut s| s.write_all(format!("control {what}\n").as_bytes()).is_ok())
+}
+
 /// The running Liquify, if there's one.
 #[cfg(unix)]
 fn connect() -> Option<std::os::unix::net::UnixStream> {
@@ -18,6 +24,26 @@ fn connect() -> Option<std::os::unix::net::UnixStream> {
 /// word that goes first (other programs can reach the port, not the file).
 #[cfg(windows)]
 fn connect() -> Option<std::net::TcpStream> {
+    // Several starts at once (several files opened from Explorer: one each): the first
+    // takes this name, the others wait for its port instead of opening windows of their own.
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let first = *FIRST.get_or_init(|| unsafe {
+        // (Kept for as long as Liquify runs.)
+        let made = CreateMutexW(None, false, windows::core::w!("Local\\LiquifyFrozen"));
+        made.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS
+    });
+    for _ in 0..if first { 1 } else { 60 } {
+        if let Some(s) = connect_now() {
+            return Some(s);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    None
+}
+#[cfg(windows)]
+fn connect_now() -> Option<std::net::TcpStream> {
     let file = std::fs::read_to_string(socket_path()).ok()?;
     let (port, word) = file.split_once(' ')?;
     let mut s = std::net::TcpStream::connect_timeout(&(std::net::Ipv4Addr::LOCALHOST, port.parse().ok()?).into(), std::time::Duration::from_millis(500)).ok()?;
@@ -102,6 +128,7 @@ pub fn parse_message(msg: &str) -> Vec<SysCmd> {
             "play-pause" => vec![SysCmd::Toggle],
             "next" => vec![SysCmd::Next],
             "previous" => vec![SysCmd::Prev],
+            "quit" => vec![SysCmd::Quit],
             _ => vec![],
         };
     }

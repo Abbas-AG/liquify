@@ -34,7 +34,7 @@ It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have 
 
 **Android** 8 or newer (64-bit ARM): download **[liquify.apk](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.apk)** and open it. Android asks once to allow apps from your browser.
 
-**Windows** 10 or 11 (64-bit), an early build: download **[liquify.exe](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.exe)** and run it, there's nothing to install. It isn't signed, so Windows asks once (*More info → Run anyway*). It has only been tested under Wine so far: [what works and what to expect](docs/WINDOWS.md).
+**Windows** 10 or 11 (64-bit), an early build: download **[liquify.exe](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.exe)** and run it. It sets itself up the first time: a Start menu entry, a desktop shortcut, *Play with Liquify* when you right-click music, and *Uninstall* in Settings → Apps. It isn't signed, so Windows asks once (*More info → Run anyway*). It has only been tested under Wine so far: [what works and what to expect](docs/WINDOWS.md).
 
 <details>
 <summary><b>Rather click than type on Linux?</b></summary>
@@ -126,7 +126,8 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 | 🫧 **Liquid Glass** | Real refracting glass, jelly sliders, springy switches, light that follows your pointer |
 | 🚀 **Fast** | Draws at your screen's refresh rate (60 → 280 Hz) and uses next to nothing when idle |
 | 🎚️ **Sound** | Bass boost, 7-band EQ with presets, stereo width, reverb (reverb on Linux only) |
-| 🎤 **Extras** | Synced lyrics, queue, Smart Shuffle, mini player, media keys, lock-screen controls, tray, notifications |
+| 🎤 **Extras** | Synced lyrics, queue, Smart Shuffle, media keys, lock-screen controls, tray, notifications |
+| 🧊 **Mini player** | Just the liquid glass, floating over your desktop with it softly blurred behind (computers) |
 
 ---
 
@@ -206,7 +207,7 @@ You sign in on Spotify's or Google's own page, and Liquify doesn't read your pas
 Liquify reads `~/Music` by default (on Android: Music and Download). Add other folders in Settings → Library on a computer.
 
 **How do I uninstall?**<br>
-`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name. On Windows, delete `liquify.exe` and the `liquify` folders in `%APPDATA%` and `%LOCALAPPDATA%`.
+`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name. On Windows: *Settings → Apps → Liquify Frozen → Uninstall* (your library stays in `%APPDATA%\liquify`: delete that too to remove everything).
 
 **No sound with Spotify at first?**<br>
 On Linux the first song through Spotify's own player downloads Google's Widevine module, as Firefox does. Give it a few seconds on the first go.
