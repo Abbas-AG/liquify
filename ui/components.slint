@@ -648,11 +648,23 @@ export component TrackRow inherits Rectangle {
                         background: Theme.text-3;
                         Text { text: "E"; font-size: 9.5px; font-weight: 800; color: Theme.dark ? #0b0c12 : #ffffff; }
                     }
-                    Text {
-                        text: root.data.subtitle;
-                        color: Theme.text-3;
-                        font-size: 12.5px;
-                        overflow: elide;
+                    // A computer: the artist's name opens their page (a finger plays the row).
+                    artist-tap := Tap {
+                        min-width: 0px;
+                        // (Only the name: the rest of the row is the row's.)
+                        max-width: artist-t.preferred-width;
+                        horizontal-stretch: 1;
+                        height: artist-t.preferred-height;
+                        active: !State.touch && root.data.subtitle != "";
+                        accessible-label: "Go to " + root.data.subtitle;
+                        clicked => { State.open-row-artist(root.data.list, root.data.index); }
+                        artist-t := Text {
+                            width: parent.width;
+                            text: root.data.subtitle;
+                            color: artist-tap.has-hover && artist-tap.active ? Theme.text : Theme.text-3;
+                            font-size: 12.5px;
+                            overflow: elide;
+                        }
                     }
                 }
             }

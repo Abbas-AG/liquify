@@ -131,7 +131,9 @@ impl NowPlaying {
     }
     /// Interpolated position.
     pub fn position_now(&self) -> u64 {
-        let p = if self.playing && !self.buffering { self.position_ms + self.position_at.elapsed().as_millis() as u64 } else { self.position_ms };
+        // (Slowed + reverb: a song Liquify plays itself moves slower than the clock.)
+        let rate = if self.source == Source::Local { dsp::speed() as f64 } else { 1.0 };
+        let p = if self.playing && !self.buffering { self.position_ms + (self.position_at.elapsed().as_millis() as f64 * rate) as u64 } else { self.position_ms };
         if self.duration_ms > 0 { p.min(self.duration_ms) } else { p }
     }
 }
@@ -439,6 +441,7 @@ impl Player {
         // With effects on, local files play into the effects chain.
         let device = if settings.effects.enabled && !dsp::IN_APP_EFFECTS { effects::SINK.to_string() } else { settings.output_device.clone() };
         let local = LocalAudio::new(Arc::new(move |e| drop(tx.send(Ev::Local(e)))), local_volume, device, settings.match_sample_rate);
+        local.crossfade(settings.crossfade());
         let fx = effects::Effects::new();
         dsp::set_effects(&settings.effects);
         if settings.effects.enabled && !dsp::IN_APP_EFFECTS {
@@ -2919,6 +2922,10 @@ impl Player {
     }
     pub fn set_match_rate(&self, on: bool) {
         self.local.match_rate(on);
+    }
+    /// Songs Liquify plays itself blend into each other over this long (None: they don't).
+    pub fn set_crossfade(&self, over: Option<std::time::Duration>) {
+        self.local.crossfade(over);
     }
 
     pub fn shutdown(&self) {

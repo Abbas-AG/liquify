@@ -148,8 +148,15 @@ pub struct Settings {
     /// Free plan: block ads in Spotify's web player (ad requests are
     /// blocked; one that gets through is muted and run to its end).
     pub block_ads: bool,
-    /// Bass boost, equaliser, stereo width and reverb (PipeWire filter chain).
+    /// Bass boost, equaliser, stereo width and reverb (PipeWire filter chain), and slowed +
+    /// reverb (in Liquify).
     pub effects: crate::playback::effects::EffectsSettings,
+    /// Songs Liquify plays itself blend into each other (a DJ's crossfade) over
+    /// `crossfade_seconds` (1–12).
+    pub crossfade_on: bool,
+    pub crossfade_seconds: u8,
+    /// Discord shows what's playing ("Listening to …") while Discord runs (desktop).
+    pub discord_status: bool,
     /// Look for a newer Liquify on GitHub (about once a day) and offer it.
     pub update_checks: bool,
     /// When that last happened (Unix seconds).
@@ -157,6 +164,13 @@ pub struct Settings {
     /// The version last offered, and when: offered again after 3 days.
     pub update_offered: String,
     pub update_offered_at: u64,
+}
+
+impl Settings {
+    /// How long songs blend into each other, if they do.
+    pub fn crossfade(&self) -> Option<std::time::Duration> {
+        self.crossfade_on.then(|| std::time::Duration::from_secs(self.crossfade_seconds.clamp(1, 12) as u64))
+    }
 }
 
 impl Default for Settings {
@@ -221,6 +235,9 @@ impl Default for Settings {
             recent_searches: vec![],
             block_ads: true,
             effects: Default::default(),
+            crossfade_on: false,
+            crossfade_seconds: 6,
+            discord_status: true,
             update_checks: true,
             update_checked_at: 0,
             update_offered: String::new(),

@@ -2078,23 +2078,23 @@ fn a_cropped_pass_carries_the_rect_in_the_rows_it_stores() {
 /// What a blur records: the kinds of its commands, in order, its first
 /// draw's read rect, sigma and sample transform, and its last draw.
 #[cfg(test)]
-struct BlurCommands {
-    kinds: Vec<&'static str>,
-    src: Option<[u32; 4]>,
-    start: Option<(f32, Transform2D)>,
-    fill: Option<FinishBlur>,
+pub(crate) struct BlurCommands {
+    pub(crate) kinds: Vec<&'static str>,
+    pub(crate) src: Option<[u32; 4]>,
+    pub(crate) start: Option<(f32, Transform2D)>,
+    pub(crate) fill: Option<FinishBlur>,
 }
 
 #[cfg(test)]
-struct FinishBlur {
-    stencil: bool,
-    clip_active: bool,
-    params: Params,
-    draws: Vec<(CompositeOperationState, Params)>,
+pub(crate) struct FinishBlur {
+    pub(crate) stencil: bool,
+    pub(crate) clip_active: bool,
+    pub(crate) params: Params,
+    pub(crate) draws: Vec<(CompositeOperationState, Params)>,
 }
 
 #[cfg(test)]
-fn blur_commands(
+pub(crate) fn blur_commands(
     setup: impl FnOnce(&mut Canvas<RecordingRenderer>),
     blur: impl FnOnce(&mut Canvas<RecordingRenderer>),
 ) -> BlurCommands {

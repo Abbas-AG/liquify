@@ -96,6 +96,21 @@ pub struct Glass {
     pub glow: f32,
     /// Where the glow is centered, in path units from the rect's origin.
     pub glow_at: [f32; 2],
+    /// LIQUIFY-PATCH (0.4): up to two more shapes drawn as one body with this one, each
+    /// `[x, y, width, height, radius]` in path units from the rect's origin (a width or
+    /// height of zero is no shape). Within `blend` of each other they flow together
+    /// (a smooth union: a neck grows between them, then thins and parts as they move
+    /// apart), as SwiftUI's GlassEffectContainer merges glass closer than its spacing.
+    pub union: [[f32; 5]; 2],
+    /// How near two shapes must come to start merging, in path units.
+    pub blend: f32,
+}
+
+impl Glass {
+    /// The extra shapes that are there.
+    fn joined(&self) -> impl Iterator<Item = &[f32; 5]> {
+        self.union.iter().filter(|s| s[2] > 0.0 && s[3] > 0.0)
+    }
 }
 
 /// The corner box `a` (how far the curve reaches along each edge) and the
@@ -202,10 +217,26 @@ impl<T: Renderer> Canvas<T> {
         let refraction = (glass.refraction * k).max(0.0);
         let css = (glass.scale * k).max(1e-3);
 
+        // Several shapes as one body: the fill covers all of them (and the bulge of the
+        // neck between them); the shader's distance field gives the outline and coverage.
+        let joined = !glass.material.progressive() && glass.joined().next().is_some();
+        let blend = glass.blend.max(0.0);
+
         // The outline in path units, mapped like any fill.
         let path = if glass.material.progressive() {
             let mut path = Path::new();
             path.rect(rx, ry, rw, rh);
+            path
+        } else if joined {
+            let (mut x0, mut y0, mut x1, mut y1) = (rx, ry, rx + rw, ry + rh);
+            for &[x, y, w, h, _] in glass.joined() {
+                (x0, y0) = (x0.min(rx + x), y0.min(ry + y));
+                (x1, y1) = (x1.max(rx + x + w), y1.max(ry + y + h));
+            }
+            // A smooth union bulges at most a quarter of the blend past its shapes.
+            let pad = 0.25 * blend + 2.0 / k;
+            let mut path = Path::new();
+            path.rect(x0 - pad, y0 - pad, x1 - x0 + 2.0 * pad, y1 - y0 + 2.0 * pad);
             path
         } else {
             glass_outline(rx, ry, rw, rh, glass.radius)
@@ -368,6 +399,24 @@ impl<T: Renderer> Canvas<T> {
             // Glass-HQ: 0.9 of the longer side, 36 to 180 CSS px.
             fill_params.conic_start_angle = (0.9 * shape[2].max(shape[3])).clamp(36.0 * css, 180.0 * css);
         }
+        if joined {
+            // The shapes on screen, as the first one is (`shape`), and the blend in device
+            // pixels; the last slot says the field is a union (and, for the erase, that
+            // only its coverage is drawn: see Command::finish_blur_draws).
+            let mut shapes = glass.joined().map(|&[x, y, w, h, r]| {
+                let (px, py) = transform.transform_point(rx + x, ry + y);
+                ([px.min(px + w * a), py.min(py + h * d), w * sx, h * sy], r * k)
+            });
+            let (first, second) = (shapes.next(), shapes.next());
+            for (i, shape) in [first, second].into_iter().enumerate() {
+                if let Some((rect, radius)) = shape {
+                    fill_params.glass_union[i * 4..i * 4 + 4].copy_from_slice(&rect);
+                    fill_params.glass_union[8 + i] = radius;
+                }
+            }
+            fill_params.glass_union[10] = (blend * k).max(1e-3);
+            fill_params.glass_union[11] = crate::renderer::GLASS_UNION_DRAW;
+        }
         let stencil_params = (!path_cache.is_convex()).then(|| Params::stencil().with_hard_clip_mask(&clip));
         let mut cmd = Command::new(CommandType::FinishBlur {
             stencil_params,
@@ -408,6 +457,60 @@ fn blur_scale(blur_sigma: f32) -> (u32, f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::renderer::{GLASS_UNION_DRAW, GLASS_UNION_ERASE, ShaderType};
+
+    fn glass(rect: [f32; 4]) -> Glass {
+        Glass {
+            material: GlassMaterial::Regular,
+            dark: true,
+            rect,
+            radius: 20.0,
+            refraction: 12.0,
+            tint: None,
+            specular: 1.0,
+            light_angle: 0.0,
+            scale: 1.0,
+            blur: 0.0,
+            glow: 0.0,
+            glow_at: [0.0; 2],
+            union: [[0.0; 5]; 2],
+            blend: 0.0,
+        }
+    }
+
+    /// Shapes joined into one glass are one draw over all of them, whose erase takes the
+    /// glass shader's coverage (a plain fill would erase the whole box around them).
+    #[test]
+    fn joined_glass_is_one_draw_over_all_its_shapes() {
+        let commands = crate::filters::blur_commands(
+            |canvas| canvas.scale(2.0, 2.0),
+            |canvas| {
+                let mut g = glass([10.0, 10.0, 40.0, 40.0]);
+                g.union[0] = [44.0, 0.0, 40.0, 40.0, 20.0];
+                g.union[1] = [0.0, 0.0, 0.0, 40.0, 20.0]; // no width: no shape
+                g.blend = 12.0;
+                canvas.glass_rect(&g).unwrap();
+            },
+        );
+        let fill = commands.fill.unwrap();
+        let u = fill.params.glass_union;
+        assert_eq!(&u[0..4], &[108.0, 20.0, 80.0, 80.0], "the second shape on screen");
+        assert_eq!(&u[4..8], &[0.0; 4], "an empty slot stays empty");
+        assert_eq!((u[8], u[10], u[11]), (40.0, 24.0, GLASS_UNION_DRAW));
+        assert!(!fill.stencil, "its fill is a box");
+        let [(_, erase), (_, draw)] = fill.draws[..] else { panic!("a glass takes an erase") };
+        assert_eq!(erase.shader_type, ShaderType::FillGlass);
+        assert_eq!(erase.glass_union[11], GLASS_UNION_ERASE);
+        assert_eq!(draw.glass_union[11], GLASS_UNION_DRAW);
+        // The read reaches past the second shape's right edge (188 device px).
+        let [x, _, w, _] = commands.src.unwrap();
+        assert!(x + w >= 188, "{x} + {w}");
+
+        // One shape alone erases with a plain fill, as before.
+        let fill = crate::filters::blur_commands(|_| {}, |canvas| canvas.glass_rect(&glass([10.0, 10.0, 40.0, 40.0])).unwrap()).fill.unwrap();
+        assert_eq!(fill.params.glass_union, [0.0; 12]);
+        assert_eq!(fill.draws[0].1.shader_type, ShaderType::FillColor);
+    }
 
     #[test]
     fn a_dense_screen_blurs_glass_at_the_scale_the_blur_runs_at() {

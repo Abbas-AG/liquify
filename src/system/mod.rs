@@ -7,6 +7,8 @@
 //! equivalents live in `android` (`portal` stands in for the file chooser). Windows' are in
 //! `windows_shell` and its own `portal`.
 
+#[cfg(not(target_os = "android"))]
+pub mod discord;
 pub mod display;
 #[cfg(not(target_os = "android"))]
 pub mod instance;

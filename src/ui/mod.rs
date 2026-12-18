@@ -12,6 +12,34 @@ mod nowplaying;
 mod pages;
 mod updates;
 pub(crate) mod visualizer;
+/// The window's frame on the desktop (ui/app.slint AppWindow `framed`): KWin's shadow around
+/// its round corners unless it's maximized or the mini player, and with the translucent
+/// window on, the blur behind it in its shape. Set when that changes, not on every resize.
+#[cfg(target_os = "linux")]
+pub(crate) fn frame(window: &winit::window::Window, mini: bool, translucent: bool) {
+    /// The window's corner radius in ui/app.slint (AppWindow frame-r).
+    const RADIUS: f64 = 36.0;
+    thread_local! {
+        static LAST: std::cell::RefCell<Option<(bool, bool, Option<crate::system::window_glass::Shape>)>> = const { std::cell::RefCell::new(None) };
+    }
+    let framed = !mini && !window.is_maximized() && window.fullscreen().is_none();
+    let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+    let blur = (translucent && !mini).then(|| (0.0, 0.0, size.width, size.height, if framed { RADIUS } else { 0.0 }));
+    let now = (mini, framed, blur);
+    let before = LAST.with(|l| l.replace(Some(now)));
+    if before.is_some_and(|(m, f, _)| m == mini && f == framed) {
+        // (Only the blur's shape follows a resize.)
+        if before.is_some_and(|(_, _, b)| b != blur) && blur.is_some() {
+            crate::system::window_glass::set(window, blur);
+        }
+        return;
+    }
+    crate::system::window_glass::shadow(window, framed.then_some(RADIUS));
+    if !mini {
+        crate::system::window_glass::set(window, blur);
+    }
+}
+
 #[cfg(test)]
 mod ui_tests;
 
@@ -837,6 +865,16 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         s.set_version(ss(env!("CARGO_PKG_VERSION").replace("-beta", " beta")));
         s.set_windows(cfg!(windows));
         s.set_translucent(settings.window_blur);
+        // Launch: the glass settles into place once the window is up (see AppWindow `boot`).
+        if !settings.reduce_motion {
+            s.set_launched(false);
+            let weak = ui.as_weak();
+            slint::Timer::single_shot(std::time::Duration::from_millis(90), move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<State>().set_launched(true);
+                }
+            });
+        }
         s.set_grain(to_image(&crate::core::art::grain_tile()));
         s.set_volume(settings.local_volume as i32);
         s.set_greeting(ss(home_greeting()));
@@ -1119,7 +1157,7 @@ fn test_hooks(c: &mut Ctx) {
     // id> (a card's play button), shuffle and repeat (the player bar's
     // buttons), next, login and logout (the Sign in / Sign out buttons),
     // hover:<x>:<y> (the pointer moves there), page:<page>[:<tab>],
-    // localalbum:<artist>/<album>, snap:<png> (a snapshot).
+    // localalbum:<artist>/<album>, toast:<text> (a message), snap:<png> (a snapshot).
     if let Some(plan) = var("LIQUIFY_TEST_UI") {
         for item in plan.split(',') {
             let Some((what, ms)) = item.rsplit_once('@') else { continue };
@@ -1205,6 +1243,7 @@ fn test_hooks(c: &mut Ctx) {
                                 ui.window().dispatch_event(slint::platform::WindowEvent::PointerMoved { position: slint::LogicalPosition::new(x, y) });
                             }
                         }
+                        Some(("toast", text)) => c.toast(text, false),
                         Some(("snap", path)) => {
                             if let Ok(shot) = ui.window().take_snapshot() {
                                 let r = image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec()).map(|img| img.save(path));
@@ -1608,8 +1647,15 @@ fn install_input_hook(ui: &AppWindow) {
         if matches!(event, WindowEvent::Focused(true) | WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::MouseWheel { .. }) {
             wake_snow(&s);
         }
-        if matches!(event, WindowEvent::Resized(_)) && s.get_maximized() != window.is_maximized() {
-            s.set_maximized(window.is_maximized());
+        if matches!(event, WindowEvent::Resized(_)) {
+            if s.get_maximized() != window.is_maximized() {
+                s.set_maximized(window.is_maximized());
+            }
+            #[cfg(target_os = "linux")]
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                window.with_winit_window(|w| frame(w, s.get_mini_mode(), s.get_translucent()));
+            }
         }
         match event {
             WindowEvent::CursorMoved { position, .. } => {

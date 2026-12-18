@@ -2422,6 +2422,17 @@ fn build(l: &mut Loader) {
         in property <float> glass-glow;
         in property <length> glass-glow-x;
         in property <length> glass-glow-y;
+        in property <length> glass-join-a-x;
+        in property <length> glass-join-a-y;
+        in property <length> glass-join-a-width;
+        in property <length> glass-join-a-height;
+        in property <length> glass-join-a-radius;
+        in property <length> glass-join-b-x;
+        in property <length> glass-join-b-y;
+        in property <length> glass-join-b-width;
+        in property <length> glass-join-b-height;
+        in property <length> glass-join-b-radius;
+        in property <length> glass-join-smooth;
     } }
 
     element! {

@@ -1439,6 +1439,23 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                     backdrop_blur.glass_glow_x().get() * scale,
                     backdrop_blur.glass_glow_y().get() * scale,
                 ],
+                union: [
+                    [
+                        backdrop_blur.glass_join_a_x().get() * scale,
+                        backdrop_blur.glass_join_a_y().get() * scale,
+                        backdrop_blur.glass_join_a_width().get().max(0.0) * scale,
+                        backdrop_blur.glass_join_a_height().get().max(0.0) * scale,
+                        backdrop_blur.glass_join_a_radius().get().max(0.0) * scale,
+                    ],
+                    [
+                        backdrop_blur.glass_join_b_x().get() * scale,
+                        backdrop_blur.glass_join_b_y().get() * scale,
+                        backdrop_blur.glass_join_b_width().get().max(0.0) * scale,
+                        backdrop_blur.glass_join_b_height().get().max(0.0) * scale,
+                        backdrop_blur.glass_join_b_radius().get().max(0.0) * scale,
+                    ],
+                ],
+                blend: backdrop_blur.glass_join_smooth().get().max(0.0) * scale,
             };
             // Errors leave the target untouched: the glass shows the plain
             // backdrop. Logged once, so a budget problem doesn't go unseen.

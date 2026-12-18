@@ -179,6 +179,35 @@ These made no measurable difference: V8 "lite mode", a smaller V8 young generati
 
 Since 6.0.1 (measured on an isolated profile, then live): no GPU in the engine (`--disable-gpu`, and Qt's offscreen platform without GLX, so no graphics driver is loaded: −13 MB in Chromium, −22 MB in Qt), one raster thread, and no `HardwareMediaKeyHandling` (Chromium's own MPRIS player, a duplicate of Liquify's). The page boots no slower (2.5 s logged out, against 2.7–3.6 s before). Freezing the page while paused (`QWebEnginePage::LifecycleState::Frozen`) saved 4 MB, so it isn't used. Discarding it frees the renderer and the Widevine process (~250 MB) but a wake costs the same page boot as a new engine, so the idle stop ends the whole engine instead. Live, Premium through the web player: 487 MB with the page loaded, 524 MB playing; 0 MB once stopped.
 
+## Liquid glass that flows, the window, crossfade, slowed + reverb (0.4)
+
+- **Flowing glass**: a `GlassMaterial`/`GlassSurface` takes up to two more shapes (`join-a-*`,
+  `join-b-*`, from its origin) and `join-smooth`; the renderer draws them as one body whose outline
+  is their smooth minimum (vendor/femtovg LIQUIFY-PATCH.md). Used by `WindowControls` (three
+  circles, merged at rest, parted under the pointer), the player bar (the message, `toast`, is a
+  shape of the bar's glass while it rises and sinks: its own GlassSurface draws no glass then),
+  `GlassTabs` and the sidebar (a drop left behind, `drop-*`, read off `animation-tick()` only while
+  it lasts), and `ContextMenu` (grows from a 36 px drop). Reduce Transparency keeps the old solid
+  cards. Launch: `State.launched` is false for 90 ms, then the glass springs into place (`boot`).
+- **The window** (Linux, not maximized): transparent with a 36 px rounded, clipped root and a rim;
+  KWin's shadow through `org_kde_kwin_shadow` (window_glass.rs `ShadowTiles`, eight tiles cut from
+  one image, nothing under the window) and, with the translucent window, the blur in the same
+  shape; `ui::frame` sets them when the window's state changes. Windows keeps DWM's corners.
+  Minimize goes straight to winit: Slint keeps a minimized flag that Wayland never clears.
+- **Crossfade**: `local.rs` `blend_into` starts the next file on a second rodio player
+  `crossfade_seconds` before the end (at most a third of a short song); the fades are inside each
+  stream (`FxSource::fading_in`, `SourceCtl::fade_out`), an equal-power curve on an eased clock,
+  so nothing depends on the engine's 200 ms tick. Test: `live::crossfade_overlaps_the_songs`
+  (recorded in the sealed box: equal power, −3 dB each, at the middle).
+- **Slowed + reverb**: `FxSource` reads the decoder at `speed` with Catmull-Rom interpolation (speed
+  and pitch together) and runs a Freeverb-style stereo reverb (8 combs, 4 allpasses, pre-delay,
+  low/high cut on the wet send, RT60 → feedback). The position is the song's own
+  (`SourceCtl::pos_ms`, frames read), and `NowPlaying::position_now` interpolates at
+  `dsp::speed()`. Off Linux the Room/Hall/Arena reverb is the same engine.
+- **Discord**: system/discord.rs, the local RPC socket (or pipe), SET_ACTIVITY type 2 with
+  `status_display_type` 2; checks once a second, sends only on a change (Discord takes ~5 per
+  20 s), looks for Discord every 15 s while it isn't there.
+
 ## Architecture
 
 ```

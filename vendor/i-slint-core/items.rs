@@ -1945,6 +1945,19 @@ pub struct BackdropBlur {
     pub glass_glow: Property<f32>,
     pub glass_glow_x: Property<LogicalLength>,
     pub glass_glow_y: Property<LogicalLength>,
+    // LIQUIFY-PATCH (0.4): up to two more shapes drawn as one body with this one
+    // (x, y, width, height, radius from its origin), merging within `glass_join_smooth`.
+    pub glass_join_a_x: Property<LogicalLength>,
+    pub glass_join_a_y: Property<LogicalLength>,
+    pub glass_join_a_width: Property<LogicalLength>,
+    pub glass_join_a_height: Property<LogicalLength>,
+    pub glass_join_a_radius: Property<LogicalLength>,
+    pub glass_join_b_x: Property<LogicalLength>,
+    pub glass_join_b_y: Property<LogicalLength>,
+    pub glass_join_b_width: Property<LogicalLength>,
+    pub glass_join_b_height: Property<LogicalLength>,
+    pub glass_join_b_radius: Property<LogicalLength>,
+    pub glass_join_smooth: Property<LogicalLength>,
     pub cached_rendering_data: CachedRenderingData,
 }
 

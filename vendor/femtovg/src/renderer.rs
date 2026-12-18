@@ -185,6 +185,10 @@ pub enum CommandType {
 /// LIQUIFY-PATCH: `Params::tex_type` of a glass fill whose image slot is
 /// the screen copy (see `CommandType::FinishBlur::screen_src`).
 pub(crate) const GLASS_SCREEN_SOURCE: f32 = 7.0;
+/// LIQUIFY-PATCH (0.4): `Params::glass_union`'s mode: a union drawn, or only its coverage
+/// (the erase before it).
+pub(crate) const GLASS_UNION_DRAW: f32 = 1.0;
+pub(crate) const GLASS_UNION_ERASE: f32 = 2.0;
 
 /// LIQUIFY-PATCH: `Params::tex_type` of an image paint that reads its texels'
 /// alpha alone (`Paint::image_colorized`).
@@ -275,10 +279,18 @@ impl Command {
         let (erase, blur_operation) = if over {
             (None, crate::CompositeOperation::SourceOver)
         } else if erase {
-            let erase = Params {
-                inner_col: [0.0, 0.0, 0.0, fill_params.inner_col[3]],
-                shader_type: ShaderType::FillColor,
-                ..fill_params
+            let erase = if fill_params.glass_union[11] == GLASS_UNION_DRAW {
+                // LIQUIFY-PATCH (0.4): a union's fill is its bounding box; the glass shader
+                // gives the erase its coverage.
+                let mut union = fill_params.glass_union;
+                union[11] = GLASS_UNION_ERASE;
+                Params { glass_union: union, ..fill_params }
+            } else {
+                Params {
+                    inner_col: [0.0, 0.0, 0.0, fill_params.inner_col[3]],
+                    shader_type: ShaderType::FillColor,
+                    ..fill_params
+                }
             };
             (
                 Some((crate::CompositeOperation::DestinationOut, erase)),

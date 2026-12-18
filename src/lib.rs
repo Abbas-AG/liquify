@@ -392,7 +392,9 @@ pub fn run_desktop() -> anyhow::Result<()> {
                 attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok()).with_undecorated_shadow(true).with_corner_preference(CornerPreference::Round)
             };
             let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(w as f64, h as f64));
-            if blur { attrs.with_transparent(true).with_blur(true) } else { attrs }
+            // (Linux: transparent for the window's round corners, see ui::frame.)
+            let attrs = if blur || cfg!(target_os = "linux") { attrs.with_transparent(true) } else { attrs };
+            if blur { attrs.with_blur(true) } else { attrs }
         })
         .select()?;
 
@@ -415,6 +417,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
 
     // ---- desktop integration
     system::instance::listen(sys_tx.clone());
+    system::discord::spawn(np_rx.clone(), settings.discord_status);
     #[cfg(windows)]
     system::windows_shell::spawn(sys_tx.clone(), np_rx);
     #[cfg(target_os = "linux")]

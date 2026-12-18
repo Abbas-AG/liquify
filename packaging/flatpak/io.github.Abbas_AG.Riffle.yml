@@ -26,6 +26,9 @@ finish-args:
   # Sound: PulseAudio (Spotify's player, librespot) and PipeWire (devices, effects)
   - --socket=pulseaudio
   - --filesystem=xdg-run/pipewire-0
+  # Discord's status ("Listening to"): its local socket, also the Flatpak Discord's
+  - --filesystem=xdg-run/discord-ipc-0
+  - --filesystem=xdg-run/app/com.discordapp.Discord:create
   # Your music (other folders: pick them in Settings, through the file chooser)
   - --filesystem=xdg-music
   # Desktop integration: notifications, tray, media keys/controls, sleep

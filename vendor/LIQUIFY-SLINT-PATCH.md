@@ -29,6 +29,11 @@ way to ask for it per element.
   creates the element when only `glass-*` is set. Two-way and inherited
   bindings follow the same rule as `backdrop-blur`.
 
+- Liquify 0.4: eleven more, `glass-join-a-x/-y/-width/-height/-radius`, the same for `b`, and
+  `glass-join-smooth`: up to two more shapes drawn as one body with the element (see femtovg's
+  "glass that flows together"). Plumbed like the rest (typeregister, builtin_elements,
+  lower_shadows' `GLASS_PROPERTIES`, items.rs, and `blur_backdrop`'s `Glass::union`).
+
 ## i-slint-core
 
 - `items.rs`: `BackdropBlur` gets the nine fields.

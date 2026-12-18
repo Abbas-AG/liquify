@@ -46,6 +46,28 @@ fn search_for(c: &mut Ctx, q: &str) {
     c.navigate(Page::Search, true);
 }
 
+/// An artist's page: by its id when the song knows it, else the one YouTube Music finds by
+/// that name (local files, songs from elsewhere), else a search for the name.
+fn open_artist(c: &mut Ctx, name: &str, id: &str) {
+    if !id.is_empty() {
+        let id = crate::core::model::split_uri(id).filter(|(k, _)| *k == "artist").map_or(id, |(_, i)| i);
+        return c.navigate(Page::Artist(id.to_string()), true);
+    }
+    let name = name.split(", ").next().unwrap_or("").trim().to_string();
+    if name.is_empty() {
+        return;
+    }
+    let yt = c.svc.player.youtube.clone();
+    let q = name.clone();
+    c.spawn(async move { yt.search(&q).await }, move |c, r| {
+        let artist = r.ok().and_then(|r| r.top.filter(|t| t.kind == CardKind::Artist).into_iter().chain(r.artists).find(|a| !a.id.is_empty()));
+        match artist {
+            Some(a) => c.navigate(Page::Artist(a.id), true),
+            None => search_for(c, &name),
+        }
+    });
+}
+
 pub(crate) fn wire(ui: &AppWindow) {
     let s = ui.global::<State>();
 
@@ -153,6 +175,12 @@ pub(crate) fn wire(ui: &AppWindow) {
                     "width" => f.width = if (v - 1.0).abs() < 0.04 { 1.0 } else { v },
                     "reverb-mix" => f.reverb_mix = v,
                     "reverb" => f.reverb = v.round().clamp(0.0, 3.0) as u8,
+                    "slow-speed" => f.slow.speed = (v * 200.0).round() / 200.0,
+                    "slow-wet" => f.slow.wet = (v * 100.0).round() / 100.0,
+                    "slow-decay" => f.slow.decay = (v * 10.0).round() / 10.0,
+                    "slow-predelay" => f.slow.predelay = v.round(),
+                    "slow-low-cut" => f.slow.low_cut = (v / 5.0).round() * 5.0,
+                    "slow-high-cut" => f.slow.high_cut = (v / 50.0).round() * 50.0,
                     _ => {}
                 }
             });
@@ -165,6 +193,12 @@ pub(crate) fn wire(ui: &AppWindow) {
                 let enabled = f.borrow().enabled;
                 *f.borrow_mut() = crate::playback::effects::EffectsSettings { enabled, ..Default::default() };
             });
+            apply_fx(c, true);
+        })
+    });
+    s.on_fx_slow_reset(|| {
+        on(move |c| {
+            FX.with(|f| f.borrow_mut().slow.reset());
             apply_fx(c, true);
         })
     });
@@ -275,12 +309,20 @@ pub(crate) fn wire(ui: &AppWindow) {
     });
     s.on_open_np_artist(|| {
         on(move |c| {
-            let uri = c.np.artist_uri.clone();
-            if crate::core::youtube::is_youtube(&uri) {
-                c.navigate(Page::Artist(uri), true);
-            } else if let Some(("artist", id)) = crate::core::model::split_uri(&uri) {
-                c.navigate(Page::Artist(id.to_string()), true);
+            let (uri, name) = (c.np.artist_uri.clone(), if c.np.main_artist.is_empty() { c.np.artist.clone() } else { c.np.main_artist.clone() });
+            // (A YouTube Music artist's page takes its whole uri.)
+            let id = if crate::core::youtube::is_youtube(&uri) || uri.starts_with("spotify:artist:") { uri } else { String::new() };
+            if crate::core::youtube::is_youtube(&id) {
+                return c.navigate(Page::Artist(id), true);
             }
+            open_artist(c, &name, &id);
+        });
+    });
+    s.on_open_row_artist(|list, i| {
+        on(move |c| {
+            let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(i.max(0) as usize)).cloned() else { return };
+            let (name, id) = t.artists.first().cloned().unwrap_or_else(|| (t.artist_names(), String::new()));
+            open_artist(c, &name, &id);
         });
     });
     s.on_set_panel(|p| on(move |c| set_panel(c, &p)));
@@ -300,9 +342,16 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_window_drag(|| on(window_drag));
     s.on_window_minimize(|| {
         on(|c| {
-            if let Some(ui) = c.ui() {
-                ui.window().set_minimized(true);
+            let Some(ui) = c.ui() else { return };
+            // Straight to the system: Slint remembers a minimize, and Wayland never tells a
+            // window it came back, so its next minimize looked like no change and did nothing.
+            #[cfg(not(target_os = "android"))]
+            {
+                use slint::winit_030::WinitWindowAccessor;
+                ui.window().with_winit_window(|w| w.set_minimized(true));
             }
+            #[cfg(target_os = "android")]
+            ui.window().set_minimized(true);
         })
     });
     s.on_window_maximize(|| on(toggle_maximized));
@@ -457,6 +506,9 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "youtube-all" => s.youtube_all = v,
                 "youtube-adblock" => s.youtube_adblock = v,
                 "effects" => s.effects.enabled = v,
+                "slow" => s.effects.slow.on = v,
+                "crossfade" => s.crossfade_on = v,
+                "discord" => s.discord_status = v,
                 "update-checks" => s.update_checks = v,
                 _ => {}
             });
@@ -474,6 +526,13 @@ pub(crate) fn wire(ui: &AppWindow) {
                     FX.with(|f| f.borrow_mut().enabled = v);
                     apply_fx(c, true);
                 }
+                "slow" => {
+                    FX.with(|f| f.borrow_mut().slow.on = v);
+                    apply_fx(c, true);
+                }
+                "crossfade" => c.svc.player.set_crossfade(config::load_settings().crossfade()),
+                #[cfg(not(target_os = "android"))]
+                "discord" => crate::system::discord::set_enabled(v),
                 _ => {}
             }
             if name == "free-web-player" {
@@ -505,8 +564,12 @@ pub(crate) fn wire(ui: &AppWindow) {
             update_settings(c, |s| match name.as_str() {
                 "idle" => s.webplayer_idle_minutes = v.max(0) as u32,
                 "cache" => s.cache_size_mb = v.max(0) as u32,
+                "crossfade" => s.crossfade_seconds = v.clamp(1, 12) as u8,
                 _ => {}
             });
+            if name == "crossfade" {
+                c.svc.player.set_crossfade(config::load_settings().crossfade());
+            }
             load_settings_into_ui_ctx(c);
         });
     });
@@ -1009,6 +1072,7 @@ fn apply_fx(c: &mut Ctx, done: bool) {
         s.set_fx_width(fx.width);
         s.set_fx_reverb(fx.reverb as i32);
         s.set_fx_reverb_mix(fx.reverb_mix);
+        show_slow(&s, &fx.slow);
     }
     if done {
         let saved = fx.clone();
@@ -1029,6 +1093,17 @@ fn apply_fx(c: &mut Ctx, done: bool) {
             Err(e) => log::warn!("effects: {e:#}"),
         }
     });
+}
+
+/// Slowed + reverb's controls (Settings → Sound).
+fn show_slow(s: &State, w: &crate::playback::effects::SlowReverb) {
+    s.set_fx_slow(w.on);
+    s.set_fx_slow_speed(w.speed);
+    s.set_fx_slow_wet(w.wet);
+    s.set_fx_slow_decay(w.decay);
+    s.set_fx_slow_predelay(w.predelay);
+    s.set_fx_slow_low_cut(w.low_cut);
+    s.set_fx_slow_high_cut(w.high_cut);
 }
 
 fn open_fx_preset_picker(c: &mut Ctx, x: f32, y: f32) {
@@ -1396,9 +1471,8 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             }
         }
         "artist" => {
-            if let Some((_, aid)) = t.artists.first() {
-                c.navigate(Page::Artist(aid.clone()), true);
-            }
+            let (name, id) = t.artists.first().cloned().unwrap_or_else(|| (t.artist_names(), String::new()));
+            open_artist(c, &name, &id);
         }
         "like" => toggle_like(c, t.uri.clone()),
         "folder" => {
@@ -2094,6 +2168,9 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_s_notifications(st.notifications);
     s.set_s_match_rate(st.match_sample_rate);
     s.set_s_blur(st.window_blur);
+    s.set_s_crossfade(st.crossfade_on);
+    s.set_s_crossfade_secs(st.crossfade_seconds.clamp(1, 12) as i32);
+    s.set_s_discord(st.discord_status);
     s.set_s_pause_on_sleep(st.pause_on_sleep);
     s.set_reduce_transparency(st.reduce_transparency);
     s.set_s_free_web_player(st.free_web_player);
@@ -2120,6 +2197,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
         s.set_fx_width(fx.width);
         s.set_fx_reverb(fx.reverb as i32);
         s.set_fx_reverb_mix(fx.reverb_mix);
+        show_slow(&s, &fx.slow);
         FX.with(|f| *f.borrow_mut() = fx);
     }
     s.set_s_device_name(ss(&st.device_name));
@@ -2375,6 +2453,8 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
             })
             .unwrap_or(false);
         s.set_mini_blur(on);
+        #[cfg(target_os = "linux")]
+        w.with_winit_window(|w| super::frame(w, mini, s.get_translucent()));
     }
 }
 

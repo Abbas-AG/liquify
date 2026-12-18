@@ -38,6 +38,10 @@ pub struct Params {
     /// Whether a two-stop gradient's endpoints are premultiplied (see
     /// [`set_two_stop_colors`](Self::set_two_stop_colors)).
     pub(crate) gradient_premultiplied: bool,
+    /// LIQUIFY-PATCH (0.4): a Liquid Glass union (see `Glass::union`): two more shapes'
+    /// rects, their radii, the blend and the mode ([`GLASS_UNION_DRAW`](super::GLASS_UNION_DRAW),
+    /// [`GLASS_UNION_ERASE`](super::GLASS_UNION_ERASE), or 0: one shape). `frag[16..19]`.
+    pub(crate) glass_union: [f32; 12],
 }
 
 /// Where both backends' uniform arrays keep [`Params::gradient_premultiplied`]:

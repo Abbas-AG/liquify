@@ -44,11 +44,62 @@ pub struct EffectsSettings {
     pub reverb: u8,
     /// Reverb level (0–1).
     pub reverb_mix: f32,
+    /// Slowed + reverb: songs Liquify plays itself go slower and lower (speed and pitch
+    /// together, as a record played slow), in a reverb of their own.
+    pub slow: SlowReverb,
+}
+
+/// Slowed + reverb's sound. The defaults are the sweet spot for Iraqi songs the user tuned:
+/// 0.865× (about 2.5 semitones down), 30 % wet, a 3 s tail after 38 ms, the reverb kept off
+/// the bass (250 Hz) and the hiss (5.2 kHz) so the voice stays in front.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SlowReverb {
+    pub on: bool,
+    /// Playback speed, 0.70–1.00.
+    pub speed: f32,
+    /// How much reverb, 0–1.
+    pub wet: f32,
+    /// Seconds for the tail to fall 60 dB, 0.5–6.
+    pub decay: f32,
+    /// Milliseconds before the reverb starts, 0–100.
+    pub predelay: f32,
+    /// Below this the reverb is cut (Hz, 20–600).
+    pub low_cut: f32,
+    /// Above this the reverb is cut (Hz, 1500–12000).
+    pub high_cut: f32,
+}
+
+impl Default for SlowReverb {
+    fn default() -> Self {
+        Self { on: false, speed: 0.865, wet: 0.30, decay: 3.0, predelay: 38.0, low_cut: 250.0, high_cut: 5200.0 }
+    }
+}
+
+impl SlowReverb {
+    /// The tuned sound back, on or off as it was.
+    pub fn reset(&mut self) {
+        *self = Self { on: self.on, ..Self::default() };
+    }
+
+    fn sanitized(self) -> Self {
+        let d = Self::default();
+        let fit = |v: f32, lo: f32, hi: f32, dflt: f32| if v.is_finite() { v.clamp(lo, hi) } else { dflt };
+        Self {
+            on: self.on,
+            speed: fit(self.speed, 0.70, 1.0, d.speed),
+            wet: fit(self.wet, 0.0, 1.0, d.wet),
+            decay: fit(self.decay, 0.5, 6.0, d.decay),
+            predelay: fit(self.predelay, 0.0, 100.0, d.predelay),
+            low_cut: fit(self.low_cut, 20.0, 600.0, d.low_cut),
+            high_cut: fit(self.high_cut, 1500.0, 12000.0, d.high_cut),
+        }
+    }
 }
 
 impl Default for EffectsSettings {
     fn default() -> Self {
-        Self { enabled: false, preset: "flat".into(), bass: 0.0, eq: [0.0; 7], width: 1.0, reverb: 0, reverb_mix: 0.25 }
+        Self { enabled: false, preset: "flat".into(), bass: 0.0, eq: [0.0; 7], width: 1.0, reverb: 0, reverb_mix: 0.25, slow: SlowReverb::default() }
     }
 }
 
@@ -83,7 +134,13 @@ impl EffectsSettings {
         self.width = if self.width.is_finite() { self.width.clamp(0.0, 2.0) } else { 1.0 };
         self.reverb = self.reverb.min(3);
         self.reverb_mix = if self.reverb_mix.is_finite() { self.reverb_mix.clamp(0.0, 1.0) } else { 0.25 };
+        self.slow = self.slow.sanitized();
         self
+    }
+
+    /// The speed songs Liquify decodes itself play at.
+    pub fn speed(&self) -> f32 {
+        if self.enabled && self.slow.on { self.slow.speed } else { 1.0 }
     }
 
     /// Gain before the filters, so boosts get headroom instead of clipping:

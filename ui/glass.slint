@@ -65,7 +65,32 @@ export component GlassMaterial inherits Rectangle {
     in property <float> glow;
     in property <length> glow-x;
     in property <length> glow-y;
+    // Up to two more shapes (from this one's origin) drawn as one liquid body with it:
+    // closer than `join-smooth` they flow together through a neck that thins and parts as
+    // they move apart (SwiftUI's GlassEffectContainer; see vendor/femtovg glass.rs).
+    in property <length> join-a-x;
+    in property <length> join-a-y;
+    in property <length> join-a-width;
+    in property <length> join-a-height;
+    in property <length> join-a-radius;
+    in property <length> join-b-x;
+    in property <length> join-b-y;
+    in property <length> join-b-width;
+    in property <length> join-b-height;
+    in property <length> join-b-radius;
+    in property <length> join-smooth: 18px;
     border-radius: radius;
+    glass-join-a-x: join-a-x;
+    glass-join-a-y: join-a-y;
+    glass-join-a-width: join-a-width;
+    glass-join-a-height: join-a-height;
+    glass-join-a-radius: join-a-radius;
+    glass-join-b-x: join-b-x;
+    glass-join-b-y: join-b-y;
+    glass-join-b-width: join-b-width;
+    glass-join-b-height: join-b-height;
+    glass-join-b-radius: join-b-radius;
+    glass-join-smooth: join-smooth;
     // On a touch screen (a phone's tiled GPU), Clear glass is rim glass (5):
     // the same rim, light and tint without reading what's beneath, which
     // would cost a copy of the whole frame each (see vendor/femtovg glass.rs).
@@ -122,6 +147,20 @@ export component GlassSurface inherits Rectangle {
     // Glass floating over content takes the clicks on its empty parts, so
     // they never fall through to whatever scrolls beneath it.
     in property <bool> blocks: true;
+    // Up to two more shapes (from this one's origin) drawn as one liquid body with it:
+    // closer than `join-smooth` they flow together through a neck that thins and parts as
+    // they move apart (SwiftUI's GlassEffectContainer; see vendor/femtovg glass.rs).
+    in property <length> join-a-x;
+    in property <length> join-a-y;
+    in property <length> join-a-width;
+    in property <length> join-a-height;
+    in property <length> join-a-radius;
+    in property <length> join-b-x;
+    in property <length> join-b-y;
+    in property <length> join-b-width;
+    in property <length> join-b-height;
+    in property <length> join-b-radius;
+    in property <length> join-smooth: 18px;
     out property <bool> hovered: hover.has-hover;
     property <angle> light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
     property <float> glow: interactive && hover.has-hover ? 0.35 : 0;
@@ -147,6 +186,17 @@ export component GlassSurface inherits Rectangle {
         glow-x: hover.mouse-x;
         glow-y: hover.mouse-y;
         opacity: root.fade;
+        join-a-x: root.join-a-x;
+        join-a-y: root.join-a-y;
+        join-a-width: root.join-a-width;
+        join-a-height: root.join-a-height;
+        join-a-radius: root.join-a-radius;
+        join-b-x: root.join-b-x;
+        join-b-y: root.join-b-y;
+        join-b-width: root.join-b-width;
+        join-b-height: root.join-b-height;
+        join-b-radius: root.join-b-radius;
+        join-smooth: root.join-smooth;
     }
     // Liquify Frozen: frost along the glass's top edge, a cold light settling on it.
     if State.frozen && root.height > 24px: Rectangle {
@@ -563,6 +613,32 @@ export component GlassTabs inherits Rectangle {
         self.forward = root.left-target > root.last;
         self.last = root.left-target;
     }
+    // A tap on another tab: a drop of the lens stays behind where it was, joined to the lens
+    // as it pulls away, then parts from it and is drawn back into the bar.
+    property <int> last-idx: root.idx;
+    changed idx => {
+        if !root.dragging && root.idx >= 0 && root.last-idx >= 0 && Motion.full {
+            root.drop-x = 4px + root.seg * root.last-idx;
+            root.drop-t0 = animation-tick();
+            root.drop-on = true;
+            drop-end.running = false;
+            drop-end.running = true;
+        }
+        root.last-idx = root.idx;
+    }
+    property <length> drop-x;
+    property <duration> drop-t0;
+    property <bool> drop-on;
+    // (Read only while it lasts: animation-tick() redraws every frame it's read.)
+    property <float> drop-p: root.drop-on ? clamp((animation-tick() - root.drop-t0) / 480ms, 0, 1) : 1;
+    // It holds its size a moment (joined to the lens leaving), then shrinks away.
+    property <float> drop-k: 1 - clamp((root.drop-p - 0.18) / 0.82, 0, 1);
+    property <float> drop-s: root.drop-k * root.drop-k * (3 - 2 * root.drop-k);
+    drop-end := Timer {
+        interval: 500ms;
+        running: false;
+        triggered => { root.drop-on = false; self.running = false; }
+    }
     // Jelly: while dragged, the edge in front stays under the finger and the
     // edge behind chases it, so a quick drag pulls the lens long and thin and
     // it draws back together when the finger stops. The chase is an ease-out,
@@ -621,6 +697,13 @@ export component GlassTabs inherits Rectangle {
         refraction: 10px + 10px * root.lift;
         specular: true;
         light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+        property <length> drop-h: (root.height - 8px) * root.drop-s;
+        join-a-width: root.drop-on ? root.seg * root.drop-s : 0px;
+        join-a-height: self.drop-h;
+        join-a-x: root.drop-x + root.seg * (1 - root.drop-s) / 2 - self.x;
+        join-a-y: (root.height - self.drop-h) / 2 - self.y;
+        join-a-radius: self.drop-h / 2;
+        join-smooth: 22px;
     }
     for label[i] in root.labels: Tap {
         accessible-role: tab;

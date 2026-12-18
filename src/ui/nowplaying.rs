@@ -218,7 +218,8 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_can_seek(np.can_seek);
     let spotify_track = np.target.starts_with("spotify:track:");
     s.set_np_has_album(!np.album_uri.is_empty());
-    s.set_np_has_artist(np.artist_uri.starts_with("spotify:artist:") || np.artist_uri.starts_with("ytmusic:artist:"));
+    // (Without an id, the artist is looked up by name: see actions::open_artist.)
+    s.set_np_has_artist(!np.artist.trim().is_empty());
     s.set_np_youtube(crate::core::youtube::is_youtube(&np.target));
     let was_target = c.np.target.clone();
     c.np = np.clone();

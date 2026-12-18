@@ -439,6 +439,32 @@ component Sidebar inherits Rectangle {
     animate lens-bottom { duration: root.down ? Motion.layout * 0.85 : Motion.release; easing: spring(0.3); }
     // Stretched between two items it thins, like a drop pulled long.
     property <float> lens-stretch: max(0, (root.lens-bottom - root.lens-top - root.item-h) / root.item-h);
+    // A jump to another item leaves a drop of the lens behind, joined to it as it pulls
+    // away, then parted and drawn back into the panel (as GlassTabs' lens does).
+    property <length> drop-y;
+    property <duration> drop-t0;
+    property <bool> drop-on;
+    property <float> drop-p: root.drop-on ? clamp((animation-tick() - root.drop-t0) / 480ms, 0, 1) : 1;
+    property <float> drop-k: 1 - clamp((root.drop-p - 0.18) / 0.82, 0, 1);
+    property <float> drop-s: root.drop-k * root.drop-k * (3 - 2 * root.drop-k);
+    property <int> last-sel: root.sel;
+    property <length> last-target: root.target;
+    changed sel => {
+        if root.sel >= 0 && root.last-sel >= 0 && Motion.full {
+            root.drop-y = root.last-target;
+            root.drop-t0 = animation-tick();
+            root.drop-on = true;
+            drop-end.running = false;
+            drop-end.running = true;
+        }
+        root.last-sel = root.sel;
+        root.last-target = root.target;
+    }
+    drop-end := Timer {
+        interval: 500ms;
+        running: false;
+        triggered => { root.drop-on = false; self.running = false; }
+    }
 
     GlassSurface {
         material: 2;
@@ -459,6 +485,14 @@ component Sidebar inherits Rectangle {
         light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
         opacity: root.sel >= 0 ? 1 : 0;
         animate opacity { duration: Motion.fade; }
+        property <length> drop-w: (parent.width - 20px) * root.drop-s;
+        property <length> drop-h: root.item-h * root.drop-s;
+        join-a-width: root.drop-on ? self.drop-w : 0px;
+        join-a-height: self.drop-h;
+        join-a-x: (parent.width - self.drop-w) / 2 - self.x;
+        join-a-y: root.drop-y + (root.item-h - self.drop-h) / 2 - self.y;
+        join-a-radius: min(13px, self.drop-h / 2);
+        join-smooth: 22px;
     }
     // back / forward / collapse
     HorizontalLayout {
@@ -581,6 +615,23 @@ component Sidebar inherits Rectangle {
 // beneath it and is refracted at its rim.
 component PlayerBar inherits Rectangle {
     in property <int> size-class;   // 0 compact, 1 medium, 2 wide
+    // Glass that comes out of the bar (a message, the network pill on a phone): drawn as one
+    // body with it, so it rises out of the bar as a drop and sinks back into it.
+    in property <length> join-a-x;
+    in property <length> join-a-y;
+    in property <length> join-a-width;
+    in property <length> join-a-height;
+    in property <length> join-a-radius;
+    in property <length> join-b-x;
+    in property <length> join-b-y;
+    in property <length> join-b-width;
+    in property <length> join-b-height;
+    in property <length> join-b-radius;
+    // Launch: it rises into place and settles.
+    property <float> boot: State.launched ? 1 : 0;
+    animate boot { duration: State.launched && Motion.full ? 700ms : 0ms; delay: State.launched ? 40ms : 0ms; easing: spring(0.32); }
+    transform-scale: 0.9 + 0.1 * root.boot;
+    transform-origin: { x: root.width / 2, y: root.height };
     property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
     // Compact mode's progress line spans the bar less 24px a side (below).
     function report-width() { if root.size-class == 0 { State.bar-progress-width = root.width - 48px; } }
@@ -593,6 +644,17 @@ component PlayerBar inherits Rectangle {
         elevated: true;
         specular: true;
         interactive: true;
+        join-a-x: root.join-a-x;
+        join-a-y: root.join-a-y;
+        join-a-width: root.join-a-width;
+        join-a-height: root.join-a-height;
+        join-a-radius: root.join-a-radius;
+        join-b-x: root.join-b-x;
+        join-b-y: root.join-b-y;
+        join-b-width: root.join-b-width;
+        join-b-height: root.join-b-height;
+        join-b-radius: root.join-b-radius;
+        join-smooth: 26px;
     }
     // (Frozen) snow settled on the card
     SnowCap { x: 0; y: 0; width: parent.width; radius: min(Theme.r-xl, root.height / 2); }
@@ -735,7 +797,14 @@ component PlayerBar inherits Rectangle {
                             background: Theme.accent.with-alpha(0.25);
                             ad-text := Text { text: "AD"; color: Theme.text; font-size: 10px; font-weight: 800; letter-spacing: 0.6px; horizontal-alignment: center; vertical-alignment: center; }
                         }
-                        TickerText { text: State.np-active ? State.np-artist : "Pick something to play"; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text-2; font-size: 12.5px; }
+                        // The artist's name opens their page (on a phone the bar opens Now Playing).
+                        bar-artist := Tap {
+                            height: bar-artist-t.preferred-height;
+                            active: !State.touch && State.np-has-artist;
+                            accessible-label: "Go to " + State.np-artist;
+                            clicked => { State.open-np-artist(); }
+                            bar-artist-t := TickerText { width: parent.width; text: State.np-active ? State.np-artist : "Pick something to play"; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: bar-artist.has-hover && bar-artist.active ? Theme.text : Theme.text-2; font-size: 12.5px; }
+                        }
                     }
                 }
             }
@@ -1068,7 +1137,7 @@ component NowPlaying inherits Rectangle {
         height: 44px;
         padding-left: 18px;
         // (Clear of the window's own buttons, top right.)
-        padding-right: State.phone ? 18px : 136px;
+        padding-right: State.phone ? 18px : State.chrome-right;
         spacing: 10px;
         GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.chevron-down; icon-size: 20px; clicked => { State.np-expanded = false; } }
         VerticalLayout {
@@ -1429,44 +1498,88 @@ component NowPlaying inherits Rectangle {
 
 // ------------------------------------------------------------------ Title bar
 // Minimize, maximize and close, in Liquify's glass, at the window's top right.
-component WindowButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> label;
-    in property <bool> danger;
-    callback clicked();
-    width: 30px;
-    height: 28px;
-    ta := Tap {
-        accessible-label: root.label;
-        clicked => { root.clicked(); }
-        Rectangle {
-            border-radius: 14px;
-            background: root.danger ? #e5484d : Theme.text;
-            opacity: ta.pressed ? (root.danger ? 1 : 0.16) : ta.has-hover ? (root.danger ? 0.9 : 0.1) : 0;
-            animate opacity { duration: Motion.fade; }
-        }
-        Icon {
-            x: (parent.width - self.width) / 2;
-            y: (parent.height - self.height) / 2;
-            source: root.icon;
-            width: 13px;
-            height: 13px;
-            tint: root.danger && (ta.has-hover || ta.pressed) ? #ffffff : Theme.text-2;
-        }
+// Liquify's own title bar buttons: three glass circles the size of a page's header buttons,
+// on its title's line. At rest they flow together into one capsule; the pointer over them
+// parts them into three drops that reach for each other, the one under it swells (SwiftUI's
+// GlassEffectContainer morph); leaving, they run back together.
+component WindowControls inherits Rectangle {
+    property <length> d: 40px;
+    property <bool> open: min-t.has-hover || max-t.has-hover || close-t.has-hover;
+    property <length> gap: root.open ? 14px : 2px;
+    animate gap { duration: Motion.full ? (root.open ? 420ms : 620ms) : 0ms; easing: spring(0.34); }
+    // Hover swells a drop, a press sinks it.
+    property <length> s0: root.d + (min-t.pressed ? -3px : min-t.has-hover ? 4px : 0px);
+    property <length> s1: root.d + (max-t.pressed ? -3px : max-t.has-hover ? 4px : 0px);
+    property <length> s2: root.d + (close-t.pressed ? -3px : close-t.has-hover ? 4px : 0px);
+    animate s0, s1, s2 { duration: Motion.release; easing: spring(0.3); }
+    // Coming in (launch): the three drops grow out of one.
+    property <float> boot: State.launched ? 1 : 0;
+    animate boot { duration: State.launched && Motion.full ? 780ms : 0ms; delay: State.launched ? 60ms : 0ms; easing: spring(0.36); }
+    property <length> c0: root.d / 2 + (root.d + root.gap) * (1 - root.boot);
+    property <length> c1: root.d / 2 + (root.d + root.gap);
+    property <length> c2: root.d / 2 + 2 * (root.d + root.gap) - (root.d + root.gap) * (1 - root.boot);
+    property <float> size: 0.55 + 0.45 * root.boot;
+    width: 3 * root.d + 2 * root.gap;
+    height: root.d;
+    // One shadow under the capsule.
+    Rectangle {
+        border-radius: root.d / 2;
+        background: #00000001;
+        drop-shadow-blur: 22px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.dark ? #0000004d : #1b1e2a1f;
+        opacity: root.boot;
     }
-}
-
-component WindowButtons inherits Rectangle {
-    width: row.preferred-width;
-    height: 36px;
-    GlassSurface { material: 2; radius: 18px; elevated: true; }
-    row := HorizontalLayout {
-        padding: 4px;
-        spacing: 2px;
-        WindowButton { label: "Minimize"; icon: Icons.minimize; clicked => { State.window-minimize(); } }
-        WindowButton { label: State.maximized ? "Restore" : "Maximize"; icon: State.maximized ? Icons.restore : Icons.maximize; clicked => { State.window-maximize(); } }
-        WindowButton { label: "Close"; icon: Icons.close; danger: true; clicked => { State.window-close(); } }
+    glass := GlassMaterial {
+        width: root.s0 * root.size;
+        height: self.width;
+        x: root.c0 - self.width / 2;
+        y: (root.d - self.height) / 2;
+        material: 2;
+        radius: self.width / 2;
+        refraction: 22px;
+        specular: true;
+        light: GlassMath.light(self.absolute-position.x + root.width / 2, self.absolute-position.y + root.d / 2);
+        join-a-width: root.s1 * root.size;
+        join-a-height: root.s1 * root.size;
+        join-a-x: root.c1 - root.s1 * root.size / 2 - self.x;
+        join-a-y: (root.d - root.s1 * root.size) / 2 - self.y;
+        join-a-radius: root.s1 * root.size / 2;
+        join-b-width: root.s2 * root.size;
+        join-b-height: root.s2 * root.size;
+        join-b-x: root.c2 - root.s2 * root.size / 2 - self.x;
+        join-b-y: (root.d - root.s2 * root.size) / 2 - self.y;
+        join-b-radius: root.s2 * root.size / 2;
+        join-smooth: 20px;
     }
+    // Close reddens under the pointer.
+    Rectangle {
+        width: root.s2 * root.size - 6px;
+        height: self.width;
+        x: root.c2 - self.width / 2;
+        y: (root.d - self.height) / 2;
+        border-radius: self.width / 2;
+        background: #e5484d;
+        opacity: close-t.pressed ? 1 : close-t.has-hover ? 0.88 : 0;
+        animate opacity { duration: Motion.fade; }
+    }
+    for b[i] in [
+        { label: "Minimize", icon: Icons.minimize },
+        { label: State.maximized ? "Restore" : "Maximize", icon: State.maximized ? Icons.restore : Icons.maximize },
+        { label: "Close", icon: Icons.close },
+    ]: Icon {
+        x: (i == 0 ? root.c0 : i == 1 ? root.c1 : root.c2) - self.width / 2;
+        y: (root.d - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        source: b.icon;
+        opacity: root.boot;
+        tint: i == 2 && (close-t.has-hover || close-t.pressed) ? #ffffff : Theme.text-2;
+    }
+    // The hit areas share the whole width (no gaps), and don't move while pressed.
+    min-t := Tap { x: 0; width: root.width / 3; accessible-label: "Minimize"; clicked => { State.window-minimize(); } }
+    max-t := Tap { x: root.width / 3; width: root.width / 3; accessible-label: State.maximized ? "Restore" : "Maximize"; clicked => { State.window-maximize(); } }
+    close-t := Tap { x: 2 * root.width / 3; width: root.width / 3; accessible-label: "Close"; clicked => { State.window-close(); } }
 }
 
 // ------------------------------------------------------------------ Mini player (window mode)
@@ -1532,7 +1645,14 @@ component MiniPlayer inherits Rectangle {
                 alignment: center;
                 spacing: 2px;
                 TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-size: 15px; font-weight: 700; }
-                TickerText { text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text-2; font-size: 12.5px; }
+                mini-artist := Tap {
+                    height: mini-artist-t.preferred-height;
+                    active: State.np-has-artist;
+                    accessible-label: "Go to " + State.np-artist;
+                    // (Their page is in the whole window.)
+                    clicked => { State.toggle-mini(); State.open-np-artist(); }
+                    mini-artist-t := TickerText { width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: mini-artist.has-hover && mini-artist.active ? Theme.text : Theme.text-2; font-size: 12.5px; }
+                }
                 GlassSlider { progress-slot: 3; height: 22px; value: root.progress; track-height: 4px; fill: Theme.text; thumb-always: false; interactive: State.np-active && State.np-can-seek; changed(v) => { State.seek(v * State.np-duration-ms); } }
                 HorizontalLayout {
                     spacing: 6px;
@@ -1560,16 +1680,26 @@ component ContextMenu inherits Rectangle {
     height: State.menu-entries.length * State.menu-item-h + 12px;
     x: State.menu-x;
     y: State.menu-y;
-    transform-origin: { x: 0px, y: 0px };
-    transform-scale: root.shown ? 1.0 : 0.86;
-    animate transform-scale { duration: Motion.press; easing: spring(0.2); }
+    // It grows out of a drop of glass where it was opened (SwiftUI's glass materializing),
+    // with a little overshoot, its entries pouring in as it opens.
+    property <float> grow: root.shown ? 1 : 0;
+    animate grow { duration: Motion.full ? 520ms : 0ms; easing: spring(0.28); }
     GlassSurface {
+        width: 36px + (root.width - 36px) * root.grow;
+        height: 36px + (root.height - 36px) * root.grow;
         material: 2;
         radius: 18px;
         elevated: true;
         fade: root.shown ? 1 : 0;
-        animate fade { duration: 120ms; }
-        VerticalLayout {
+        animate fade { duration: 90ms; }
+        Rectangle {
+          clip: true;
+          border-radius: 18px;
+          VerticalLayout {
+            x: 0;
+            y: 0;
+            width: root.width;
+            height: root.height;
             padding: 6px;
             for m[mi] in State.menu-entries: item := Tap {
                 accessible-label: m.label;
@@ -1599,6 +1729,7 @@ component ContextMenu inherits Rectangle {
                     if m.checked: Icon { y: (parent.height - self.height) / 2; source: Icons.check; width: 15px; height: 15px; tint: Theme.accent; }
                 }
             }
+          }
         }
     }
 }
@@ -1616,7 +1747,11 @@ export component AppWindow inherits Window {
     no-frame: !State.touch;
     resize-border-width: State.mini-mode || State.maximized ? 0px : 6px;
     always-on-top: State.mini-mode;
-    background: State.translucent || State.mini-mode ? transparent : Theme.base;
+    // Not maximized, the window has round corners (concentric with the sidebar's, 12 px in),
+    // a glass rim and KWin's shadow (set from Rust). Windows rounds its own corners.
+    property <bool> framed: !State.touch && !State.windows && !State.maximized;
+    property <length> frame-r: 36px;
+    background: State.translucent || State.mini-mode || root.framed ? transparent : Theme.base;
     default-font-family: Theme.font;
     default-font-size: 14px;
 
@@ -1648,6 +1783,10 @@ export component AppWindow inherits Window {
     animate side-w { duration: Motion.sheet; easing: spring(0.14); }
     property <int> bar-class: self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
     property <bool> np-covers: State.np-expanded && np-y <= 0.5px;
+    // Launch: the glass settles into place and the page rises in (a quick spring, nothing
+    // to wait for: it can be used at once).
+    property <float> boot: State.launched ? 1 : 0;
+    animate boot { duration: State.launched && Motion.full ? 640ms : 0ms; easing: spring(0.3); }
     // Mirrors the sheet's position (its animated y), read by np-covers.
     property <length> np-y: State.np-expanded ? State.np-drag : self.height + 40px;
     animate np-y { duration: State.np-dragging ? 0ms : Motion.sheet; easing: spring(0.1); }
@@ -1659,6 +1798,9 @@ export component AppWindow inherits Window {
         }
 
         if !State.mini-mode: Rectangle {
+          border-radius: root.framed ? root.frame-r : 0px;
+          clip: root.framed;
+          background: root.framed && !State.translucent ? Theme.base : transparent;
           // Everything beneath a fully open Now Playing sheet is hidden:
           // the renderer has no occlusion culling, and the shell's glass
           // would otherwise be drawn under the opaque sheet every frame.
@@ -1682,7 +1824,8 @@ export component AppWindow inherits Window {
                 page := Rectangle {
                     // Tabs swap at once (as a tab bar does); opening a list or going back
                     // from one slides a little, quickly, from where it comes.
-                    opacity: State.entering ? 0.4 : 1;
+                    opacity: (State.entering ? 0.4 : 1) * clamp(root.boot * 1.6 - 0.2, 0, 1);
+                    y: (1 - root.boot) * 22px;
                     x: State.entering ? 20px * State.nav-dir : 0px;
                     animate opacity { duration: State.entering ? 0ms : (Motion.full ? 160ms : 0ms); easing: ease-out; }
                     animate x { duration: State.entering ? 0ms : (Motion.full ? 200ms : 0ms); easing: ease-out; }
@@ -1699,6 +1842,8 @@ export component AppWindow inherits Window {
             if !root.phone: Sidebar {
                 x: 12px;
                 y: 12px;
+                transform-origin: { x: 0px, y: self.height / 2 };
+                transform-scale: 0.92 + 0.08 * root.boot;
                 width: root.side-w;
                 height: parent.height - 24px - (root.bar-class == 0 ? 92px : 0px);
                 collapsed: root.collapsed;
@@ -1707,13 +1852,15 @@ export component AppWindow inherits Window {
             if root.phone: PhoneNav {
                 x: 10px;
                 y: root.nav-y;
+                transform-origin: { x: self.width / 2, y: self.height };
+                transform-scale: 0.9 + 0.1 * root.boot;
                 width: parent.width - 20px;
                 height: root.nav-h;
             }
 
             // The top edge moves the window (twice quickly: maximize), as a title bar does.
             if !root.phone: TouchArea {
-                height: 24px;
+                height: 28px;
                 y: 0;
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
@@ -1730,6 +1877,13 @@ export component AppWindow inherits Window {
                 y: root.phone ? root.nav-y - self.height - 8px : parent.height - self.height - 14px;
                 animate y { duration: Motion.sheet; easing: spring(0.2); }
                 size-class: root.bar-class;
+                // The message (and on a phone the network pill) while out of the bar's middle.
+                property <bool> toast-out: toast.liquid && toast.y + toast.height / 2 < self.y + self.height / 2 - 0.5px;
+                join-a-x: toast.x - self.x;
+                join-a-y: toast.y - self.y;
+                join-a-width: self.toast-out ? toast.width : 0px;
+                join-a-height: toast.height;
+                join-a-radius: toast.radius;
             }
 
             // On a phone there's no room for it in a page's title row: it floats
@@ -1741,21 +1895,36 @@ export component AppWindow inherits Window {
                 animate y { duration: Motion.release; easing: spring(0.25); }
             }
 
+            // A message rises out of the player bar as a drop of its glass, joined to it by a
+            // neck that thins and parts; it sinks back in when it goes. (With Reduce
+            // Transparency it's a solid card of its own, as before.)
             toast := GlassSurface {
                 property <bool> show: State.toast-visible;
+                property <bool> liquid: !State.reduce-transparency;
                 // A phone gives a message the screen's width and a second line
                 // rather than cutting it short.
-                width: State.phone ? parent.width - 32px : min(parent.width - 60px, tl.preferred-width + 16px);
-                height: State.phone ? max(46px, tl.preferred-height) : 46px;
+                property <length> full-w: State.phone ? parent.width - 32px : min(parent.width - 60px, tl.preferred-width + 16px);
+                property <length> full-h: State.phone ? max(46px, tl.preferred-height) : 46px;
+                // Inside the bar, well clear of its edges (it is part of the bar there).
+                property <length> in-w: min(self.full-w, player-bar.width - 64px);
+                property <length> in-h: max(12px, min(self.full-h, player-bar.height - 44px));
+                width: show || !liquid ? self.full-w : self.in-w;
+                height: show || !liquid ? self.full-h : self.in-h;
                 x: (parent.width - self.width) / 2;
-                y: show ? player-bar.y - self.height - 14px : parent.height + 10px;
+                y: show ? player-bar.y - self.full-h - 14px
+                    : liquid ? player-bar.y + (player-bar.height - self.in-h) / 2
+                    : parent.height + 10px;
                 fade: show ? 1 : 0;
-                transform-scale: show ? 1.0 : 0.9;
-                animate y, transform-scale { duration: Motion.release; easing: spring(0.25); }
-                animate fade { duration: Motion.fade; }
-                radius: 23px;
-                material: 2;
-                elevated: true;
+                transform-scale: show || liquid ? 1.0 : 0.9;
+                animate y { duration: Motion.full ? (show ? 620ms : 520ms) : 0ms; easing: spring(0.26); }
+                animate width, height { duration: Motion.full ? 520ms : 0ms; easing: spring(0.26); }
+                animate transform-scale { duration: Motion.release; easing: spring(0.25); }
+                // The words come once it has left the bar, and go before it sinks.
+                animate fade { duration: show ? 220ms : 120ms; delay: show && Motion.full ? 140ms : 0ms; }
+                // Its glass is drawn by the bar's (joined), or its own card.
+                material: liquid ? 0 : 2;
+                elevated: !liquid;
+                radius: min(23px, self.height / 2);
                 tl := HorizontalLayout {
                     padding-left: 18px;
                     padding-right: 6px;
@@ -1877,8 +2046,21 @@ export component AppWindow inherits Window {
                     }
                 }
             }
-            // Above everything, the full player too.
-            if !root.phone: WindowButtons { x: parent.width - self.width - 10px; y: 6px; }
+            // Above everything, the full player too: on the line of the page's title (or the
+            // full player's header) and the size of the buttons there.
+            if !root.phone: WindowControls {
+                x: parent.width - self.width - 16px;
+                y: root.np-covers ? 18px : 31px;
+                animate y { duration: Motion.sheet; easing: spring(0.2); }
+            }
+            // The window's edge: a hairline of glass, lit from above.
+            if root.framed: Rectangle {
+                border-radius: root.frame-r;
+                border-width: 1px;
+                border-color: Theme.dark
+                    ? @linear-gradient(180deg, #ffffff38 0%, #ffffff14 35%, #ffffff0d 100%)
+                    : @linear-gradient(180deg, #ffffffb3 0%, #0000001a 30%, #00000024 100%);
+            }
         }
 
         if State.mini-mode: MiniPlayer { }

@@ -12,6 +12,9 @@
 //!   the next track starts on the very next sample. If the next file needs a
 //!   different output rate (and rate matching is on) the engine falls back to
 //!   a normal stop-and-reopen transition instead.
+//! * Crossfade (when set): the next file starts on a second player that many
+//!   seconds before the end, fading in while the song ending fades out, each
+//!   inside its own stream, sample by sample (dsp::FxSource).
 
 use parking_lot::Mutex;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
@@ -64,6 +67,8 @@ enum Cmd {
     Volume(u8),
     Device(String),
     MatchRate(bool),
+    /// Songs blend into each other over this long (None: one after the other).
+    Crossfade(Option<Duration>),
     /// The output reports that it's gone (see [`open_sink`]).
     Lost,
 }
@@ -212,6 +217,9 @@ impl LocalAudio {
     pub fn match_rate(&self, on: bool) {
         let _ = self.tx.send(Cmd::MatchRate(on));
     }
+    pub fn crossfade(&self, over: Option<Duration>) {
+        let _ = self.tx.send(Cmd::Crossfade(over));
+    }
 }
 
 struct Engine {
@@ -222,6 +230,14 @@ struct Engine {
     match_rate: bool,
     sink: Option<(MixerDeviceSink, u32)>, // (sink, requested rate or 0)
     player: Option<Player>,
+    /// The song playing's stream: where in the song it is.
+    ctl: Option<Arc<super::dsp::SourceCtl>>,
+    /// The song appended for gapless, its stream's.
+    appended_ctl: Option<Arc<super::dsp::SourceCtl>>,
+    /// Crossfade length, if on.
+    crossfade: Option<Duration>,
+    /// The song before, fading out under the one playing (it ends by itself).
+    fading: Option<Player>,
     playing: bool,
     current: Option<PathBuf>,
     /// Next file requested by the controller.
@@ -242,9 +258,6 @@ struct Engine {
     put_down: bool,
     /// The song waits for a sound output, and hasn't been announced (`Started`) yet.
     unannounced: bool,
-    /// Where in the song the decoder was when it joined the output (the player counts from
-    /// there).
-    offset: u64,
 }
 
 /// Playing without moving for this long: the output is opened again.
@@ -270,6 +283,10 @@ impl Engine {
             match_rate,
             sink: None,
             player: None,
+            ctl: None,
+            appended_ctl: None,
+            crossfade: None,
+            fading: None,
             playing: false,
             current: None,
             next: None,
@@ -281,13 +298,15 @@ impl Engine {
             lost,
             put_down: false,
             unannounced: false,
-            offset: 0,
         }
     }
 
-    /// Where the song is (ms).
+    /// Where the song is (ms of the song: slowed, it moves slower than the clock).
     fn pos(&self) -> u64 {
-        self.player.as_ref().map_or(0, |p| self.offset + p.get_pos().as_millis() as u64)
+        match (&self.player, &self.ctl) {
+            (Some(_), Some(c)) => c.pos_ms(),
+            _ => 0,
+        }
     }
 
     fn emit(&self, e: LocalEvent) {
@@ -312,6 +331,10 @@ impl Engine {
         if let Some(p) = self.player.take() {
             p.stop();
         }
+        if let Some(p) = self.fading.take() {
+            p.stop();
+        }
+        (self.ctl, self.appended_ctl) = (None, None);
         (self.waiting, self.put_down) = (false, false);
         crate::core::youtube::let_go();
     }
@@ -340,7 +363,7 @@ impl Engine {
             // carry it out, for good when that has died, and no song played after that
             // until Liquify was restarted.)
             let start_ms = if start_ms > 0 && source.try_seek(Duration::from_millis(start_ms)).is_ok() { start_ms } else { 0 };
-            self.offset = start_ms;
+            self.ctl = Some(source.ctl());
             p.append(source);
             if autoplay {
                 p.play();
@@ -391,20 +414,24 @@ impl Engine {
         }
     }
 
-    /// Append the next file to the running queue when close to the end.
+    /// Close to the end: the next file joins the running queue (gapless), or starts fading
+    /// in on a player of its own while this one fades out (crossfade).
     fn maybe_append_next(&mut self) {
         let (Some(p), Some(next)) = (&self.player, &self.next) else { return };
-        if self.appended.is_some() || p.len() != 1 {
+        if self.appended.is_some() || p.len() != 1 || self.fading.is_some() {
             return;
         }
         let (pos, dur) = {
             let s = self.state.lock();
             (s.position_ms, s.duration_ms)
         };
-        if dur == 0 || pos + 6000 < dur {
+        // A crossfade takes at most a third of a short song.
+        let blend = self.crossfade.map(|d| (d.as_millis() as u64).min(dur / 3).max(500));
+        if dur == 0 || pos + blend.unwrap_or(6000) < dur {
             return;
         }
-        match open_file(next) {
+        let next = next.clone();
+        match open_file(&next) {
             Ok(o) => {
                 let out_rate = self.state.lock().output_rate;
                 if self.match_rate && o.rate != out_rate {
@@ -413,14 +440,54 @@ impl Engine {
                     self.appended = Some((PathBuf::new(), 0)); // sentinel: don't retry
                     return;
                 }
-                p.append(super::dsp::FxSource::new(o.dec));
-                self.appended = Some((next.clone(), o.duration_ms));
+                match blend {
+                    Some(ms) => self.blend_into(next, o, ms as u32),
+                    None => {
+                        let source = super::dsp::FxSource::new(o.dec);
+                        self.appended_ctl = Some(source.ctl());
+                        p.append(source);
+                        self.appended = Some((next, o.duration_ms));
+                    }
+                }
             }
             Err(e) => {
                 log::warn!("{e}");
                 self.appended = Some((PathBuf::new(), 0));
             }
         }
+    }
+
+    /// The crossfade: `next` starts now on a player of its own, coming in over `ms` while the
+    /// song playing goes out over the same time; from here on `next` is the song.
+    fn blend_into(&mut self, next: PathBuf, o: Opened, ms: u32) {
+        let Some((sink, _)) = &self.sink else { return };
+        let incoming = Player::connect_new(sink.mixer());
+        incoming.set_volume(gain(self.volume));
+        let source = super::dsp::FxSource::new(o.dec).fading_in(ms);
+        let ctl = source.ctl();
+        incoming.append(source);
+        if self.playing {
+            incoming.play();
+        } else {
+            incoming.pause();
+        }
+        if let Some(c) = &self.ctl {
+            c.fade_out(ms);
+        }
+        self.fading = self.player.replace(incoming);
+        self.ctl = Some(ctl);
+        self.current = Some(next.clone());
+        (self.next, self.appended) = (None, None);
+        self.moved = (0, Instant::now());
+        {
+            let mut s = self.state.lock();
+            s.path = Some(next.clone());
+            s.duration_ms = o.duration_ms;
+            s.position_ms = 0;
+        }
+        self.emit(LocalEvent::Started { path: next, duration_ms: o.duration_ms, gapless: true });
+        self.emit(LocalEvent::Position(0));
+        self.last_pos_emit = Instant::now();
     }
 
     /// The output stopped taking sound: opened again, and the song goes on where it was. Tried
@@ -440,6 +507,9 @@ impl Engine {
     }
 
     fn tick(&mut self) {
+        if self.fading.as_ref().is_some_and(|f| f.empty()) {
+            self.fading = None;
+        }
         let Some(p) = &self.player else {
             // (The output didn't open again yet: see `revive`.)
             if self.playing && self.moved.1.elapsed() >= REOPEN {
@@ -478,7 +548,7 @@ impl Engine {
             self.current = Some(path.clone());
             self.appended = None;
             self.next = None;
-            self.offset = 0;
+            self.ctl = self.appended_ctl.take();
             let pos = self.pos();
             {
                 let mut s = self.state.lock();
@@ -552,6 +622,9 @@ impl Engine {
                     }
                 }
                 Some(Cmd::Play) => {
+                    if let Some(f) = &self.fading {
+                        f.play();
+                    }
                     if let Some(p) = &self.player {
                         p.play();
                         self.playing = true;
@@ -566,7 +639,7 @@ impl Engine {
                     }
                 }
                 Some(Cmd::Pause) => {
-                    if let Some(p) = &self.player {
+                    for p in self.player.iter().chain(&self.fading) {
                         p.pause();
                     }
                     self.playing = false;
@@ -601,12 +674,13 @@ impl Engine {
                 }
                 Some(Cmd::Volume(v)) => {
                     self.volume = v;
-                    if let Some(p) = &self.player {
+                    for p in self.player.iter().chain(&self.fading) {
                         p.set_volume(gain(v));
                     }
                     self.state.lock().volume = v;
                 }
                 Some(Cmd::MatchRate(on)) => self.match_rate = on,
+                Some(Cmd::Crossfade(over)) => self.crossfade = over,
                 // (One closed meanwhile, or opened again since, has nothing to say.)
                 Some(Cmd::Lost) if self.sink.is_some() => {
                     if self.playing && self.player.is_some() {
@@ -685,12 +759,16 @@ mod tests {
         assert!(open_file(&dir.path().join("missing.flac")).is_err());
     }
 
-    /// 16-bit stereo sine WAV.
+    /// 16-bit stereo sine WAV (440 Hz).
     pub fn write_wav(path: &Path, rate: u32, secs: f32) {
+        write_tone(path, rate, secs, 440.0)
+    }
+
+    pub fn write_tone(path: &Path, rate: u32, secs: f32, hz: f32) {
         let n = (rate as f32 * secs) as u32;
         let mut data = Vec::with_capacity(n as usize * 4);
         for i in 0..n {
-            let s = ((i as f32 / rate as f32 * 440.0 * std::f32::consts::TAU).sin() * 8000.0) as i16;
+            let s = ((i as f32 / rate as f32 * hz * std::f32::consts::TAU).sin() * 8000.0) as i16;
             data.extend_from_slice(&s.to_le_bytes());
             data.extend_from_slice(&s.to_le_bytes());
         }
@@ -756,6 +834,45 @@ mod live {
         assert!(end >= Duration::from_millis(2300) && end <= Duration::from_millis(3300), "ended at {end:?}");
         let st = audio.state();
         assert_eq!(st.output_rate, 48000, "output opened at the file's rate");
+        audio.stop();
+    }
+
+    /// `LIQUIFY_TEST_SINK=<null sink> cargo test -- --ignored crossfade`: a 440 Hz song blends
+    /// into an 880 Hz one over 1 s (record the sink to hear both in its last second).
+    #[test]
+    #[ignore]
+    fn crossfade_overlaps_the_songs() {
+        let sink = std::env::var("LIQUIFY_TEST_SINK").expect("set LIQUIFY_TEST_SINK");
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.wav"), dir.path().join("b.wav"));
+        tests::write_tone(&a, 48000, 3.0, 440.0);
+        tests::write_tone(&b, 48000, 3.0, 880.0);
+        let (tx, rx) = mpsc::channel();
+        let audio = LocalAudio::new(Arc::new(move |e| drop(tx.send((Instant::now(), e)))), 100, sink, true);
+        audio.crossfade(Some(Duration::from_secs(1)));
+        let t0 = Instant::now();
+        audio.load(a.clone(), 0, true);
+        audio.set_next(Some(b.clone()));
+        let (mut started, mut ended) = (vec![], None);
+        while let Ok((at, e)) = rx.recv_timeout(Duration::from_secs(8)) {
+            match e {
+                LocalEvent::Started { path, gapless, .. } => started.push((at - t0, path, gapless)),
+                LocalEvent::Ended => {
+                    ended = Some(at - t0);
+                    break;
+                }
+                LocalEvent::Error(e) => panic!("{e}"),
+                _ => {}
+            }
+        }
+        assert_eq!(started.len(), 2, "{started:?}");
+        assert!(started[1].2 && started[1].1 == b);
+        // The second song starts 1 s before the first ends (3 s): at about 2 s.
+        let blend = started[1].0;
+        assert!(blend >= Duration::from_millis(1800) && blend <= Duration::from_millis(2400), "blend at {blend:?}");
+        // and it ends 3 s after that, not 3 s after the first one ended.
+        let end = ended.expect("ended");
+        assert!(end >= blend + Duration::from_millis(2700) && end <= blend + Duration::from_millis(3600), "ended at {end:?}");
         audio.stop();
     }
 }

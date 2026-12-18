@@ -1,7 +1,7 @@
 
 precision highp float;
 
-#define UNIFORMARRAY_SIZE 16
+#define UNIFORMARRAY_SIZE 19
 
 #define TAU 6.28318530717958647692528676655900577
 
@@ -437,14 +437,15 @@ vec4 renderFillBlur() {
 
 float glassSat(float x) { return clamp(x, 0.0, 1.0); }
 
-// Signed distance to the continuous-corner outline (negative inside) and
-// the outward normal: a superellipse corner of box `a` and exponent `n`,
-// as glass_corner() in src/glass.rs computes them.
-vec3 glassField(vec2 p) {
-    vec2 b = glassSize * 0.5;
-    vec2 c = p - glassOrigin - b;
+// Signed distance to the continuous-corner outline of a box at `origin` of
+// `size` with corner radius `rad` (negative inside) and the outward normal: a
+// superellipse corner of box `a` and exponent `n`, as glass_corner() in
+// src/glass.rs computes them.
+vec3 glassBoxField(vec2 p, vec2 origin, vec2 size, float rad) {
+    vec2 b = size * 0.5;
+    vec2 c = p - origin - b;
     float halfMin = min(b.x, b.y);
-    float r = clamp(glassRadius, 0.0, halfMin);
+    float r = clamp(rad, 0.0, halfMin);
     vec2 s = vec2(c.x < 0.0 ? -1.0 : 1.0, c.y < 0.0 ? -1.0 : 1.0);
     float a = r > 0.001 ? min(1.8125 * r, halfMin) : 0.0;
     vec2 q = abs(c) - (b - vec2(a));
@@ -460,6 +461,34 @@ vec3 glassField(vec2 p) {
     float d = max(q.x, q.y) - a;
     vec2 normal = q.x > q.y ? vec2(s.x, 0.0) : vec2(0.0, s.y);
     return vec3(d, normal);
+}
+
+// LIQUIFY-PATCH (0.4): glass shapes flowing together (see Glass::union).
+#define glassUnionA frag[16]
+#define glassUnionB frag[17]
+#define glassUnionRadii frag[18].xy
+#define glassUnionBlend frag[18].z
+#define glassUnionMode frag[18].w
+
+// The smooth minimum of two fields (a polynomial smin of width k): the outline
+// rounds into a neck where they come within k of each other. Its gradient is
+// exactly the two normals mixed by the same weight.
+vec3 glassMerge(vec3 a, vec3 b, float k) {
+    float h = glassSat(0.5 + 0.5 * (b.x - a.x) / k);
+    float d = mix(b.x, a.x, h) - k * h * (1.0 - h);
+    vec2 n = mix(b.yz, a.yz, h);
+    float l = length(n);
+    return vec3(d, l > 1e-4 ? n / l : a.yz);
+}
+
+vec3 glassField(vec2 p) {
+    vec3 f = glassBoxField(p, glassOrigin, glassSize, glassRadius);
+    if (glassUnionMode > 0.5) {
+        float k = max(glassUnionBlend, 1e-3);
+        if (glassUnionA.z > 0.0) f = glassMerge(f, glassBoxField(p, glassUnionA.xy, glassUnionA.zw, glassUnionRadii.x), k);
+        if (glassUnionB.z > 0.0) f = glassMerge(f, glassBoxField(p, glassUnionB.xy, glassUnionB.zw, glassUnionRadii.y), k);
+    }
+    return f;
 }
 
 vec4 glassTap(sampler2D image, vec2 devicePos) {
@@ -528,6 +557,10 @@ vec4 renderGlass() {
     vec3 field = glassField(fpos);
     float d = field.x;
     vec2 n = field.yz;
+    // A union is filled as its bounding box: its own field says what it covers.
+    float cover = glassUnionMode > 0.5 ? glassSat(0.5 - d) : 1.0;
+    if (glassUnionMode > 1.5) return vec4(0.0, 0.0, 0.0, alpha * cover);
+    if (cover <= 0.0) return vec4(0.0);
     float css = max(glassCss, 1e-3);
     float dc = d / css;
     float aa = 1.0 / css;
@@ -642,7 +675,7 @@ vec4 renderGlass() {
     // gradient noise, ±0.75 of a level, breaks them up invisibly.
     float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     glass.rgb += (ign - 0.5) * (1.5 / 255.0) * glass.a;
-    return glass * alpha;
+    return glass * alpha * cover;
 }
 #endif
 

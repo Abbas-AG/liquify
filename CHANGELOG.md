@@ -2,6 +2,16 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.4.0 (beta) — Liquid glass that flows, crossfade, slowed + reverb
+
+- **Glass that flows together and apart**, as Apple's Liquid Glass does: glass close to other glass melts into one body through a neck that thins and parts as they move away. The window's buttons rest as one capsule and part into three drops under the pointer; a message rises out of the player bar as a drop and sinks back into it; a tab or sidebar item you pick pulls the glass lens over and leaves a drop behind that parts and fades; menus grow out of a drop where you open them; and at launch the glass settles into place in a fraction of a second. It's drawn by Liquify's renderer, in the same pass as the glass itself (Linux, Windows, Android).
+- **The window**: round corners in step with the sidebar, a glass rim and KDE's own shadow (square and edge to edge when maximized). The minimize, maximize and close buttons are the size of a page's buttons and sit on its title's line (and the full player's). **Minimize works every time on Linux** (Wayland never tells an app it came back, so the second minimize did nothing).
+- **Crossfade** (*Settings → Playback*): songs blend into each other over 1–12 s, like a DJ mixing them: the next song comes in as this one goes out, sample by sample, keeping the loudness even. For songs Liquify plays itself (YouTube Music, your files).
+- **Slowed + reverb** (*Settings → Sound*): songs play slower and lower together, as a record played slow, in a reverb of their own that keeps the voice in front. Tuned for Iraqi songs (0.865×, 30 %, a 3 s tail); speed, amount, tail, pre-delay and the reverb's low and high cuts can be changed, and Reset brings the tuning back. The progress bar keeps the song's own time.
+- **Reverb on phones and Windows** too (Room, Hall, Arena), from Liquify's own reverb.
+- **Artists' names open their page**: in the player bar, the mini player, Now Playing and song rows (a computer; on a phone, in Now Playing). A song that doesn't say which artist it is (your files, songs from elsewhere) finds them on YouTube Music. *Go to artist* in a song's menu no longer opens an empty page for those.
+- **Discord shows what you're playing** (a computer, while Discord is open): "Listening to" the song with its cover, artist, album and a progress bar, as for Spotify, with buttons to get Liquify and to join its Discord. It goes after a minute paused. *Settings → Playback* turns it off.
+
 ## Frozen 0.3.1 (beta) — A liquid mini player, Liquify's own title bar, Windows at home
 
 - **The mini player is only its glass**, floating on the desktop with nothing around it, in front of other windows: what's behind it shows through, softly blurred, with the song's light and the glass's rim and highlights, and it moves wherever you drag it. The blur is the system's: KWin's on Plasma (6.8's new background effect, or the older one), Windows 11's acrylic, Windows 10's blur; elsewhere the glass is tinted instead.

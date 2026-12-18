@@ -344,6 +344,18 @@ pub const RESERVED_BACKDROP_BLUR_PROPERTIES: &[(&str, Type)] = &[
     ("glass-glow", Type::Float32),
     ("glass-glow-x", Type::LogicalLength),
     ("glass-glow-y", Type::LogicalLength),
+    // LIQUIFY-PATCH (0.4): up to two more shapes drawn as one body with this one.
+    ("glass-join-a-x", Type::LogicalLength),
+    ("glass-join-a-y", Type::LogicalLength),
+    ("glass-join-a-width", Type::LogicalLength),
+    ("glass-join-a-height", Type::LogicalLength),
+    ("glass-join-a-radius", Type::LogicalLength),
+    ("glass-join-b-x", Type::LogicalLength),
+    ("glass-join-b-y", Type::LogicalLength),
+    ("glass-join-b-width", Type::LogicalLength),
+    ("glass-join-b-height", Type::LogicalLength),
+    ("glass-join-b-radius", Type::LogicalLength),
+    ("glass-join-smooth", Type::LogicalLength),
 ];
 
 pub const RESERVED_TRANSFORM_PROPERTIES: &[(&str, Type)] = &[

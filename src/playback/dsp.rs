@@ -1,6 +1,7 @@
-//! Sound worked on inside Liquify: the equaliser, bass boost and stereo width where
-//! PipeWire's filter chain isn't there (Android; see [`IN_APP_EFFECTS`]), and the bass
-//! level the visualizer follows (every platform).
+//! Sound worked on inside Liquify: the equaliser, bass boost, stereo width and reverb where
+//! PipeWire's filter chain isn't there (Android, Windows; see [`IN_APP_EFFECTS`]), slowed +
+//! reverb and the crossfade's fades (every platform: they change the song itself), and the
+//! bass level the visualizer follows.
 //!
 //! The effects are the desktop chain's (effects.rs), filter for filter: a preamp, a
 //! low shelf at 90 Hz (bass boost), the 7-band equaliser at [`BANDS`] (a low shelf,
@@ -14,7 +15,7 @@
 use super::effects::{BANDS, EffectsSettings};
 use parking_lot::Mutex;
 use rodio::Source;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
@@ -74,6 +75,11 @@ impl Coefs {
         let a = 10f64.powf(db as f64 / 40.0);
         let (c, _, alpha) = Self::parts(fs, f0, q);
         Self::norm(1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a)
+    }
+
+    pub fn high_pass(fs: f32, f0: f32, q: f32) -> Self {
+        let (c, _, alpha) = Self::parts(fs, f0, q);
+        Self::norm((1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
     }
 
     pub fn low_pass(fs: f32, f0: f32, q: f32) -> Self {
@@ -172,6 +178,149 @@ impl Chain {
     }
 }
 
+
+// ------------------------------------------------------------------ reverb
+
+/// A delay line.
+struct Line {
+    buf: Vec<f32>,
+    at: usize,
+}
+
+impl Line {
+    fn new(len: usize) -> Self {
+        Self { buf: vec![0.0; len.max(1)], at: 0 }
+    }
+
+    /// What went in `len` samples ago, and `x` goes in.
+    #[inline]
+    fn swap(&mut self, x: f32) -> f32 {
+        let out = std::mem::replace(&mut self.buf[self.at], x);
+        self.at = if self.at + 1 == self.buf.len() { 0 } else { self.at + 1 };
+        out
+    }
+
+    fn clear(&mut self) {
+        self.buf.fill(0.0);
+    }
+}
+
+/// One channel of a Schroeder–Moorer reverb (Freeverb's structure): eight damped feedback
+/// combs side by side, then four allpasses in a row to diffuse them.
+struct Tank {
+    combs: Vec<(Line, f32, f32)>, // (line, feedback, damping filter memory)
+    passes: Vec<Line>,
+}
+
+/// Freeverb's comb and allpass lengths at 44.1 kHz (mutually prime-ish, so their echoes
+/// don't line up), and how much longer the right channel's are (a wider sound).
+const COMBS: [usize; 8] = [1116, 1188, 1277, 1356, 1422, 1491, 1557, 1617];
+const PASSES: [usize; 4] = [556, 441, 341, 225];
+const SPREAD: usize = 23;
+
+/// A stereo reverb: the dry sound, plus the wet one after a pre-delay, with its lows and highs
+/// cut so the voice stays clear, decaying 60 dB in `decay` seconds.
+struct Reverb {
+    wet: f32,
+    dry: f32,
+    damp: f32,
+    pre: [Line; 2],
+    cut: [Coefs; 2],
+    cut_state: [[State; 2]; 2],
+    tanks: [Tank; 2],
+}
+
+impl Reverb {
+    /// (wet, decay s, pre-delay ms, low cut Hz, high cut Hz)
+    fn new(fs: f32, (wet, decay, predelay, low, high): (f32, f32, f32, f32, f32)) -> Self {
+        let scale = fs / 44_100.0;
+        let tank = |extra: usize| Tank {
+            combs: COMBS
+                .iter()
+                .map(|&n| {
+                    let len = ((n + extra) as f32 * scale).round() as usize;
+                    // RT60: each pass round the comb loses its share of 60 dB.
+                    let fb = 10f32.powf(-3.0 * len as f32 / fs / decay.max(0.1)).min(0.98);
+                    (Line::new(len), fb, 0.0)
+                })
+                .collect(),
+            passes: PASSES.iter().map(|&n| Line::new(((n + extra) as f32 * scale).round() as usize)).collect(),
+        };
+        let pre = || Line::new((predelay * 0.001 * fs).round() as usize);
+        Self {
+            wet,
+            // The dry sound gives way a little as the wet comes up (they'd add up louder).
+            dry: 1.0 - 0.35 * wet,
+            // Darker tails for a lower high cut: the combs' own low pass.
+            damp: (0.15 + 0.45 * (1.0 - ((high - 1500.0) / 10_500.0).clamp(0.0, 1.0))).clamp(0.0, 0.9),
+            pre: [pre(), pre()],
+            cut: [Coefs::high_pass(fs, low, 0.707), Coefs::low_pass(fs, high, 0.707)],
+            cut_state: Default::default(),
+            tanks: [tank(0), tank(SPREAD)],
+        }
+    }
+
+    /// The reverb for these effects, if any: slowed + reverb's own, else (where the system's
+    /// isn't there) the room picked under Reverb.
+    fn for_settings(s: &EffectsSettings, fs: f32) -> Option<Self> {
+        if !s.enabled {
+            return None;
+        }
+        let p = if s.slow.on {
+            (s.slow.wet, s.slow.decay, s.slow.predelay, s.slow.low_cut, s.slow.high_cut)
+        } else if IN_APP_EFFECTS && s.reverb > 0 {
+            match s.reverb {
+                1 => (s.reverb_mix, 0.8, 10.0, 150.0, 8000.0),
+                2 => (s.reverb_mix, 2.0, 24.0, 180.0, 6500.0),
+                _ => (s.reverb_mix, 3.6, 40.0, 200.0, 5500.0),
+            }
+        } else {
+            return None;
+        };
+        (p.0 > 0.001).then(|| Self::new(fs, p))
+    }
+
+    #[inline]
+    fn run(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let mut out = [0.0; 2];
+        for (ch, x) in [l, r].into_iter().enumerate() {
+            // Pre-delay, then the cuts, then into the tank (quietly: eight combs add up).
+            let mut y = self.pre[ch].swap(x);
+            for (k, st) in self.cut.iter().zip(self.cut_state[ch].iter_mut()) {
+                y = st.run(k, y);
+            }
+            let input = y * 0.12;
+            let tank = &mut self.tanks[ch];
+            let mut sum = 0.0;
+            for (line, fb, mem) in &mut tank.combs {
+                let o = line.buf[line.at];
+                *mem = o * (1.0 - self.damp) + *mem * self.damp;
+                line.swap(input + *mem * *fb);
+                sum += o;
+            }
+            for line in &mut tank.passes {
+                let b = line.buf[line.at];
+                line.swap(sum + b * 0.5);
+                sum = b - sum;
+            }
+            out[ch] = sum;
+        }
+        (l * self.dry + out[0] * self.wet, r * self.dry + out[1] * self.wet)
+    }
+
+    fn clear(&mut self) {
+        self.pre.iter_mut().for_each(Line::clear);
+        self.cut_state = Default::default();
+        for t in &mut self.tanks {
+            t.combs.iter_mut().for_each(|(l, _, m)| {
+                l.clear();
+                *m = 0.0;
+            });
+            t.passes.iter_mut().for_each(Line::clear);
+        }
+    }
+}
+
 // ------------------------------------------------------------------ settings
 
 static FX: LazyLock<Mutex<EffectsSettings>> = LazyLock::new(Default::default);
@@ -180,8 +329,17 @@ static FX_GEN: AtomicU64 = AtomicU64::new(1);
 /// The effects local playback runs with (when [`IN_APP_EFFECTS`]); streams pick a change
 /// up within a few milliseconds, without a gap.
 pub fn set_effects(s: &EffectsSettings) {
-    *FX.lock() = s.clone().sanitized();
+    let s = s.clone().sanitized();
+    SPEED.store(s.speed().to_bits(), Ordering::Relaxed);
+    *FX.lock() = s;
     FX_GEN.fetch_add(1, Ordering::Release);
+}
+
+static SPEED: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
+
+/// The speed songs Liquify decodes itself play at (slowed + reverb), cheaply.
+pub fn speed() -> f32 {
+    f32::from_bits(SPEED.load(Ordering::Relaxed))
 }
 
 pub fn effects() -> EffectsSettings {
@@ -302,21 +460,71 @@ impl Meter {
 
 // ------------------------------------------------------------------ the source
 
-/// A decoded stream with the effects (where they run in Liquify) and the bass meter.
-/// It works a frame (one sample per channel) at a time. Seeks go through to the decoder
-/// and clear the filters' memory.
+/// What the audio engine sees of a playing source, and asks of it, from its own thread.
+#[derive(Debug, Default)]
+pub struct SourceCtl {
+    /// Where the song is, in ms of the song itself (at any speed).
+    pos_ms: AtomicU64,
+    /// A fade-out asked for, in ms (0: none): the source then ends.
+    fade_out_ms: AtomicU32,
+}
+
+impl SourceCtl {
+    pub fn pos_ms(&self) -> u64 {
+        self.pos_ms.load(Ordering::Relaxed)
+    }
+
+    /// Fade out over `ms` from now, then end.
+    pub fn fade_out(&self, ms: u32) {
+        self.fade_out_ms.store(ms.max(1), Ordering::Relaxed);
+    }
+}
+
+/// A fade's gain `t` of the way through (0…1): an equal-power curve (the two songs of a
+/// crossfade keep the loudness up between them) on an eased clock, so it starts and lands
+/// softly instead of with a corner.
+fn fade_gain(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    (t * t * (3.0 - 2.0 * t) * std::f32::consts::FRAC_PI_2).sin()
+}
+
+/// Four-point Catmull-Rom between `b` and `c` (`t` 0…1): slowing a song down by
+/// interpolating keeps its highs (a straight line between samples dulls them).
+#[inline]
+fn catmull(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// A decoded stream with the effects (where they run in Liquify), slowed + reverb, the
+/// crossfade's fades and the bass meter. It works a frame (one sample per channel) at a
+/// time. Seeks go through to the decoder and clear the filters' memory.
 pub struct FxSource<S: Source> {
     inner: S,
     channels: usize,
     rate: u32,
     generation: u64,
     chain: Option<Chain>,
+    reverb: Option<Reverb>,
     meter: Meter,
+    ctl: Arc<SourceCtl>,
+    /// Frames of the song read from the decoder.
+    read: u64,
+    /// Slowed: the speed, the last four frames read and how far between the middle two.
+    speed: f64,
+    hist: [[f32; MAX_CH]; 4],
+    frac: f64,
+    primed: bool,
+    /// Fades: (frames done, frames long).
+    fade_in: Option<(u32, u32)>,
+    fade_out: Option<(u32, u32)>,
     /// The frame being handed out, and how far.
     frame: [f32; MAX_CH],
     len: usize,
     pos: usize,
     frames: u32,
+    /// Tests: settings set by hand, not taken from the shared ones (other tests change those).
+    #[cfg(test)]
+    fixed: bool,
 }
 
 /// Frames with more channels than this pass through untouched (only metered).
@@ -326,9 +534,46 @@ impl<S: Source> FxSource<S> {
     pub fn new(inner: S) -> Self {
         let channels = inner.channels().get() as usize;
         let rate = inner.sample_rate().get();
-        let mut me = Self { inner, channels, rate, generation: 0, chain: None, meter: Meter::new(rate as f32), frame: [0.0; MAX_CH], len: 0, pos: 0, frames: 0 };
+        let mut me = Self {
+            inner,
+            channels,
+            rate,
+            generation: 0,
+            chain: None,
+            reverb: None,
+            meter: Meter::new(rate as f32),
+            ctl: Arc::default(),
+            read: 0,
+            speed: 1.0,
+            hist: [[0.0; MAX_CH]; 4],
+            frac: 0.0,
+            primed: false,
+            fade_in: None,
+            fade_out: None,
+            frame: [0.0; MAX_CH],
+            len: 0,
+            pos: 0,
+            frames: 0,
+            #[cfg(test)]
+            fixed: false,
+        };
         me.refresh();
         me
+    }
+
+    /// Comes in from silence over `ms` (a crossfade's second song).
+    pub fn fading_in(mut self, ms: u32) -> Self {
+        self.fade_in = Some((0, self.ms_frames(ms)));
+        self
+    }
+
+    /// What the engine reads and asks of this source.
+    pub fn ctl(&self) -> Arc<SourceCtl> {
+        self.ctl.clone()
+    }
+
+    fn ms_frames(&self, ms: u32) -> u32 {
+        ((ms as u64 * self.rate as u64) / 1000).max(1) as u32
     }
 
     /// New settings, or a new format from the decoder: the filters are made again.
@@ -339,12 +584,83 @@ impl<S: Source> FxSource<S> {
             self.rate = r;
             self.meter = Meter::new(r as f32);
             self.generation = 0;
+            self.primed = false;
         }
         let g = FX_GEN.load(Ordering::Acquire);
+        #[cfg(test)]
+        let g = if self.fixed { self.generation } else { g };
         if g != self.generation {
             self.generation = g;
-            self.chain = if IN_APP_EFFECTS && self.channels <= MAX_CH { Chain::new(&effects(), self.rate as f32, self.channels) } else { None };
+            let fx = effects();
+            let small = self.channels <= MAX_CH;
+            self.chain = if IN_APP_EFFECTS && small { Chain::new(&fx, self.rate as f32, self.channels) } else { None };
+            self.reverb = if self.channels <= 2 { Reverb::for_settings(&fx, self.rate as f32) } else { None };
+            self.speed = if small { fx.speed() as f64 } else { 1.0 };
         }
+        let out = self.ctl.fade_out_ms.swap(0, Ordering::Relaxed);
+        if out > 0 {
+            self.fade_out = Some((0, self.ms_frames(out)));
+        }
+        self.ctl.pos_ms.store(self.read * 1000 / self.rate.max(1) as u64, Ordering::Relaxed);
+    }
+
+    /// The next frame of the song into `out`; false at its end.
+    #[inline]
+    fn read_frame(&mut self, n: usize, out: &mut [f32; MAX_CH]) -> bool {
+        for x in out.iter_mut().take(n) {
+            match self.inner.next() {
+                Some(v) => *x = v,
+                None => return false,
+            }
+        }
+        self.read += 1;
+        true
+    }
+
+    /// The next frame at the song's speed into `self.frame`; false at its end.
+    #[inline]
+    fn next_frame(&mut self, n: usize) -> bool {
+        // Back to full speed: straight on from the decoder (the two frames read ahead are
+        // dropped: 40 µs).
+        if self.speed >= 0.9999 {
+            self.primed = false;
+        }
+        if !self.primed && self.speed >= 0.9999 {
+            let mut f = [0.0; MAX_CH];
+            let ok = self.read_frame(n, &mut f);
+            self.frame = f;
+            return ok;
+        }
+        if !self.primed {
+            // The window starts on the first frame repeated, so the song starts where it is.
+            let mut f = [0.0; MAX_CH];
+            if !self.read_frame(n, &mut f) {
+                return false;
+            }
+            self.hist = [f; 4];
+            for i in 2..4 {
+                let mut g = f;
+                let _ = self.read_frame(n, &mut g);
+                self.hist[i] = g;
+            }
+            (self.frac, self.primed) = (0.0, true);
+        }
+        while self.frac >= 1.0 {
+            self.frac -= 1.0;
+            self.hist.rotate_left(1);
+            let mut f = [0.0; MAX_CH];
+            if !self.read_frame(n, &mut f) {
+                return false;
+            }
+            self.hist[3] = f;
+        }
+        let t = self.frac as f32;
+        let [a, b, c, d] = &self.hist;
+        for ch in 0..n {
+            self.frame[ch] = catmull(a[ch], b[ch], c[ch], d[ch], t);
+        }
+        self.frac += self.speed;
+        true
     }
 }
 
@@ -368,22 +684,52 @@ impl<S: Source> Iterator for FxSource<S> {
             self.meter.push(x);
             return Some(x);
         }
-        for c in 0..n {
-            let x = self.inner.next()?;
-            self.frame[c] = match self.chain.as_mut() {
-                Some(k) => k.run(c, x),
-                None => x,
-            };
+        if !self.next_frame(n) {
+            return None;
         }
-        if n == 2
-            && let Some(k) = self.chain.as_ref()
-            && k.width.1 != 0.0
-        {
-            let ((a, b), l, r) = (k.width, self.frame[0], self.frame[1]);
-            self.frame[0] = a * l + b * r;
-            self.frame[1] = a * r + b * l;
+        if let Some(k) = self.chain.as_mut() {
+            for c in 0..n {
+                self.frame[c] = k.run(c, self.frame[c]);
+            }
+            if n == 2 && k.width.1 != 0.0 {
+                let ((a, b), l, r) = (k.width, self.frame[0], self.frame[1]);
+                self.frame[0] = a * l + b * r;
+                self.frame[1] = a * r + b * l;
+            }
         }
-        self.meter.push(self.frame[..n].iter().sum::<f32>() / n as f32);
+        if let Some(rv) = self.reverb.as_mut() {
+            let (l, r) = rv.run(self.frame[0], self.frame[if n == 2 { 1 } else { 0 }]);
+            if n == 2 {
+                (self.frame[0], self.frame[1]) = (l.clamp(-1.0, 1.0), r.clamp(-1.0, 1.0));
+            } else {
+                self.frame[0] = (0.5 * (l + r)).clamp(-1.0, 1.0);
+            }
+        }
+        let mut g = 1.0;
+        if let Some((done, len)) = self.fade_in.as_mut() {
+            g *= fade_gain(*done as f32 / *len as f32);
+            *done += 1;
+            if *done >= *len {
+                self.fade_in = None;
+            }
+        }
+        if let Some((done, len)) = self.fade_out.as_mut() {
+            if *done >= *len {
+                return None;
+            }
+            g *= fade_gain(1.0 - *done as f32 / *len as f32);
+            *done += 1;
+        }
+        if g < 1.0 {
+            self.frame[..n].iter_mut().for_each(|x| *x *= g);
+        }
+        #[cfg(test)]
+        let metered = !self.fixed; // (the meter's level is shared: one test reads it)
+        #[cfg(not(test))]
+        let metered = true;
+        if metered {
+            self.meter.push(self.frame[..n].iter().sum::<f32>() / n as f32);
+        }
         self.len = n;
         self.pos = 1;
         Some(self.frame[0])
@@ -392,6 +738,10 @@ impl<S: Source> Iterator for FxSource<S> {
 
 impl<S: Source> Source for FxSource<S> {
     fn current_span_len(&self) -> Option<usize> {
+        // Slowed down, a span of the decoder's isn't one of ours.
+        if self.primed {
+            return None;
+        }
         self.inner.current_span_len().map(|n| n + (self.len - self.pos))
     }
 
@@ -411,8 +761,14 @@ impl<S: Source> Source for FxSource<S> {
         self.inner.try_seek(pos)?;
         self.len = 0;
         self.pos = 0;
+        self.primed = false;
+        self.read = pos.as_millis() as u64 * self.rate as u64 / 1000;
+        self.ctl.pos_ms.store(pos.as_millis() as u64, Ordering::Relaxed);
         if let Some(c) = self.chain.as_mut() {
             c.reset();
+        }
+        if let Some(r) = self.reverb.as_mut() {
+            r.clear();
         }
         Ok(())
     }
@@ -502,6 +858,78 @@ mod tests {
         fn total_duration(&self) -> Option<Duration> {
             Some(Duration::from_secs(1))
         }
+    }
+
+    /// A source with these effects, whatever the shared ones are meanwhile.
+    fn with(fx: &EffectsSettings, f: f32) -> FxSource<Tone> {
+        let mut src = FxSource::new(Tone { n: 0, f });
+        src.fixed = true;
+        src.reverb = Reverb::for_settings(fx, 48000.0);
+        src.speed = fx.speed() as f64;
+        src
+    }
+
+    #[test]
+    fn a_crossfade_keeps_the_loudness_and_lands_softly() {
+        assert_eq!(fade_gain(0.0), 0.0);
+        assert!((fade_gain(1.0) - 1.0).abs() < 1e-6);
+        for i in 0..=20 {
+            let t = i as f32 / 20.0;
+            let (a, b) = (fade_gain(t), fade_gain(1.0 - t));
+            assert!((a * a + b * b - 1.0).abs() < 1e-4, "equal power at {t}");
+            assert!(i == 0 || fade_gain(t) >= fade_gain(t - 0.05), "rising");
+        }
+        // Soft ends: the first and last steps change the gain less than a middle one.
+        assert!(fade_gain(0.02) < 0.01 && 1.0 - fade_gain(0.98) < 0.001);
+    }
+
+    #[test]
+    fn slowed_plays_longer_and_lower_and_tells_the_songs_own_time() {
+        let fx = EffectsSettings { enabled: true, slow: super::super::effects::SlowReverb { on: true, speed: 0.8, wet: 0.0, ..Default::default() }, ..Default::default() };
+        let mut src = with(&fx, 440.0);
+        let ctl = src.ctl();
+        let out: Vec<f32> = src.by_ref().collect();
+        // 1 s of song at 0.8x: 1.25 s of sound (give or take the window's few frames).
+        assert!((out.len() as i64 / 2 - 60_000).abs() < 8, "{}", out.len() / 2);
+        // 440 Hz comes out at 352 Hz: count rising zero crossings of the left channel.
+        let ups = out.chunks(2).map(|f| f[0]).collect::<Vec<_>>().windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count();
+        assert!((ups as f32 / 1.25 - 352.0).abs() < 3.0, "{ups}");
+        // The position is the song's: its end is 1 s in, not 1.25.
+        src.refresh();
+        assert!((ctl.pos_ms() as i64 - 1000).abs() <= 2, "{}", ctl.pos_ms());
+    }
+
+    #[test]
+    fn a_fade_out_asked_for_ends_the_song_softly() {
+        let mut src = with(&EffectsSettings::default(), 440.0);
+        let ctl = src.ctl();
+        let head: Vec<f32> = src.by_ref().take(9600).collect();
+        assert!(head.iter().any(|x| x.abs() > 0.4), "full before");
+        ctl.fade_out(50);
+        let rest: Vec<f32> = src.by_ref().collect();
+        // Picked up within a refresh (64 frames), then 50 ms (2400 frames) and the end.
+        assert!(rest.len() / 2 <= 2400 + 64 && rest.len() / 2 >= 2400, "{}", rest.len() / 2);
+        assert!(rest[rest.len() - 20..].iter().all(|x| x.abs() < 0.01), "silent at the end");
+    }
+
+    #[test]
+    fn the_reverb_rings_on_and_dies_away() {
+        let mut r = Reverb::new(48000.0, (1.0, 1.0, 10.0, 100.0, 9000.0));
+        let mut energy = [0.0f32; 4];
+        for i in 0..4 * 24_000 {
+            let x = if i == 0 { 1.0 } else { 0.0 };
+            let (l, rr) = r.run(x, x);
+            assert!(l.is_finite() && rr.is_finite());
+            energy[i / 24_000] += l * l + rr * rr;
+        }
+        // A tail in the first half second, falling away second by second (RT60 1 s: 30 dB
+        // per half second).
+        assert!(energy[0] > 1e-4, "{energy:?}");
+        assert!(energy[1] < energy[0] * 0.05 && energy[2] < energy[1], "{energy:?}");
+        let mut off = EffectsSettings { enabled: true, ..Default::default() };
+        assert!(Reverb::for_settings(&off, 48000.0).is_none() || IN_APP_EFFECTS);
+        off.slow.on = true;
+        assert!(Reverb::for_settings(&off, 48000.0).is_some());
     }
 
     #[test]

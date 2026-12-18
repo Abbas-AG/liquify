@@ -144,3 +144,21 @@ Measured on an HONOR BKQ-N49 (Adreno, 1256×2808, 120 Hz) with GPU timer queries
 - With Liquify's backdrop drawn once into a layer (`cache-rendering-hint` in
   `ui/app.slint`), GPU time per frame went from p50 ≈ 4.0 / p90 8–9 / max 10.4 ms
   to p50 2.0–2.5 / p90 5–5.9 / max 6.2 ms: every frame inside 120 Hz's 8.33 ms.
+
+## Liquify 0.4: glass that flows together
+
+`Glass::union` takes up to two more shapes (`[x, y, width, height, radius]` from the glass's
+origin) and `Glass::blend`: they are drawn as one body with the first, SwiftUI's
+GlassEffectContainer. The shader's distance field (`glassBoxField` per shape) is their
+polynomial smooth minimum of width `blend` (`glassMerge`): closer than that, a neck grows between
+the shapes, the bevel, refraction and rim following it; apart, it thins and parts. The normal is
+the two shapes' normals mixed by the same weight (the field's exact gradient).
+
+- The fill is the shapes' bounding box (plus a quarter of the blend, where the neck can bulge):
+  the field gives the coverage (`cover`). The erase before the glass uses the glass program in a
+  coverage-only mode (`Params::glass_union[11]` = `GLASS_UNION_ERASE`), not a plain fill, which
+  would erase the whole box.
+- Three more uniform rows (`frag[16..19]`, `UNIFORMARRAY_SIZE` 19): the two rects on screen, their
+  radii, the blend and the mode. One shape alone leaves them zero and draws as before.
+
+Test: `glass::tests::joined_glass_is_one_draw_over_all_its_shapes`.

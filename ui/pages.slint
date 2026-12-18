@@ -27,6 +27,8 @@ component PageHeader inherits HorizontalLayout {
     in property <string> title;
     in property <string> caption;
     spacing: 14px;
+    // The window's buttons sit at the end of this line (see WindowControls).
+    padding-right: max(0px, State.chrome-right - Page.side);
     VerticalLayout {
         horizontal-stretch: 1;
         min-width: 0px;
@@ -895,7 +897,7 @@ component DetailHeader inherits Rectangle {
             }
         }
     }
-    if !State.phone: StatusPill { x: parent.width - self.width - 28px; y: 28px; }
+    if !State.phone: StatusPill { x: parent.width - self.width - max(28px, State.chrome-right); y: 33px; }
 }
 
 // "Recommended songs" with what they're based on, and Refresh for others.
@@ -1467,6 +1469,23 @@ export component SettingsPage inherits Rectangle {
                         detail: "Spotify's songs too: your playlists and likes stay Spotify's, and the sound comes from YouTube Music on Liquify's own player. Songs start faster, Spotify's hidden player never runs, and memory and battery use drop. Spotify doesn't count these plays.";
                         GlassSwitch { label: "Play everything from YouTube Music"; checked: State.s-youtube-all; toggled(v) => { State.set-toggle("youtube-all", v); } }
                     }
+                    SettingRow {
+                        title: "Crossfade";
+                        detail: State.s-crossfade
+                            ? "Each song blends into the next over " + State.s-crossfade-secs + " s, as a DJ mixes them. Songs Liquify plays itself (YouTube Music, local files)."
+                            : "Songs follow each other without a gap.";
+                        last: !State.s-crossfade;
+                        GlassSwitch { label: "Crossfade"; checked: State.s-crossfade; toggled(v) => { State.set-toggle("crossfade", v); } }
+                    }
+                    if State.s-crossfade: SettingRow {
+                        title: "Crossfade length";
+                        Stepper { value: State.s-crossfade-secs; step: 1; min: 1; max: 12; unit: "s"; set(v) => { State.set-number("crossfade", v); } }
+                    }
+                    if !State.phone: SettingRow {
+                        title: "Show what you're playing on Discord";
+                        detail: "\"Listening to\" with the song, its cover and how far along it is, while Discord is open.";
+                        GlassSwitch { label: "Show what you're playing on Discord"; checked: State.s-discord; toggled(v) => { State.set-toggle("discord", v); } }
+                    }
                     if !State.phone && !State.windows: SettingRow {
                         title: "Output device";
                         detail: "PipeWire sink for local files and Spotify Premium.";
@@ -1510,7 +1529,7 @@ export component SettingsPage inherits Rectangle {
                 Group {
                     SettingRow {
                         title: "Sound effects";
-                        detail: State.fx-status != "" ? State.fx-status : State.phone || State.windows ? "Bass boost, equaliser and stereo width for everything Liquify plays." : "Bass boost, equaliser, stereo width and reverb for everything Liquify plays.";
+                        detail: State.fx-status != "" ? State.fx-status : "Bass boost, equaliser, stereo width and reverb for everything Liquify plays, and slowed + reverb.";
                         last: true;
                         GlassSwitch { label: "Sound effects"; checked: State.fx-enabled; toggled(v) => { State.set-toggle("effects", v); } }
                     }
@@ -1544,7 +1563,6 @@ export component SettingsPage inherits Rectangle {
                     SettingRow {
                         title: "Stereo width";
                         detail: State.fx-width < 0.03 ? "Mono" : round(State.fx-width * 100) + " %" + (abs(State.fx-width - 1) < 0.03 ? " · as recorded" : State.fx-width > 1 ? " · wider" : " · narrower");
-                        last: State.phone || State.windows;
                         GlassSlider {
                             label: "Stereo width";
                             width: 260px;
@@ -1554,8 +1572,8 @@ export component SettingsPage inherits Rectangle {
                             changed(v) => { State.fx-value("width", v * 2, true); }
                         }
                     }
-                    // Reverb is a PipeWire convolver: the desktop's only (for now).
-                    if !State.phone && !State.windows: SettingRow {
+                    // (A PipeWire convolver on Linux; Liquify's own reverb elsewhere.)
+                    SettingRow {
                         title: "Reverb";
                         detail: State.fx-reverb == 0 ? "Off" : "A " + (State.fx-reverb == 1 ? "small room" : State.fx-reverb == 2 ? "concert hall" : "arena") + " around the music.";
                         last: State.fx-reverb == 0;
@@ -1569,8 +1587,9 @@ export component SettingsPage inherits Rectangle {
                             picked(v) => { State.fx-value("reverb", v.to-float(), true); }
                         }
                     }
-                    if !State.phone && State.fx-reverb > 0: SettingRow {
+                    if State.fx-reverb > 0: SettingRow {
                         title: "Reverb level";
+                        detail: round(State.fx-reverb-mix * 100) + " %";
                         last: true;
                         GlassSlider {
                             label: "Reverb level";
@@ -1579,6 +1598,94 @@ export component SettingsPage inherits Rectangle {
                             value: State.fx-reverb-mix;
                             moved(v) => { State.fx-value("reverb-mix", v, false); }
                             changed(v) => { State.fx-value("reverb-mix", v, true); }
+                        }
+                    }
+                }
+                // Slowed + reverb: slower and lower together (as a record played slow), in a
+                // reverb of its own. Tuned for Iraqi songs; Reset brings that back.
+                Group {
+                    opacity: State.fx-enabled ? 1 : 0.55;
+                    animate opacity { duration: Motion.fade; }
+                    SettingRow {
+                        title: "Slowed + reverb";
+                        detail: !State.fx-enabled ? "Turn on Sound effects above first."
+                            : State.fx-slow ? round(State.fx-slow-speed * 1000) / 1000 + "× · " + round(-12 * log(State.fx-slow-speed, 2) * 10) / 10 + " semitones lower · songs Liquify plays itself"
+                            : "Songs go slower and lower, in a soft reverb that keeps the voice in front.";
+                        last: !State.fx-slow;
+                        if State.fx-slow: ActionButton { text: "Reset"; clicked => { State.fx-slow-reset(); } }
+                        GlassSwitch { label: "Slowed + reverb"; checked: State.fx-slow; enabled: State.fx-enabled; toggled(v) => { State.set-toggle("slow", v); } }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Speed";
+                        detail: round(State.fx-slow-speed * 1000) / 1000 + "×" + (abs(State.fx-slow-speed - 0.865) < 0.004 ? " · tuned" : "");
+                        GlassSlider {
+                            label: "Speed";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-speed - 0.70) / 0.30;
+                            moved(v) => { State.fx-value("slow-speed", 0.70 + v * 0.30, false); }
+                            changed(v) => { State.fx-value("slow-speed", 0.70 + v * 0.30, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Reverb amount";
+                        detail: round(State.fx-slow-wet * 100) + " %";
+                        GlassSlider {
+                            label: "Reverb amount";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: State.fx-slow-wet;
+                            moved(v) => { State.fx-value("slow-wet", v, false); }
+                            changed(v) => { State.fx-value("slow-wet", v, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Tail";
+                        detail: round(State.fx-slow-decay * 10) / 10 + " s to fade away";
+                        GlassSlider {
+                            label: "Tail";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-decay - 0.5) / 5.5;
+                            moved(v) => { State.fx-value("slow-decay", 0.5 + v * 5.5, false); }
+                            changed(v) => { State.fx-value("slow-decay", 0.5 + v * 5.5, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Pre-delay";
+                        detail: round(State.fx-slow-predelay) + " ms before the reverb starts";
+                        GlassSlider {
+                            label: "Pre-delay";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: State.fx-slow-predelay / 100;
+                            moved(v) => { State.fx-value("slow-predelay", v * 100, false); }
+                            changed(v) => { State.fx-value("slow-predelay", v * 100, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Low cut";
+                        detail: "No reverb below " + round(State.fx-slow-low-cut) + " Hz (keeps the bass clean)";
+                        GlassSlider {
+                            label: "Low cut";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-low-cut - 20) / 580;
+                            moved(v) => { State.fx-value("slow-low-cut", 20 + v * 580, false); }
+                            changed(v) => { State.fx-value("slow-low-cut", 20 + v * 580, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "High cut";
+                        detail: "No reverb above " + round(State.fx-slow-high-cut) + " Hz (softer, less hiss)";
+                        last: true;
+                        GlassSlider {
+                            label: "High cut";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-high-cut - 1500) / 10500;
+                            moved(v) => { State.fx-value("slow-high-cut", 1500 + v * 10500, false); }
+                            changed(v) => { State.fx-value("slow-high-cut", 1500 + v * 10500, true); }
                         }
                     }
                 }

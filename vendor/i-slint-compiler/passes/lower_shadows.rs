@@ -216,7 +216,7 @@ impl BackdropBindings {
 }
 
 /// The `glass-*` properties, named alike on the rectangle and on `BackdropBlur`.
-const GLASS_PROPERTIES: [&str; 9] = [
+const GLASS_PROPERTIES: [&str; 20] = [
     "glass-material",
     "glass-dark",
     "glass-refraction",
@@ -226,6 +226,17 @@ const GLASS_PROPERTIES: [&str; 9] = [
     "glass-glow",
     "glass-glow-x",
     "glass-glow-y",
+    "glass-join-a-x",
+    "glass-join-a-y",
+    "glass-join-a-width",
+    "glass-join-a-height",
+    "glass-join-a-radius",
+    "glass-join-b-x",
+    "glass-join-b-y",
+    "glass-join-b-width",
+    "glass-join-b-height",
+    "glass-join-b-radius",
+    "glass-join-smooth",
 ];
 
 fn create_backdrop_blur_element(
