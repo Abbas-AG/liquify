@@ -677,6 +677,12 @@ impl YouTube {
             if let Some(i) = at {
                 return Ok(Some(r.tracks[i].clone()));
             }
+            // Last: the same title to the letter and the same length to 2 s, whoever uploaded
+            // it (songs up only on someone's channel, under another spelling of the artist),
+            // never a cover, a remix or a sped-up copy the song itself isn't.
+            if let Some(c) = r.tracks.iter().take(6).find(|c| same_upload(t, c)) {
+                return Ok(Some(c.clone()));
+            }
         }
         Ok(None)
     }
@@ -1294,6 +1300,18 @@ fn letters(s: &str) -> String {
 /// Whether the YouTube Music result `c` (often a video: "Artist - Title (Official Video)")
 /// is the song `t`: the title in its name, an artist of it among its credits or in its
 /// name (or its artist in the song's), and no more than `off` ms longer or shorter.
+/// See [`YouTube::find_anywhere`]'s last pass.
+fn same_upload(t: &Track, c: &Track) -> bool {
+    const OTHER: [&str; 10] = ["cover", "karaoke", "instrumental", "remix", "sped up", "slowed", "nightcore", "8d", "reverb", "live"];
+    let (want, theirs) = (t.title.to_lowercase(), c.title.to_lowercase());
+    let core = letters(&super::native::core_title(&t.title));
+    core.chars().count() >= 3
+        && letters(&super::native::core_title(&c.title)) == core
+        && t.duration_ms > 0
+        && c.duration_ms.abs_diff(t.duration_ms) <= 2_000
+        && !OTHER.iter().any(|w| theirs.contains(w) && !want.contains(w))
+}
+
 fn same_song(t: &Track, c: &Track, off: u64) -> bool {
     let title = letters(&super::native::core_title(&t.title));
     let theirs = letters(&c.title);
@@ -1939,6 +1957,12 @@ mod wide {
         assert!(same_song(&duet, &t("Tyler The Creator & Kali Uchis - See You Again [Arabic Sub + Lyrics] مترجمة للعربية", "Hewlle Music", 181), 12_000));
         assert!(!same_song(&duet, &t("see you again - instrumental", "no/vox, karaokey", 180), 12_000));
         assert_eq!(crate::playback::elsewhere::song_query(&duet), "See You Again Tyler, The Creator");
+        // The last pass: the same title and length from anyone, never a cover or a remix.
+        let phonk = t("Miguel Miguel Phonk", "DJ Somebody", 142);
+        assert!(same_upload(&phonk, &t("Miguel Miguel Phonk", "phonk uploads", 143)));
+        assert!(!same_upload(&phonk, &t("Miguel Miguel Phonk (Slowed)", "phonk uploads", 143)));
+        assert!(!same_upload(&phonk, &t("Miguel Miguel Phonk", "phonk uploads", 150)));
+        assert!(!same_upload(&t("Halo", "Beyoncé", 261), &t("Halo (Karaoke Version)", "Sing King", 261)));
     }
 
     /// How many of the songs in LIQUIFY_TEST_TRACKS ([{uri, title, artists, ms}]) are found.

@@ -1769,7 +1769,7 @@ export component SettingsPage inherits Rectangle {
                         GlassSwitch { checked: State.reduce-motion; enabled: !State.s-reduce-motion-system; toggled(v) => { State.set-toggle("reduce-motion", v); } }
                     }
                     if !State.phone: SettingRow { title: "Keep running in the tray when closed"; last: State.windows; GlassSwitch { label: "Keep running in the tray when closed"; checked: State.s-close-to-tray; toggled(v) => { State.set-toggle("close-to-tray", v); } } }
-                    if !State.phone && !State.windows: SettingRow { title: "Notify on track change"; detail: "Only while Liquify's window isn't focused."; GlassSwitch { label: "Notify on track change"; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }
+                    if !State.phone: SettingRow { title: "Notify on track change"; detail: "Only while Liquify's window isn't focused."; GlassSwitch { label: "Notify on track change"; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }
                     if !State.phone && !State.windows: SettingRow { title: "Translucent window (KDE blur)"; detail: "Lets KWin blur your desktop behind Liquify. Applies after restart."; last: true; GlassSwitch { label: "Translucent window (KDE blur)"; checked: State.s-blur; toggled(v) => { State.set-toggle("blur", v); } } }
                 }
                 if !State.phone: Group {

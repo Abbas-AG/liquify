@@ -1,5 +1,13 @@
 //! Single instance: the first Liquify listens on a Unix socket in
 //! `$XDG_RUNTIME_DIR`; a second launch asks it to raise its window and exits.
+//!
+//! Unless the second is newer (an update was installed while Liquify ran, or a newer
+//! liquify.exe was downloaded and opened): then the running one is asked to quit and the new
+//! one starts in its place, so opening Liquify opens the new version. A running Liquify
+//! that knows this (0.4.1 on) answers `leaving` when the launch's `version` is newer; an
+//! older one is found out by what it runs (Linux: its program file was replaced; Windows:
+//! the version it set itself up as) and told `control quit`. `--after-update` (the restart
+//! after Update) always takes over.
 
 use super::{SysCmd, SysTx};
 use std::io::Write;
@@ -86,27 +94,83 @@ pub fn socket_path() -> PathBuf {
     dir.join(format!("liquify-{}{suffix}.sock", unsafe { libc::getuid() }))
 }
 
-/// True if another instance was found; it is asked to show itself and to
-/// play `files` (if any).
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// True if another instance was found and asked to show itself and to play `files` (if
+/// any). False when there is none, or when an older one gave way to this one (see the top
+/// of this file): this one then starts as the first.
 pub fn signal_existing(files: &[String], uri: Option<&str>) -> bool {
-    match connect() {
-        Some(mut s) => {
-            // A playback control from the launcher's menu (`--play-pause`…)
-            // acts without bringing the window up.
-            if let Some(c) = control_arg() {
-                return s.write_all(format!("control {c}\n").as_bytes()).is_ok();
-            }
-            let mut msg = String::from("raise\n");
-            for f in files {
-                msg.push_str(&format!("open {f}\n"));
-            }
-            if let Some(u) = uri {
-                msg.push_str(&format!("uri {u}\n"));
-            }
-            s.write_all(msg.as_bytes()).is_ok()
-        }
-        None => false,
+    let Some(mut s) = connect() else { return false };
+    // A playback control from the launcher's menu (`--play-pause`…)
+    // acts without bringing the window up.
+    if let Some(c) = control_arg() {
+        return s.write_all(format!("control {c}\n").as_bytes()).is_ok();
     }
+    if std::env::args().any(|a| a == "--after-update") || older_one_runs(&s) {
+        log::info!("an older Liquify is running: it makes way for {VERSION}");
+        let _ = s.write_all(b"control quit\n");
+        drop(s);
+        return !gone();
+    }
+    let mut msg = format!("raise\nversion {VERSION}\n");
+    for f in files {
+        msg.push_str(&format!("open {f}\n"));
+    }
+    if let Some(u) = uri {
+        msg.push_str(&format!("uri {u}\n"));
+    }
+    if s.write_all(msg.as_bytes()).is_err() {
+        return false;
+    }
+    // Its answer: `leaving` (it's older and quits for this one), or anything else.
+    let _ = s.shutdown(std::net::Shutdown::Write);
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_millis(1500)));
+    let mut reply = String::new();
+    let _ = std::io::Read::read_to_string(&mut s, &mut reply);
+    if reply.trim() == "leaving" {
+        log::info!("the running Liquify is older: it makes way for {VERSION}");
+        return !gone();
+    }
+    true
+}
+
+/// Waits (up to 10 s) for the running Liquify to have quit; false if it's still there.
+fn gone() -> bool {
+    for _ in 0..70 {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        #[cfg(unix)]
+        let there = std::os::unix::net::UnixStream::connect(socket_path()).is_ok();
+        #[cfg(windows)]
+        let there = connect_now().is_some();
+        if !there {
+            return true;
+        }
+    }
+    false
+}
+
+/// The running Liquify (on the other end of `s`) is an older one that can't say so itself:
+/// its program file was replaced by an update since it started.
+#[cfg(target_os = "linux")]
+fn older_one_runs(s: &std::os::unix::net::UnixStream) -> bool {
+    use std::os::fd::AsRawFd;
+    // SAFETY: a plain struct read into by getsockopt, with its size.
+    let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
+    let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+    let ok = unsafe { libc::getsockopt(s.as_raw_fd(), libc::SOL_SOCKET, libc::SO_PEERCRED, (&raw mut cred).cast(), &mut len) } == 0;
+    ok && cred.pid > 0 && cred.pid as u32 != std::process::id() && std::fs::read_link(format!("/proc/{}/exe", cred.pid)).is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"))
+}
+
+/// The running Liquify is an older one that can't say so itself: the version Liquify last
+/// set itself up as (each start does) is older than this one.
+#[cfg(windows)]
+fn older_one_runs(_: &std::net::TcpStream) -> bool {
+    super::windows_install::installed_version().is_some_and(|v| super::update::newer(VERSION, &v))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
+fn older_one_runs<S>(_: &S) -> bool {
+    false
 }
 
 /// The playback control asked for on the command line, if any: the
@@ -162,6 +226,17 @@ pub fn listen(tx: SysTx) {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(1), (&mut s).take(64 * 1024).read_to_end(&mut buf)).await;
             let text = String::from_utf8_lossy(&buf);
             let Some(text) = text.strip_prefix(&word) else { continue };
+            // A newer Liquify was opened: this one makes way for it.
+            let newer = text.lines().filter_map(|l| l.strip_prefix("version ")).any(|v| super::update::newer(v.trim(), VERSION));
+            {
+                use tokio::io::AsyncWriteExt;
+                let _ = s.write_all(if newer { b"leaving\n" as &[u8] } else { b"ok\n" }).await;
+            }
+            if newer {
+                log::info!("a newer Liquify was opened: this one quits for it");
+                let _ = tx.send(SysCmd::Quit);
+                continue;
+            }
             for cmd in parse_message(text) {
                 let _ = tx.send(cmd);
             }

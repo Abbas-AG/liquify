@@ -35,8 +35,11 @@ notification-area icon and its menu, sleep, light/dark and the animation setting
 `windows_portal.rs` is the dialog that picks folders. A second start raises the first one
 through a local port named in a file only the user can read (`system/instance.rs`).
 
-Not there: choosing an output device (Windows' own setting is followed), a notification for
-each song (the media controls show it), updates from inside Liquify (the release page opens).
+Not there: choosing an output device (Windows' own setting is followed). Since 0.4.1 a
+notification shows each song (toasts under the app ID "Liquify", `windows_notify.rs`), and
+Update downloads liquify.exe and puts it in place of the installed one (`put_update`: a
+running program can be renamed aside, not replaced), then restarts into it; a newer
+liquify.exe opened while an older Liquify runs makes the old one quit (`instance.rs`).
 Reverb and slowed + reverb run in Liquify itself (0.4), as on phones. Since 0.4 Windows also
 gets the crossfade, the grab bar, the merging glass and Discord's "Listening to" (through
 Discord's named pipe); its window corners and shadow stay Windows' own.

@@ -2425,14 +2425,34 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
     let mini = !s.get_mini_mode();
     // (Windows' glass is the window: the player is all of it.)
     let (mini_w, mini_h, inset, radius): (f32, f32, f32, f32) = if cfg!(windows) { (420.0, 130.0, 0.0, 8.0) } else { (440.0, 150.0, 10.0, 26.0) };
+    let back = c.saved_size.take().unwrap_or(slint::LogicalSize::new(1280.0, 820.0));
     if !mini {
         s.set_mini_mode(false);
-        resize(c.saved_size.take().unwrap_or(slint::LogicalSize::new(1280.0, 820.0)));
+        resize(back);
+        // Where it was before the mini player (Windows, X11: a window places itself there),
+        // a moment after the new size.
+        #[cfg(not(target_os = "android"))]
+        if let Some(pos) = c.saved_pos.take() {
+            slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
+                on(move |c| {
+                    if let Some(ui) = c.ui() {
+                        use slint::winit_030::WinitWindowAccessor;
+                        ui.window().with_winit_window(|w| w.set_outer_position(pos));
+                    }
+                });
+            });
+        }
     } else {
         if w.is_maximized() {
             w.set_maximized(false);
         }
         c.saved_size = Some(w.size().to_logical(w.scale_factor()));
+        #[cfg(not(target_os = "android"))]
+        {
+            use slint::winit_030::WinitWindowAccessor;
+            // (Wayland doesn't tell a window where it is: KWin places it, below.)
+            c.saved_pos = w.with_winit_window(|w| w.outer_position().ok()).flatten();
+        }
         s.set_np_expanded(false);
         s.set_mini_mode(true);
         resize(slint::LogicalSize::new(mini_w, mini_h));
@@ -2456,11 +2476,19 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
         #[cfg(target_os = "linux")]
         w.with_winit_window(|w| super::frame(w, mini, s.get_translucent()));
     }
-    // Only the mini player stays in front (KWin; elsewhere `always-on-top` in app.slint does it).
+    // Only the mini player stays in front, and the whole window comes back on the mini
+    // player's screen (KWin; elsewhere `always-on-top` in app.slint and the position above).
     #[cfg(target_os = "linux")]
     c.svc.rt.spawn(async move {
-        if let Err(e) = crate::system::keep_above::set(mini).await {
-            log::info!("the mini player can't stay in front here: {e}");
+        let r = if mini {
+            crate::system::kwin::keep_above(true).await
+        } else {
+            // (After the new size has reached the window.)
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            crate::system::kwin::back_from_mini(back.width.round() as u32, back.height.round() as u32).await
+        };
+        if let Err(e) = r {
+            log::info!("KWin's window placement isn't here: {e}");
         }
     });
 }

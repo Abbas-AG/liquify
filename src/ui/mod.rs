@@ -220,6 +220,9 @@ pub(crate) struct Ctx {
     pub toast_link: Option<String>,
     pub toast_link_shown: Option<String>,
     pub saved_size: Option<slint::LogicalSize>,
+    /// Where the window was before the mini player (Windows, X11).
+    #[cfg(not(target_os = "android"))]
+    pub saved_pos: Option<winit::dpi::PhysicalPosition<i32>>,
     pub my_playlists: Vec<(Card, String)>,
     pub liked_cache: HashMap<String, bool>,
     /// A Play/Shuffle start under way: (list, "play"|"shuffle", when).
@@ -924,6 +927,8 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         toast_link: None,
         toast_link_shown: None,
         saved_size: None,
+        #[cfg(not(target_os = "android"))]
+        saved_pos: None,
         my_playlists: vec![],
         liked_cache: HashMap::new(),
         starting: None,

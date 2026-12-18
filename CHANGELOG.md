@@ -2,6 +2,15 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.4.1 (beta) — Updates that install themselves, songs that play
+
+- **Update installs the new version and opens it**, on every platform: the Flatpak as before, the Arch package through pacman (the system asks for your password), Windows by putting the new liquify.exe in place of the old one, Android through its own installer (it asks first).
+- **Opening a newer Liquify replaces an older one that's running.** Opening a downloaded liquify.exe (or Liquify after a system update) while the old one sat in the tray used to bring the old one back; now the old one quits and the new one starts.
+- **Songs that didn't play now play from the other source**: one Spotify's player can't load plays from YouTube Music in its place, one YouTube Music doesn't have plays on Spotify (also when it's the song you just tapped), and YouTube Music is searched more widely first (the same title and length from any uploader, never a cover, a remix or a sped-up copy). Only a song neither has is skipped, and Liquify says so.
+- **Windows: notifications** when a song starts while Liquify isn't in front (Settings → Desktop), with its cover.
+- **Windows: the mini player** no longer shows Windows' own minimize, maximize and close over it.
+- **Back from the mini player** the window returns where it was (Windows), or whole on the screen the mini player is on (KDE Plasma), instead of on another screen or past the edge.
+
 ## Frozen 0.4.0 (beta) — Liquid glass that flows, crossfade, slowed + reverb
 
 - **Glass that flows together and apart**, as Apple's Liquid Glass does: glass close to other glass melts into one body through a neck that thins and parts as they move away. The window's buttons rest as one capsule and part into three drops under the pointer; a message rises out of the player bar as a drop and sinks back into it; menus grow out of a drop where you open them; and at launch the glass settles into place in a fraction of a second. Tabs glide to the one you pick on a soft spring, and their names are clearer (a weight and size that stay crisp on a 1x screen). It's drawn by Liquify's renderer, in the same pass as the glass itself (Linux, Windows, Android).

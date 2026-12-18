@@ -152,6 +152,18 @@ pub fn scan_code() -> Result<()> {
     })
 }
 
+/// Update: the APK downloaded to cache/update/liquify.apk goes to Android's installer
+/// (`UpdateProvider`), which asks before it installs.
+pub fn install_apk() -> Result<()> {
+    with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.abbas_ag.liquify.UpdateProvider")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.call_static_method(&JClass::from(class), "install", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        Ok(())
+    })
+}
+
 /// The pairing link `PairActivity` holds for Liquify (the computer's code opened it), once.
 pub fn take_pair_link() -> Option<String> {
     let r = with_env(|env, activity| {

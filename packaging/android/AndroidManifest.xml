@@ -2,8 +2,8 @@
 <!-- Liquify for Android (branch `android`, docs/ANDROID.md). Built by android/build-apk.sh. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.abbas_ag.liquify"
-    android:versionCode="13"
-    android:versionName="0.4.0-beta (Frozen)">
+    android:versionCode="14"
+    android:versionName="0.4.1-beta (Frozen)">
 
     <!-- Spotify, artwork, lyrics, update checks -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -20,6 +20,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Scanning the computer's sign-in code (ScanActivity); asked for there only -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Update: hands the downloaded APK to Android's installer, which asks first -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
@@ -71,6 +73,12 @@
             android:excludeFromRecents="true"
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+        <!-- The downloaded update, served to Android's installer (UpdateProvider.java) -->
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="io.github.abbas_ag.liquify.update"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <service
             android:name=".PlaybackService"
             android:exported="false"

@@ -13,7 +13,7 @@ pub mod display;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
 #[cfg(target_os = "linux")]
-pub mod keep_above;
+pub mod kwin;
 pub mod logbuf;
 #[cfg(target_os = "linux")]
 pub mod mpris;
@@ -37,6 +37,8 @@ pub mod update;
 pub mod window_glass;
 #[cfg(windows)]
 pub mod windows_install;
+#[cfg(windows)]
+pub mod windows_notify;
 #[cfg(windows)]
 pub mod windows_shell;
 

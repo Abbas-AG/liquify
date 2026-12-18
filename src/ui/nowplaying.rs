@@ -737,10 +737,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
 #[cfg(target_os = "android")]
 fn notify(_c: &mut Ctx, _np: NowPlaying) {}
 
-/// (Windows shows the song in its own media controls.)
-#[cfg(windows)]
-fn notify(_c: &mut Ctx, _np: NowPlaying) {}
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "android"))]
 fn notify(c: &mut Ctx, np: NowPlaying) {
     if !np.active() || np.ad || np.title.is_empty() || !crate::core::config::load_settings().notifications {
         return;
@@ -750,11 +747,11 @@ fn notify(c: &mut Ctx, np: NowPlaying) {
     if focused {
         return;
     }
+    #[cfg(target_os = "linux")]
     let bus = c.svc.session_bus.clone();
     let art = c.svc.art.clone();
     c.svc.rt.spawn(async move {
-        let Ok(conn) = bus.get_or_try_init(zbus::Connection::session).await else { return };
-        // A file path the notification daemon can read for the cover.
+        // A file path the notification daemon (Windows) can read for the cover.
         let icon = match &np.art {
             Art::Url(_) => {
                 let _ = art.bytes(&np.art).await;
@@ -775,13 +772,18 @@ fn notify(c: &mut Ctx, np: NowPlaying) {
             Art::None => None,
         };
         let body = if np.album.is_empty() { np.artist.clone() } else { format!("{} — {}", np.artist, np.album) };
-        crate::system::notify::track(conn, &np.title, &body, icon.as_deref()).await;
+        #[cfg(target_os = "linux")]
+        if let Ok(conn) = bus.get_or_try_init(zbus::Connection::session).await {
+            crate::system::notify::track(conn, &np.title, &body, icon.as_deref()).await;
+        }
+        #[cfg(windows)]
+        let _ = tokio::task::spawn_blocking(move || crate::system::windows_notify::track(&np.title, &body, icon.as_deref())).await;
     });
 }
 
 /// A local song's cover for its notification: one small file per song in
 /// the cache (the 8 newest kept).
-#[cfg(target_os = "linux")]
+#[cfg(not(target_os = "android"))]
 fn notify_cover(path: &str, bytes: &[u8]) -> Option<String> {
     use std::hash::{Hash, Hasher};
     let dir = crate::core::config::cache_dir().join("notify");

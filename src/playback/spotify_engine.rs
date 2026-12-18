@@ -1130,7 +1130,8 @@ impl Engine {
                     let me = self.clone();
                     tokio::spawn(async move { me.switch_to_webplayer(plan).await });
                 } else {
-                    self.emit(json!({"type": "error", "message": "That song isn't available on Spotify here; skipping it."}));
+                    // (The player plays it from YouTube Music instead, or says it's skipped.)
+                    self.emit(json!({"type": "unavailable", "uri": track_id.to_uri()}));
                 }
             }
             _ => {}

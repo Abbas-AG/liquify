@@ -760,7 +760,12 @@ impl Player {
     async fn not_on_youtube(&self, t: Track, turn: u64) {
         log::info!("YouTube Music doesn't have “{}”", t.title);
         let st = self.engine.status();
-        if !self.inner.lock().np.playing {
+        // (A song that was starting counts as playing: one tapped just now goes to Spotify too.)
+        let wanted = {
+            let g = self.inner.lock();
+            g.np.playing || g.np.buffering || g.loading
+        };
+        if !wanted {
             return self.stop_here(format!("“{}” isn't on YouTube Music", t.title));
         }
         if t.playable && is_spotify_song(&t.uri) && (st.has_credentials || st.connected) && self.engine.can_play() {
@@ -787,6 +792,36 @@ impl Player {
             }
         }
         self.skip_unplayable(&t, "isn't on YouTube Music");
+    }
+
+    /// Spotify's player couldn't load `uri`: it plays from YouTube Music in its place (Spotify
+    /// paused), and Spotify's list goes on after it; else it's skipped, saying why.
+    async fn unavailable_on_spotify(&self, uri: &str) {
+        let (tracks, context) = {
+            let g = self.inner.lock();
+            let list = if g.web_list.iter().any(|t| t.uri == uri) { g.web_list.clone() } else { g.list.as_ref().map(|l| l.tracks.clone()).unwrap_or_default() };
+            (list, g.list.as_ref().and_then(|l| l.context.clone()))
+        };
+        let Some(index) = tracks.iter().position(|t| t.uri == uri) else {
+            return self.notice(Notice::Info("That song isn't available on Spotify here; skipping it.".into()));
+        };
+        let t = tracks[index].clone();
+        match self.youtube.match_song(&t).await {
+            Ok(Some(id)) => {
+                let _ = self.engine_cmd(json!({"command": "pause"})).await;
+                let alt = Track { uri: format!("ytmusic:track:{id}"), ..t.clone() };
+                self.notice(Notice::Info(format!("“{}” plays from YouTube Music: Spotify couldn't play it here", t.title)));
+                if let Err(e) = self.play_stand_in(tracks, index, context, alt).await {
+                    log::warn!("YouTube Music in Spotify's place: {e:#}");
+                }
+            }
+            r => {
+                if let Err(e) = r {
+                    log::info!("YouTube Music search: {e:#}");
+                }
+                self.notice(Notice::Info(format!("“{}” isn't playable on Spotify here, nor on YouTube Music: skipped", t.title)));
+            }
+        }
     }
 
     /// A YouTube Music song playing in place of a Spotify one is shown as the Spotify song:
@@ -1134,6 +1169,15 @@ impl Player {
         if kind == "notice" {
             if let Some(m) = v["message"].as_str() {
                 self.notice(Notice::Info(m.to_string()));
+            }
+            return;
+        }
+        // Spotify's player couldn't load a song (librespot, for this account or country):
+        // YouTube Music plays it in its place.
+        if kind == "unavailable" {
+            if let Some(uri) = v["uri"].as_str() {
+                let (me, uri) = (self.clone(), uri.to_string());
+                tokio::spawn(async move { me.unavailable_on_spotify(&uri).await });
             }
             return;
         }

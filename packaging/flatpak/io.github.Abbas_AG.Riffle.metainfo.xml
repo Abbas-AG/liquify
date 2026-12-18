@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.1" type="stable" date="2026-12-19">
+      <description><p>Liquify Frozen 0.4.1 (beta). Update installs the new version and restarts into it on every platform, opening a newer Liquify replaces an older one that's running, songs Spotify can't play come from YouTube Music (and the other way round), and the mini player behaves on Windows and comes back on the right screen.</p></description>
+    </release>
     <release version="0.4.0" type="stable" date="2026-12-18">
       <description><p>Liquify Frozen 0.4.0 (beta). Liquid glass that flows together and apart, a rounded window with a shadow, crossfade, slowed + reverb, artists' names that open their page, and what you play on Discord.</p></description>
     </release>

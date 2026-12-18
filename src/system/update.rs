@@ -1,8 +1,15 @@
 //! Updates. Liquify asks GitHub for its latest release, quietly (45 s after
 //! starting, then about once a day; switch it off in Settings → About), and
-//! offers a newer one. In the Flatpak, Update downloads the new bundle, has
-//! the system's flatpak install it over this one and restarts Liquify; other
-//! installs (the Arch package, a build from source) get the release page.
+//! offers a newer one. Update downloads the release's own file for this install and
+//! installs it, then Liquify restarts into it:
+//!
+//! - the Flatpak: the bundle, installed over this one by the system's flatpak;
+//! - the Arch package: the package, installed by pacman (the system asks for the password);
+//! - Windows: liquify.exe, put in place of the running one (Windows lets a running program
+//!   be renamed, not replaced: the old one is renamed aside and removed at the next start);
+//! - Android: the APK, handed to the system's installer (which asks first).
+//!
+//! A build from source gets the release page.
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
@@ -22,8 +29,49 @@ pub struct Release {
     /// The first line of the release notes.
     pub summary: String,
     pub page: String,
-    /// The Flatpak bundle (`*.flatpak` asset).
+    /// The file this install updates from (see [`Install`]), if the release has one.
     pub bundle: Option<String>,
+}
+
+/// How this Liquify updates itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Install {
+    Flatpak,
+    Arch,
+    Windows,
+    Android,
+    /// A build from source: the release page.
+    Page,
+}
+
+impl Install {
+    /// The release asset it takes.
+    fn asset(self, name: &str) -> bool {
+        match self {
+            Self::Flatpak => name.ends_with(".flatpak"),
+            Self::Arch => name.ends_with(".pkg.tar.zst"),
+            Self::Windows => name.ends_with(".exe"),
+            Self::Android => name.ends_with(".apk"),
+            Self::Page => false,
+        }
+    }
+}
+
+/// This Liquify's kind of install.
+pub fn how() -> Install {
+    if cfg!(target_os = "android") {
+        Install::Android
+    } else if cfg!(windows) {
+        Install::Windows
+    } else if super::sandbox::in_flatpak() {
+        Install::Flatpak
+    } else if std::env::current_exe().ok().and_then(|e| std::fs::canonicalize(e).ok()).is_some_and(|e| e == std::path::Path::new("/usr/bin/liquify"))
+        && std::fs::read_dir("/var/lib/pacman/local").is_ok_and(|d| d.flatten().any(|e| e.file_name().to_string_lossy().starts_with("liquify-1:")))
+    {
+        Install::Arch
+    } else {
+        Install::Page
+    }
 }
 
 fn parts(v: &str) -> Vec<u64> {
@@ -39,13 +87,17 @@ pub fn newer(latest: &str, current: &str) -> bool {
 }
 
 pub fn release_of(v: &Value) -> Option<Release> {
+    release_for(v, how())
+}
+
+fn release_for(v: &Value, install: Install) -> Option<Release> {
     if v["draft"] == true || v["prerelease"] == true {
         return None;
     }
     let tag = v["tag_name"].as_str()?.strip_prefix(TAG_PREFIX)?;
     let bundle = v["assets"].as_array().into_iter().flatten().find_map(|a| {
         let name = a["name"].as_str()?;
-        name.ends_with(".flatpak").then(|| a["browser_download_url"].as_str()).flatten().map(str::to_string)
+        install.asset(name).then(|| a["browser_download_url"].as_str()).flatten().map(str::to_string)
     });
     let summary = v["body"].as_str().unwrap_or("").lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', ' '])).find(|l| !l.is_empty()).unwrap_or("").chars().take(140).collect();
     Some(Release {
@@ -80,9 +132,9 @@ pub async fn check(http: &reqwest::Client) -> Result<Option<Release>> {
     Ok(newest.filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
 }
 
-/// Inside the Flatpak, and able to install over it.
+/// Able to install an update by itself (else the release page opens).
 pub fn can_install() -> bool {
-    super::sandbox::in_flatpak()
+    how() != Install::Page
 }
 
 /// Whether this Flatpak is a per-user installation (else system-wide).
@@ -92,16 +144,18 @@ fn user_install() -> bool {
     info.lines().find_map(|l| l.strip_prefix("app-path=")).is_some_and(|p| !home.is_empty() && p.starts_with(&home))
 }
 
-/// Downloads the new bundle and installs it over this Flatpak (the host's
-/// flatpak, which keeps Liquify's data). `progress` gets 0..=100.
+/// Downloads this install's file of `rel` and installs it (see the top of this file).
+/// `progress` gets 0..=100.
 pub async fn install(http: &reqwest::Client, rel: &Release, progress: impl Fn(u8)) -> Result<()> {
-    let id = super::sandbox::flatpak_id().ok_or_else(|| anyhow!("not running as a Flatpak"))?;
-    let url = rel.bundle.as_deref().ok_or_else(|| anyhow!("this release has no Flatpak bundle"))?;
-    // Liquify's cache directory has the same path on the host.
+    let how = how();
+    let url = rel.bundle.as_deref().ok_or_else(|| anyhow!("this release has nothing for this install"))?;
+    // (Liquify's cache directory has the same path on the host, for the Flatpak.)
     let dir = crate::core::config::cache_dir().join("update");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
-    let file = dir.join(format!("liquify-{}.flatpak", rel.version));
+    let name = url.rsplit('/').next().filter(|n| !n.is_empty()).unwrap_or("liquify-update");
+    // (Android's installer reads it through UpdateProvider.java, by this name.)
+    let file = dir.join(if how == Install::Android { "liquify.apk" } else { name });
     let mut resp = http.get(url).timeout(Duration::from_secs(900)).send().await.context("couldn't download the update")?;
     if !resp.status().is_success() {
         bail!("the update download failed: HTTP {}", resp.status());
@@ -116,25 +170,64 @@ pub async fn install(http: &reqwest::Client, rel: &Release, progress: impl Fn(u8
             progress((got * 100 / total).min(100) as u8);
         }
     }
-    std::fs::write(&file, &out)?;
-    let scope = if user_install() { "--user" } else { "--system" };
-    let path = file.to_string_lossy().into_owned();
-    let status = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("flatpak-spawn").args(["--host", "flatpak", "install", scope, "--noninteractive", "--reinstall", "-y", &path]).status()
-    })
-    .await??;
-    let _ = std::fs::remove_dir_all(&dir);
-    if !status.success() {
-        bail!("flatpak couldn't install the update (exit {})", status.code().unwrap_or(-1));
+    if total > 0 && got != total {
+        bail!("the update download was cut short");
     }
-    log::info!("installed Liquify {} over {id}", rel.version);
+    std::fs::write(&file, &out)?;
+    let path = file.to_string_lossy().into_owned();
+    match how {
+        Install::Flatpak => {
+            let id = super::sandbox::flatpak_id().ok_or_else(|| anyhow!("not running as a Flatpak"))?;
+            let scope = if user_install() { "--user" } else { "--system" };
+            let status = tokio::task::spawn_blocking(move || {
+                std::process::Command::new("flatpak-spawn").args(["--host", "flatpak", "install", scope, "--noninteractive", "--reinstall", "-y", &path]).status()
+            })
+            .await??;
+            let _ = std::fs::remove_dir_all(&dir);
+            if !status.success() {
+                bail!("flatpak couldn't install the update (exit {})", status.code().unwrap_or(-1));
+            }
+            log::info!("installed Liquify {} over {id}", rel.version);
+        }
+        Install::Arch => {
+            // pkexec: the system's own password prompt (polkit).
+            let status = tokio::task::spawn_blocking(move || std::process::Command::new("pkexec").args(["pacman", "-U", "--noconfirm", &path]).status()).await??;
+            let _ = std::fs::remove_dir_all(&dir);
+            match status.code() {
+                Some(0) => log::info!("installed Liquify {} with pacman", rel.version),
+                Some(126 | 127) => bail!("the system didn't allow it (the password was cancelled)"),
+                c => bail!("pacman couldn't install the update (exit {})", c.unwrap_or(-1)),
+            }
+        }
+        #[cfg(windows)]
+        Install::Windows => {
+            let exe = super::windows_install::put_update(&file)?;
+            log::info!("Liquify {} is in place at {}", rel.version, exe.display());
+        }
+        #[cfg(target_os = "android")]
+        Install::Android => crate::android_web::install_apk()?,
+        _ => bail!("this install updates from the release page"),
+    }
     Ok(())
 }
 
-/// Starts the freshly installed Liquify a moment after this one has quit.
+/// Starts the freshly installed Liquify a moment after this one has quit (it asks this one
+/// to go first, see instance.rs `--after-update`). Android's installer offers to open it.
 pub fn relaunch() {
-    if let Some(id) = super::sandbox::flatpak_id() {
-        let _ = std::process::Command::new("flatpak-spawn").args(["--host", "sh", "-c", &format!("sleep 1.5; exec flatpak run {id}")]).spawn();
+    match how() {
+        Install::Flatpak => {
+            if let Some(id) = super::sandbox::flatpak_id() {
+                let _ = std::process::Command::new("flatpak-spawn").args(["--host", "sh", "-c", &format!("sleep 1.5; exec flatpak run {id}")]).spawn();
+            }
+        }
+        Install::Arch => {
+            let _ = std::process::Command::new("/usr/bin/liquify").arg("--after-update").spawn();
+        }
+        #[cfg(windows)]
+        Install::Windows => {
+            let _ = std::process::Command::new(super::windows_install::installed_exe()).arg("--after-update").spawn();
+        }
+        _ => {}
     }
 }
 
@@ -155,8 +248,15 @@ mod tests {
         assert!(release_of(&serde_json::json!({"tag_name": "v6.2.0"})).is_none());
         let v = serde_json::json!({"tag_name": "frozen-v5.7.0", "html_url": "https://github.com/x/y/releases/tag/frozen-v5.7.0", "body": "## Smoother sliders\nmore",
             "assets": [{"name": "liquify.flatpak", "browser_download_url": "https://example/liquify.flatpak"}, {"name": "x.zst", "browser_download_url": "z"}]});
-        let r = release_of(&v).unwrap();
+        let r = release_for(&v, Install::Flatpak).unwrap();
         assert_eq!((r.version.as_str(), r.summary.as_str(), r.bundle.as_deref()), ("5.7.0", "Smoother sliders", Some("https://example/liquify.flatpak")));
+        // Each install takes its own file.
+        let all = serde_json::json!({"tag_name": "frozen-v1.0.0", "assets": [
+            {"name": "liquify.flatpak", "browser_download_url": "f"}, {"name": "liquify-frozen-1.0.0_beta-1-x86_64.pkg.tar.zst", "browser_download_url": "a"},
+            {"name": "liquify.exe", "browser_download_url": "w"}, {"name": "liquify.apk", "browser_download_url": "p"}, {"name": "SHA256SUMS", "browser_download_url": "s"}]});
+        for (how, want) in [(Install::Flatpak, Some("f")), (Install::Arch, Some("a")), (Install::Windows, Some("w")), (Install::Android, Some("p")), (Install::Page, None)] {
+            assert_eq!(release_for(&all, how).unwrap().bundle.as_deref(), want, "{how:?}");
+        }
         assert!(release_of(&serde_json::json!({"tag_name": "frozen-v9", "draft": true})).is_none());
     }
 }

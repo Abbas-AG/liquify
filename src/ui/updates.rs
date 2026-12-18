@@ -106,7 +106,7 @@ pub(crate) fn install(c: &mut Ctx) {
         check(c, true);
         return;
     };
-    // Not a Flatpak (the Arch package, a build from source): the release page.
+    // A build from source (or a release without this install's file): the release page.
     if !update::can_install() || rel.bundle.is_none() {
         crate::open_url(&rel.page);
         return;
@@ -132,6 +132,11 @@ pub(crate) fn install(c: &mut Ctx) {
             .await
         },
         move |c, r| match r {
+            // (Android's installer has taken it from here: it asks, installs and offers Open.)
+            Ok(()) if update::how() == update::Install::Android => {
+                set_state(c, "available");
+                c.toast(format!("Liquify {}: tap Install on Android's screen", rel.version), false);
+            }
             Ok(()) => {
                 set_state(c, "installed");
                 c.toast_link(format!("Liquify {} is installed", rel.version), "Restart", RESTART.to_string());

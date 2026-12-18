@@ -28,9 +28,45 @@ const TYPES: [&str; 12] = [".mp3", ".flac", ".m4a", ".aac", ".ogg", ".oga", ".op
 const VERB: &str = "Software\\Classes\\SystemFileAssociations\\{ext}\\shell\\Liquify";
 const APP: &str = "Software\\Classes\\Applications\\liquify.exe";
 const UNINSTALL: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Liquify";
+/// Liquify's app ID ("Liquify", as windows_shell.rs sets it for the process).
+const AUMID: &str = "Software\\Classes\\AppUserModelId\\Liquify";
 
 fn programs() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("Programs").join("Liquify")
+}
+
+/// The installed Liquify (what the Start menu runs).
+pub fn installed_exe() -> PathBuf {
+    programs().join("liquify.exe")
+}
+
+/// The version the installed Liquify set itself up as (Settings → Apps), if any: the one a
+/// running Liquify most likely is.
+pub fn installed_version() -> Option<String> {
+    use windows::Win32::System::Registry::{RRF_RT_REG_SZ, RegGetValueW};
+    let mut buf = [0u16; 64];
+    let mut len = (buf.len() * 2) as u32;
+    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL), w!("DisplayVersion"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) } == ERROR_SUCCESS;
+    ok.then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
+}
+
+/// An update (a downloaded liquify.exe) in place of the installed one, which may be the one
+/// running: a running program can't be replaced but can be renamed, so it's moved aside
+/// (`liquify.exe.old`, removed at the next start) and the new one takes its name.
+pub fn put_update(new: &Path) -> std::io::Result<PathBuf> {
+    let (dir, target) = (programs(), installed_exe());
+    std::fs::create_dir_all(&dir)?;
+    let old = dir.join("liquify.exe.old");
+    let _ = std::fs::remove_file(&old);
+    if target.exists() {
+        std::fs::rename(&target, &old)?;
+    }
+    if let Err(e) = std::fs::rename(new, &target).or_else(|_| std::fs::copy(new, &target).map(|_| ())) {
+        // (The old one back, rather than none.)
+        let _ = std::fs::rename(&old, &target);
+        return Err(e);
+    }
+    Ok(target)
 }
 
 /// A known folder of this user's (the desktop, the Start menu's programs).
@@ -98,6 +134,8 @@ fn install_copy() -> PathBuf {
     let Ok(me) = std::env::current_exe() else { return PathBuf::new() };
     let dir = programs();
     let target = dir.join("liquify.exe");
+    // The one an update moved aside (see put_update), no longer running.
+    let _ = std::fs::remove_file(dir.join("liquify.exe.old"));
     if me == target {
         return target;
     }
@@ -141,6 +179,13 @@ pub fn setup() {
     for ext in TYPES {
         set(&format!("{APP}\\SupportedTypes"), ext, "");
     }
+    // Notifications (windows_notify.rs) go under Liquify's app ID: named, with its icon.
+    let toast_icon = crate::core::config::data_dir().join("liquify-128.png");
+    if std::fs::metadata(&toast_icon).is_err() {
+        let _ = std::fs::create_dir_all(crate::core::config::data_dir()).and_then(|_| std::fs::write(&toast_icon, include_bytes!("../../assets/128x128@2x.png")));
+    }
+    set(AUMID, "DisplayName", "Liquify Frozen");
+    set(AUMID, "IconUri", &toast_icon.to_string_lossy());
     // Settings → Apps.
     let dir = exe.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     set(UNINSTALL, "DisplayName", "Liquify Frozen");
@@ -182,6 +227,7 @@ pub fn uninstall() {
     }
     remove(APP);
     remove(UNINSTALL);
+    remove(AUMID);
     for place in [folder(&FOLDERID_Programs), folder(&FOLDERID_Desktop)].into_iter().flatten() {
         let _ = std::fs::remove_file(place.join("Liquify.lnk"));
     }
