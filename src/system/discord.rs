@@ -19,7 +19,6 @@ use tokio::sync::watch;
 const APP_ID: &str = "1583267945973547092";
 const ICON: &str = "https://raw.githubusercontent.com/Abbas-AG/liquify/main/assets/128x128@2x.png";
 const DOWNLOAD: &str = "https://github.com/Abbas-AG/liquify/releases/latest";
-const COMMUNITY: &str = "https://discord.gg/3xpAHYEUAr";
 /// Paused this long, the status goes (as Spotify's does).
 const PAUSED_FOR: Duration = Duration::from_secs(60);
 /// Discord not running: looked for again this often.
@@ -109,10 +108,7 @@ fn activity(np: &NowPlaying, speed: f32) -> Option<Value> {
             "small_image": ICON,
             "small_text": "Liquify Frozen",
         },
-        "buttons": [
-            { "label": "Get Liquify", "url": DOWNLOAD },
-            { "label": "Join the Discord", "url": COMMUNITY },
-        ],
+        "buttons": [{ "label": "Download Liquify", "url": DOWNLOAD }],
     });
     if np.playing && np.duration_ms > 0 {
         // The bar runs in real time: slowed, the song takes longer.

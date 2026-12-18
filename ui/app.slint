@@ -1122,7 +1122,8 @@ component NowPlaying inherits Rectangle {
     }
     // header (on a phone, beneath the status bar)
     HorizontalLayout {
-        y: 16px + State.safe-top;
+        // (A computer: below the window's grab bar, which stays over the full player.)
+        y: 16px + State.safe-top + (State.phone ? 0px : 18px);
         height: 44px;
         padding-left: 18px;
         // (Clear of the window's own buttons, top right.)
@@ -1143,7 +1144,7 @@ component NowPlaying inherits Rectangle {
 
     main := Rectangle {
         x: 0;
-        y: 70px + State.safe-top;
+        y: 70px + State.safe-top + (State.phone ? 0px : 18px);
         width: root.panel && !root.narrow ? parent.width - 450px : parent.width;
         height: parent.height - self.y - State.safe-bottom;
         animate width { duration: Motion.sheet; easing: spring(0.12); }
@@ -1455,8 +1456,8 @@ component NowPlaying inherits Rectangle {
     // side panel: lyrics / queue, sliding in on a spring
     side := GlassSurface {
         width: root.narrow ? parent.width - 32px : 420px;
-        height: parent.height - 96px - State.safe-top - State.safe-bottom;
-        y: 78px + State.safe-top;
+        height: parent.height - 96px - State.safe-top - State.safe-bottom - (State.phone ? 0px : 18px);
+        y: 78px + State.safe-top + (State.phone ? 0px : 18px);
         x: root.panel ? parent.width - self.width - 16px : parent.width + 40px;
         animate x { duration: Motion.sheet; easing: spring(0.14); }
         radius: Theme.r-xl;
@@ -1885,39 +1886,6 @@ export component AppWindow inherits Window {
                 height: root.nav-h;
             }
 
-            // The grab bar: the top of the window moves it (twice quickly: maximize), as a title
-            // bar does, and shows it: glass that blurs what scrolls beneath it, and a handle.
-            if !root.phone: grab := TouchArea {
-                x: content.x;
-                width: parent.width - self.x;
-                height: 30px;
-                y: 0;
-                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
-                }
-                Rectangle {
-                    backdrop-blur: 14px;
-                    glass-material: State.reduce-transparency ? 0 : 3;
-                    glass-dark: Theme.dark;
-                    background: State.reduce-transparency ? Theme.base : transparent;
-                }
-                // A faint frost on the band, so it reads as a place to hold, brighter under the pointer.
-                Rectangle {
-                    background: @linear-gradient(180deg, Theme.text.with-alpha(grab.has-hover ? 0.1 : 0.055) 0%, Theme.text.with-alpha(0) 100%);
-                    animate background { duration: Motion.fade; }
-                }
-                Rectangle {
-                    x: (parent.width - self.width) / 2;
-                    y: 11px;
-                    width: grab.has-hover || grab.pressed ? 84px : 64px;
-                    height: 5px;
-                    border-radius: 2.5px;
-                    background: Theme.text.with-alpha(grab.pressed ? 0.55 : grab.has-hover ? 0.4 : 0.2);
-                    animate width, background { duration: Motion.full ? 260ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-                }
-            }
-
             player-bar := PlayerBar {
                 x: root.phone || root.bar-class == 0 ? 10px : content.x + 14px;
                 width: root.phone || root.bar-class == 0 ? parent.width - 20px : content.width - 30px;
@@ -2000,6 +1968,33 @@ export component AppWindow inherits Window {
                 y: root.np-y;
                 height: parent.height;
                 visible: self.y < parent.height;
+            }
+
+            // Over the pages and the full player alike. The grab bar: the top of the window moves it (twice quickly: maximize), as a title
+            // bar does, and shows it: glass that blurs what scrolls beneath it, and a handle.
+            if !root.phone: grab := TouchArea {
+                x: State.np-expanded ? 0px : content.x;
+                width: parent.width - self.x;
+                height: 30px;
+                y: 0;
+                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+                }
+                // A faint frost on the band, so it reads as a place to hold, brighter under the pointer.
+                Rectangle {
+                    background: @linear-gradient(180deg, Theme.text.with-alpha(grab.has-hover ? 0.1 : 0.055) 0%, Theme.text.with-alpha(0) 100%);
+                    animate background { duration: Motion.fade; }
+                }
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 11px;
+                    width: grab.has-hover || grab.pressed ? 84px : 64px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Theme.text.with-alpha(grab.pressed ? 0.55 : grab.has-hover ? 0.4 : 0.2);
+                    animate width, background { duration: Motion.full ? 260ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+                }
             }
 
             // ----- context menu (no overlay: see ContextMenu)
@@ -2101,7 +2096,7 @@ export component AppWindow inherits Window {
             // full player's header) and the size of the buttons there.
             if !root.phone: WindowControls {
                 x: parent.width - self.width - 16px;
-                y: root.np-covers ? 18px : 31px;
+                y: root.np-covers ? 36px : 31px;
                 animate y { duration: Motion.sheet; easing: spring(0.2); }
             }
             // The window's edge: a hairline of glass, lit from above.
