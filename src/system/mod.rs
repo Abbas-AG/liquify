@@ -12,6 +12,8 @@ pub mod discord;
 pub mod display;
 #[cfg(not(target_os = "android"))]
 pub mod instance;
+#[cfg(target_os = "linux")]
+pub mod keep_above;
 pub mod logbuf;
 #[cfg(target_os = "linux")]
 pub mod mpris;

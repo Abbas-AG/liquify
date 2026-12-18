@@ -34,6 +34,8 @@ finish-args:
   # Desktop integration: notifications, tray, media keys/controls, sleep
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+  # The mini player in front of other windows (a KWin script)
+  - --talk-name=org.kde.KWin
   - --own-name=org.mpris.MediaPlayer2.liquify
   - --system-talk-name=org.freedesktop.login1
   # The sound effects' filter (PipeWire's `pipewire -c`, which the runtime

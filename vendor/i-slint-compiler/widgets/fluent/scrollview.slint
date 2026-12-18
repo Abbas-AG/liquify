@@ -1,41 +1,14 @@
 // Copyright © SixtyFPS GmbH <info@slint.dev>
 // SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0
 
-import { FluentPalette, Icons } from "styling.slint";
 
 import { ScrollViewInterface } from "../common/std-widget-interfaces.slint";
 
-component ScrollViewButton inherits TouchArea {
-    in property <image> icon;
-    in property <bool> horizontal;
-
-    width: root.horizontal ? 6px : 8px;
-    height: root.horizontal ? 8px : 6px;
-
-    icon := Image {
-        x: (parent.width - self.width) / 2;
-        y: (parent.height - self.height) / 2;
-        width: parent.width;
-        source: root.icon;
-        colorize: FluentPalette.border;
-        accessible-role: none;
-
-        animate colorize, opacity { duration: 150ms; }
-        animate width, height { duration: 150ms; easing: ease-out; }
-    }
-
-    states [
-        pressed when root.pressed : {
-            opacity: 1;
-            icon.width: root.width - 2px;
-        }
-        hover when root.has-hover : {
-            opacity: 1;
-            icon.colorize: FluentPalette.text-secondary;
-        }
-    ]
-}
-
+// LIQUIFY-PATCH: a liquid glass scroll indicator in place of Fluent's bar (a line that grew a
+// grey track and arrow buttons under the pointer): a glass capsule, no track and no buttons,
+// that shows while the list moves or under the pointer, widens to be grabbed, and fades away
+// when idle. Rim glass (no backdrop read: cheap on phones too) over a veil that reads on light
+// and dark pages alike.
 component ScrollBar inherits Rectangle {
     in-out property <bool> horizontal;
     in-out property <length> maximum;
@@ -46,36 +19,44 @@ component ScrollBar inherits Rectangle {
 
     callback scrolled();
 
-    property <length> offset: 16px;
-    property <length> size: 2px;
-    property <length> track-size: root.horizontal ? root.width - 2 * root.offset : root.height - 2 * offset;
-    property <length> step-size: 10px;
+    property <length> offset: 6px;
+    property <length> track-size: (root.horizontal ? root.width : root.height) - 2 * root.offset;
+    property <length> length: root.maximum <= 0phx ? 0phx : max(min(32px, root.track-size), root.track-size * root.page-size / (root.maximum + root.page-size));
+    property <bool> hot: touch-area.has-hover || touch-area.pressed;
+    // Awake while the list moves and a little after.
+    property <bool> awake;
+    changed value => {
+        root.awake = true;
+        sleep.running = false;
+        sleep.running = true;
+    }
+    sleep := Timer {
+        interval: 1200ms;
+        running: false;
+        triggered => { root.awake = false; self.running = false; }
+    }
+    property <length> size: touch-area.pressed ? 10px : root.hot ? 9px : 6px;
+    animate size { duration: 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    property <float> shown: root.hot || root.awake ? 1 : 0;
+    animate shown { duration: 420ms; easing: ease-out; }
 
-    border-width: 1px;
-    border-radius: 7px;
     visible: (self.policy == ScrollBarPolicy.always-on) || (self.policy == ScrollBarPolicy.as-needed && self.maximum > 0);
-    clip: true;
-
-    states [
-        hover when touch-area.has-hover || down-scroll-button.has-hover || up-scroll-button.has-hover : {
-            root.background: FluentPalette.alternate-background;
-            root.size: 6px;
-            up-scroll-button.opacity: 1;
-            down-scroll-button.opacity: 1;
-        }
-    ]
-
-    animate size { duration: 150ms; easing: ease-out; }
 
     thumb := Rectangle {
-        width: !root.horizontal ? root.size : root.maximum <= 0phx ? 0phx : max(min(16px, root.width), root.track-size * root.page-size / (root.maximum + root.page-size));
-        height: root.horizontal ? root.size : root.maximum <= 0phx ? 0phx : max(min(16px, root.height), root.track-size * (root.page-size / (root.maximum + root.page-size)));
-        x: !root.horizontal ? parent.width - 4px - self.width : root.offset + (root.track-size - thumb.width) * (-root.value / root.maximum);
-        y: root.horizontal ? parent.height - 4px - self.height : root.offset + (root.track-size - thumb.height) * (-root.value / root.maximum);
-        border-radius: (root.horizontal ? self.height : self.width) / 2;
-        background: FluentPalette.border;
-
-        animate width, height { duration: 150ms; easing: ease-out; }
+        width: !root.horizontal ? root.size : root.length;
+        height: root.horizontal ? root.size : root.length;
+        x: !root.horizontal ? parent.width - 4px - self.width : root.offset + (root.track-size - self.width) * (-root.value / root.maximum);
+        y: root.horizontal ? parent.height - 4px - self.height : root.offset + (root.track-size - self.height) * (-root.value / root.maximum);
+        border-radius: min(self.width, self.height) / 2;
+        opacity: root.shown;
+        visible: self.opacity > 0.01;
+        glass-material: 5;
+        glass-dark: true;
+        glass-refraction: 3px;
+        glass-specular: 1.0;
+        glass-light-angle: -135deg;
+        background: touch-area.pressed ? #c4c9d68c : #a3a9b866;
+        animate background { duration: 200ms; }
     }
 
     touch-area := TouchArea {
@@ -118,30 +99,6 @@ component ScrollBar inherits Rectangle {
                 return accept;
             }
             reject
-        }
-    }
-
-    up-scroll-button := ScrollViewButton {
-        opacity: 0;
-        x: !root.horizontal ? (parent.width - self.width) / 2 : 4px;
-        y: root.horizontal ? (parent.height - self.height) / 2 : 4px;
-        icon: root.horizontal ? Icons.left : Icons.up;
-        horizontal: root.horizontal;
-
-        clicked => {
-            root.value = min(0px, root.value + root.step-size);
-        }
-    }
-
-    down-scroll-button := ScrollViewButton {
-        opacity: 0;
-        x: !root.horizontal ? (parent.width - self.width) / 2 : root.width - self.width - 4px;
-        y: root.horizontal ? (parent.height - self.height) / 2 : root.height - self.height - 4px;
-        icon: root.horizontal ? Icons.right : Icons.down;
-        horizontal: root.horizontal;
-
-        clicked => {
-            root.value = max(-root.maximum, root.value - root.step-size);
         }
     }
 }

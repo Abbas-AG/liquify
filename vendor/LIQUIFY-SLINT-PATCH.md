@@ -159,3 +159,11 @@ dragged over a busy backdrop holds 120 fps, femtovg draws a frame in about
 "out of memory" is tried again for up to a minute. Seen live (Dec 2026, NVIDIA, 8 GB card with
 a local AI model holding 5.5 GB): the driver refused the next buffer, Slint ended the event
 loop and Liquify was gone, at start or in the middle of a song.
+
+## Liquify 0.4: scrolling on a computer
+
+- `builtin_elements.rs`: `Flickable`'s `mouse-drag-pan-enabled` defaults to false: a mouse drag
+  never scrolls (touch still does, as `accepts_pan_event` tells the two apart).
+- `widgets/fluent/scrollview.slint`: the scroll bar is a glass capsule (rim glass over a veil)
+  that shows while the list moves or under the pointer and fades when idle, instead of Fluent's
+  line with a grey track and arrow buttons.

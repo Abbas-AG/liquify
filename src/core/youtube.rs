@@ -95,6 +95,9 @@ static MATCHES: std::sync::LazyLock<Mutex<HashMap<String, (String, u64)>>> =
 
 /// A song YouTube Music didn't have is looked for again after this long.
 const NO_MATCH_SECS: u64 = 3 * 24 * 3600;
+/// Songs not found before the search last got better (0.4: it also asks with the other
+/// artists' names) are looked for again at once.
+const MATCHER_SINCE: u64 = 1_797_620_000;
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -110,7 +113,7 @@ fn known_match(uri: &str) -> Option<Option<String>> {
     let (id, at) = MATCHES.lock().get(uri).cloned()?;
     match id.is_empty() {
         false => Some(Some(id)),
-        true => (unix_now().saturating_sub(at) < NO_MATCH_SECS).then_some(None),
+        true => (at >= MATCHER_SINCE && unix_now().saturating_sub(at) < NO_MATCH_SECS).then_some(None),
     }
 }
 
@@ -660,11 +663,22 @@ impl YouTube {
     /// [`YouTube::find_song`] for songs YouTube Music lists only as videos, or under other
     /// spellings: its whole search, a looser look at the names, a closer one at the length.
     async fn find_anywhere(&self, t: &Track) -> Result<Option<Track>> {
-        let r = self.search(&super::super::playback::elsewhere::song_query(t)).await?;
         let named = |c: &Track| super::native::core_title(&c.title) == super::native::core_title(&t.title);
-        // (Last, the same song in another edit: a shorter or longer one beats none.)
-        let at = r.tracks.iter().position(|c| same_song(t, c, 12_000)).or_else(|| r.tracks.iter().position(|c| named(c) && same_song(t, c, 75_000)));
-        Ok(at.map(|i| r.tracks[i].clone()))
+        // The title with its first artist, then with each other one: a song the region
+        // doesn't have may still be up as a video, named after the duet ("See You Again" by
+        // Tyler, The Creator was found only with Kali Uchis).
+        let first = super::super::playback::elsewhere::song_query(t);
+        let core = first.strip_suffix(t.artists.first().map_or("", |a| a.0.as_str())).unwrap_or(&first).trim().to_string();
+        let queries = std::iter::once(first.clone()).chain(t.artists.iter().skip(1).take(2).map(|(a, _)| format!("{core} {a}")));
+        for q in queries {
+            let r = self.search(&q).await?;
+            // (Last, the same song in another edit: a shorter or longer one beats none.)
+            let at = r.tracks.iter().position(|c| same_song(t, c, 12_000)).or_else(|| r.tracks.iter().position(|c| named(c) && same_song(t, c, 75_000)));
+            if let Some(i) = at {
+                return Ok(Some(r.tracks[i].clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Home: radio from the song played last (when there is one), YouTube Music's own
@@ -1919,6 +1933,12 @@ mod wide {
         assert!(!same_song(&want, &t("Beyoncé - Halo (1 hour)", "Beyoncé", 3600), 12_000));
         // A title of signs only never matches everything.
         assert!(!same_song(&t("???", "Beyoncé", 261), &t("Beyoncé - Halo", "Beyoncé", 261), 12_000));
+        // A duet up only as someone's upload, named after both (found asking with the second
+        // artist: see find_anywhere).
+        let duet = Track { artists: vec![("Tyler, The Creator".into(), String::new()), ("Kali Uchis".into(), String::new())], ..t("See You Again (feat. Kali Uchis)", "", 181) };
+        assert!(same_song(&duet, &t("Tyler The Creator & Kali Uchis - See You Again [Arabic Sub + Lyrics] مترجمة للعربية", "Hewlle Music", 181), 12_000));
+        assert!(!same_song(&duet, &t("see you again - instrumental", "no/vox, karaokey", 180), 12_000));
+        assert_eq!(crate::playback::elsewhere::song_query(&duet), "See You Again Tyler, The Creator");
     }
 
     /// How many of the songs in LIQUIFY_TEST_TRACKS ([{uri, title, artists, ms}]) are found.
@@ -1991,3 +2011,4 @@ mod wide {
         }
     }
 }
+

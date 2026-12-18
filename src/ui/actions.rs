@@ -2456,11 +2456,19 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
         #[cfg(target_os = "linux")]
         w.with_winit_window(|w| super::frame(w, mini, s.get_translucent()));
     }
+    // Only the mini player stays in front (KWin; elsewhere `always-on-top` in app.slint does it).
+    #[cfg(target_os = "linux")]
+    c.svc.rt.spawn(async move {
+        if let Err(e) = crate::system::keep_above::set(mini).await {
+            log::info!("the mini player can't stay in front here: {e}");
+        }
+    });
 }
 
 /// A press on the window's empty top edge (or the mini player's glass): the window follows
 /// the pointer; a second press right after maximizes it, or restores it.
 fn window_drag(c: &mut Ctx) {
+    log::debug!("window drag");
     thread_local! {
         static LAST: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
     }
@@ -2493,8 +2501,13 @@ fn window_drag(c: &mut Ctx) {
 
 fn toggle_maximized(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
-    let w = ui.window();
-    w.set_maximized(!w.is_maximized());
+    // (The system's state: Slint's copy lags, and a maximize from the system, such as
+    // Meta+Up, made the button do nothing the first time.)
+    #[cfg(not(target_os = "android"))]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        ui.window().with_winit_window(|w| w.set_maximized(!w.is_maximized()));
+    }
 }
 
 /// Local files to play now (opened with Liquify), as one list.

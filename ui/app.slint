@@ -176,60 +176,75 @@ component Snowfall inherits Rectangle {
 // Each mound is a smooth filled curve drawn at its own pixel size: it looks the same at
 // any width.
 export component SnowCap inherits Rectangle {
-    // A layer of its own: its curves and gradients are drawn again only when its glints
-    // move (4 times a second), not with every snow frame.
-    cache-rendering-hint: true;
+    // Drawn as it is (no cached layer: a layer is a texture, and resampled under the bar's
+    // transforms it looked pixelated): a strip of snow along the straight top edge, soft
+    // mounds on it, a blurred shadow beneath, and a few glints.
     in property <length> radius: 26px;
-    property <length> inset: root.radius * 0.8;
+    property <length> inset: root.radius * 0.72;
     property <length> span: max(0px, root.width - root.inset * 2);
-    property <int> n: max(3, round(root.span / 105px));
+    property <int> n: max(3, round(root.span / 120px));
     property <length> step: root.span / root.n;
     visible: State.frozen && root.span > 80px;
     height: 0px;
-    // shadows first (so mounds never darken one another), then the snow
-    for i in root.n: Path {
-        property <float> f: Math.mod(i * 0.6180339 + 0.2, 1);
-        property <float> taper: i == 0 || i == root.n - 1 ? 0.5 : 1.0;
-        // the end mounds stay inside the straight part of the edge
-        property <length> w: i == 0 || i == root.n - 1 ? root.step : root.step * 1.75;
-        property <length> hh: (6px + 6px * f) * taper + 2px;
-        x: root.inset + (i + 0.5) * root.step - self.w / 2;
-        y: -self.hh + 3px;
-        width: self.w;
-        height: self.hh;
-        viewbox-width: self.w / 1px;
-        viewbox-height: self.hh / 1px;
-        fill: #0b173038;
-        commands: "M 0 " + self.hh / 1px + " C " + self.w * 0.18 / 1px + " " + self.hh / 1px + " " + self.w * 0.24 / 1px + " 0 " + self.w * 0.5 / 1px + " 0 C " + self.w * 0.76 / 1px + " 0 " + self.w * 0.82 / 1px + " " + self.hh / 1px + " " + self.w / 1px + " " + self.hh / 1px + " Z";
+    // The snow's weight on the glass: one soft shadow under the whole strip.
+    Rectangle {
+        x: root.inset + 4px;
+        y: 1px;
+        width: root.span - 8px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: #0b17300a;
+        drop-shadow-blur: 5px;
+        drop-shadow-offset-y: 1.5px;
+        drop-shadow-color: #0b173042;
     }
+    // The strip itself, hugging the edge.
+    Rectangle {
+        x: root.inset;
+        y: -2px;
+        width: root.span;
+        height: 5px;
+        border-radius: 2.5px;
+        background: @linear-gradient(180deg, #ffffff 0%, #f2f7fd 55%, #d9e6f3 100%);
+    }
+    // Mounds: wide, low, overlapping, each a smooth bell (flat where it meets the strip).
     for i in root.n: Path {
         property <float> f: Math.mod(i * 0.6180339 + 0.2, 1);
-        property <float> taper: i == 0 || i == root.n - 1 ? 0.5 : 1.0;
-        // the end mounds stay inside the straight part of the edge
-        property <length> w: i == 0 || i == root.n - 1 ? root.step : root.step * 1.75;
-        property <length> hh: (6px + 6px * f) * taper + 2px;
-        x: root.inset + (i + 0.5) * root.step - self.w / 2;
-        y: -self.hh + 2px;
+        property <bool> edge: i == 0 || i == root.n - 1;
+        property <length> w: root.step * (self.edge ? 1.2 : 1.9);
+        property <length> hh: (self.edge ? 4px : 5px + 5px * self.f) + 2px;
+        property <float> ww: self.w / 1px;
+        property <float> h: self.hh / 1px;
+        x: clamp(root.inset + (i + 0.5) * root.step - self.w / 2, root.inset, root.inset + root.span - self.w);
+        y: -self.hh + 1px;
         width: self.w;
         height: self.hh;
-        viewbox-width: self.w / 1px;
-        viewbox-height: self.hh / 1px;
-        fill: @linear-gradient(180deg, #ffffff 0%, #f7fbff 45%, #e2edf8 80%, #cfdeee 100%);
-        commands: "M 0 " + self.hh / 1px + " C " + self.w * 0.18 / 1px + " " + self.hh / 1px + " " + self.w * 0.24 / 1px + " 0 " + self.w * 0.5 / 1px + " 0 C " + self.w * 0.76 / 1px + " 0 " + self.w * 0.82 / 1px + " " + self.hh / 1px + " " + self.w / 1px + " " + self.hh / 1px + " Z";
+        viewbox-width: self.ww;
+        viewbox-height: self.h;
+        fill: @linear-gradient(180deg, #ffffff 0%, #f8fbff 50%, #e6eef8 100%);
+        commands: "M 0 " + self.h + " C " + self.ww * 0.28 + " " + self.h + " " + self.ww * 0.3 + " 0 " + self.ww * 0.5 + " 0 C " + self.ww * 0.7 + " 0 " + self.ww * 0.72 + " " + self.h + " " + self.ww + " " + self.h + " Z";
+    }
+    // Light along the crest.
+    Rectangle {
+        x: root.inset + 6px;
+        y: -1.5px;
+        width: root.span - 12px;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff00 0%, #ffffffb3 30%, #ffffffb3 70%, #ffffff00 100%);
     }
     // glints: light catching the snow's crust, twinkling with the winter clock
     for g in 3: Rectangle {
         property <int> at: Math.mod(g * 2 + 1, root.n);
         property <float> f: Math.mod(at * 0.6180339 + 0.2, 1);
         property <float> beat: 0.5 + 0.5 * Math.sin((State.winter-slow * (90 + g * 35) + g * 120) * 1deg);
-        x: root.inset + (at + 0.38 + 0.2 * f) * root.step;
-        y: -(6px + 6px * f) + 3px;
-        width: 2.5px;
-        height: 2.5px;
-        border-radius: 1.25px;
+        x: root.inset + (at + 0.42 + 0.16 * f) * root.step;
+        y: -(5px + 5px * f) - 1px;
+        width: 2px;
+        height: 2px;
+        border-radius: 1px;
         background: #ffffff;
-        opacity: 0.35 + 0.65 * self.beat;
-        drop-shadow-blur: 4px;
+        opacity: 0.3 + 0.7 * self.beat;
+        drop-shadow-blur: 3px;
         drop-shadow-color: #ffffffcc;
     }
 }
@@ -435,37 +450,11 @@ component Sidebar inherits Rectangle {
     }
     property <length> lens-top: root.target;
     property <length> lens-bottom: root.target + root.item-h;
-    animate lens-top { duration: root.down ? Motion.release : Motion.layout * 0.85; easing: spring(0.3); }
-    animate lens-bottom { duration: root.down ? Motion.layout * 0.85 : Motion.release; easing: spring(0.3); }
+    // (A soft spring: it leans into the move and lands without a wobble.)
+    animate lens-top { duration: Motion.full ? (root.down ? 440ms : 380ms) : 0ms; easing: spring(0.12); }
+    animate lens-bottom { duration: Motion.full ? (root.down ? 380ms : 440ms) : 0ms; easing: spring(0.12); }
     // Stretched between two items it thins, like a drop pulled long.
     property <float> lens-stretch: max(0, (root.lens-bottom - root.lens-top - root.item-h) / root.item-h);
-    // A jump to another item leaves a drop of the lens behind, joined to it as it pulls
-    // away, then parted and drawn back into the panel (as GlassTabs' lens does).
-    property <length> drop-y;
-    property <duration> drop-t0;
-    property <bool> drop-on;
-    property <float> drop-p: root.drop-on ? clamp((animation-tick() - root.drop-t0) / 480ms, 0, 1) : 1;
-    property <float> drop-k: 1 - clamp((root.drop-p - 0.18) / 0.82, 0, 1);
-    property <float> drop-s: root.drop-k * root.drop-k * (3 - 2 * root.drop-k);
-    property <int> last-sel: root.sel;
-    property <length> last-target: root.target;
-    changed sel => {
-        if root.sel >= 0 && root.last-sel >= 0 && Motion.full {
-            root.drop-y = root.last-target;
-            root.drop-t0 = animation-tick();
-            root.drop-on = true;
-            drop-end.running = false;
-            drop-end.running = true;
-        }
-        root.last-sel = root.sel;
-        root.last-target = root.target;
-    }
-    drop-end := Timer {
-        interval: 500ms;
-        running: false;
-        triggered => { root.drop-on = false; self.running = false; }
-    }
-
     GlassSurface {
         material: 2;
         radius: Theme.r-xl;
@@ -485,14 +474,6 @@ component Sidebar inherits Rectangle {
         light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
         opacity: root.sel >= 0 ? 1 : 0;
         animate opacity { duration: Motion.fade; }
-        property <length> drop-w: (parent.width - 20px) * root.drop-s;
-        property <length> drop-h: root.item-h * root.drop-s;
-        join-a-width: root.drop-on ? self.drop-w : 0px;
-        join-a-height: self.drop-h;
-        join-a-x: (parent.width - self.drop-w) / 2 - self.x;
-        join-a-y: root.drop-y + (root.item-h - self.drop-h) / 2 - self.y;
-        join-a-radius: min(13px, self.drop-h / 2);
-        join-smooth: 22px;
     }
     // back / forward / collapse
     HorizontalLayout {
@@ -1131,6 +1112,14 @@ component NowPlaying inherits Rectangle {
     // The bass visualizer: the cover's light swells with the beat.
     BassLight { cx: parent.width / 2; cy: main.y + art.y + art.height / 2; size: max(root.art-size * 2.4, min(parent.width, parent.height)); strength: 1.25; }
 
+    // Its header's empty parts move the window, as the pages' title row does.
+    if !State.phone: TouchArea {
+        height: 76px;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+        }
+    }
     // header (on a phone, beneath the status bar)
     HorizontalLayout {
         y: 16px + State.safe-top;
@@ -1539,7 +1528,9 @@ component WindowControls inherits Rectangle {
         radius: self.width / 2;
         refraction: 22px;
         specular: true;
-        light: GlassMath.light(self.absolute-position.x + root.width / 2, self.absolute-position.y + root.d / 2);
+        // (A light that stays put: swinging toward the pointer across three joined drops read
+        // as stray reflections.)
+        light: -135deg;
         join-a-width: root.s1 * root.size;
         join-a-height: root.s1 * root.size;
         join-a-x: root.c1 - root.s1 * root.size / 2 - self.x;
@@ -1628,42 +1619,69 @@ component MiniPlayer inherits Rectangle {
                 if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
             }
         }
+        // The cover; beside it the song, its progress and the transport, centred; the window's
+        // two buttons (back to the full window, close) in a small capsule of their own in the
+        // corner, apart from the music's.
         HorizontalLayout {
             padding: 12px;
-            spacing: 14px;
+            spacing: 16px;
             Rectangle {
-                width: min(104px, root.height - 40px);
+                width: min(106px, root.height - 2 * root.inset - 24px);
                 height: self.width;
                 y: (parent.height - self.height) / 2;
-                border-radius: 16px;
+                border-radius: 18px;
                 drop-shadow-blur: 16px;
+                drop-shadow-offset-y: 4px;
                 drop-shadow-color: #00000070;
                 background: Theme.base;
-                Artwork { source: State.np-art; has-image: State.np-has-art; radius: 16px; shimmer: false; }
+                Artwork { source: State.np-art; has-image: State.np-has-art; radius: 18px; shimmer: false; }
             }
             VerticalLayout {
-                alignment: center;
-                spacing: 2px;
-                TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-size: 15px; font-weight: 700; }
-                mini-artist := Tap {
-                    height: mini-artist-t.preferred-height;
-                    active: State.np-has-artist;
-                    accessible-label: "Go to " + State.np-artist;
-                    // (Their page is in the whole window.)
-                    clicked => { State.toggle-mini(); State.open-np-artist(); }
-                    mini-artist-t := TickerText { width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: mini-artist.has-hover && mini-artist.active ? Theme.text : Theme.text-2; font-size: 12.5px; }
+                alignment: space-between;
+                padding-top: 2px;
+                VerticalLayout {
+                    spacing: 1px;
+                    // (Clear of the corner's capsule.)
+                    padding-right: 70px;
+                    TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-size: 15px; font-weight: 700; }
+                    mini-artist := Tap {
+                        height: mini-artist-t.preferred-height;
+                        active: State.np-has-artist;
+                        accessible-label: "Go to " + State.np-artist;
+                        // (Their page is in the whole window.)
+                        clicked => { State.toggle-mini(); State.open-np-artist(); }
+                        mini-artist-t := TickerText { width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: mini-artist.has-hover && mini-artist.active ? Theme.text : Theme.text-2; font-size: 12.5px; }
+                    }
                 }
-                GlassSlider { progress-slot: 3; height: 22px; value: root.progress; track-height: 4px; fill: Theme.text; thumb-always: false; interactive: State.np-active && State.np-can-seek; changed(v) => { State.seek(v * State.np-duration-ms); } }
+                GlassSlider { progress-slot: 3; height: 18px; value: root.progress; track-height: 4px; fill: Theme.text; thumb-always: false; interactive: State.np-active && State.np-can-seek; changed(v) => { State.seek(v * State.np-duration-ms); } }
                 HorizontalLayout {
-                    spacing: 6px;
-                    ToolbarButton { icon: Icons.prev; size: 34px; icon-size: 18px; enabled: State.np-can-prev; clicked => { State.prev(); } }
-                    PlayButton { size: 38px; playing: State.np-playing; clicked => { State.toggle-play(); } }
-                    ToolbarButton { icon: Icons.next; size: 34px; icon-size: 18px; enabled: State.np-can-next; clicked => { State.next(); } }
+                    height: 40px;
+                    spacing: 4px;
+                    // A heart's width on the left too, so the transport sits in the middle.
+                    Rectangle { width: 32px; }
                     Rectangle { horizontal-stretch: 1; }
-                    if State.np-can-like: ToolbarButton { label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.like-current(); } }
-                    ToolbarButton { label: "Back to the full window"; icon: Icons.expand; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
-                    ToolbarButton { label: "Close"; icon: Icons.close; size: 34px; icon-size: 13px; tint: Theme.text-2; clicked => { State.window-close(); } }
+                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Previous"; icon: Icons.prev; size: 34px; icon-size: 18px; enabled: State.np-can-prev; clicked => { State.prev(); } }
+                    PlayButton { y: (parent.height - self.height) / 2; size: 40px; playing: State.np-playing; clicked => { State.toggle-play(); } }
+                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Next"; icon: Icons.next; size: 34px; icon-size: 18px; enabled: State.np-can-next; clicked => { State.next(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 32px; icon-size: 16px; clicked => { State.like-current(); } }
+                    if !State.np-can-like: Rectangle { width: 32px; }
                 }
+            }
+        }
+        // The window's own buttons, in the corner.
+        GlassSurface {
+            x: parent.width - self.width - 12px;
+            y: 12px;
+            width: 64px;
+            height: 30px;
+            radius: 15px;
+            material: 2;
+            refraction: 8px;
+            HorizontalLayout {
+                padding: 1px;
+                ToolbarButton { label: "Back to the full window"; icon: Icons.expand; size: 28px; icon-size: 14px; tint: Theme.text.with-alpha(0.85); clicked => { State.toggle-mini(); } }
+                ToolbarButton { label: "Close"; icon: Icons.close; size: 28px; icon-size: 12px; tint: Theme.text.with-alpha(0.85); clicked => { State.window-close(); } }
             }
         }
     }
@@ -1814,6 +1832,15 @@ export component AppWindow inherits Window {
             BassLight { cx: parent.width * 0.75; cy: parent.height; size: max(parent.width, parent.height) * 0.7; strength: 0.7; }
             Snowfall { }
 
+            // The page's title row, where nothing else takes the press, moves the window too.
+            if !root.phone: TouchArea {
+                x: content.x;
+                width: parent.width - self.x;
+                height: 84px;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+                }
+            }
             // ----- pages (beneath the floating glass, which refracts them)
             content := Rectangle {
                 x: root.phone ? 0px : root.side-w + 12px;
@@ -1858,12 +1885,36 @@ export component AppWindow inherits Window {
                 height: root.nav-h;
             }
 
-            // The top edge moves the window (twice quickly: maximize), as a title bar does.
-            if !root.phone: TouchArea {
-                height: 28px;
+            // The grab bar: the top of the window moves it (twice quickly: maximize), as a title
+            // bar does, and shows it: glass that blurs what scrolls beneath it, and a handle.
+            if !root.phone: grab := TouchArea {
+                x: content.x;
+                width: parent.width - self.x;
+                height: 30px;
                 y: 0;
+                mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
                 pointer-event(e) => {
                     if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+                }
+                Rectangle {
+                    backdrop-blur: 14px;
+                    glass-material: State.reduce-transparency ? 0 : 3;
+                    glass-dark: Theme.dark;
+                    background: State.reduce-transparency ? Theme.base : transparent;
+                }
+                // A faint frost on the band, so it reads as a place to hold, brighter under the pointer.
+                Rectangle {
+                    background: @linear-gradient(180deg, Theme.text.with-alpha(grab.has-hover ? 0.1 : 0.055) 0%, Theme.text.with-alpha(0) 100%);
+                    animate background { duration: Motion.fade; }
+                }
+                Rectangle {
+                    x: (parent.width - self.width) / 2;
+                    y: 11px;
+                    width: grab.has-hover || grab.pressed ? 84px : 64px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Theme.text.with-alpha(grab.pressed ? 0.55 : grab.has-hover ? 0.4 : 0.2);
+                    animate width, background { duration: Motion.full ? 260ms : 0ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
                 }
             }
 

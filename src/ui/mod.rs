@@ -1648,12 +1648,16 @@ fn install_input_hook(ui: &AppWindow) {
             wake_snow(&s);
         }
         if matches!(event, WindowEvent::Resized(_)) {
-            if s.get_maximized() != window.is_maximized() {
-                s.set_maximized(window.is_maximized());
-            }
-            #[cfg(target_os = "linux")]
+            // The system's own word: Slint's copy is brought up to date only after this hook,
+            // so read here it still said "maximized" just after a restore (square corners).
+            #[cfg(not(target_os = "android"))]
             {
                 use slint::winit_030::WinitWindowAccessor;
+                let maximized = window.with_winit_window(|w| w.is_maximized()).unwrap_or(false);
+                if s.get_maximized() != maximized {
+                    s.set_maximized(maximized);
+                }
+                #[cfg(target_os = "linux")]
                 window.with_winit_window(|w| frame(w, s.get_mini_mode(), s.get_translucent()));
             }
         }

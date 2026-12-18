@@ -2,8 +2,8 @@ use crate::clip::{ClipCoverage, MaskCoverage};
 use crate::paint::Transfer;
 use crate::renderer::Params;
 
-// LIQUIFY-PATCH (0.4): three more rows for the glass union (frag[16..19]).
-const UNIFORMARRAY_SIZE: usize = 19;
+// LIQUIFY-PATCH (0.4): four more rows for the glass union (frag[16..20]).
+const UNIFORMARRAY_SIZE: usize = 20;
 
 pub struct UniformArray([f32; UNIFORMARRAY_SIZE * 4]);
 
@@ -161,7 +161,7 @@ impl From<&Params> for UniformArray {
         arr.set_clip_mask(params.clip_mask.as_ref());
         arr.set_image_transfer(params.image_transfer);
         arr.set_gradient_premultiplied(params.gradient_premultiplied);
-        arr.0[64..76].copy_from_slice(&params.glass_union);
+        arr.0[64..80].copy_from_slice(&params.glass_union);
 
         arr
     }

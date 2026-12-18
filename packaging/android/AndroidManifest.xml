@@ -2,7 +2,7 @@
 <!-- Liquify for Android (branch `android`, docs/ANDROID.md). Built by android/build-apk.sh. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.abbas_ag.liquify"
-    android:versionCode="11"
+    android:versionCode="12"
     android:versionName="0.4.0-beta (Frozen)">
 
     <!-- Spotify, artwork, lyrics, update checks -->

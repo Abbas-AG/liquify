@@ -408,12 +408,17 @@ impl<T: Renderer> Canvas<T> {
                 ([px.min(px + w * a), py.min(py + h * d), w * sx, h * sy], r * k)
             });
             let (first, second) = (shapes.next(), shapes.next());
+            let [mut x0, mut y0] = [shape[0], shape[1]];
+            let [mut x1, mut y1] = [shape[0] + shape[2], shape[1] + shape[3]];
             for (i, shape) in [first, second].into_iter().enumerate() {
                 if let Some((rect, radius)) = shape {
                     fill_params.glass_union[i * 4..i * 4 + 4].copy_from_slice(&rect);
                     fill_params.glass_union[8 + i] = radius;
+                    (x0, y0) = (x0.min(rect[0]), y0.min(rect[1]));
+                    (x1, y1) = (x1.max(rect[0] + rect[2]), y1.max(rect[1] + rect[3]));
                 }
             }
+            fill_params.glass_union[12..16].copy_from_slice(&[x0, y0, x1 - x0, y1 - y0]);
             fill_params.glass_union[10] = (blend * k).max(1e-3);
             fill_params.glass_union[11] = crate::renderer::GLASS_UNION_DRAW;
         }
@@ -497,6 +502,7 @@ mod tests {
         assert_eq!(&u[0..4], &[108.0, 20.0, 80.0, 80.0], "the second shape on screen");
         assert_eq!(&u[4..8], &[0.0; 4], "an empty slot stays empty");
         assert_eq!((u[8], u[10], u[11]), (40.0, 24.0, GLASS_UNION_DRAW));
+        assert_eq!(&u[12..16], &[20.0, 20.0, 168.0, 80.0], "the whole body's box");
         assert!(!fill.stencil, "its fill is a box");
         let [(_, erase), (_, draw)] = fill.draws[..] else { panic!("a glass takes an erase") };
         assert_eq!(erase.shader_type, ShaderType::FillGlass);
@@ -508,7 +514,7 @@ mod tests {
 
         // One shape alone erases with a plain fill, as before.
         let fill = crate::filters::blur_commands(|_| {}, |canvas| canvas.glass_rect(&glass([10.0, 10.0, 40.0, 40.0])).unwrap()).fill.unwrap();
-        assert_eq!(fill.params.glass_union, [0.0; 12]);
+        assert_eq!(fill.params.glass_union, [0.0; 16]);
         assert_eq!(fill.draws[0].1.shader_type, ShaderType::FillColor);
     }
 

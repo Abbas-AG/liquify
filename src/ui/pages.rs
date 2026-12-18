@@ -1308,13 +1308,20 @@ fn youtube_likes_page(c: &mut Ctx) {
     });
 }
 
-/// The saved YouTube Music songs' hearts, known from the start (one small read of the
-/// library, before the first page shows).
+/// The hearts known from the start, before the first page shows: the YouTube Music songs
+/// saved in Liquify (one small read of the library) and Spotify's Liked Songs as last read
+/// (kept up to date by Liquify's own likes). Asking Spotify about each list's songs is then
+/// only for the rest, and its rate limits no longer make liked songs look unliked.
 pub(crate) fn load_youtube_likes(c: &mut Ctx) {
     let saved = c.svc.library.lock().saved_tracks().unwrap_or_default();
     for t in saved {
         c.yt_saved.insert(t.uri.clone());
         c.liked_cache.insert(t.uri, true);
+    }
+    if c.svc.spotify.has_refresh_token() {
+        for uri in crate::core::native::stored_liked(&c.svc.spotify.meta).unwrap_or_default() {
+            c.liked_cache.entry(uri).or_insert(true);
+        }
     }
     load_account_likes(c);
 }

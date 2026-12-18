@@ -158,7 +158,9 @@ the two shapes' normals mixed by the same weight (the field's exact gradient).
   the field gives the coverage (`cover`). The erase before the glass uses the glass program in a
   coverage-only mode (`Params::glass_union[11]` = `GLASS_UNION_ERASE`), not a plain fill, which
   would erase the whole box.
-- Three more uniform rows (`frag[16..19]`, `UNIFORMARRAY_SIZE` 19): the two rects on screen, their
-  radii, the blend and the mode. One shape alone leaves them zero and draws as before.
+- Four more uniform rows (`frag[16..20]`, `UNIFORMARRAY_SIZE` 20): the two rects on screen, their
+  radii, the blend, the mode and the whole body's box (its sheen is laid out on it). Where shapes
+  blend (`glassNeck`) the side shade and specular soften: the concave neck flipped them sharply.
+  One shape alone leaves the rows zero and draws as before.
 
 Test: `glass::tests::joined_glass_is_one_draw_over_all_its_shapes`.

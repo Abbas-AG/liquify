@@ -660,6 +660,17 @@ impl Browse {
             h.insert("content-type", "application/vnd.collection-v2.spotify.proto".parse()?);
             self.session.spclient().request(&Method::POST, "/collection/v2/write", Some(h), Some(&body)).await.context("collection write")?;
             self.invalidate_collection();
+            // The stored copy too: the hearts of the next start come from it (Android showed
+            // liked songs unliked after a restart until Spotify answered, often never: 429).
+            if let Some(st) = &self.store
+                && let Some((mut items, _)) = st.collection(set)
+            {
+                items.retain(|(u, _)| u != uri);
+                if saved {
+                    items.push((uri.to_string(), now));
+                }
+                st.put_collection(set, &items);
+            }
             Ok(())
         }
         .await;

@@ -186,14 +186,22 @@ Since 6.0.1 (measured on an isolated profile, then live): no GPU in the engine (
   is their smooth minimum (vendor/femtovg LIQUIFY-PATCH.md). Used by `WindowControls` (three
   circles, merged at rest, parted under the pointer), the player bar (the message, `toast`, is a
   shape of the bar's glass while it rises and sinks: its own GlassSurface draws no glass then),
-  `GlassTabs` and the sidebar (a drop left behind, `drop-*`, read off `animation-tick()` only while
-  it lasts), and `ContextMenu` (grows from a 36 px drop). Reduce Transparency keeps the old solid
+  and `ContextMenu` (grows from a 36 px drop). Tabs and the sidebar don't use it (tried: a drop
+  left behind on every switch read as noise); their lens glides on a soft spring. Reduce Transparency keeps the old solid
   cards. Launch: `State.launched` is false for 90 ms, then the glass springs into place (`boot`).
 - **The window** (Linux, not maximized): transparent with a 36 px rounded, clipped root and a rim;
   KWin's shadow through `org_kde_kwin_shadow` (window_glass.rs `ShadowTiles`, eight tiles cut from
   one image, nothing under the window) and, with the translucent window, the blur in the same
   shape; `ui::frame` sets them when the window's state changes. Windows keeps DWM's corners.
   Minimize goes straight to winit: Slint keeps a minimized flag that Wayland never clears.
+- **Moving the window**: a grab bar (progressive blur + tint + handle, 30 px) and the title row's
+  empty parts (a TouchArea beneath the page: the page's Flickable lets mouse presses through, as
+  `mouse-drag-pan-enabled` is false by default in the vendored compiler). `State.maximized` comes
+  from winit on each resize: Slint's own flag is updated after the event hook, so it lagged.
+- **Mini player in front**: Wayland has no request for it; on KDE `system/keep_above.rs` loads a
+  one-line KWin script (window by pid or app id) through `org.kde.KWin /Scripting`.
+- **Hearts at start**: `liked_cache` is seeded from the stored Liked Songs collection (metastore),
+  which `collection_write` keeps current; `library_contains` (often 429) is asked only for the rest.
 - **Crossfade**: `local.rs` `blend_into` starts the next file on a second rodio player
   `crossfade_seconds` before the end (at most a third of a short song); the fades are inside each
   stream (`FxSource::fading_in`, `SourceCtl::fade_out`), an equal-power curve on an eased clock,

@@ -666,6 +666,9 @@ export component TrackRow inherits Rectangle {
                             overflow: elide;
                         }
                     }
+                    // The rest of the line: without it the name's own width capped the row's
+                    // (and the title above was cut short with room to spare).
+                    Rectangle { horizontal-stretch: 1; min-width: 0px; }
                 }
             }
             if root.show-album && State.width-class >= 2: Text {

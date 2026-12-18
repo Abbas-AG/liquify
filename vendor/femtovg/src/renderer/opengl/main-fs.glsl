@@ -1,7 +1,7 @@
 
 precision highp float;
 
-#define UNIFORMARRAY_SIZE 19
+#define UNIFORMARRAY_SIZE 20
 
 #define TAU 6.28318530717958647692528676655900577
 
@@ -469,12 +469,18 @@ vec3 glassBoxField(vec2 p, vec2 origin, vec2 size, float rad) {
 #define glassUnionRadii frag[18].xy
 #define glassUnionBlend frag[18].z
 #define glassUnionMode frag[18].w
+#define glassUnionBox frag[19]
+
+// How much of the light here comes from shapes blending (1 in the middle of a neck): its
+// concave curve would flip the side shade and specular sharply, so they soften there.
+float glassNeck = 0.0;
 
 // The smooth minimum of two fields (a polynomial smin of width k): the outline
 // rounds into a neck where they come within k of each other. Its gradient is
 // exactly the two normals mixed by the same weight.
 vec3 glassMerge(vec3 a, vec3 b, float k) {
     float h = glassSat(0.5 + 0.5 * (b.x - a.x) / k);
+    glassNeck = max(glassNeck, 4.0 * h * (1.0 - h));
     float d = mix(b.x, a.x, h) - k * h * (1.0 - h);
     vec2 n = mix(b.yz, a.yz, h);
     float l = length(n);
@@ -630,7 +636,7 @@ vec4 renderGlass() {
     float directional = pow(glassSat((abs(n.y) - cos(spread)) / (1.0 - cos(spread))), 1.25);
     float diffuseDir = pow(glassSat((abs(n.y) - cos(spread * 0.65)) / (1.0 - cos(spread * 0.65))), 1.25);
     float stroke = glassSat((dc + 0.9) / aa + 0.5) * glassSat(0.5 - dc / aa);
-    float spec = directional * stroke;
+    float spec = directional * stroke * (1.0 - 0.5 * glassNeck);
     spec = spec / (1.0 + 0.5 * (1.0 - spec));
     float inside = glassSat(0.5 - dc / aa);
     float diffuse = diffuseDir * 0.18 * pow(1.0 - glassSat(-dc / 4.5), 2.0) * inside;
@@ -641,7 +647,7 @@ vec4 renderGlass() {
     float outline = ramp * glassSat((adjusted + 0.5) / aa + 0.5) * glassSat(-adjusted / aa + 0.5);
     float sideSpread = 0.98;
     vec2 weights = clamp((vec2(n.x, -n.x) - cos(sideSpread)) / (1.0 - cos(sideSpread)), 0.0, 1.0) * outline;
-    float shade = dot(weights / (vec2(1.0) + 0.4 * (vec2(1.0) - weights)), vec2(1.0)) * mix(0.48, 0.60, dark);
+    float shade = dot(weights / (vec2(1.0) + 0.4 * (vec2(1.0) - weights)), vec2(1.0)) * mix(0.48, 0.60, dark) * (1.0 - 0.85 * glassNeck);
     float overlayAlpha = highlight + shade * (1.0 - highlight);
     vec3 light = vec3(mix(1.0, 0.82, dark) * highlight);
     if (glassTinted > 0.5) light *= (0.45 + 0.55 * innerCol.rgb) / mix(1.0, 0.82, dark);
@@ -660,11 +666,14 @@ vec4 renderGlass() {
         vec2 axis = vec2(cos(glassLightAngle), sin(glassLightAngle));
         float v = abs(edge * dot(n, axis));
         float t = glassSat((v - 0.12) / 0.68);
-        float lit = pow(t * t * (3.0 - 2.0 * t), 1.3) * glassSpecular * mix(1.0, 0.8, dark);
+        float lit = pow(t * t * (3.0 - 2.0 * t), 1.3) * glassSpecular * mix(1.0, 0.8, dark) * (1.0 - 0.7 * glassNeck);
         // LIQUIFY-PATCH (5.2) sheen: a broad, soft light across the body on
         // the side facing the light, so the surface reads as curved glass
         // rather than a flat pane. Strongest near the rim on that side.
-        vec2 rel = (fpos - glassOrigin - glassSize * 0.5) / max(glassSize * 0.5, vec2(1.0));
+        // (A union's light is laid out over the whole body.)
+        vec2 bodyAt = glassUnionMode > 0.5 ? glassUnionBox.xy : glassOrigin;
+        vec2 bodySize = glassUnionMode > 0.5 ? glassUnionBox.zw : glassSize;
+        vec2 rel = (fpos - bodyAt - bodySize * 0.5) / max(bodySize * 0.5, vec2(1.0));
         float facing = glassSat(dot(rel, axis) * 0.55 + 0.45);
         float sheen = pow(facing, 3.0) * (0.35 + 0.65 * glassSat(length(rel))) * mix(0.075, 0.05, dark) * glassSpecular * inside;
         lit = glassSat(lit + sheen * (1.0 - lit));

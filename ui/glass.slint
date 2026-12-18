@@ -613,32 +613,6 @@ export component GlassTabs inherits Rectangle {
         self.forward = root.left-target > root.last;
         self.last = root.left-target;
     }
-    // A tap on another tab: a drop of the lens stays behind where it was, joined to the lens
-    // as it pulls away, then parts from it and is drawn back into the bar.
-    property <int> last-idx: root.idx;
-    changed idx => {
-        if !root.dragging && root.idx >= 0 && root.last-idx >= 0 && Motion.full {
-            root.drop-x = 4px + root.seg * root.last-idx;
-            root.drop-t0 = animation-tick();
-            root.drop-on = true;
-            drop-end.running = false;
-            drop-end.running = true;
-        }
-        root.last-idx = root.idx;
-    }
-    property <length> drop-x;
-    property <duration> drop-t0;
-    property <bool> drop-on;
-    // (Read only while it lasts: animation-tick() redraws every frame it's read.)
-    property <float> drop-p: root.drop-on ? clamp((animation-tick() - root.drop-t0) / 480ms, 0, 1) : 1;
-    // It holds its size a moment (joined to the lens leaving), then shrinks away.
-    property <float> drop-k: 1 - clamp((root.drop-p - 0.18) / 0.82, 0, 1);
-    property <float> drop-s: root.drop-k * root.drop-k * (3 - 2 * root.drop-k);
-    drop-end := Timer {
-        interval: 500ms;
-        running: false;
-        triggered => { root.drop-on = false; self.running = false; }
-    }
     // Jelly: while dragged, the edge in front stays under the finger and the
     // edge behind chases it, so a quick drag pulls the lens long and thin and
     // it draws back together when the finger stops. The chase is an ease-out,
@@ -648,13 +622,15 @@ export component GlassTabs inherits Rectangle {
     // one glide. Let go, the lens settles on a spring.
     property <duration> lead: root.caught ? Motion.track : root.trail;
     property <duration> trail: Motion.full ? 90ms : 0ms;
+    // A tap glides the lens over on a soft spring, its front edge a little ahead of the back,
+    // so it leans into the move and lands without a wobble.
     animate lens-left {
-        duration: root.dragging ? (root.drag-right ? root.trail : root.lead) : root.forward ? Motion.release : Motion.layout * 0.85;
-        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.32);
+        duration: root.dragging ? (root.drag-right ? root.trail : root.lead) : Motion.full ? (root.forward ? 440ms : 380ms) : 0ms;
+        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.12);
     }
     animate lens-right {
-        duration: root.dragging ? (root.drag-right ? root.lead : root.trail) : root.forward ? Motion.layout * 0.85 : Motion.release;
-        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.32);
+        duration: root.dragging ? (root.drag-right ? root.lead : root.trail) : Motion.full ? (root.forward ? 380ms : 440ms) : 0ms;
+        easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.12);
     }
     catch := Timer {
         interval: max(1ms, root.trail);
@@ -690,20 +666,13 @@ export component GlassTabs inherits Rectangle {
         animate opacity { duration: Motion.fade; }
         x: root.lens-left - root.grow;
         width: max(24px, root.lens-right - root.lens-left + 2 * root.grow);
-        height: (root.height - 8px + 16px * root.lift) * (1 - 0.26 * min(1, root.stretch));
+        height: (root.height - 8px + 16px * root.lift) * (1 - (root.dragging ? 0.26 : 0.08) * min(1, root.stretch));
         y: (root.height - self.height) / 2;
         material: 1;
         radius: self.height / 2;
         refraction: 10px + 10px * root.lift;
         specular: true;
         light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
-        property <length> drop-h: (root.height - 8px) * root.drop-s;
-        join-a-width: root.drop-on ? root.seg * root.drop-s : 0px;
-        join-a-height: self.drop-h;
-        join-a-x: root.drop-x + root.seg * (1 - root.drop-s) / 2 - self.x;
-        join-a-y: (root.height - self.drop-h) / 2 - self.y;
-        join-a-radius: self.drop-h / 2;
-        join-smooth: 22px;
     }
     for label[i] in root.labels: Tap {
         accessible-role: tab;
@@ -754,19 +723,23 @@ export component GlassTabs inherits Rectangle {
             height: 12px;
             text: label;
             font-size: 10.5px;
-            font-weight: i == root.lit ? 650 : 520;
+            font-weight: 600;
             color: i == root.lit ? Theme.accent : Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
         }
+        // Inter at a text size and weight that stay crisp on a 1x screen (13.5 px at 520 came
+        // out thin and grey on the glass); the picked tab only gets brighter, so the words
+        // don't shift.
         if root.icons.length <= i: Text {
             text: label;
-            font-size: 13.5px;
-            font-weight: i == root.lit ? 650 : 520;
-            color: i == root.lit ? Theme.text : Theme.text-2;
+            font-size: 14px;
+            font-weight: 600;
+            letter-spacing: 0.15px;
+            color: i == root.lit ? Theme.text : Theme.text.with-alpha(Theme.dark ? 0.66 : 0.62);
             horizontal-alignment: center;
             vertical-alignment: center;
-            animate color { duration: Motion.fade; }
+            animate color { duration: Motion.full ? 260ms : 0ms; easing: ease-out; }
         }
     }
 }

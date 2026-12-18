@@ -1600,7 +1600,7 @@ fn build(l: &mut Loader) {
         in property <bool> interactive: true;
         /// When true, the content can be scrolled by clicking on it and dragging it with the cursor.
         /// Panning with a touch screen is only affected by `interactive`.
-        in property <bool> mouse-drag-pan-enabled: true;
+        in property <bool> mouse-drag-pan-enabled: false; // LIQUIFY-PATCH: a mouse drag never scrolls (touch still does)
         /// The total width of the scrollable content.
         @shadowable in property <length> content-width: computed;
         /// The total height of the scrollable content.
