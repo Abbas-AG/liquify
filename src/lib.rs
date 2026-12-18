@@ -417,7 +417,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
 
     // ---- desktop integration
     system::instance::listen(sys_tx.clone());
-    system::discord::spawn(np_rx.clone(), settings.discord_status);
+    system::discord::spawn(rt.handle().clone(), np_rx.clone(), settings.discord_status);
     #[cfg(windows)]
     system::windows_shell::spawn(sys_tx.clone(), np_rx);
     #[cfg(target_os = "linux")]

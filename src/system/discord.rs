@@ -30,9 +30,9 @@ pub fn set_enabled(on: bool) {
     ENABLED.store(on, Ordering::Relaxed);
 }
 
-pub fn spawn(np: watch::Receiver<NowPlaying>, on: bool) {
+pub fn spawn(rt: tokio::runtime::Handle, np: watch::Receiver<NowPlaying>, on: bool) {
     set_enabled(on);
-    let _ = std::thread::Builder::new().name("liquify-discord".into()).spawn(move || run(np));
+    let _ = std::thread::Builder::new().name("liquify-discord".into()).spawn(move || run(rt, np));
 }
 
 #[cfg(unix)]
@@ -121,21 +121,34 @@ fn activity(np: &NowPlaying, speed: f32) -> Option<Value> {
     Some(a)
 }
 
-fn run(mut np: watch::Receiver<NowPlaying>) {
+fn run(rt: tokio::runtime::Handle, mut np: watch::Receiver<NowPlaying>) {
     let mut pipe: Option<Pipe> = None;
     let mut tried: Option<Instant> = None;
     // What Discord shows now: (song, playing, where the song started on the clock / 3 s).
     let mut shown: Option<(String, bool, u64)> = None;
     let mut paused_at: Option<Instant> = None;
     let mut nonce = 0u64;
+    let mut idle = true;
     loop {
-        std::thread::sleep(Duration::from_secs(1));
+        // Nothing playing and nothing shown: asleep until the song changes (no wake-ups);
+        // else a look every second (a pause's minute, a seek), or at once on a change.
+        let woke = rt.block_on(async {
+            if idle {
+                np.changed().await.is_ok()
+            } else {
+                !matches!(tokio::time::timeout(Duration::from_secs(1), np.changed()).await, Ok(Err(_)))
+            }
+        });
+        if !woke {
+            return; // (Liquify is closing.)
+        }
         let cur = np.borrow_and_update().clone();
         let on = ENABLED.load(Ordering::Relaxed);
         paused_at = if cur.playing { None } else { paused_at.or(Some(Instant::now())) };
         let speed = if cur.source == Source::Local { crate::playback::dsp::speed() } else { 1.0 };
         let wanted = (on && paused_at.is_none_or(|t| t.elapsed() < PAUSED_FOR)).then(|| activity(&cur, speed)).flatten();
         let key = wanted.as_ref().map(|_| (format!("{}\u{1f}{}\u{1f}{}", cur.title, cur.artist, cur.duration_ms), cur.playing, now_ms().saturating_sub(cur.position_now()) / 3000));
+        idle = key.is_none() && shown.is_none() && !cur.playing;
         if key == shown {
             continue;
         }

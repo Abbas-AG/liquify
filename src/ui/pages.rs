@@ -1319,9 +1319,14 @@ pub(crate) fn load_youtube_likes(c: &mut Ctx) {
         c.liked_cache.insert(t.uri, true);
     }
     if c.svc.spotify.has_refresh_token() {
-        for uri in crate::core::native::stored_liked(&c.svc.spotify.meta).unwrap_or_default() {
-            c.liked_cache.entry(uri).or_insert(true);
-        }
+        // (Off the UI thread: the stored list is a few thousand songs' JSON.)
+        let meta = c.svc.spotify.meta.clone();
+        c.spawn(async move { tokio::task::spawn_blocking(move || crate::core::native::stored_liked(&meta).unwrap_or_default()).await.unwrap_or_default() }, |c, uris| {
+            for uri in uris {
+                c.liked_cache.entry(uri).or_insert(true);
+            }
+            c.refresh_rows();
+        });
     }
     load_account_likes(c);
 }
