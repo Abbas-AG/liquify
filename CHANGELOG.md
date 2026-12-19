@@ -2,6 +2,11 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.4.2 (beta) — Volume on the mini player
+
+- **The mini player has a volume slider**, with mute beside it, left of the controls.
+- **Windows: the mini player really is without Windows' own minimize, maximize and close.** 0.4.1 took them off, but the window style was written again right after (when the mini player goes on top), and they came back; now they stay off until the whole window returns.
+
 ## Frozen 0.4.1 (beta) — Updates that install themselves, songs that play
 
 - **Update installs the new version and opens it**, on every platform: the Flatpak as before, the Arch package through pacman (the system asks for your password), Windows by putting the new liquify.exe in place of the old one, Android through its own installer (it asks first).

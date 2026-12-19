@@ -1658,15 +1658,34 @@ component MiniPlayer inherits Rectangle {
                 HorizontalLayout {
                     height: 40px;
                     spacing: 4px;
-                    // A heart's width on the left too, so the transport sits in the middle.
-                    Rectangle { width: 32px; }
+                    // Volume on the left, the heart on the right in a box as wide, so the
+                    // transport sits in the middle.
+                    HorizontalLayout {
+                        width: 70px;
+                        spacing: 0px;
+                        ToolbarButton { y: (parent.height - self.height) / 2; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 26px; icon-size: 14px; tint: Theme.text-2; clicked => { State.toggle-mute(); } }
+                        GlassSlider {
+                            label: "Volume";
+                            y: (parent.height - self.height) / 2;
+                            height: 22px;
+                            horizontal-stretch: 1;
+                            value: State.volume / 100;
+                            fill: Theme.text;
+                            track-height: 4px;
+                            moved(v) => { State.set-volume(round(v * 100)); }
+                            changed(v) => { State.set-volume(round(v * 100)); }
+                        }
+                    }
                     Rectangle { horizontal-stretch: 1; }
-                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Previous"; icon: Icons.prev; size: 34px; icon-size: 18px; enabled: State.np-can-prev; clicked => { State.prev(); } }
-                    PlayButton { y: (parent.height - self.height) / 2; size: 40px; playing: State.np-playing; clicked => { State.toggle-play(); } }
-                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Next"; icon: Icons.next; size: 34px; icon-size: 18px; enabled: State.np-can-next; clicked => { State.next(); } }
+                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Previous"; icon: Icons.prev; size: 32px; icon-size: 17px; enabled: State.np-can-prev; clicked => { State.prev(); } }
+                    PlayButton { y: (parent.height - self.height) / 2; size: 38px; playing: State.np-playing; clicked => { State.toggle-play(); } }
+                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Next"; icon: Icons.next; size: 32px; icon-size: 17px; enabled: State.np-can-next; clicked => { State.next(); } }
                     Rectangle { horizontal-stretch: 1; }
-                    if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 32px; icon-size: 16px; clicked => { State.like-current(); } }
-                    if !State.np-can-like: Rectangle { width: 32px; }
+                    HorizontalLayout {
+                        width: 70px;
+                        alignment: end;
+                        if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 32px; icon-size: 16px; clicked => { State.like-current(); } }
+                    }
                 }
             }
         }
