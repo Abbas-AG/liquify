@@ -60,3 +60,11 @@ Under Wine 11 (Dec 2026): window, title bar, mini player, glass, fonts, search, 
 storage, the setup and its uninstall, and signing in to Spotify through the default browser.
 On a real Windows PC (0.3.0): it starts and plays. Not seen on a real Windows yet: the media
 controls, the tray icon, sleep, the acrylic behind the mini player, YouTube Music's sign-in in Edge.
+
+**Log file.** Since 0.4.3 the log also goes to `%APPDATA%\liquify\liquify.log` (the run
+before stays beside it as `liquify.log.1`); *Settings → About → Save log* still works.
+
+**Frame pacing.** Since 0.4.3 frames wait for the compositor (`DwmFlush`) instead of the
+driver's vsync, which NVIDIA's OpenGL driver does by spinning a CPU core
+(vendor/LIQUIFY-SLINT-PATCH.md). Animations still run at the monitor's refresh rate.
+

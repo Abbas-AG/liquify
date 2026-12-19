@@ -14,6 +14,14 @@ adding a browser engine for it was ruled out. The same material is drawn here
 by Liquify's renderer instead (see `femtovg/LIQUIFY-PATCH.md`). Slint needed a
 way to ask for it per element.
 
+## Frame pacing on Windows (i-slint-renderer-femtovg `opengl.rs`)
+
+- `windows_pacing` (since Liquify 0.4.3): after each swap, `DwmFlush` waits for the
+  compositor's next frame and the swap interval goes to 0, because NVIDIA's OpenGL driver
+  waits for vsync by spinning a CPU core inside SwapBuffers. Frames stay at the monitor's
+  refresh rate (the winit backend's frame timer paces them); if `DwmFlush` fails, vsync
+  stays on.
+
 ## i-slint-compiler
 
 - `typeregister.rs`: nine reserved properties join `backdrop-blur` on every

@@ -313,7 +313,15 @@ impl GraphicsBackend for OpenGLBackend {
                             tries += 1;
                             std::thread::sleep(std::time::Duration::from_millis(if tries < 60 { 50 } else { 500 }));
                         }
-                        r => return r,
+                        r => {
+                            // LIQUIFY-PATCH (Windows): see `windows_pacing`.
+                            #[cfg(target_os = "windows")]
+                            if r.is_ok() {
+                                let ctx = self.opengl_context.borrow();
+                                windows_pacing::after_swap(|name| ctx.get_proc_address(name));
+                            }
+                            return r;
+                        }
                     }
                 }
             }
@@ -428,5 +436,45 @@ impl FemtoVGRenderer<OpenGLBackend> {
             html_canvas,
         )?;
         Ok(this)
+    }
+}
+
+/// LIQUIFY-PATCH (Windows): frames wait for Windows' compositor, not in the driver.
+///
+/// Slint asks for vsync (swap interval 1), and NVIDIA's OpenGL driver waits for it by
+/// spinning inside SwapBuffers: a whole CPU core, mostly kernel time, whenever something
+/// animates. Frames are already paced to the monitor's refresh rate (the backend's frame
+/// timer); here the swap returns at once and DwmFlush, which sleeps, waits for the
+/// compositor's next frame instead: as many frames as the screen shows, in step with it.
+/// Where DwmFlush fails, vsync stays on.
+#[cfg(target_os = "windows")]
+mod windows_pacing {
+    use std::ffi::{CStr, c_void};
+
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmFlush() -> i32;
+    }
+
+    type SetInterval = unsafe extern "system" fn(i32) -> i32;
+    type GetInterval = unsafe extern "system" fn() -> i32;
+
+    /// wglGetProcAddress answers 0, 1, 2, 3 or -1 for a function it doesn't have.
+    fn valid(p: *const c_void) -> bool {
+        let p = p as usize;
+        p > 3 && p != usize::MAX
+    }
+
+    pub(super) fn after_swap(get: impl Fn(&CStr) -> *const c_void) {
+        let paced = unsafe { DwmFlush() } >= 0;
+        let (set, current) = (get(c"wglSwapIntervalEXT"), get(c"wglGetSwapIntervalEXT"));
+        if !valid(set) || !valid(current) {
+            return;
+        }
+        let (set, current) = unsafe { (std::mem::transmute::<*const c_void, SetInterval>(set), std::mem::transmute::<*const c_void, GetInterval>(current)) };
+        let want = if paced { 0 } else { 1 };
+        if unsafe { current() } != want {
+            unsafe { set(want) };
+        }
     }
 }

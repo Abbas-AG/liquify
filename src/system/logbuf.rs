@@ -12,8 +12,9 @@ static LINES: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
 /// scramble apps' lines in logcat).
 static FILE: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
-/// Also write every line to `path` (truncated first). Android's log (see android.rs).
-#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+/// Also write every line to `path` (truncated first). Android's and Windows' log (see
+/// android.rs, lib.rs).
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn also_to_file(path: &std::path::Path) {
     // The run before stays beside it (`<name>.1`): when something went wrong and the
     // listener restarted Liquify to get past it, that run's log is the one that tells why.

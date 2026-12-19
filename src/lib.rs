@@ -339,6 +339,14 @@ pub fn run_desktop() -> anyhow::Result<()> {
         log::info!("Liquify is already running; asked it to show its window");
         return Ok(());
     }
+    // Windows: no console to print to, so the log also goes to a file (%APPDATA%\liquify),
+    // once this is the Liquify that runs (a second start would move the first one's away).
+    #[cfg(windows)]
+    {
+        let _ = std::fs::create_dir_all(core::config::data_dir());
+        system::logbuf::also_to_file(&core::config::data_dir().join("liquify.log"));
+        log::info!("Liquify {} on {}", env!("CARGO_PKG_VERSION"), system::windows_shell::version());
+    }
 
     #[cfg(windows)]
     if std::env::var_os("LIQUIFY_NO_INSTALL").is_none() {

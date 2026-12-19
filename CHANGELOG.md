@@ -2,6 +2,11 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.4.3 (beta) — No more busy CPU on Windows
+
+- **Windows: a CPU core is no longer kept busy while something animates** (snowfall, the bass visualizer, the glass). The graphics driver waited for each screen refresh by spinning; now Liquify waits for Windows' compositor, which sleeps. Animations still run at the screen's full refresh rate (179 Hz on a 179 Hz screen).
+- **Windows: a log file**, `%APPDATA%\liquify\liquify.log` (the run before beside it), for reports.
+
 ## Frozen 0.4.2 (beta) — Volume on the mini player
 
 - **The mini player has a volume slider**, with mute beside it, left of the controls.
