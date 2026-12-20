@@ -2,7 +2,7 @@ import { State, Card, Row, Section, LyricLine, MenuEntry, Choice } from "state.s
 import { Theme, Icons, Motion } from "theme.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
-import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage } from "pages.slint";
+import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage, DownloadsPage } from "pages.slint";
 
 export { State, Theme, Icons }
 
@@ -82,7 +82,7 @@ component BassLight inherits Rectangle {
 component Snowfall inherits Rectangle {
     in property <int> count: State.phone ? 52 : 96;
     in property <int> crystals: State.phone ? 7 : 12;
-    property <bool> on: State.frozen && State.snowfall && Motion.full;
+    property <bool> on: State.frozen && State.snowfall && Motion.full && !State.mini-mode;
     property <float> t;
     // The wind: two slow swells (~11 s and ~32 s), as a sideways shift of every flake.
     property <length> wind: 64px * (Math.sin(root.t * 0.09 * 360deg) * 0.62 + Math.sin((root.t * 0.031 * 360 + 40) * 1deg) * 0.38);
@@ -431,15 +431,16 @@ component Sidebar inherits Rectangle {
         : State.page == "library" && State.library-tab == "albums" ? 3
         : State.page == "library" && State.library-tab == "artists" ? 4
         : State.page == "wrapped" ? 5
-        : State.page == "local" ? 6
-        : State.page == "settings" ? 7 : -1;
+        : State.page == "downloads" ? 6
+        : State.page == "local" ? 7
+        : State.page == "settings" ? 8 : -1;
     // item tops, measured from the layout below
     property <length> top: 66px;
     property <length> item-h: 40px;
     property <length> gap: 2px;
     property <length> section: 34px;
     property <length> target: root.top + max(0, root.sel) * (root.item-h + root.gap)
-        + (root.sel >= 2 ? root.section : 0px) + (root.sel >= 6 ? 14px : 0px) + (root.sel >= 7 ? 14px : 0px);
+        + (root.sel >= 2 ? root.section : 0px) + (root.sel >= 6 ? 14px : 0px) + (root.sel >= 8 ? 14px : 0px);
     // The lens's leading edge goes on the quicker spring, its trailing edge
     // on the softer one: it stretches toward where it's going and settles.
     property <bool> down;
@@ -529,9 +530,10 @@ component Sidebar inherits Rectangle {
         NavItem { icon: Icons.artist; label: "Artists"; collapsed: root.collapsed; selected: root.sel == 4; clicked => { State.set-library-tab("artists"); State.navigate("library"); } }
         NavItem { icon: Icons.sparkle; label: "Wrapped"; collapsed: root.collapsed; selected: root.sel == 5; clicked => { State.navigate("wrapped"); } }
         Rectangle { height: 14px - root.gap; Rectangle { x: 12px; width: parent.width - 24px; height: 1px; y: 6px; background: Theme.separator; } }
-        NavItem { icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("local"); } }
+        NavItem { icon: Icons.import; label: "Downloads"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("downloads"); } }
+        NavItem { icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 7; clicked => { State.navigate("local"); } }
         Rectangle { height: 14px - root.gap; }
-        NavItem { icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 7; clicked => { State.navigate("settings"); } }
+        NavItem { icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 8; clicked => { State.navigate("settings"); } }
     }
     // expand (collapsed) and the account chip
     VerticalLayout {
@@ -594,6 +596,73 @@ component Sidebar inherits Rectangle {
 // ------------------------------------------------------------------ Player bar
 // A floating capsule of Regular glass over the page; content scrolls
 // beneath it and is refracted at its rim.
+// Volume where the bar has no room for its slider: the speaker (a click mutes), and while
+// the pointer is on it, the slider in a small glass bubble above it. While it's open, the
+// bubble, the gap below it and the button are one hover area, and it waits a moment before
+// it goes: the way up to it never loses it (it used to close in the gap).
+component VolumeHover inherits Rectangle {
+    width: 34px;
+    height: 34px;
+    property <length> pop-w: 196px;
+    property <length> pop-h: 46px;
+    property <length> gap: 10px;
+    property <bool> want: btn.has-hover || zone.has-hover || slider.dragging;
+    property <bool> open;
+    changed want => {
+        if root.want {
+            close.running = false;
+            root.open = true;
+        } else {
+            close.running = true;
+        }
+    }
+    close := Timer { interval: 350ms; running: false; triggered => { self.running = false; root.open = false; } }
+    zone := TouchArea {
+        // (Toward the window's middle: the button is at the bar's end.)
+        x: root.width - root.pop-w + 6px;
+        y: -root.pop-h - root.gap;
+        width: root.pop-w;
+        height: root.pop-h + root.gap + root.height;
+        enabled: root.open;
+        GlassSurface {
+            x: 0px;
+            y: 0px;
+            width: root.pop-w;
+            height: root.pop-h;
+            radius: root.pop-h / 2;
+            material: 2;
+            elevated: true;
+            visible: root.open || self.fade > 0.01;
+            fade: root.open ? 1 : 0;
+            transform-origin: { x: self.width - 20px, y: self.height };
+            transform-scale: root.open ? 1.0 : 0.9;
+            animate fade { duration: Motion.fade; }
+            animate transform-scale { duration: Motion.release; easing: spring(0.3); }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 14px;
+                spacing: 8px;
+                slider := GlassSlider {
+                    label: "Volume";
+                    y: (parent.height - self.height) / 2;
+                    height: 26px;
+                    horizontal-stretch: 1;
+                    value: State.volume / 100;
+                    fill: Theme.text;
+                    track-height: 5px;
+                    moved(v) => { State.set-volume(round(v * 100)); }
+                    changed(v) => { State.set-volume(round(v * 100)); }
+                }
+                Text { width: 26px; text: State.volume; color: Theme.text-2; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
+    }
+    // (Over the zone, so the button keeps its clicks.)
+    btn := TouchArea {
+        ToolbarButton { label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
+    }
+}
+
 component PlayerBar inherits Rectangle {
     in property <int> size-class;   // 0 compact, 1 medium, 2 wide
     // Glass that comes out of the bar (a message, the network pill on a phone): drawn as one
@@ -614,6 +683,10 @@ component PlayerBar inherits Rectangle {
     transform-scale: 0.9 + 0.1 * root.boot;
     transform-origin: { x: root.width / 2, y: root.height };
     property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+    // Room for the volume slider beside the wide bar's buttons (5 × 34 + 96 + gaps = 280 px,
+    // taken from the transport's side, which has plenty then); without it the slider is the
+    // speaker's bubble, and nothing is pushed out of the window.
+    property <bool> extras-room: root.width * 0.27 >= 250px;
     // Compact mode's progress line spans the bar less 24px a side (below).
     function report-width() { if root.size-class == 0 { State.bar-progress-width = root.width - 48px; } }
     init => { root.report-width(); }
@@ -844,12 +917,13 @@ component PlayerBar inherits Rectangle {
         if root.size-class == 2: HorizontalLayout {
             spacing: 2px;
             alignment: end;
-            width: min(310px, root.width * 0.27);
+            width: root.extras-room ? max(280px, min(310px, root.width * 0.27)) : min(310px, root.width * 0.27);
             if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.like-current(); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Lyrics"; icon: Icons.lyrics; size: 34px; icon-size: 17px; active: State.np-expanded && State.np-panel == "lyrics"; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Queue"; icon: Icons.queue; size: 34px; icon-size: 17px; active: State.np-expanded && State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
-            ToolbarButton { y: (parent.height - self.height) / 2; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
-            GlassSlider {
+            if !root.extras-room: VolumeHover { y: (parent.height - self.height) / 2; }
+            if root.extras-room: ToolbarButton { y: (parent.height - self.height) / 2; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
+            if root.extras-room: GlassSlider {
                 label: "Volume";
                 y: (parent.height - self.height) / 2;
                 width: 96px;
@@ -867,7 +941,10 @@ component PlayerBar inherits Rectangle {
             if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.haptic(0); State.like-current(); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Lyrics"; icon: Icons.lyrics; size: 34px; icon-size: 17px; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Queue"; icon: Icons.queue; size: 34px; icon-size: 17px; clicked => { State.set-panel("queue"); } }
-            ToolbarButton { y: (parent.height - self.height) / 2; icon: State.volume == 0 ? Icons.mute : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
+            VolumeHover { y: (parent.height - self.height) / 2; }
+            // (Only with room for it: narrower, the transport's side would be pushed under the
+            // buttons. The full player and the M key have it too.)
+            if !State.phone && root.width >= 860px: ToolbarButton { y: (parent.height - self.height) / 2; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
         }
     }
     // progress along the bottom edge in compact mode
@@ -1661,17 +1738,17 @@ component MiniPlayer inherits Rectangle {
                     // Volume on the left, the heart on the right in a box as wide, so the
                     // transport sits in the middle.
                     HorizontalLayout {
-                        width: 70px;
+                        width: 100px;
                         spacing: 0px;
-                        ToolbarButton { y: (parent.height - self.height) / 2; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 26px; icon-size: 14px; tint: Theme.text-2; clicked => { State.toggle-mute(); } }
+                        ToolbarButton { y: (parent.height - self.height) / 2; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 28px; icon-size: 15px; tint: Theme.text-2; clicked => { State.toggle-mute(); } }
                         GlassSlider {
                             label: "Volume";
                             y: (parent.height - self.height) / 2;
-                            height: 22px;
+                            height: 26px;
                             horizontal-stretch: 1;
                             value: State.volume / 100;
                             fill: Theme.text;
-                            track-height: 4px;
+                            track-height: 5px;
                             moved(v) => { State.set-volume(round(v * 100)); }
                             changed(v) => { State.set-volume(round(v * 100)); }
                         }
@@ -1682,7 +1759,7 @@ component MiniPlayer inherits Rectangle {
                     ToolbarButton { y: (parent.height - self.height) / 2; label: "Next"; icon: Icons.next; size: 32px; icon-size: 17px; enabled: State.np-can-next; clicked => { State.next(); } }
                     Rectangle { horizontal-stretch: 1; }
                     HorizontalLayout {
-                        width: 70px;
+                        width: 100px;
                         alignment: end;
                         if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 32px; icon-size: 16px; clicked => { State.like-current(); } }
                     }
@@ -1778,8 +1855,8 @@ export component AppWindow inherits Window {
     icon: @image-url("../assets/128x128.png");
     preferred-width: 1280px;
     preferred-height: 820px;
-    min-width: State.mini-mode ? 340px : 420px;
-    min-height: State.mini-mode ? 130px : 520px;
+    min-width: State.mini-size ? 340px : 420px;
+    min-height: State.mini-size ? 130px : 520px;
     // A computer: Liquify's own title bar (WindowButtons, the drag strip), the edges still
     // resize it. The mini player is only its glass, always in front.
     no-frame: !State.touch;
@@ -1787,7 +1864,8 @@ export component AppWindow inherits Window {
     always-on-top: State.mini-mode;
     // Not maximized, the window has round corners (concentric with the sidebar's, 12 px in),
     // a glass rim and KWin's shadow (set from Rust). Windows rounds its own corners.
-    property <bool> framed: !State.touch && !State.windows && !State.maximized;
+    // Round corners of its own (36 px), on Linux and on Windows alike (Windows' own were 8).
+    property <bool> framed: !State.touch && !State.maximized;
     property <length> frame-r: 36px;
     background: State.translucent || State.mini-mode || root.framed ? transparent : Theme.base;
     default-font-family: Theme.font;
@@ -1795,9 +1873,18 @@ export component AppWindow inherits Window {
 
     public function focus-root() { keys.focus(); }
 
-    changed width => { State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2; }
+    // (Not while the window is the mini player's: the full window, kept behind it, stays as
+    // it was, and is back without its sidebar and bar settling again at every glass's cost.)
+    changed width => {
+        if !State.mini-size {
+            State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
+            root.full-w = self.width;
+        }
+    }
     init => {
         State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
+        root.full-w = self.width;
+        root.keep-page(State.page);
         State.safe-top = self.safe-area-insets.top;
         State.safe-bottom = self.safe-area-insets.bottom;
         keys.focus();
@@ -1819,7 +1906,42 @@ export component AppWindow inherits Window {
     property <bool> collapsed: State.width-class < 2 || State.sidebar-pinned-compact;
     property <length> side-w: collapsed ? 76px : 236px;
     animate side-w { duration: Motion.sheet; easing: spring(0.14); }
-    property <int> bar-class: self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
+    property <bool> settling: abs(root.side-w - (root.collapsed ? 76px : 236px)) > 0.5px;
+    // (The layers come back a moment after it stops: drawing them again costs a frame or
+    // two, better spent once nothing moves.)
+    changed settling => {
+        if root.settling {
+            settle-timer.running = false;
+            State.settling = true;
+        } else {
+            settle-timer.running = true;
+        }
+    }
+    settle-timer := Timer { interval: 250ms; running: false; triggered => { self.running = false; State.settling = false; } }
+    // The window's width but the mini player's (see `changed width`).
+    property <length> full-w;
+    // Tab pages visited (they stay built: see the pages below).
+    property <string> open-page: State.page;
+    property <bool> kept-home;
+    property <bool> kept-library;
+    property <bool> kept-local;
+    property <bool> kept-settings;
+    property <bool> kept-wrapped;
+    property <bool> kept-downloads;
+    property <bool> kept-search;
+    property <bool> kept-detail;
+    function keep-page(p: string) {
+        if p == "search" { root.kept-search = true; }
+        if p == "detail" { root.kept-detail = true; }
+        if p == "home" { root.kept-home = true; }
+        if p == "library" { root.kept-library = true; }
+        if p == "local" { root.kept-local = true; }
+        if p == "settings" { root.kept-settings = true; }
+        if p == "wrapped" { root.kept-wrapped = true; }
+        if p == "downloads" { root.kept-downloads = true; }
+    }
+    changed open-page => { root.keep-page(root.open-page); }
+    property <int> bar-class: root.full-w < 760px ? 0 : root.full-w < 1120px ? 1 : 2;
     property <bool> np-covers: State.np-expanded && np-y <= 0.5px;
     // Launch: the glass settles into place and the page rises in (a quick spring, nothing
     // to wait for: it can be used at once).
@@ -1835,7 +1957,9 @@ export component AppWindow inherits Window {
             return reject;
         }
 
-        if !State.mini-mode: Rectangle {
+        // Kept (hidden) behind the mini player: back from it, it's there at once.
+        Rectangle {
+          visible: !State.mini-mode;
           border-radius: root.framed ? root.frame-r : 0px;
           clip: root.framed;
           background: root.framed && !State.translucent ? Theme.base : transparent;
@@ -1871,18 +1995,23 @@ export component AppWindow inherits Window {
                 page := Rectangle {
                     // Tabs swap at once (as a tab bar does); opening a list or going back
                     // from one slides a little, quickly, from where it comes.
-                    opacity: (State.entering ? 0.4 : 1) * clamp(root.boot * 1.6 - 0.2, 0, 1);
+                    // (A list slides in without dimming: a dimmed page is drawn apart from the
+                    // window every frame, which more than doubled each frame's cost.)
+                    opacity: clamp(root.boot * 1.6 - 0.2, 0, 1);
                     y: (1 - root.boot) * 22px;
                     x: State.entering ? 20px * State.nav-dir : 0px;
                     animate opacity { duration: State.entering ? 0ms : (Motion.full ? 160ms : 0ms); easing: ease-out; }
                     animate x { duration: State.entering ? 0ms : (Motion.full ? 200ms : 0ms); easing: ease-out; }
-                    if State.page == "home": HomePage { }
-                    if State.page == "search": SearchPage { }
-                    if State.page == "library": LibraryPage { }
-                    if State.page == "local": LocalPage { }
-                    if State.page == "detail": DetailPage { }
-                    if State.page == "settings": SettingsPage { }
-                    if State.page == "wrapped": WrappedPage { }
+                    // Tab pages once visited stay built, hidden, behind the open one (`kept`):
+                    // building Home again took 12-16 ms, a stall the sidebar's lens showed.
+                    if State.page == "home" || root.kept-home: HomePage { visible: State.page == "home"; }
+                    if State.page == "search" || root.kept-search: SearchPage { visible: State.page == "search"; }
+                    if State.page == "library" || root.kept-library: LibraryPage { visible: State.page == "library"; }
+                    if State.page == "local" || root.kept-local: LocalPage { visible: State.page == "local"; }
+                    if State.page == "detail" || root.kept-detail: DetailPage { visible: State.page == "detail"; }
+                    if State.page == "settings" || root.kept-settings: SettingsPage { visible: State.page == "settings"; }
+                    if State.page == "wrapped" || root.kept-wrapped: WrappedPage { visible: State.page == "wrapped"; }
+                    if State.page == "downloads" || root.kept-downloads: DownloadsPage { visible: State.page == "downloads"; }
                 }
             }
 
@@ -1931,6 +2060,46 @@ export component AppWindow inherits Window {
                 x: (parent.width - self.width) / 2;
                 y: (State.toast-visible ? toast.y : player-bar.y) - self.height - 14px;
                 animate y { duration: Motion.release; easing: spring(0.25); }
+            }
+
+            // Downloads and MP3 saves under way (ui/jobs.rs), over whichever page is open: what
+            // and how far (a hairline along its foot), and Stop.
+            GlassSurface {
+                property <bool> show: State.dl-visible;
+                material: 2;
+                radius: 18px;
+                elevated: true;
+                interactive: true;
+                visible: show || self.fade > 0.01;
+                height: 36px;
+                width: min(dl-row.preferred-width, parent.width - 32px, 440px);
+                x: root.phone ? (parent.width - self.width) / 2 : player-bar.x + player-bar.width - self.width - 10px;
+                // (On a phone above the network pill, when that's up too.)
+                y: (State.toast-visible ? toast.y : player-bar.y) - self.height - 14px - (root.phone && State.net-visible ? 50px : 0px);
+                fade: show ? 1 : 0;
+                transform-scale: show ? 1.0 : 0.85;
+                animate fade { duration: Motion.fade; }
+                animate transform-scale { duration: Motion.release; easing: spring(0.3); }
+                animate y { duration: Motion.release; easing: spring(0.25); }
+                // (A tap on it opens Downloads; its × stops.)
+                TouchArea { mouse-cursor: pointer; clicked => { State.navigate("downloads"); } }
+                dl-row := HorizontalLayout {
+                    padding-left: 12px;
+                    padding-right: 4px;
+                    spacing: 8px;
+                    Icon { y: (parent.height - self.height) / 2; source: Icons.import; width: 15px; height: 15px; tint: Theme.accent; }
+                    Text { text: State.dl-text; color: Theme.text-2; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+                    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; label: "Stop"; size: 28px; icon-size: 11px; clicked => { State.dl-stop(); } }
+                }
+                Rectangle {
+                    x: 16px;
+                    y: parent.height - 3px;
+                    height: 2px;
+                    width: (parent.width - 32px) * State.dl-progress;
+                    border-radius: 1px;
+                    background: Theme.accent;
+                    animate width { duration: Motion.release; }
+                }
             }
 
             // A message rises out of the player bar as a drop of its glass, joined to it by a

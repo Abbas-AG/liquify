@@ -191,6 +191,11 @@ impl FrameStats {
                 (self.all_frames, self.all_render_ms, self.all_since) = (0, 0.0, Some(now));
             }
         }
+        // LIQUIFY_FRAME_STATS=frames: every frame, its CPU time and the window's size.
+        if std::env::var("LIQUIFY_FRAME_STATS").is_ok_and(|v| v == "frames") {
+            let size = window.size();
+            log::info!("frame {:.2} ms{} {}x{}", render_ms.unwrap_or(0.0), if animating { " animating" } else { "" }, size.width, size.height);
+        }
         if animating {
             match self.last {
                 // A gap means a new animation, not a 5 s frame.
@@ -392,16 +397,16 @@ pub fn run_desktop() -> anyhow::Result<()> {
                 let attrs = WindowAttributesExtWayland::with_name(attrs, system::sandbox::app_id(), "liquify");
                 WindowAttributesExtX11::with_name(attrs, system::sandbox::app_id(), "Liquify")
             };
-            // (Liquify's own title bar: Windows still gives the frameless window its shadow
-            // and round corners.)
+            // (Liquify's own title bar, and its own round corners, 36 px as on Linux: Windows'
+            // corners (8 px), border and shadow would follow the window's rectangle around them.)
             #[cfg(windows)]
             let attrs = {
                 use winit::platform::windows::{CornerPreference, IconExtWindows, WindowAttributesExtWindows};
-                attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok()).with_undecorated_shadow(true).with_corner_preference(CornerPreference::Round)
+                attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok()).with_undecorated_shadow(false).with_corner_preference(CornerPreference::DoNotRound)
             };
             let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(w as f64, h as f64));
-            // (Linux: transparent for the window's round corners, see ui::frame.)
-            let attrs = if blur || cfg!(target_os = "linux") { attrs.with_transparent(true) } else { attrs };
+            // (Transparent for the window's round corners: see ui::frame, app.slint `framed`.)
+            let attrs = if blur || cfg!(any(target_os = "linux", windows)) { attrs.with_transparent(true) } else { attrs };
             if blur { attrs.with_blur(true) } else { attrs }
         })
         .select()?;
@@ -557,6 +562,11 @@ pub fn run_desktop() -> anyhow::Result<()> {
     }
     log::debug!("startup: integration at {} ms", started.elapsed().as_millis());
     window.show()?;
+    #[cfg(windows)]
+    {
+        use slint::winit_030::WinitWindowAccessor;
+        window.window().with_winit_window(system::window_glass::no_border);
+    }
     log::debug!("startup: shown at {} ms", started.elapsed().as_millis());
     slint::run_event_loop_until_quit()?;
 

@@ -156,8 +156,9 @@ component PhoneSignIn inherits VerticalLayout {
 component ChristmasLights inherits Rectangle {
     // Drawn into a layer of its own, kept while nothing in it changes: the snow moves 60
     // times a second, the bulbs only 4 (State.winter-slow). Measured on the phone: the
-    // lights redrawn with every snow frame were 13 % of its work.
-    cache-rendering-hint: true;
+    // lights redrawn with every snow frame were 13 % of its work. (Not while the page's width
+    // moves: State.settling.)
+    cache-rendering-hint: !State.settling;
     property <int> swags: max(2, round(root.width / (State.phone ? 170px : 230px)));
     property <length> sw: root.width / root.swags;
     property <length> dip: clamp(root.sw * 0.12, 10px, 26px);
@@ -252,9 +253,11 @@ export component HomePage inherits Rectangle {
                 title: State.greeting;
                 caption: State.date-text;
                 // (A computer has it in the sidebar.)
-                if State.phone: VerticalLayout {
+                if State.phone: HorizontalLayout {
                     alignment: center;
-                    GlassButton { height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
+                    spacing: 8px;
+                    GlassButton { y: (parent.height - self.height) / 2; height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
+                    GlassButton { y: (parent.height - self.height) / 2; height: 38px; width: 38px; icon: Icons.import; has-icon: true; icon-size: 17px; label: "Downloads"; clicked => { State.navigate("downloads"); } }
                 }
             }
             SourceSwitch { }
@@ -309,7 +312,7 @@ export component HomePage inherits Rectangle {
             // glass): the snow behind redraws the window 60 times a second, and redrawing
             // these with it was most of that work (measured on the phone).
             for s[si] in State.home-sections: Rectangle {
-                cache-rendering-hint: true;
+                cache-rendering-hint: !State.settling;
                 height: sec.preferred-height;
               sec := VerticalLayout {
                 spacing: 14px;
@@ -489,6 +492,125 @@ export component WrappedPage inherits Rectangle {
     GlassScrollEdges { height: 90px; scrolled: -fl.content-y; size: 60px; }
 }
 
+// ------------------------------------------------------------------ Downloads
+// What plays offline, as a page of its own (as Wrapped): how much is here, Play / Shuffle /
+// Save as MP3, what's downloading now, and the songs. The songs are a ListView's rows (only
+// those on screen exist): a whole library can be here.
+export component DownloadsPage inherits Rectangle {
+    property <int> nrows: State.dl-songs.length;
+    property <int> cols: State.width-class == 0 ? 2 : 4;
+    // The header's height, from the header itself (it's the list's first row).
+    property <length> header-h: 400px;
+    lv := ListView {
+        for i in root.nrows + 2: Rectangle {
+            height: i == 0 ? root.header-h : i <= root.nrows ? 56px : Page.bottom + 20px;
+            if i == 0: hdr := VerticalLayout {
+                init => { root.header-h = self.preferred-height; }
+                changed preferred-height => { root.header-h = self.preferred-height; }
+                y: 0px;
+                height: self.preferred-height;
+                padding-left: Page.side;
+                padding-right: Page.side;
+                padding-top: State.phone ? 14px : 28px;
+                padding-bottom: 8px;
+                spacing: State.phone ? 22px : 28px;
+                alignment: start;
+                PageHeader { title: "Downloads"; caption: "On this device"; }
+                if State.dl-empty: EmptyState {
+                    icon: Icons.import;
+                    title: "Nothing downloaded yet";
+                    text: "Choose Download in a song's menu, or on an album, a playlist or Liked Songs, and the music is here, playing without a connection.";
+                }
+                if !State.dl-empty: Rectangle {
+                    height: hero.preferred-height;
+                    border-radius: Theme.r-xl;
+                    clip: true;
+                    background: @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%);
+                    hero := VerticalLayout {
+                        padding: State.phone ? 22px : 32px;
+                        spacing: 4px;
+                        Text {
+                            text: State.dl-count;
+                            font-family: Theme.display-font;
+                            font-size: State.phone ? 54px : 84px;
+                            font-weight: 850;
+                            letter-spacing: -2px;
+                            color: #ffffff;
+                            overflow: elide;
+                        }
+                        Text { text: State.dl-count-label; font-size: State.phone ? 18px : 22px; font-weight: 700; color: #ffffffe0; }
+                        Text { text: State.dl-summary; font-size: 14px; color: #ffffffb8; wrap: word-wrap; }
+                    }
+                }
+                if !State.dl-empty && State.dl-facts.length > 0: facts := Rectangle {
+                    height: ceil(State.dl-facts.length / root.cols) * 112px - 12px;
+                    for f[k] in State.dl-facts: ContentCard {
+                        x: mod(k, root.cols) * (facts.width + 12px) / root.cols;
+                        y: floor(k / root.cols) * 112px;
+                        width: (facts.width + 12px) / root.cols - 12px;
+                        height: 100px;
+                        VerticalLayout {
+                            padding: 14px;
+                            alignment: center;
+                            spacing: 3px;
+                            Text { text: f.label; font-size: 12px; font-weight: 650; color: Theme.text-3; overflow: elide; }
+                            Text { text: f.value; font-size: 19px; font-weight: 750; color: Theme.text; overflow: elide; }
+                            Text { text: f.note; font-size: 12px; color: Theme.text-2; overflow: elide; }
+                        }
+                    }
+                }
+                // What's downloading (or being saved as MP3) now: the pill's, larger.
+                if State.dl-visible: ContentCard {
+                    height: 72px;
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 12px;
+                        spacing: 14px;
+                        Icon { y: (parent.height - self.height) / 2; source: Icons.import; width: 20px; height: 20px; tint: Theme.accent; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 9px;
+                            horizontal-stretch: 1;
+                            Text { text: State.dl-text; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
+                            Rectangle {
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.fill-1;
+                                Rectangle {
+                                    x: 0px;
+                                    width: parent.width * State.dl-progress;
+                                    border-radius: 2px;
+                                    background: Theme.accent;
+                                    animate width { duration: Motion.release; }
+                                }
+                            }
+                        }
+                        ActionButton { y: (parent.height - self.height) / 2; text: "Stop"; clicked => { State.dl-stop(); } }
+                    }
+                }
+                if !State.dl-empty: HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.on-accent; elevated: true; clicked => { State.downloads-play(false); } }
+                    GlassToolbar {
+                        height: 44px;
+                        ToolbarButton { text: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; clicked => { State.downloads-play(true); } }
+                        ToolbarButton { text: State.width-class > 0 ? "Save all as MP3" : "MP3"; label: "Save every downloaded song as an MP3 file in Music/Liquify"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.downloads-export(); } }
+                        if State.dl-can-open: ToolbarButton { text: State.width-class > 0 ? "MP3 folder" : ""; label: "Open the MP3 folder"; icon: Icons.folder; size: 38px; icon-size: 16px; clicked => { State.downloads-folder(); } }
+                    }
+                }
+                if !State.dl-empty: SectionTitle { text: "Songs"; }
+            }
+            if i >= 1 && i <= root.nrows: TrackRow {
+                x: Page.side - 8px;
+                width: parent.width - 2 * Page.side + 16px;
+                data: State.dl-songs[i - 1];
+            }
+        }
+    }
+    GlassScrollEdges { height: 90px; scrolled: -lv.content-y; size: 60px; }
+}
+
 // ------------------------------------------------------------------ Search
 component Reveal inherits VerticalLayout {
     in property <int> order;
@@ -586,6 +708,8 @@ component TopResult inherits Rectangle {
 }
 
 export component SearchPage inherits Rectangle {
+    // Kept built (app.slint): back on it, typing goes to the field at once, as when it opened.
+    changed visible => { if self.visible && !State.phone { field.focus-input(); } }
     property <bool> has-query: State.search-text != "";
     property <string> f: State.search-filter;
     property <bool> any-results: State.search-top.length + State.search-tracks.length + State.search-local-tracks.length + State.search-library-tracks.length
@@ -855,7 +979,12 @@ component DetailHeader inherits Rectangle {
             fallback-icon: State.d-kind == "Artist" ? Icons.artist : Icons.album;
         }
     }
-    VerticalLayout {
+    // The buttons with their words when they fit beside Play, else as icons (Download made
+    // the row run out of a small window).
+    property <length> words-w: 126px + 8px + (State.d-can-shuffle ? 104px : 0px) + (State.d-can-smart ? 150px : 0px) + (State.d-can-save ? 40px : 0px)
+        + (State.d-can-download ? 120px : 0px) + (State.d-can-rename ? 88px : 0px) + (State.d-can-delete ? 80px : 0px);
+    property <bool> words: col.width >= root.words-w;
+    col := VerticalLayout {
         x: narrow ? Page.side : art.x + art.width + 30px;
         y: narrow ? art.y + art.height + 18px : 40px;
         width: parent.width - self.x - 28px;
@@ -880,10 +1009,10 @@ component DetailHeader inherits Rectangle {
             spacing: 12px;
             alignment: start;
             GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.on-accent; elevated: true; spinning: State.d-starting == "play"; success: State.d-play-ok; clicked => { State.detail-play(); } }
-            if State.d-can-shuffle || State.d-can-smart || State.d-can-save || State.d-can-rename || State.d-can-delete: GlassToolbar {
+            if State.d-can-shuffle || State.d-can-smart || State.d-can-save || State.d-can-rename || State.d-can-delete || State.d-can-download: GlassToolbar {
                 height: 44px;
-                if State.d-can-shuffle: ToolbarButton { text: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
-                if State.d-can-smart: ToolbarButton { text: State.width-class > 0 ? "Smart Shuffle" : ""; label: "Smart Shuffle: shuffle with recommended songs mixed in"; icon: Icons.shuffle-smart; size: 38px; icon-size: 17px; spinning: State.d-starting == "smart"; success: State.d-shuffle-ok; clicked => { State.detail-smart(); } }
+                if State.d-can-shuffle: ToolbarButton { text: root.words ? "Shuffle" : ""; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
+                if State.d-can-smart: ToolbarButton { text: root.words ? "Smart Shuffle" : ""; label: "Smart Shuffle: shuffle with recommended songs mixed in"; icon: Icons.shuffle-smart; size: 38px; icon-size: 17px; spinning: State.d-starting == "smart"; success: State.d-shuffle-ok; clicked => { State.detail-smart(); } }
                 if State.d-can-save: ToolbarButton {
                     label: State.d-saved ? "Remove from library" : "Save to library";
                     icon: State.d-saved ? Icons.heart-fill : Icons.heart;
@@ -892,6 +1021,7 @@ component DetailHeader inherits Rectangle {
                     icon-size: 18px;
                     clicked => { State.detail-save(); }
                 }
+                if State.d-can-download: ToolbarButton { text: root.words ? "Download" : ""; label: "Download every song of this list"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.detail-download(); } }
                 if State.d-can-rename: ToolbarButton { text: "Rename"; size: 38px; clicked => { State.detail-rename(); } }
                 if State.d-can-delete: ToolbarButton { text: "Delete"; size: 38px; tint: Theme.danger; clicked => { State.detail-delete(); } }
             }
@@ -946,6 +1076,9 @@ export component DetailPage inherits Rectangle {
     property <length> scrolled: -lv.content-y;
     init => { State.d-scrolled = root.scrolled; }
     changed scrolled => { State.d-scrolled = root.scrolled; }
+    // Kept built (app.slint): another list opens at its top.
+    property <int> list-gen: State.d-gen;
+    changed list-gen => { lv.viewport-y = 0; }
     lv := ListView {
         // 0 header · 1 rows title · rows · [recommended title · its rows] · cards title · card rows · spacer
         for i in root.after + (root.card-rows > 0 ? 1 + root.card-rows : 0) + 1: item := Rectangle {

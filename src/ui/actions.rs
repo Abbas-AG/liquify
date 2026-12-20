@@ -79,6 +79,7 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "local" => Page::Local,
                 "settings" => Page::Settings,
                 "wrapped" => Page::Wrapped,
+                "downloads" => Page::Downloads,
                 _ => Page::Home,
             };
             // Re-selecting the library from the sidebar with another tab reloads it.
@@ -243,6 +244,15 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_reco_add(|i| on(move |c| super::pages::reco_add(c, i.max(0) as usize)));
     s.on_reco_refresh(|| on(|c| super::pages::load_reco(c, true)));
     s.on_detail_save(|| on(detail_save));
+    s.on_detail_download(|| on(|c| detail_jobs(c, super::jobs::Job::Download)));
+    s.on_downloads_play(|shuffle| on(move |c| downloads_play(c, shuffle)));
+    s.on_downloads_export(|| on(|c| super::jobs::add(c, super::jobs::Job::Mp3, crate::core::youtube::downloads())));
+    s.on_downloads_folder(|| {
+        let dir = crate::core::mp3::export_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        crate::open_url(&dir.to_string_lossy());
+    });
+    s.on_dl_stop(|| on(super::jobs::stop));
     s.on_set_library_tab(|t| {
         on(move |c| {
             if let Some(ui) = c.ui() {
@@ -357,9 +367,10 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_window_maximize(|| on(toggle_maximized));
     s.on_window_close(|| {
         on(|c| {
-            // (Closing the mini player brings the full window back next time.)
+            // (Closing the mini player brings the full window back next time: at once.)
             if c.ui().is_some_and(|ui| ui.global::<State>().get_mini_mode()) {
                 toggle_mini(c);
+                apply_mini(c, false);
             }
             if let Some(ui) = c.ui() {
                 ui.window().dispatch_event(slint::platform::WindowEvent::CloseRequested);
@@ -828,6 +839,62 @@ fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
     starting(c, key, kind, async move {
         p.play_context(&uri, shuffle).await?;
         if smart { p.set_smart_shuffle(true).await } else { Ok(()) }
+    });
+}
+
+/// Every song of the open list downloaded (or saved as MP3): the whole list, also the part
+/// not shown yet (Liked Songs: the whole library of saved songs).
+fn detail_jobs(c: &mut Ctx, job: super::jobs::Job) {
+    use crate::core::youtube;
+    let uri = c.detail.uri.clone();
+    let rows = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
+    if uri.is_empty() {
+        return super::jobs::add(c, job, rows);
+    }
+    c.toast("Getting the list's songs…", false);
+    let (sp, yt, lib, list) = (c.svc.spotify.clone(), c.svc.player.youtube.clone(), c.svc.library.clone(), uri.clone());
+    c.spawn(
+        async move {
+            let uri = list;
+            if uri == youtube::LIKED {
+                tokio::task::spawn_blocking(move || lib.lock().saved_tracks()).await?
+            } else if youtube::is_youtube(&uri) {
+                yt.tracks_of(&uri).await
+            } else {
+                catalog::tracks_of(&sp, &uri).await
+            }
+        },
+        move |c, r| match r {
+            Ok(all) => super::jobs::add(c, job, all),
+            // (The songs shown, at least.)
+            Err(e) if !rows.is_empty() => {
+                log::info!("all of {uri}: {e:#}");
+                super::jobs::add(c, job, rows)
+            }
+            Err(e) => c.error(e),
+        },
+    );
+}
+
+/// Downloads' Play and Shuffle: the downloaded songs in Liquify's own queue (Shuffle starts
+/// anywhere but the song playing).
+fn downloads_play(c: &mut Ctx, shuffle: bool) {
+    let rows = crate::core::youtube::downloads();
+    if rows.is_empty() {
+        return;
+    }
+    let playing = if c.np.active() { c.np.target.clone() } else { String::new() };
+    let all: Vec<usize> = (0..rows.len()).collect();
+    let start = if shuffle { shuffle_start(&rows, &all, &playing).unwrap_or(0) } else { 0 };
+    c.intents.want_shuffle(shuffle, Instant::now());
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_shuffle(shuffle);
+    }
+    let p = c.svc.player.clone();
+    c.spawn(async move { p.play_list_as(rows, start, None, shuffle, false).await }, |c, r| {
+        if let Err(e) = r {
+            c.player_error(e);
+        }
     });
 }
 
@@ -1356,6 +1423,12 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
             e.push(menu_entry("youtube-music", "Find on YouTube Music", ic.get_globe(), false));
         }
     }
+    // Any song but a file already here (a Spotify one through its match on YouTube Music).
+    if crate::core::youtube::can_download(&t) {
+        let kept = crate::core::youtube::is_downloaded(&t.uri);
+        e.push(menu_entry("mp3", "Save as MP3", ic.get_import(), false));
+        e.push(menu_entry("download", if kept { "Remove download" } else { "Download" }, if kept { ic.get_close() } else { ic.get_import() }, kept));
+    }
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
     show_menu(c, e, x, y);
@@ -1475,6 +1548,15 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             open_artist(c, &name, &id);
         }
         "like" => toggle_like(c, t.uri.clone()),
+        "download" if crate::core::youtube::is_downloaded(&t.uri) => {
+            crate::core::youtube::remove_download(&t.uri);
+            c.toast("Removed from Downloads", false);
+            if c.page == Page::Downloads {
+                c.reload();
+            }
+        }
+        "download" => super::jobs::add(c, super::jobs::Job::Download, vec![t]),
+        "mp3" => super::jobs::add(c, super::jobs::Job::Mp3, vec![t]),
         "folder" => {
             if let Some(dir) = std::path::Path::new(&t.path).parent() {
                 crate::open_url(&dir.to_string_lossy());
@@ -2407,42 +2489,31 @@ fn open_link(c: &mut Ctx, uri: String) {
     }
 }
 
+thread_local! {
+    /// A switch to (true) or from (false) the mini player, waiting for the window's new size.
+    static MINI_PENDING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// The mini player's window: width, height, its glass's inset and corner radius. (Windows'
+/// glass is the window: the player is all of it. Wide enough for a volume slider of a useful
+/// length beside the transport.)
+const MINI: (f32, f32, f32, f32) = if cfg!(windows) { (480.0, 130.0, 0.0, 8.0) } else { (500.0, 150.0, 10.0, 26.0) };
+
+/// To or from the mini player. The window changes size first (from KWin, size and place in
+/// one step); the switch itself waits for the new size ([`mini_resized`]), so neither look
+/// is ever drawn at the other's size. The full window stays built behind the mini player
+/// (app.slint), so it's back at once: building it again took an 80 ms frame.
 pub(crate) fn toggle_mini(c: &mut Ctx) {
+    if MINI_PENDING.get().is_some() {
+        return;
+    }
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     let w = ui.window();
-    // The size request runs a frame later, after the window's min-size
-    // binding has switched to the new mode.
-    let resize = |size: slint::LogicalSize| {
-        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
-            on(move |c| {
-                if let Some(ui) = c.ui() {
-                    ui.window().set_size(size);
-                }
-            });
-        });
-    };
     let mini = !s.get_mini_mode();
-    // (Windows' glass is the window: the player is all of it.)
-    let (mini_w, mini_h, inset, radius): (f32, f32, f32, f32) = if cfg!(windows) { (420.0, 130.0, 0.0, 8.0) } else { (440.0, 150.0, 10.0, 26.0) };
-    let back = c.saved_size.take().unwrap_or(slint::LogicalSize::new(1280.0, 820.0));
-    if !mini {
-        s.set_mini_mode(false);
-        resize(back);
-        // Where it was before the mini player (Windows, X11: a window places itself there),
-        // a moment after the new size.
-        #[cfg(not(target_os = "android"))]
-        if let Some(pos) = c.saved_pos.take() {
-            slint::Timer::single_shot(std::time::Duration::from_millis(60), move || {
-                on(move |c| {
-                    if let Some(ui) = c.ui() {
-                        use slint::winit_030::WinitWindowAccessor;
-                        ui.window().with_winit_window(|w| w.set_outer_position(pos));
-                    }
-                });
-            });
-        }
-    } else {
+    let (mini_w, mini_h, _, _) = MINI;
+    MINI_PENDING.set(Some(mini));
+    if mini {
         if w.is_maximized() {
             w.set_maximized(false);
         }
@@ -2450,18 +2521,90 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
         #[cfg(not(target_os = "android"))]
         {
             use slint::winit_030::WinitWindowAccessor;
-            // (Wayland doesn't tell a window where it is: KWin places it, below.)
+            // (Wayland doesn't tell a window where it is: KWin places it on the way back.)
             c.saved_pos = w.with_winit_window(|w| w.outer_position().ok()).flatten();
         }
         s.set_np_expanded(false);
-        s.set_mini_mode(true);
-        resize(slint::LogicalSize::new(mini_w, mini_h));
+        // The window can get that small once its minimum size has followed (a frame later).
+        s.set_mini_size(true);
+        slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+            on(move |c| {
+                if let Some(ui) = c.ui() {
+                    ui.window().set_size(slint::LogicalSize::new(mini_w, mini_h));
+                }
+                // (A size the window asks for itself comes without a resize event on Wayland:
+                // it's the window's at once, and so is the switch.)
+                resized_itself(c, true);
+            })
+        });
+    } else {
+        let back = c.saved_size.take().unwrap_or(slint::LogicalSize::new(1280.0, 820.0));
+        #[cfg(not(target_os = "android"))]
+        let pos = c.saved_pos.take();
+        // Size and place at once, centred on the mini player, on its screen (KWin); elsewhere
+        // the size, and the place it was before (Windows, X11).
+        #[cfg(not(target_os = "android"))]
+        let elsewhere = move |c: &mut Ctx| {
+            if let Some(ui) = c.ui() {
+                use slint::winit_030::WinitWindowAccessor;
+                ui.window().set_size(back);
+                if let Some(pos) = pos {
+                    ui.window().with_winit_window(|w| w.set_outer_position(pos));
+                }
+            }
+            resized_itself(c, false);
+        };
+        #[cfg(target_os = "linux")]
+        c.spawn(async move { crate::system::kwin::back_from_mini(back.width.round() as u32, back.height.round() as u32).await }, move |c, r| {
+            if let Err(e) = r {
+                log::info!("KWin's window placement isn't here: {e}");
+                elsewhere(c);
+            }
+        });
+        #[cfg(all(not(target_os = "linux"), not(target_os = "android")))]
+        elsewhere(c);
     }
+    // A system that didn't resize (or ignored the size): the switch happens all the same.
+    slint::Timer::single_shot(std::time::Duration::from_millis(400), move || {
+        on(move |c| {
+            if MINI_PENDING.get() == Some(mini) {
+                apply_mini(c, mini);
+            }
+        })
+    });
+}
+
+/// The window has a new size (ui/mod.rs, before Slint lays it out): the mini player switch
+/// waiting for it happens now, so the first frame at this size is already the new look.
+pub(crate) fn mini_resized(c: &mut Ctx, width: f32, height: f32) {
+    let Some(mini) = MINI_PENDING.get() else { return };
+    let small = width <= MINI.0 + 2.0 && height <= MINI.1 + 2.0;
+    if small == mini {
+        apply_mini(c, mini);
+    }
+}
+
+/// The window took the size it asked for (see `toggle_mini`): the switch waiting for it.
+fn resized_itself(c: &mut Ctx, mini: bool) {
+    if MINI_PENDING.get() == Some(mini) {
+        apply_mini(c, mini);
+    }
+}
+
+/// The switch itself: the look, the system's glass behind the mini player, keep-above.
+fn apply_mini(c: &mut Ctx, mini: bool) {
+    MINI_PENDING.set(None);
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    s.set_mini_mode(mini);
+    s.set_mini_size(mini);
     // The desktop softly through the mini player: the system blurs behind it, in its shape
     // (the whole window's blur, a setting on KWin, goes meanwhile: it would show the window).
     #[cfg(not(target_os = "android"))]
     {
         use slint::winit_030::WinitWindowAccessor;
+        let w = ui.window();
+        let (mini_w, mini_h, inset, radius) = MINI;
         let blur = config::load_settings().window_blur;
         let shape = mini.then_some((inset as f64, inset as f64, (mini_w - 2.0 * inset) as f64, (mini_h - 2.0 * inset) as f64, radius as f64));
         let on = w
@@ -2476,21 +2619,16 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
         #[cfg(target_os = "linux")]
         w.with_winit_window(|w| super::frame(w, mini, s.get_translucent()));
     }
-    // Only the mini player stays in front, and the whole window comes back on the mini
-    // player's screen (KWin; elsewhere `always-on-top` in app.slint and the position above).
+    // Only the mini player stays in front (KWin; elsewhere `always-on-top` in app.slint; the
+    // way back, KWin's placement above already let go).
     #[cfg(target_os = "linux")]
-    c.svc.rt.spawn(async move {
-        let r = if mini {
-            crate::system::kwin::keep_above(true).await
-        } else {
-            // (After the new size has reached the window.)
-            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-            crate::system::kwin::back_from_mini(back.width.round() as u32, back.height.round() as u32).await
-        };
-        if let Err(e) = r {
-            log::info!("KWin's window placement isn't here: {e}");
-        }
-    });
+    if mini {
+        c.svc.rt.spawn(async move {
+            if let Err(e) = crate::system::kwin::keep_above(true).await {
+                log::info!("KWin's keep-above isn't here: {e}");
+            }
+        });
+    }
 }
 
 /// A press on the window's empty top edge (or the mini player's glass): the window follows

@@ -6,6 +6,7 @@ mod slint_ui {
     slint::include_modules!();
 }
 mod actions;
+mod jobs;
 pub(crate) mod interaction;
 mod net;
 mod nowplaying;
@@ -102,6 +103,8 @@ pub enum Page {
     LocalPlaylist(i64),
     /// What was listened to over a year (core/wrapped.rs).
     Wrapped,
+    /// The songs downloaded to play offline, and the downloads under way (ui/jobs.rs).
+    Downloads,
 }
 
 impl Page {
@@ -113,6 +116,7 @@ impl Page {
             Page::Local => "local",
             Page::Settings => "settings",
             Page::Wrapped => "wrapped",
+            Page::Downloads => "downloads",
             _ => "detail",
         }
     }
@@ -200,6 +204,8 @@ pub(crate) struct Ctx {
     /// Playlists, Artists, Saved albums.
     pub home_spotify: [Option<UiSection>; 7],
     pub home_local: Vec<UiSection>,
+    /// Home's sections as last shown: the same again aren't set again (it built them anew).
+    pub home_shown: Vec<UiSection>,
     /// Home's YouTube Music sections (kept between visits; refreshed on each).
     pub home_youtube: Vec<UiSection>,
     /// The row the pointer last came onto (list, index).
@@ -244,6 +250,8 @@ pub(crate) struct Ctx {
     /// The desktop's appearance and animation preferences (portal).
     pub system_dark: bool,
     pub system_reduce_motion: bool,
+    /// Downloads and MP3 saves under way (jobs.rs).
+    pub jobs: jobs::Jobs,
 }
 
 /// Small UI-thread LRU of ready `slint::Image`s so the same cover shown in
@@ -409,6 +417,13 @@ impl Ctx {
     // ------------------------------------------------------------ lists
 
     pub fn set_cards(&mut self, list: &str, cards: Vec<Card>) -> ModelRc<UiCard> {
+        // The same cards again (a page visited again): the model already shown, so nothing is
+        // built again and the artwork stays.
+        if let Some(ListData::Cards { model, items }) = self.lists.get(list)
+            && *items == cards
+        {
+            return ModelRc::from(model.clone());
+        }
         let model = Rc::new(VecModel::from(cards.iter().enumerate().map(|(i, c)| self.ui_card(list, i, c)).collect::<Vec<_>>()));
         self.lists.insert(list.to_string(), ListData::Cards { model: model.clone(), items: cards });
         self.art_inflight.retain(|(l, _)| l != list);
@@ -416,11 +431,18 @@ impl Ctx {
     }
 
     pub fn set_rows(&mut self, list: &str, tracks: Vec<Track>, context: Option<String>) -> ModelRc<UiRow> {
-        let model = Rc::new(VecModel::from(tracks.iter().enumerate().map(|(i, t)| self.ui_row(list, i, t)).collect::<Vec<_>>()));
         if list == "detail" || list == "search:tracks" {
             let _rt = self.svc.rt.enter();
             self.svc.player.look_up(&tracks);
         }
+        // The same songs again: the model already shown (see `set_cards`).
+        if let Some(ListData::Rows { model, items, context: was }) = self.lists.get(list)
+            && *items == tracks
+            && *was == context
+        {
+            return ModelRc::from(model.clone());
+        }
+        let model = Rc::new(VecModel::from(tracks.iter().enumerate().map(|(i, t)| self.ui_row(list, i, t)).collect::<Vec<_>>()));
         self.lists.insert(list.to_string(), ListData::Rows { model: model.clone(), items: tracks, context });
         self.art_inflight.retain(|(l, _)| l != list);
         ModelRc::from(model)
@@ -749,7 +771,7 @@ impl Ctx {
     pub fn navigate_dir(&mut self, page: Page, push: bool, dir: i32) {
         self.page_failed = false;
         // A list (album, playlist, artist…) opening or closing slides in; tabs swap at once.
-        let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped);
+        let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads);
         let slide = !(tab(&page) && tab(&self.page));
         if push && self.page != page {
             let prev = std::mem::replace(&mut self.page, page.clone());
@@ -914,6 +936,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         page_failed: false,
         home_spotify: Default::default(),
         home_local: vec![],
+        home_shown: Vec::new(),
         home_youtube: vec![],
         hovered: None,
         home_youtube_shelves: vec![],
@@ -941,6 +964,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         volume_sending: false,
         system_dark: true,
         system_reduce_motion: false,
+        jobs: Default::default(),
     };
     CTX.with(|c| *c.borrow_mut() = Some(ctx));
     actions::wire(&ui);
@@ -1102,6 +1126,7 @@ fn test_hooks(c: &mut Ctx) {
             "settings" => Page::Settings,
             "liked" => Page::Liked,
             "wrapped" => Page::Wrapped,
+            "downloads" => Page::Downloads,
             _ => Page::Home,
         };
         c.navigate(page, true);
@@ -1206,6 +1231,7 @@ fn test_hooks(c: &mut Ctx) {
                                 "local" => Page::Local,
                                 "settings" => Page::Settings,
                                 "wrapped" => Page::Wrapped,
+                                "downloads" => Page::Downloads,
                                 _ => Page::Home,
                             };
                             c.navigate(pg, true);
@@ -1652,7 +1678,11 @@ fn install_input_hook(ui: &AppWindow) {
         if matches!(event, WindowEvent::Focused(true) | WindowEvent::MouseInput { .. } | WindowEvent::CursorMoved { .. } | WindowEvent::KeyboardInput { .. } | WindowEvent::MouseWheel { .. }) {
             wake_snow(&s);
         }
-        if matches!(event, WindowEvent::Resized(_)) {
+        if let WindowEvent::Resized(size) = event {
+            // A mini player switch waiting for this size (actions::toggle_mini).
+            let scale = window.scale_factor().max(0.1);
+            let (w, h) = (size.width as f32 / scale, size.height as f32 / scale);
+            on(move |c| actions::mini_resized(c, w, h));
             // The system's own word: Slint's copy is brought up to date only after this hook,
             // so read here it still said "maximized" just after a restore (square corners).
             #[cfg(not(target_os = "android"))]

@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" type="stable" date="2026-12-19">
+      <description><p>Liquify Frozen 0.5.0 (beta). Download any song, or a whole album, playlist or Liked Songs, to play offline, on a Downloads page of its own, and save downloads as MP3 files. Smoother everywhere: back from the mini player at once, pages and lists open without a stall. Volume in a bubble in narrow windows, and Discord's status keeps up with seeking.</p></description>
+    </release>
     <release version="0.4.3" type="stable" date="2026-12-19">
       <description><p>Liquify Frozen 0.4.3 (beta). On Windows, Liquify no longer keeps a CPU core busy while something animates; animations still run at the screen's full refresh rate. Windows also gets a log file.</p></description>
     </release>

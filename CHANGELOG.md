@@ -2,6 +2,19 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.5.0 (beta) — Downloads, and smoother everywhere
+
+- **Download any song to play offline**: Download in a song's menu, Spotify's songs too (through their match on YouTube Music). They stay until you remove them: the cache's cleanup and the phone's own leave them alone.
+- **Download a whole list**: albums, playlists and Liked Songs (your whole library of saved songs) have a Download button.
+- **Downloads, a page of its own** (in the sidebar; on a phone beside Wrapped on Home): how much is downloaded, Play, Shuffle, Save all as MP3, what's downloading now, and the songs.
+- **Save as MP3**: one song from its menu, or every download at once. They go to Music/Liquify (on a phone the shared Music folder, which other music apps read), as VBR V0 MP3s with title, artists, album and cover.
+- **A pill above the player bar, on every page**, says what's downloading or being saved and how far it got, with a button to stop; a tap on it opens Downloads.
+- **Smoother**: back from the mini player in one frame instead of a stutter (the window no longer rebuilt itself, and changes size and place in one step); pages you've visited open at once; lists slide in without a stall; the sidebar opens and closes without dropping frames.
+- **Volume in a narrow window**: the speaker shows its slider in a small bubble while the pointer is on it. The mini player's volume slider is longer, and the mini player button no longer leaves the window when it gets smaller.
+- **Windows: the same round corners as on Linux** (36 px, Windows' own were 8).
+- **Discord's status keeps up with seeking**: a run of seeks left it showing an old place in the song.
+- The scroll bar keeps clear of the window's round corners.
+
 ## Frozen 0.4.3 (beta) — No more busy CPU on Windows
 
 - **Windows: a CPU core is no longer kept busy while something animates** (snowfall, the bass visualizer, the glass). The graphics driver waited for each screen refresh by spinning; now Liquify waits for Windows' compositor, which sleeps. Animations still run at the screen's full refresh rate (179 Hz on a 179 Hz screen).

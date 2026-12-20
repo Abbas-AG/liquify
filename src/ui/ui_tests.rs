@@ -581,6 +581,30 @@ fn player_bar_has_the_heart_at_every_width() {
 }
 
 #[test]
+fn the_player_bar_keeps_its_buttons_inside_at_every_width() {
+    // The mini player button went out of the window as it got narrower (seen 2026-12-20).
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_np_active(true);
+    s.set_np_title("Song".into());
+    s.set_np_can_like(true);
+    for w in (780..=1400).step_by(20) {
+        let w = w as f32;
+        ui.window().set_size(slint::LogicalSize::new(w, 820.0));
+        settle();
+        use i_slint_backend_testing::AccessibleRole as R;
+        for e in ElementHandle::find_by_accessible_label(&ui, "Mini player").filter(|e| e.accessible_role() == Some(R::Button)).filter(visible) {
+            let (x, _, bw, _) = rect(&e);
+            assert!(x + bw <= w - 20.0, "window {w}: the mini player button ends at {}", x + bw);
+        }
+        let (hx, _, hw, _) = rect(&find(&ui, "Add to Liked Songs"));
+        let (nx, _, nw, _) = rect(&find(&ui, "Next"));
+        assert!(nx + nw < hx, "window {w}: the transport ({}) reaches the heart ({hx})", nx + nw);
+        let _ = hw;
+    }
+}
+
+#[test]
 fn hover_controls_take_no_clicks_while_hidden() {
     // A row's ⋯ button is hidden until the row is hovered. Hidden, it must
     // not exist for input; shown, one click on it opens the row's menu. Its

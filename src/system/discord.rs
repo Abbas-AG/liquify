@@ -4,8 +4,8 @@
 //! running. Phones have no such socket: desktop only.
 //!
 //! The song comes from the now-playing channel; the setting (Settings → Playback) through
-//! [`set_enabled`]. Discord accepts about one update every 4 s, so an update is sent only
-//! when the song, play/pause or the place in it (a seek) changes.
+//! [`set_enabled`]. An update is sent only when the song, play/pause or the place in it (a
+//! seek) changes, and at most one every 4 s (see [`GAP`]).
 
 use crate::core::model::Art;
 use crate::playback::{NowPlaying, Source};
@@ -23,6 +23,23 @@ const DOWNLOAD: &str = "https://github.com/Abbas-AG/liquify/releases/latest";
 const PAUSED_FOR: Duration = Duration::from_secs(60);
 /// Discord not running: looked for again this often.
 const RETRY: Duration = Duration::from_secs(15);
+/// Discord takes about one status every 4 s (5 in 20 s) and drops the others without a word:
+/// a run of seeks sent one by one left it showing an old place in the song. Changes coming
+/// faster wait, and the newest goes once it may.
+const GAP: Duration = Duration::from_secs(4);
+
+/// What Discord shows: the song, whether it plays, and where it started on the clock (ms).
+type Shown = (String, bool, u64);
+
+/// The same status, give or take 1.5 s of where the song started (the clock's jitter isn't a
+/// seek; it used to be counted in 3 s steps, and a step's edge sent updates of its own).
+fn same(a: &Option<Shown>, b: &Option<Shown>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a.0 == b.0 && a.1 == b.1 && (!a.1 || a.2.abs_diff(b.2) <= 1500),
+        (None, None) => true,
+        _ => false,
+    }
+}
 
 static ENABLED: AtomicBool = AtomicBool::new(true);
 
@@ -124,8 +141,8 @@ fn activity(np: &NowPlaying, speed: f32) -> Option<Value> {
 fn run(rt: tokio::runtime::Handle, mut np: watch::Receiver<NowPlaying>) {
     let mut pipe: Option<Pipe> = None;
     let mut tried: Option<Instant> = None;
-    // What Discord shows now: (song, playing, where the song started on the clock / 3 s).
-    let mut shown: Option<(String, bool, u64)> = None;
+    let mut shown: Option<Shown> = None;
+    let mut sent: Option<Instant> = None;
     let mut paused_at: Option<Instant> = None;
     let mut nonce = 0u64;
     let mut idle = true;
@@ -147,9 +164,13 @@ fn run(rt: tokio::runtime::Handle, mut np: watch::Receiver<NowPlaying>) {
         paused_at = if cur.playing { None } else { paused_at.or(Some(Instant::now())) };
         let speed = if cur.source == Source::Local { crate::playback::dsp::speed() } else { 1.0 };
         let wanted = (on && paused_at.is_none_or(|t| t.elapsed() < PAUSED_FOR)).then(|| activity(&cur, speed)).flatten();
-        let key = wanted.as_ref().map(|_| (format!("{}\u{1f}{}\u{1f}{}", cur.title, cur.artist, cur.duration_ms), cur.playing, now_ms().saturating_sub(cur.position_now()) / 3000));
+        let key = wanted.as_ref().map(|_| (format!("{}\u{1f}{}\u{1f}{}", cur.title, cur.artist, cur.duration_ms), cur.playing, now_ms().saturating_sub(cur.position_now())));
         idle = key.is_none() && shown.is_none() && !cur.playing;
-        if key == shown {
+        if same(&key, &shown) {
+            continue;
+        }
+        // (Too soon after the last: the next look, a second on, sends what's newest then.)
+        if pipe.is_some() && sent.is_some_and(|t| t.elapsed() < GAP) {
             continue;
         }
         if pipe.is_none() {
@@ -177,6 +198,7 @@ fn run(rt: tokio::runtime::Handle, mut np: watch::Receiver<NowPlaying>) {
         let Some(p) = pipe.as_mut() else { continue };
         nonce += 1;
         let cmd = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": wanted }, "nonce": nonce.to_string() });
+        sent = Some(Instant::now());
         match send(p, 1, &cmd) {
             Ok(reply) if reply["evt"] == "ERROR" => {
                 log::warn!("Discord didn't take the status: {}", reply["data"]["message"]);
@@ -194,6 +216,16 @@ fn run(rt: tokio::runtime::Handle, mut np: watch::Receiver<NowPlaying>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_seek_is_a_change_and_the_clocks_jitter_isnt() {
+        let s = |playing: bool, start: u64| Some(("Song".to_string(), playing, start));
+        assert!(same(&s(true, 10_000), &s(true, 11_400)), "jitter");
+        assert!(!same(&s(true, 10_000), &s(true, 14_000)), "a seek");
+        assert!(same(&s(false, 10_000), &s(false, 90_000)), "paused: no bar, nothing to move");
+        assert!(!same(&s(true, 10_000), &s(false, 10_000)));
+        assert!(!same(&s(true, 10_000), &None) && same(&None, &None));
+    }
 
     #[test]
     fn the_status_says_what_plays_and_runs_its_bar_in_real_time() {

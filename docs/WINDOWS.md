@@ -42,7 +42,9 @@ running program can be renamed aside, not replaced), then restarts into it; a ne
 liquify.exe opened while an older Liquify runs makes the old one quit (`instance.rs`).
 Reverb and slowed + reverb run in Liquify itself (0.4), as on phones. Since 0.4 Windows also
 gets the crossfade, the grab bar, the merging glass and Discord's "Listening to" (through
-Discord's named pipe); its window corners and shadow stay Windows' own.
+Discord's named pipe). Since 0.5 its window has Liquify's own round corners (36 px, as on
+Linux): a transparent window, with Windows' rounding, border and shadow off (Windows' shadow
+follows the window's rectangle, not a curve of the window's own).
 
 ## Building it on Linux
 

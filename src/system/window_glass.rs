@@ -336,6 +336,22 @@ pub fn set(window: &winit::window::Window, shape: Option<Shape>) -> bool {
     }
 }
 
+/// No border of Windows' own along the window's rectangle (Windows 11 draws one): the window
+/// has round corners of its own (ui/app.slint `framed`).
+#[cfg(windows)]
+pub fn no_border(window: &winit::window::Window) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE, DwmSetWindowAttribute};
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = window.window_handle() else { return };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else { return };
+    let none = DWMWA_COLOR_NONE;
+    // (Windows 10 has no such attribute: the call just fails there.)
+    unsafe {
+        let _ = DwmSetWindowAttribute(HWND(h.hwnd.get() as _), DWMWA_BORDER_COLOR, (&raw const none).cast(), 4);
+    }
+}
+
 /// Windows' window menu and its buttons, which the mini player goes without.
 #[cfg(windows)]
 const CAPTION_BUTTONS: u32 = {

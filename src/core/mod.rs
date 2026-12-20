@@ -11,6 +11,7 @@ pub mod metastore;
 #[cfg(target_os = "linux")]
 pub mod migrate;
 pub mod model;
+pub mod mp3;
 pub mod native;
 pub mod pairing;
 pub mod recommend;

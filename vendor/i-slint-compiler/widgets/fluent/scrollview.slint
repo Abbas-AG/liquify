@@ -20,7 +20,11 @@ component ScrollBar inherits Rectangle {
     callback scrolled();
 
     property <length> offset: 6px;
-    property <length> track-size: (root.horizontal ? root.width : root.height) - 2 * root.offset;
+    // A vertical one keeps clear of the window's round corners (36 px): it starts lower and
+    // ends higher (at 6 px half of it was outside the curve).
+    property <length> start: root.horizontal ? root.offset : 28px;
+    property <length> end: root.horizontal ? root.offset : 28px;
+    property <length> track-size: (root.horizontal ? root.width : root.height) - root.start - root.end;
     property <length> length: root.maximum <= 0phx ? 0phx : max(min(32px, root.track-size), root.track-size * root.page-size / (root.maximum + root.page-size));
     property <bool> hot: touch-area.has-hover || touch-area.pressed;
     // Awake while the list moves and a little after.
@@ -46,7 +50,7 @@ component ScrollBar inherits Rectangle {
         width: !root.horizontal ? root.size : root.length;
         height: root.horizontal ? root.size : root.length;
         x: !root.horizontal ? parent.width - 4px - self.width : root.offset + (root.track-size - self.width) * (-root.value / root.maximum);
-        y: root.horizontal ? parent.height - 4px - self.height : root.offset + (root.track-size - self.height) * (-root.value / root.maximum);
+        y: root.horizontal ? parent.height - 4px - self.height : root.start + (root.track-size - self.height) * (-root.value / root.maximum);
         border-radius: min(self.width, self.height) / 2;
         opacity: root.shown;
         visible: self.opacity > 0.01;

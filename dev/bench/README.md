@@ -9,6 +9,8 @@ Resize benchmark: LIQUIFY_FRAME_STATS=1 LIQUIFY_TEST_RESIZE=<steps>[@ms] LIQUIFY
 Page switches: LIQUIFY_TEST_NAVLOOP=<n> (Home ↔ Local, 700 ms apart, then quits). Tray: LIQUIFY_TEST_HIDE=<ms>.
 Playback cost: LIQUIFY_TEST_PLAY='local#<row>' with PULSE_SINK=<null sink> (pactl load-module module-null-sink …)
 and LIQUIFY_FRAME_STATS=verbose, which logs frames/s, render ms and position ticks every 5 s.
+LIQUIFY_FRAME_STATS=frames logs every frame's CPU ms and the window size (with LIQUIFY_TEST_UI steps
+in the same log, each action's frames; with LIQUIFY_FBO_LOG=1, the surfaces each frame creates).
 Song change: LIQUIFY_TEST_UI=next@<ms> (rows 11→12 cross an album, so the cover changes too).
 
 Profiling (build with `cargo build --profile profiling`; run Liquify with LIQUIFY_ALLOW_PTRACE=1 so a

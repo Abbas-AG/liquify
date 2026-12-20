@@ -110,6 +110,9 @@ pub fn looked_up(uri: &str) -> bool {
 
 /// The match known for a Spotify song: None = not looked for yet (or long ago).
 fn known_match(uri: &str) -> Option<Option<String>> {
+    if let Some(id) = KEPT.lock().iter().find(|(_, t)| t.uri == uri).map(|(id, _)| id.clone()) {
+        return Some(Some(id));
+    }
     let (id, at) = MATCHES.lock().get(uri).cloned()?;
     match id.is_empty() {
         false => Some(Some(id)),
@@ -142,14 +145,97 @@ pub fn id_of(t: &Track) -> Option<String> {
     known_match(&t.uri).flatten().or_else(|| video_id(&t.uri).map(str::to_string))
 }
 
-/// Where a song's audio is kept once downloaded.
+/// Where a song's audio is: its download when it has one, else its place in the cache.
 pub fn audio_path(video_id: &str) -> PathBuf {
-    dir().join(format!("{video_id}.m4a"))
+    let kept = kept_dir().join(format!("{video_id}.m4a"));
+    if kept.exists() { kept } else { dir().join(format!("{video_id}.m4a")) }
 }
 
 /// A YouTube Music song's file (one of [`audio_path`]'s).
 pub fn is_audio_file(path: &std::path::Path) -> bool {
-    path.parent() == Some(dir().as_path()) && path.extension().is_some_and(|e| e == "m4a")
+    (path.parent() == Some(dir().as_path()) || path.parent() == Some(kept_dir().as_path())) && path.extension().is_some_and(|e| e == "m4a")
+}
+
+// ------------------------------------------------------------ downloads
+
+/// Downloaded songs: in the data folder, out of reach of the cache's pruning (and of the
+/// system's, which empties caches when storage runs low).
+fn kept_dir() -> PathBuf {
+    super::config::data_dir().join("downloads")
+}
+
+/// The downloaded songs, in the order they came: (video ID, song). The song's video is kept with it,
+/// so a Spotify song still finds its audio when the cache (and its matches) is gone.
+static KEPT: std::sync::LazyLock<Mutex<Vec<(String, Track)>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::fs::read(kept_dir().join("downloads.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()));
+
+fn save_kept(kept: &[(String, Track)]) {
+    let (file, tmp) = (kept_dir().join("downloads.json"), kept_dir().join("downloads.tmp"));
+    if std::fs::write(&tmp, serde_json::to_vec(kept).unwrap_or_default()).is_ok() {
+        let _ = std::fs::rename(&tmp, &file);
+    }
+}
+
+/// The downloaded songs, in the order they came.
+pub fn downloads() -> Vec<Track> {
+    KEPT.lock().iter().map(|(_, t)| t.clone()).collect()
+}
+
+/// A song that can be downloaded: YouTube Music's, or Spotify's (through its match).
+pub fn can_download(t: &Track) -> bool {
+    video_id(&t.uri).is_some() || t.uri.starts_with("spotify:track:")
+}
+
+/// What the downloads take on disk (a file two songs share counted once).
+pub fn downloads_bytes() -> u64 {
+    let ids: std::collections::HashSet<String> = KEPT.lock().iter().map(|(id, _)| id.clone()).collect();
+    ids.iter().filter_map(|id| kept_dir().join(format!("{id}.m4a")).metadata().ok()).map(|m| m.len()).sum()
+}
+
+pub fn is_downloaded(uri: &str) -> bool {
+    KEPT.lock().iter().any(|(_, t)| t.uri == uri)
+}
+
+/// The cached file of `video_id` made a download (a second name for the same file where the
+/// system allows it, else a copy); `t` listed with it.
+fn keep(video_id: &str, t: Option<&Track>) -> Result<()> {
+    keep_file(&dir(), &kept_dir(), video_id)?;
+    if let Some(t) = t {
+        let mut kept = KEPT.lock();
+        kept.retain(|(_, k)| k.uri != t.uri);
+        kept.push((video_id.to_string(), t.clone()));
+        save_kept(&kept);
+    }
+    Ok(())
+}
+
+fn keep_file(cache: &std::path::Path, kept: &std::path::Path, video_id: &str) -> Result<()> {
+    std::fs::create_dir_all(kept)?;
+    let (from, to) = (cache.join(format!("{video_id}.m4a")), kept.join(format!("{video_id}.m4a")));
+    if !to.exists() {
+        std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(|_| ()))?;
+    }
+    Ok(())
+}
+
+/// `uri`'s download removed. Its file goes back to the cache (played again soon, it's still
+/// there; else the cache's pruning takes it).
+pub fn remove_download(uri: &str) {
+    let mut kept = KEPT.lock();
+    if unkeep(&dir(), &kept_dir(), &mut kept, uri) {
+        save_kept(&kept);
+    }
+}
+
+fn unkeep(cache: &std::path::Path, kept_dir: &std::path::Path, kept: &mut Vec<(String, Track)>, uri: &str) -> bool {
+    let Some(i) = kept.iter().position(|(_, t)| t.uri == uri) else { return false };
+    let (id, _) = kept.remove(i);
+    // (Another downloaded song can have the same video: a Spotify song and YouTube's own.)
+    if !kept.iter().any(|(k, _)| *k == id) {
+        let file = kept_dir.join(format!("{id}.m4a"));
+        let _ = std::fs::rename(&file, cache.join(format!("{id}.m4a"))).or_else(|_| std::fs::remove_file(&file));
+    }
+    true
 }
 
 /// `t`'s song was played just now: the cache keeps it longest (the oldest played go first).
@@ -941,6 +1027,14 @@ impl YouTube {
         }
     }
 
+    /// `t` downloaded to play offline: a Spotify song through its match on YouTube Music.
+    pub async fn download_song(&self, t: &Track) -> Result<()> {
+        let Some(id) = self.match_song(t).await? else { bail!("“{}” isn't on YouTube Music, so it can't be downloaded", t.title) };
+        self.audio_file(&id).await?;
+        let t = t.clone();
+        tokio::task::spawn_blocking(move || keep(&id, Some(&t))).await?
+    }
+
     /// The download of a song (one per song at a time; it goes on whoever waits for it).
     fn download_task(&self, video_id: &str) -> Download {
         let mut g = self.0.downloads.lock();
@@ -977,7 +1071,14 @@ impl YouTube {
         };
         if let Ok(p) = &r {
             log::info!("YouTube Music: {video_id} downloaded ({} KB) in {} ms", p.metadata().map(|m| m.len() / 1024).unwrap_or(0), t0.elapsed().as_millis());
-            tokio::task::spawn_blocking(prune);
+            // A download's file fetched again (it wouldn't play): it's the download again.
+            let again = KEPT.lock().iter().any(|(id, _)| id == video_id).then(|| video_id.to_string());
+            tokio::task::spawn_blocking(move || {
+                if let Some(id) = again {
+                    let _ = keep(&id, None);
+                }
+                prune()
+            });
         }
         r
     }
@@ -1828,6 +1929,28 @@ mod live {
     use super::*;
     use std::time::Instant;
 
+    /// A Spotify song downloaded through its match plays from its download once the cache is
+    /// gone. Also needs `XDG_DATA_HOME=<scratch>` (it writes the downloads list).
+    #[tokio::test]
+    #[ignore]
+    async fn download_outlives_the_cache() {
+        crate::install_crypto_provider();
+        let yt = YouTube::new();
+        let song = Track { uri: "spotify:track:liquifydltest".into(), title: "Blinding Lights".into(), artists: vec![("The Weeknd".into(), String::new())], duration_ms: 200_040, ..Default::default() };
+        yt.download_song(&song).await.unwrap();
+        assert!(is_downloaded(&song.uri) && downloads().last().is_some_and(|t| t.uri == song.uri));
+        let id = id_of(&song).unwrap();
+        assert!(audio_path(&id).starts_with(kept_dir()), "{}", audio_path(&id).display());
+        std::fs::remove_dir_all(dir()).unwrap(); // the cache and its matches, gone
+        MATCHES.lock().clear();
+        assert_eq!(yt.match_song(&song).await.unwrap().as_deref(), Some(id.as_str()));
+        let path = yt.audio_file(&id).await.unwrap();
+        println!("plays from {} ({} KB)", path.display(), path.metadata().unwrap().len() / 1024);
+        assert!(path.starts_with(kept_dir()));
+        remove_download(&song.uri);
+        assert!(!is_downloaded(&song.uri) && !kept_dir().join(format!("{id}.m4a")).exists());
+    }
+
     #[tokio::test]
     #[ignore]
     async fn catalogue_and_audio() {
@@ -2036,3 +2159,32 @@ mod wide {
     }
 }
 
+
+#[cfg(test)]
+mod downloads_tests {
+    use super::*;
+
+    #[test]
+    fn a_download_outlives_the_cache_and_goes_back_to_it_when_removed() {
+        let base = std::env::temp_dir().join(format!("liquify-downloads-{}", std::process::id()));
+        let (cache, kept) = (base.join("cache"), base.join("kept"));
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(cache.join("vid1.m4a"), b"audio").unwrap();
+        keep_file(&cache, &kept, "vid1").unwrap();
+        // The cache's pruning deletes its copy: the download stays.
+        std::fs::remove_file(cache.join("vid1.m4a")).unwrap();
+        assert_eq!(std::fs::read(kept.join("vid1.m4a")).unwrap(), b"audio");
+        assert!(keep_file(&cache, &kept, "vid1").is_ok(), "kept already: nothing to copy");
+        assert!(keep_file(&cache, &kept, "missing").is_err());
+
+        // A Spotify song and YouTube's own on the same video: the file stays while one is kept.
+        let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+        let mut list = vec![("vid1".to_string(), song("spotify:track:a")), ("vid1".to_string(), song("ytmusic:track:vid1"))];
+        assert!(unkeep(&cache, &kept, &mut list, "spotify:track:a"));
+        assert!(kept.join("vid1.m4a").exists());
+        assert!(!unkeep(&cache, &kept, &mut list, "spotify:track:a"), "already gone");
+        assert!(unkeep(&cache, &kept, &mut list, "ytmusic:track:vid1"));
+        assert!(list.is_empty() && !kept.join("vid1.m4a").exists() && cache.join("vid1.m4a").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

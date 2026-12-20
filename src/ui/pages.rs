@@ -69,6 +69,7 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
         Page::Library => library(c),
         Page::Local => local(c),
         Page::Wrapped => wrapped(c, None),
+        Page::Downloads => downloads(c),
         Page::Settings => {
             s.set_loading(false);
             super::actions::load_settings_into_ui_ctx(c);
@@ -210,16 +211,23 @@ const HOME_SLOTS: usize = 5;
 fn render_home(c: &mut Ctx) {
     let mut secs: Vec<UiSection> = if youtube_source(c) { c.home_youtube.clone() } else { c.home_spotify.iter().flatten().cloned().collect() };
     secs.extend(c.home_local.iter().cloned());
+    // (Sections compare by their lists' models: the same lists again are the same models.)
+    if secs == c.home_shown {
+        return;
+    }
+    c.home_shown = secs.clone();
     if let Some(ui) = c.ui() {
         ui.global::<State>().set_home_sections(super::sections(secs));
     }
 }
 
+/// (Slint's empty model: equal to every other, so sections that are the same compare equal,
+/// see `render_home`.)
 fn empty_rows() -> ModelRc<super::slint_ui::Row> {
-    ModelRc::new(VecModel::from(Vec::new()))
+    ModelRc::default()
 }
 fn empty_cards() -> ModelRc<super::slint_ui::Card> {
-    ModelRc::new(VecModel::from(Vec::new()))
+    ModelRc::default()
 }
 
 /// Unique albums of a track list, as cards (recently played → albums).
@@ -1010,6 +1018,7 @@ pub(crate) fn local(c: &mut Ctx) {
 fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
+    s.set_d_gen(s.get_d_gen().wrapping_add(1));
     s.set_d_kind(ss(kind));
     s.set_d_title(ss(title));
     s.set_d_subtitle(ss(""));
@@ -1027,6 +1036,7 @@ fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     s.set_d_reco_title(ss(""));
     s.set_d_reco_loading(false);
     s.set_d_can_smart(matches!(kind, "Local album" | "Local playlist"));
+    s.set_d_can_download(matches!(kind, "Album" | "Playlist"));
     s.set_d_tint(slint::Color::from_rgb_u8(58, 63, 106));
     s.set_d_glow(slint::Color::from_rgb_u8(91, 100, 200));
     let m = c.set_rows("detail", vec![], None);
@@ -1306,6 +1316,42 @@ fn youtube_likes_page(c: &mut Ctx) {
         let m = c.set_rows("detail", tracks, None);
         s.set_d_rows(m);
     });
+}
+
+/// Downloads, a page of its own (as Wrapped): how much is here, the songs (in the order they
+/// came: an album as it is), Save as MP3, and what's downloading now (the pill's, larger).
+pub(crate) fn downloads(c: &mut Ctx) {
+    let tracks = youtube::downloads();
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    s.set_loading(false);
+    s.set_dl_empty(tracks.is_empty());
+    s.set_dl_can_open(cfg!(not(target_os = "android")));
+    let ms: u64 = tracks.iter().map(|t| t.duration_ms).sum();
+    s.set_dl_count(ss(model::thousands(tracks.len() as u64)));
+    s.set_dl_count_label(ss(if tracks.len() == 1 { "song downloaded" } else { "songs downloaded" }));
+    s.set_dl_summary(ss(format!("{} of music that plays without a connection", model::fmt_total(ms))));
+    let spotify = tracks.iter().filter(|t| t.uri.starts_with("spotify:")).count();
+    let youtube = tracks.len() - spotify;
+    let m = c.set_rows("downloads", tracks, None);
+    s.set_dl_songs(m);
+    c.load_liked_flags("downloads", None);
+    // (Off the UI thread: a file size for each song, and a folder read.)
+    c.spawn_page(
+        async move { tokio::task::spawn_blocking(move || (youtube::downloads_bytes(), crate::core::mp3::saved())).await.unwrap_or_default() },
+        move |c, (bytes, mp3s)| {
+            let Some(ui) = c.ui() else { return };
+            let fact = |label: &str, value: String, note: &str| super::slint_ui::WrappedFact { label: ss(label), value: ss(value), note: ss(note) };
+            let size = if bytes >= 1 << 30 { format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64) } else { format!("{} MB", (bytes + (1 << 19)) >> 20) };
+            let facts = vec![
+                fact("On this device", size, "out of the cache's reach"),
+                fact("Saved as MP3", model::thousands(mp3s as u64), "in Music/Liquify"),
+                fact("From YouTube Music", model::thousands(youtube as u64), if youtube == 1 { "song" } else { "songs" }),
+                fact("From Spotify", model::thousands(spotify as u64), "through YouTube Music"),
+            ];
+            ui.global::<State>().set_dl_facts(ModelRc::new(VecModel::from(facts)));
+        },
+    );
 }
 
 /// The hearts known from the start, before the first page shows: the YouTube Music songs
@@ -1695,7 +1741,11 @@ pub(crate) fn play_card(c: &mut Ctx, card: Card) {
         let lib = c.svc.library.clone();
         c.spawn(
             async move {
-                let tracks = if uri == youtube::LIKED { tokio::task::spawn_blocking(move || lib.lock().saved_tracks()).await?? } else { yt.tracks_of(&uri).await? };
+                let tracks = if uri == youtube::LIKED {
+                    tokio::task::spawn_blocking(move || lib.lock().saved_tracks()).await??
+                } else {
+                    yt.tracks_of(&uri).await?
+                };
                 if tracks.is_empty() {
                     anyhow::bail!("Nothing to play");
                 }
@@ -1767,7 +1817,7 @@ pub(crate) fn play_card(c: &mut Ctx, card: Card) {
 /// only the local sections are rebuilt — no Spotify requests.
 pub(crate) fn refresh_local_if_open(c: &mut Ctx) {
     match c.page {
-        Page::Local | Page::Wrapped => c.reload(),
+        Page::Local | Page::Wrapped | Page::Downloads => c.reload(),
         Page::Home => home_local(c),
         _ => {}
     }
@@ -1775,7 +1825,7 @@ pub(crate) fn refresh_local_if_open(c: &mut Ctx) {
 
 #[allow(dead_code)]
 pub(crate) fn current_page_is_detail(c: &Ctx) -> bool {
-    !matches!(c.page, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped)
+    !matches!(c.page, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads)
 }
 
 #[allow(dead_code)]

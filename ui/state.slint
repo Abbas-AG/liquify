@@ -189,6 +189,7 @@ export global State {
 
     // ------------------------------------------------------------ detail page
     in property <string> d-kind;            // Album | Playlist | Artist | Liked Songs | …
+    in property <int> d-gen;                // bumped for each list opened (back to its top)
     in property <string> d-title;
     in property <string> d-subtitle;
     in property <string> d-meta;
@@ -201,6 +202,8 @@ export global State {
     in property <bool> d-editable;          // own playlist: rows can be removed
     in property <bool> d-can-rename;
     in property <bool> d-can-delete;
+    // The open list's songs can be downloaded.
+    in property <bool> d-can-download;
     in property <[Row]> d-rows;
     in property <string> d-rows-title;
     in property <[Card]> d-cards;
@@ -320,6 +323,12 @@ export global State {
     // Lyrics written right to left (Arabic, Hebrew…): lines aligned to the right.
     in property <bool> lyrics-rtl;
     in-out property <bool> mini-mode;
+    // The window may be the mini player's size (set before the mini player shows: the window
+    // gets small first, see actions.rs toggle_mini).
+    in-out property <bool> mini-size;
+    // The pages' width is moving (the sidebar opening or closing): what keeps itself as a
+    // layer stops meanwhile (a layer of a new size each frame was most of a 20 ms frame).
+    in-out property <bool> settling;
 
     in property <[MenuEntry]> menu-entries;
     in-out property <bool> menu-open;
@@ -430,6 +439,23 @@ export global State {
     callback detail-save();
     callback detail-rename();
     callback detail-delete();
+    callback detail-download();
+    // ------------------------------------------------------------ Downloads (pages.rs downloads)
+    in property <bool> dl-empty;
+    in property <string> dl-count;
+    in property <string> dl-count-label;
+    in property <string> dl-summary;
+    in property <[WrappedFact]> dl-facts;
+    in property <[Row]> dl-songs;
+    in property <bool> dl-can-open;          // the MP3 folder opens (not on a phone)
+    callback downloads-play(bool);           // shuffled?
+    callback downloads-export();
+    callback downloads-folder();
+    // Downloads and MP3 saves under way (ui/jobs.rs): the pill over every page.
+    in property <bool> dl-visible;
+    in property <string> dl-text;
+    in property <float> dl-progress;
+    callback dl-stop();
     callback set-library-tab(string);
     callback set-local-tab(string);
 

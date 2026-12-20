@@ -48,6 +48,12 @@ When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, 
 
 ---
 
+## 🆕 New in 0.5.0
+
+- ⬇️ **Downloads.** Any song, or a whole album, playlist or your Liked Songs, plays without a connection, on a page of its own. Spotify's songs too.
+- 💾 **Save as MP3**, one song or all of them, into Music/Liquify with their covers.
+- 🧈 **Smoother everywhere**: the mini player, pages and lists open without a stall.
+
 ## 🆕 New in 0.3.0
 
 - 🟥 **Your own YouTube Music.** Sign in and your playlists, albums, artists and likes are in Library, with a Home made for you. Still optional.
@@ -120,6 +126,7 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 | 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack: gapless and bit-perfect |
 | 🟢 **Spotify Premium and Free** | Your library with full songs, no Spotify app needed |
 | 🟥 **YouTube Music** | Songs start in about a second, the next one is ready before you press Next, and played songs stay on your device for offline. Sign in for your own library, likes and Home, or don't |
+| ⬇️ **Downloads** | Any song or whole list kept on your device to play offline, and saved as MP3 if you like |
 | 🎁 **Wrapped** | Your minutes, top songs, artists and albums, and streaks, whenever you like |
 | 🛟 **Keeps playing** | A lost connection, a sound device that goes away or a deleted video doesn't end your music |
 | 🔀 **One or the other** | Spotify's library with YouTube Music's sound (the default), or through Spotify's own player running hidden inside Liquify |
@@ -275,6 +282,7 @@ Curious how it all works — the glass renderer, the Spotify engine, the measure
 - Liquid Glass material ported from [Glass-HQ/liquid-glass](https://github.com/Glass-HQ/liquid-glass) (MIT); jelly motion inspired by [liquid-glass-react](https://github.com/rdev/liquid-glass-react) and [liquid_glass_widgets](https://github.com/sdegenaar/liquid_glass_widgets)
 - YouTube Music: an approach learned from [limusic](https://github.com/SimoHypers/limusic)
 - The phone's code scanner: [ZXing](https://github.com/zxing/zxing) (Apache-2.0)
+- MP3s: [LAME](https://lame.sourceforge.io) (LGPL), through [mp3lame-encoder](https://github.com/DoumanAsh/mp3lame-encoder)
 - Font: [Inter](https://rsms.me/inter/) (SIL OFL)
 
 Liquify is MIT licensed. Spotify is a trademark of Spotify AB, and YouTube Music of Google LLC; Liquify isn't affiliated with or endorsed by either.
