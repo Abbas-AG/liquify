@@ -196,6 +196,19 @@ pub fn is_downloaded(uri: &str) -> bool {
     KEPT.lock().iter().any(|(_, t)| t.uri == uri)
 }
 
+/// Every one of `tracks` is a download.
+pub fn all_downloaded(tracks: &[Track]) -> bool {
+    let kept = KEPT.lock();
+    let uris: std::collections::HashSet<&str> = kept.iter().map(|(_, t)| t.uri.as_str()).collect();
+    !tracks.is_empty() && tracks.iter().all(|t| uris.contains(t.uri.as_str()))
+}
+
+/// `t` listed as a download (with no file), in this run only.
+#[cfg(test)]
+pub fn pretend_downloaded(t: &Track) {
+    KEPT.lock().push((format!("test-{}", t.id), t.clone()));
+}
+
 /// The cached file of `video_id` made a download (a second name for the same file where the
 /// system allows it, else a copy); `t` listed with it.
 fn keep(video_id: &str, t: Option<&Track>) -> Result<()> {

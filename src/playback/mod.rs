@@ -581,6 +581,12 @@ impl Player {
         t.is_local() || youtube::is_youtube(&t.uri) || (self.youtube_all() && is_spotify_song(&t.uri))
     }
 
+    /// Downloads played as such (the Downloads page, no album or playlist around them) play
+    /// from their files, with or without a connection, whoever plays Spotify's songs otherwise.
+    fn from_downloads(&self, tracks: &[Track], context: Option<&str>) -> bool {
+        context.is_none_or(str::is_empty) && youtube::all_downloaded(tracks)
+    }
+
     /// Starts `t`, the queue's current song, on Liquify's own engine. A song from YouTube
     /// Music not in the cache shows at once and starts once its audio is downloaded; when
     /// YouTube Music won't hand out its audio, its own web player plays it (see ytmusic.rs).
@@ -884,7 +890,7 @@ impl Player {
         let Some(index) = q.list.iter().position(|t| t.target() == q.current) else { return };
         // (Spotify's songs, from when everything played from YouTube Music, and it doesn't
         // anymore: Spotify's player shows what it played last itself.)
-        if !q.list.iter().all(|t| self.own(t)) {
+        if !q.list.iter().all(|t| self.own(t)) && !self.from_downloads(&q.list, None) {
             return;
         }
         {
@@ -1595,19 +1601,21 @@ impl Player {
     /// Spotify tracks play in `context_uri` (album/playlist) when given.
     pub async fn play_list(&self, tracks: Vec<Track>, index: usize, context_uri: Option<String>) -> Result<()> {
         let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("nothing to play"))?;
+        let downloads = self.from_downloads(&tracks, context_uri.as_deref());
+        let own = |t: &Track| downloads || self.own(t);
         {
             let mut g = self.inner.lock();
             g.stand_in = None;
             g.back_to = None;
             g.started_at = Some(Instant::now());
-            g.list = (!self.own(&t)).then(|| ListPlay { tracks: tracks.clone(), context: context_uri.clone() });
-            g.own_context = context_uri.clone().filter(|_| self.own(&t)).map(|c| (c, tracks.len()));
+            g.list = (!own(&t)).then(|| ListPlay { tracks: tracks.clone(), context: context_uri.clone() });
+            g.own_context = context_uri.clone().filter(|_| own(&t)).map(|c| (c, tracks.len()));
         }
-        if self.own(&t) {
+        if own(&t) {
             // What Liquify's own engine can't play stays out of its queue (an episode, or a
             // file of Spotify's own app, in a Spotify list).
-            let index = tracks[..index].iter().filter(|x| self.own(x)).count();
-            let tracks: Vec<Track> = tracks.into_iter().filter(|x| self.own(x)).collect();
+            let index = tracks[..index].iter().filter(|x| own(x)).count();
+            let tracks: Vec<Track> = tracks.into_iter().filter(|x| own(x)).collect();
             if self.source() == Source::YouTube {
                 self.ytm.stop();
             }
@@ -1887,7 +1895,7 @@ impl Player {
     /// it. Shown at once either way.
     pub async fn play_index(&self, tracks: Vec<Track>, index: usize, context: Option<String>) -> Result<()> {
         let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("nothing to play"))?;
-        if !is_banned(&t) || self.own(&t) {
+        if !is_banned(&t) || self.own(&t) || self.from_downloads(&tracks, context.as_deref()) {
             return self.play_list(tracks, index, context).await;
         }
         let Some(el) = self.elsewhere.get() else { return Err(anyhow!("“{}” isn't available in your country", t.title)) };
@@ -3209,6 +3217,25 @@ mod tests {
         p.list_grew("spotify:playlist:p", 5, &[song("liquifytst4")]);
         let up: Vec<String> = p.local_upcoming_marked(9).into_iter().map(|t| t.0.title).collect();
         assert_eq!(up, ["liquifytst3", "liquifytst4"]);
+    }
+
+    /// The Downloads page plays the files, also when Spotify's songs play on Spotify.
+    #[tokio::test]
+    async fn downloads_play_from_their_files_whoever_plays_spotify() {
+        let lib = Arc::new(Mutex::new(Library::open_in_memory().unwrap()));
+        let (p, _np, _notices) = Player::new(lib);
+        p.youtube_all.store(false, std::sync::atomic::Ordering::Relaxed);
+        let song = |id: &str| Track { uri: format!("spotify:track:{id}"), id: id.into(), title: id.into(), ..Default::default() };
+        let (a, b) = (song("liquifydl1"), song("liquifydl2"));
+        youtube::pretend_downloaded(&a);
+        assert!(!p.from_downloads(&[a.clone(), b.clone()], None), "one of them isn't here");
+        youtube::pretend_downloaded(&b);
+        assert!(!p.from_downloads(&[a.clone()], Some("spotify:album:x")), "an album plays as set");
+        // (`playable` is false here: a song Spotify keeps from this country.)
+        p.play_index(vec![a, b], 1, None).await.unwrap();
+        let np = p.now();
+        assert_eq!((np.source, np.target.as_str()), (Source::Local, "spotify:track:liquifydl2"));
+        assert_eq!(p.inner.lock().queue.list().len(), 2);
     }
 
     #[test]

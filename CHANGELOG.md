@@ -2,6 +2,12 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Unreleased
+
+- **The Downloads page always plays the files on the device**, also with "Play everything from YouTube Music" off: they went to Spotify then, and needed a connection.
+- **Updates are checked before they're installed**: the file has to be exactly the one GitHub has. They download straight to the disk instead of into memory (up to ~115 MB).
+- **Signing out empties the playing song's heart at once**, not with the next song.
+
 ## Frozen 0.5.2 (beta) — A portable Windows zip
 
 - **Windows: `liquify-windows-x86_64.zip`, a portable Liquify for package managers.** With the file `liquify.portable` beside it, liquify.exe stays in its folder: no copy in Programs, no shortcuts, no entry in Settings → Apps, and no updates of its own (what installed it updates it). Windows may not show song notifications for it. `liquify.exe` on its own works as before.

@@ -1947,7 +1947,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     if !root.portable: SettingRow {
                         title: "Check for updates";
-                        detail: State.windows ? "About once a day, from Liquify's GitHub releases. Liquify offers a new version and opens its download page." : "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it in one click.";
+                        detail: "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it in one click.";
                         GlassSwitch { label: "Check for updates"; checked: State.s-update-checks; toggled(v) => { State.set-toggle("update-checks", v); } }
                     }
                     SettingRow { title: "Liquid Glass"; detail: "Material ported from Glass-HQ's liquid-glass (MIT): refraction, frost, tone, rim light and specular, drawn by Liquify's renderer."; }

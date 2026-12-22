@@ -2195,6 +2195,8 @@ fn show_signed_out(c: &mut Ctx) {
         s.set_player_needs_login(false);
         s.set_engine_state(ss(""));
     }
+    // (Their hearts too, the playing song's with them: it stayed filled until the next song.)
+    c.refresh_rows();
 }
 
 // ------------------------------------------------------------------ settings
