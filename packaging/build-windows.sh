@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # liquify.exe for Windows 10/11 (64-bit), built on Linux: packaging/build-windows.sh <out.exe>
+# Beside it, liquify-windows-x86_64.zip: the portable one, for package managers (docs/WINDOWS.md).
 # Needs what packaging/windows-env.sh says. One file: the fonts are in it, and it uses only
 # what comes with Windows. Not signed (SmartScreen asks once).
 set -euo pipefail
@@ -18,4 +19,11 @@ if llvm-objdump -p "$exe" | sed -n 's/.*DLL Name: //p' | grep -iE 'libc\+\+|libu
 fi
 mkdir -p "$(dirname "$out")"
 cp "$exe" "$out"
-ls -l "$out"
+zipdir="$(mktemp -d)"
+trap 'rm -rf "$zipdir"' EXIT
+cp "$exe" LICENSE "$zipdir"
+echo "Liquify stays in this folder: no setup, no updates of its own (docs/WINDOWS.md)." > "$zipdir/liquify.portable"
+portable="$(dirname "$out")/liquify-windows-x86_64.zip"
+rm -f "$portable"
+(cd "$zipdir" && zip -q -9 "$portable" liquify.exe liquify.portable LICENSE)
+ls -l "$out" "$portable"

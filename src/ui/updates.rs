@@ -34,6 +34,9 @@ pub(crate) fn start(rt: &tokio::runtime::Handle) {
     if let Some(ui) = super::with(|c| c.ui()).flatten() {
         ui.global::<State>().set_update_can_install(update::can_install());
     }
+    if cfg!(windows) && update::portable() {
+        return; // What installed it updates it.
+    }
     rt.spawn(async {
         tokio::time::sleep(Duration::from_secs(45)).await;
         loop {

@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.2" type="stable" date="2026-12-22">
+      <description><p>Liquify Frozen 0.5.2 (beta). A portable Windows zip for package managers, which stays in its own folder.</p></description>
+    </release>
     <release version="0.5.1" type="stable" date="2026-12-22">
       <description><p>Liquify Frozen 0.5.1 (beta). Much less memory: the hidden YouTube Music and Spotify players are lighter and close as soon as they aren't needed. A song YouTube cuts off no longer stops the music.</p></description>
     </release>

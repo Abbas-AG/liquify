@@ -380,6 +380,9 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_show_spotify_window(|| on(login));
     s.on_check_updates(|| on(|c| super::updates::check(c, true)));
     s.on_install_update(|| on(super::updates::install));
+    s.on_open_instagram(|| {
+        crate::open_url("https://www.instagram.com/agyt___/");
+    });
 
     // ---- account
     s.on_login(|| on(login));

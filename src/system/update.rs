@@ -9,7 +9,8 @@
 //!   be renamed, not replaced: the old one is renamed aside and removed at the next start);
 //! - Android: the APK, handed to the system's installer (which asks first).
 //!
-//! A build from source gets the release page.
+//! A build from source gets the release page, and so does the portable Windows copy (what
+//! installed it updates it, so it doesn't look for updates by itself).
 
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::Value;
@@ -40,7 +41,7 @@ pub enum Install {
     Arch,
     Windows,
     Android,
-    /// A build from source: the release page.
+    /// A build from source, or the portable Windows copy: the release page.
     Page,
 }
 
@@ -62,7 +63,7 @@ pub fn how() -> Install {
     if cfg!(target_os = "android") {
         Install::Android
     } else if cfg!(windows) {
-        Install::Windows
+        if portable() { Install::Page } else { Install::Windows }
     } else if super::sandbox::in_flatpak() {
         Install::Flatpak
     } else if std::env::current_exe().ok().and_then(|e| std::fs::canonicalize(e).ok()).is_some_and(|e| e == std::path::Path::new("/usr/bin/liquify"))
@@ -72,6 +73,16 @@ pub fn how() -> Install {
     } else {
         Install::Page
     }
+}
+
+/// Windows: this liquify.exe stays where it is, without setting itself up or updating itself:
+/// a file named `liquify.portable` is beside it (package managers' zip), or LIQUIFY_NO_INSTALL is set.
+pub fn portable() -> bool {
+    std::env::var_os("LIQUIFY_NO_INSTALL").is_some() || std::env::current_exe().is_ok_and(|e| marked_portable(&e))
+}
+
+fn marked_portable(exe: &std::path::Path) -> bool {
+    exe.with_file_name("liquify.portable").exists()
 }
 
 fn parts(v: &str) -> Vec<u64> {
@@ -241,6 +252,16 @@ mod tests {
         assert!(!newer("5.6.0", "5.6.0"));
         assert!(!newer("v5.5.9", "5.6.0"));
         assert!(newer("6", "5.6.0"));
+    }
+    #[test]
+    fn a_file_beside_the_program_makes_it_portable() {
+        let dir = std::env::temp_dir().join(format!("liquify-portable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("liquify.exe");
+        assert!(!marked_portable(&exe));
+        std::fs::write(dir.join("liquify.portable"), "").unwrap();
+        assert!(marked_portable(&exe));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
     #[test]
     fn release_json_is_read() {

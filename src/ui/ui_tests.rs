@@ -655,3 +655,18 @@ fn hover_controls_take_no_clicks_while_hidden() {
     click(&ui, mx, my, 60);
     assert_eq!(taken(&log), ["row-menu grid-rows 0"]);
 }
+
+#[test]
+fn about_opens_the_authors_instagram() {
+    let (ui, _) = app();
+    let s = ui.global::<State>();
+    let opened = Rc::new(std::cell::Cell::new(0));
+    let o = opened.clone();
+    s.on_open_instagram(move || o.set(o.get() + 1));
+    s.set_page("settings".into());
+    s.set_settings_section("about".into());
+    settle();
+    let (x, y) = center(&find(&ui, "Instagram"));
+    click(&ui, x, y, 60);
+    assert_eq!(opened.get(), 1);
+}

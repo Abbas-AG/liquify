@@ -2,6 +2,11 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.5.2 (beta) — A portable Windows zip
+
+- **Windows: `liquify-windows-x86_64.zip`, a portable Liquify for package managers.** With the file `liquify.portable` beside it, liquify.exe stays in its folder: no copy in Programs, no shortcuts, no entry in Settings → Apps, and no updates of its own (what installed it updates it). Windows may not show song notifications for it. `liquify.exe` on its own works as before.
+- **Windows: `LIQUIFY_NO_INSTALL=1` turns off Liquify's own updates too**: Update put a copy in Programs all the same.
+
 ## Frozen 0.5.1 (beta) — Much less memory
 
 - **YouTube Music's hidden player closes as soon as it isn't needed.** It only comes in for songs whose sound Liquify can't get directly, but it stayed for three minutes after each, and for good when a song wouldn't play at all: ~600 MB on top of Liquify's own.

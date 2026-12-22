@@ -25,7 +25,13 @@ points everything there: *Play with Liquify* on music files (right-click), *Open
 menu shortcut, a desktop shortcut the first time (a deleted one stays deleted), and an entry in
 *Settings → Apps*. Its *Uninstall* runs `liquify.exe --uninstall`, which removes all of that and
 keeps the library, settings and sign-ins in `%APPDATA%\liquify`. Each start brings it up to date
-(a newer liquify.exe replaces the copy). `LIQUIFY_NO_INSTALL=1` skips it.
+(a newer liquify.exe replaces the copy).
+
+**Portable:** with a file named `liquify.portable` beside liquify.exe (or `LIQUIFY_NO_INSTALL=1`),
+none of that happens: no copy, shortcuts, registry entries or updates of its own. The release's
+`liquify-windows-x86_64.zip` is that, for package managers. Song notifications need the app ID the
+setup registers, so Windows may not show them there. The library, settings and sign-ins are in
+`%APPDATA%\liquify` either way.
 
 ## Where the desktop integration is
 

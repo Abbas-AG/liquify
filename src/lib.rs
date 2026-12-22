@@ -354,7 +354,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
     }
 
     #[cfg(windows)]
-    if std::env::var_os("LIQUIFY_NO_INSTALL").is_none() {
+    if !system::update::portable() {
         let _ = std::thread::Builder::new().name("liquify-setup".into()).spawn(system::windows_install::setup);
     }
 

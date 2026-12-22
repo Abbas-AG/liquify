@@ -1470,6 +1470,7 @@ export component SettingsPage inherits Rectangle {
     // the header's arrow return to the list). The desktop has the tabs.
     property <bool> listing: State.phone && State.settings-list;
     property <string> section: root.listing ? "" : State.settings-section;
+    property <bool> portable: State.windows && !State.update-can-install;
     pure function section-title(v: string) -> string {
         if v == "account" { return "Account"; }
         if v == "playback" { return "Playback"; }
@@ -1919,6 +1920,7 @@ export component SettingsPage inherits Rectangle {
             if root.section == "about": SettingsSection {
                 Group {
                     SettingRow { title: "Liquify Frozen " + State.version; detail: "A new line of Liquify, still in beta. Native Rust music player. Memory in use: " + State.memory-usage; }
+                    SettingRow { title: "Made by AG"; ActionButton { text: "Instagram"; icon: Icons.instagram; has-icon: true; clicked => { State.open-instagram(); } } }
                     SettingRow {
                         property <bool> offer: State.update-state == "available" || State.update-state == "downloading" || State.update-state == "installing" || State.update-state == "installed";
                         title: offer ? "Liquify " + State.update-version + " is out" : "Updates";
@@ -1928,6 +1930,7 @@ export component SettingsPage inherits Rectangle {
                             : State.update-state == "installing" ? "Installing…"
                             : State.update-state == "installed" ? "Installed. Restart Liquify to use it."
                             : offer ? (State.update-summary != "" ? State.update-summary : "A new version is ready.")
+                            : root.portable ? "This portable copy is updated by whatever installed it, or by hand."
                             : "Liquify looks for new versions on GitHub.";
                         ActionButton {
                             text: State.update-state == "installed" ? "Restart"
@@ -1942,7 +1945,7 @@ export component SettingsPage inherits Rectangle {
                             }
                         }
                     }
-                    SettingRow {
+                    if !root.portable: SettingRow {
                         title: "Check for updates";
                         detail: State.windows ? "About once a day, from Liquify's GitHub releases. Liquify offers a new version and opens its download page." : "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it in one click.";
                         GlassSwitch { label: "Check for updates"; checked: State.s-update-checks; toggled(v) => { State.set-toggle("update-checks", v); } }
