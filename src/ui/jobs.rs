@@ -7,6 +7,7 @@ use crate::core::model::Track;
 use crate::core::{mp3, youtube};
 use slint::ComponentHandle;
 use std::collections::VecDeque;
+use std::time::Duration;
 
 /// At a time: each download already fetches 8 parts at once, and Spotify songs first ask
 /// YouTube Music for their match.
@@ -62,6 +63,23 @@ pub(crate) fn stop(c: &mut Ctx) {
     c.toast(format!("Stopped after {}", crate::core::model::songs(done)), false);
 }
 
+/// Without a connection a song is tried again this much later,
+const RETRY: Duration = Duration::from_secs(10);
+/// so many times (~10 min and the tries themselves).
+const RETRIES: u32 = 60;
+
+/// `get`, again while the network is away: a list doesn't fail song by song in a tunnel.
+async fn when_online<F: Future<Output = anyhow::Result<()>>>(get: impl Fn() -> F, wait: Duration) -> anyhow::Result<()> {
+    for _ in 0..RETRIES {
+        match get().await {
+            Err(e) if youtube::offline(&e) => log::info!("download: {e:#}; again when the connection is back"),
+            r => return r,
+        }
+        tokio::time::sleep(wait).await;
+    }
+    get().await
+}
+
 fn pump(c: &mut Ctx) {
     while c.jobs.running < PARALLEL {
         let Some((job, t)) = c.jobs.todo.pop_front() else { break };
@@ -71,7 +89,7 @@ fn pump(c: &mut Ctx) {
         c.spawn(
             async move {
                 if !youtube::is_downloaded(&t.uri) {
-                    yt.download_song(&t).await?;
+                    when_online(|| yt.download_song(&t), RETRY).await?;
                 }
                 if job == Job::Mp3 {
                     let id = youtube::id_of(&t).ok_or_else(|| anyhow::anyhow!("“{}” has no download", t.title))?;
@@ -148,4 +166,24 @@ fn show(c: &mut Ctx) {
     let at = (j.done + j.failed + 1).min(j.total);
     s.set_dl_text(ss(if j.total > 1 { format!("{verb} {at} of {} · {}", j.total, j.current.1) } else { format!("{verb} · {}", j.current.1) }));
     s.set_dl_progress((j.done + j.failed) as f32 / j.total.max(1) as f32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    #[tokio::test]
+    async fn a_download_waits_for_the_connection_only() {
+        let tries = Cell::new(0);
+        let get = |fails: u32, why: &'static str| {
+            tries.set(tries.get() + 1);
+            let ok = tries.get() > fails;
+            async move { if ok { Ok(()) } else { Err(anyhow::anyhow!(why)) } }
+        };
+        when_online(|| get(3, "Couldn't reach YouTube Music (test)"), Duration::ZERO).await.unwrap();
+        assert_eq!(tries.replace(0), 4);
+        assert!(when_online(|| get(3, "isn't on YouTube Music"), Duration::ZERO).await.is_err());
+        assert_eq!(tries.get(), 1, "a song that isn't there isn't asked for again");
+    }
 }

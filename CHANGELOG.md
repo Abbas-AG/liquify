@@ -6,6 +6,9 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 - **The Downloads page always plays the files on the device**, also with "Play everything from YouTube Music" off: they went to Spotify then, and needed a connection.
 - **Updates are checked before they're installed**: the file has to be exactly the one GitHub has. They download straight to the disk instead of into memory (up to ~115 MB).
+- **Downloading a list waits for the connection**: when it went away, every song left failed within seconds.
+- **A download cut off half-way is made again**: on a phone, closing Liquify or running out of storage while a song was being kept left a song that ended early, for good.
+- **Organizing music keeps names like "Song (Live)" whole** when two files would get the same name, and leaves no half files when a drive fills up.
 - **Signing out empties the playing song's heart at once**, not with the next song.
 
 ## Frozen 0.5.2 (beta) — A portable Windows zip

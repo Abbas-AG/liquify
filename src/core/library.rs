@@ -414,20 +414,20 @@ impl Library {
                     return Ok(());
                 }
                 let mut n = 2;
+                let stem = dest.file_stem().unwrap_or_default().to_string_lossy().into_owned();
                 while dest.exists() {
-                    let stem = dest.file_stem().unwrap().to_string_lossy().into_owned();
-                    let stem = stem.rsplit_once(" (").map(|(a, _)| a.to_string()).unwrap_or(stem);
                     dest.set_file_name(format!("{stem} ({n}).{}", ext.to_ascii_lowercase()));
                     n += 1;
                 }
                 std::fs::create_dir_all(dest.parent().unwrap())?;
-                if move_files {
-                    if std::fs::rename(&src, &dest).is_err() {
-                        std::fs::copy(&src, &dest)?;
+                if !(move_files && std::fs::rename(&src, &dest).is_ok()) {
+                    // (Half a copy, the drive full, isn't left in the library.)
+                    std::fs::copy(&src, &dest).inspect_err(|_| {
+                        let _ = std::fs::remove_file(&dest);
+                    })?;
+                    if move_files {
                         std::fs::remove_file(&src)?;
                     }
-                } else {
-                    std::fs::copy(&src, &dest)?;
                 }
                 let mut t2 = t;
                 t2.path = dest.to_string_lossy().into_owned();
@@ -696,6 +696,12 @@ mod tests {
         let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
         assert_eq!((rep.scanned, rep.removed), (0, 0));
         assert_eq!(l2.tracks(None).unwrap().len(), 2);
+        // Two of a name with brackets: the name stays whole.
+        write_wav(&src.join("Tune (Live).wav"), 1);
+        for _ in 0..2 {
+            l.import(&[src.join("Tune (Live).wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
+        }
+        assert!(dest.with_file_name("Tune (Live) (2).wav").exists());
         std::fs::remove_dir_all(&base).ok();
     }
 }

@@ -225,8 +225,16 @@ fn keep(video_id: &str, t: Option<&Track>) -> Result<()> {
 fn keep_file(cache: &std::path::Path, kept: &std::path::Path, video_id: &str) -> Result<()> {
     std::fs::create_dir_all(kept)?;
     let (from, to) = (cache.join(format!("{video_id}.m4a")), kept.join(format!("{video_id}.m4a")));
-    if !to.exists() {
-        std::fs::hard_link(&from, &to).or_else(|_| std::fs::copy(&from, &to).map(|_| ()))?;
+    // (A copy cut off half-way, the app closed or the storage full, is made again: it played
+    // as a song that ends early, for good. Android allows no second name, so it copies.)
+    let len = |p: &std::path::Path| p.metadata().ok().map(|m| m.len());
+    if !to.exists() || len(&to) < len(&from) {
+        let tmp = kept.join(format!("{video_id}.tmp"));
+        let _ = std::fs::remove_file(&tmp);
+        if let Err(e) = std::fs::hard_link(&from, &tmp).or_else(|_| std::fs::copy(&from, &tmp).map(|_| ())).and_then(|_| std::fs::rename(&tmp, &to)) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
     }
     Ok(())
 }
@@ -2197,12 +2205,15 @@ mod downloads_tests {
         let (cache, kept) = (base.join("cache"), base.join("kept"));
         std::fs::create_dir_all(&cache).unwrap();
         std::fs::write(cache.join("vid1.m4a"), b"audio").unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        std::fs::write(kept.join("vid1.m4a"), b"au").unwrap(); // a copy cut off half-way
         keep_file(&cache, &kept, "vid1").unwrap();
         // The cache's pruning deletes its copy: the download stays.
         std::fs::remove_file(cache.join("vid1.m4a")).unwrap();
         assert_eq!(std::fs::read(kept.join("vid1.m4a")).unwrap(), b"audio");
         assert!(keep_file(&cache, &kept, "vid1").is_ok(), "kept already: nothing to copy");
         assert!(keep_file(&cache, &kept, "missing").is_err());
+        assert_eq!(std::fs::read_dir(&kept).unwrap().count(), 1, "nothing left over");
 
         // A Spotify song and YouTube's own on the same video: the file stays while one is kept.
         let song = |uri: &str| Track { uri: uri.into(), ..Default::default() };
