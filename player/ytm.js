@@ -20,6 +20,12 @@
     document.addEventListener("visibilitychange", (e) => e.stopImmediatePropagation(), true);
   } catch (e) {}
 
+  // No service worker (as in bridge.js): it copies and compiles the whole app for offline use.
+  try {
+    navigator.serviceWorker.getRegistrations().then((all) => all.forEach((r) => r.unregister()), () => {});
+    delete Navigator.prototype.serviceWorker;
+  } catch (e) {}
+
   // ---------------------------------------------------------------- the ad blocker
   // Liquify's ad blocker (Settings → Playback; against YouTube's terms, the listener's
   // choice): the ad slots are taken out of YouTube's answer about a song before its player
@@ -184,6 +190,13 @@
   let done = false; // it's over (or stopped): nothing else plays on its own
   let lastSent = "";
   let lastAt = 0;
+  // The song standing still though nobody paused it: YouTube cuts a player it doesn't trust
+  // off after about a minute (its video empties, or claims to play on at the same second).
+  const STALL = 12000;
+  let paused = false; // by Liquify
+  let movedAt = Date.now();
+  let movedTo = -1;
+  let looked = 0;
   const video = () => document.querySelector("video");
   const playingId = () => new URL(location.href).searchParams.get("v");
   const isAd = () => !!document.querySelector("#movie_player.ad-showing, .ytp-ad-player-overlay, .ytp-ad-player-overlay-layout");
@@ -237,6 +250,17 @@
       if (!v.paused) v.pause();
       return;
     }
+    // (A page that was frozen itself for a while starts counting anew.)
+    if (paused || v.currentTime !== movedTo || Date.now() - looked > 5000) {
+      movedTo = v.currentTime;
+      movedAt = Date.now();
+    } else if (Date.now() - movedAt > STALL) {
+      done = true;
+      v.pause();
+      send({ type: "ytm_state", n: want && want.n, playing: false, t: 0, d: 0, ended: true, stalled: true, ad: false });
+      return;
+    }
+    looked = Date.now();
     // Over: the song itself ran to its end (an ad's end, or a skip past one, isn't).
     const over = songSeen && !ad && (v.ended || (v.paused && v.duration > 0 && v.currentTime >= v.duration - 0.5));
     const st = { type: "ytm_state", n: want && want.n, playing: !v.paused && !v.ended, t: Math.round(v.currentTime * 10) / 10, d: Math.round((v.duration || 0) * 10) / 10, ended: over, ad };
@@ -270,8 +294,13 @@
     if (!v || !chosen) return;
     if (op === "play") {
       done = false;
+      paused = false;
+      movedAt = Date.now();
       v.play().catch(() => {});
-    } else if (op === "pause") v.pause();
+    } else if (op === "pause") {
+      paused = true;
+      v.pause();
+    }
     else if (op === "seek" && typeof t === "number" && isFinite(t) && !isAd()) v.currentTime = Math.max(0, t);
     report(true);
   };
@@ -315,6 +344,7 @@
       answered();
       chosen = want.play;
       done = false;
+      movedAt = Date.now();
       songSeen = false;
       // Its own page may not start by itself: play is pressed until it does.
       const kick = setInterval(() => {
@@ -357,6 +387,7 @@
   const go = async (n, pick) => {
     chosen = pick.id;
     done = false;
+    movedAt = Date.now();
     songSeen = false;
     if (start(pick.id)) await confirm(n, pick);
   };

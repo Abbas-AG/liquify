@@ -56,7 +56,7 @@ use crate::playback::{NowPlaying, Player};
 use parking_lot::Mutex;
 use slint::{ComponentHandle, Model, ModelRc, SharedPixelBuffer, SharedString, VecModel};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -75,14 +75,22 @@ pub struct Services {
     pub tray: Arc<std::sync::OnceLock<ksni::Handle<crate::system::tray::LiquifyTray>>>,
 }
 
-/// Hand freed heap back to the OS. glibc keeps it mapped until asked; Android's allocator
-/// returns freed pages by itself.
+/// Hand freed heap back to the OS: glibc keeps it mapped until asked, and Android's allocator
+/// keeps some of it for a while.
 pub(crate) fn trim_heap() -> i32 {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
         unsafe { libc::malloc_trim(0) }
     }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    #[cfg(target_os = "android")]
+    {
+        unsafe extern "C" {
+            fn mallopt(param: i32, value: i32) -> i32;
+        }
+        const M_PURGE: i32 = -101; // bionic's malloc.h
+        unsafe { mallopt(M_PURGE, 0) }
+    }
+    #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "android")))]
     {
         0
     }
@@ -185,6 +193,8 @@ pub(crate) struct Ctx {
     art_queue: Vec<(String, usize, Art, u32)>,
     art_running: usize,
     images: ImageCache,
+    /// The rows and cards of each list that hold their cover (see `apply_art`).
+    covered: HashMap<String, BTreeSet<usize>>,
     pub me: Option<Me>,
     pub detail: DetailCtx,
     pub menu_target: Option<(String, usize)>,
@@ -295,6 +305,22 @@ impl ImageCache {
     fn clear(&mut self) {
         *self = Self::default();
     }
+}
+
+/// Pixels a list's covers may hold: more than any screen shows, so what's in view stays.
+const ROW_COVERS: usize = 12 << 20;
+const CARD_COVERS: usize = 64 << 20;
+
+/// `idx` holds its cover now: those that give theirs back, when more than `max` do (the ones
+/// more than half of that away).
+fn cover_kept(held: &mut BTreeSet<usize>, idx: usize, max: usize) -> Vec<usize> {
+    held.insert(idx);
+    if held.len() <= max {
+        return vec![];
+    }
+    let far: Vec<usize> = held.iter().copied().filter(|i| i.abs_diff(idx) > max / 2).collect();
+    held.retain(|i| i.abs_diff(idx) <= max / 2);
+    far
 }
 
 thread_local! {
@@ -426,6 +452,7 @@ impl Ctx {
         }
         let model = Rc::new(VecModel::from(cards.iter().enumerate().map(|(i, c)| self.ui_card(list, i, c)).collect::<Vec<_>>()));
         self.lists.insert(list.to_string(), ListData::Cards { model: model.clone(), items: cards });
+        self.covered.remove(list);
         self.art_inflight.retain(|(l, _)| l != list);
         ModelRc::from(model)
     }
@@ -444,6 +471,7 @@ impl Ctx {
         }
         let model = Rc::new(VecModel::from(tracks.iter().enumerate().map(|(i, t)| self.ui_row(list, i, t)).collect::<Vec<_>>()));
         self.lists.insert(list.to_string(), ListData::Rows { model: model.clone(), items: tracks, context });
+        self.covered.remove(list);
         self.art_inflight.retain(|(l, _)| l != list);
         ModelRc::from(model)
     }
@@ -643,19 +671,36 @@ impl Ctx {
         }
     }
 
+    /// Row `idx` of `list` gets its cover, and rows far from it in a long list give theirs
+    /// back: a list held every cover it ever showed (~37 KB a row, 0.5 MB a card at 2x). They
+    /// ask again when they're scrolled back to.
     fn apply_art(&mut self, list: &str, idx: usize, img: slint::Image) {
+        let budget = if matches!(self.lists.get(list), Some(ListData::Rows { .. })) { ROW_COVERS } else { CARD_COVERS };
+        let far = cover_kept(self.covered.entry(list.to_string()).or_default(), idx, budget / ImageCache::size_of(&img).max(1));
+        if !far.is_empty() {
+            for i in far {
+                self.set_cover(list, i, None);
+            }
+            self.schedule_trim();
+        }
+        self.set_cover(list, idx, Some(img));
+    }
+
+    fn set_cover(&self, list: &str, idx: usize, img: Option<slint::Image>) {
+        let has = img.is_some();
+        let img = img.unwrap_or_default();
         match self.lists.get(list) {
             Some(ListData::Cards { model, .. }) => {
                 if let Some(mut c) = model.row_data(idx) {
                     c.image = img;
-                    c.has_image = true;
+                    c.has_image = has;
                     model.set_row_data(idx, c);
                 }
             }
             Some(ListData::Rows { model, .. }) => {
                 if let Some(mut r) = model.row_data(idx) {
                     r.image = img;
-                    r.has_image = true;
+                    r.has_image = has;
                     model.set_row_data(idx, r);
                 }
             }
@@ -738,11 +783,7 @@ impl Ctx {
 
     // ------------------------------------------------------------ memory
 
-    /// Hands freed heap back to the OS once the UI has been quiet for 4 s
-    /// (after startup, a page switch, closing to the tray): glibc keeps
-    /// what a page's models and decoded artwork freed until then. One
-    /// wake-up after the last call, on a blocking thread.
-    /// The window went to the tray: covers kept for pages not on screen
+    /// The window went to the tray (a phone: Liquify isn't in front anymore): covers kept for pages not on screen
     /// go (what the page shown holds stays), then the freed heap is handed
     /// back to the OS.
     pub fn hidden_to_tray(&mut self) {
@@ -750,6 +791,10 @@ impl Ctx {
         self.schedule_trim();
     }
 
+    /// Hands freed heap back to the OS once the UI has been quiet for 4 s
+    /// (after startup, a page switch, closing to the tray): glibc keeps
+    /// what a page's models and decoded artwork freed until then. One
+    /// wake-up after the last call, on a blocking thread.
     pub fn schedule_trim(&self) {
         thread_local! {
             static TRIM: slint::Timer = slint::Timer::default();
@@ -921,6 +966,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         art_queue: Vec::new(),
         art_running: 0,
         images: ImageCache::default(),
+        covered: HashMap::new(),
         me: None,
         detail: DetailCtx::default(),
         menu_target: None,
@@ -1958,5 +2004,29 @@ mod lyrics_tests {
         assert!(super::lyrics_rtl(&[l("بتذكر آخر مرة"), l(""), l("Yeah"), l("كيفك إنت")]));
         assert!(!super::lyrics_rtl(&[l("Yeah"), l("I've been tryna call"), l("שלום")]));
         assert!(!super::lyrics_rtl(&[]));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_keeps_only_covers_near_the_one_in_view() {
+        let mut held = BTreeSet::new();
+        for i in 0..3000 {
+            for far in cover_kept(&mut held, i, 100) {
+                assert!(i - far > 50, "a row in view kept its cover");
+            }
+            assert!(held.len() <= 101);
+        }
+        // A jump back to the top: only what's up there stays.
+        for i in 0..60 {
+            cover_kept(&mut held, i, 100);
+        }
+        assert!(held.iter().all(|i| *i <= 110), "{held:?}");
+        // A short list keeps all of them.
+        let mut held = BTreeSet::new();
+        assert!((0..100).all(|i| cover_kept(&mut held, i, 100).is_empty()));
     }
 }

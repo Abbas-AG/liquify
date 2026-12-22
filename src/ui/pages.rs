@@ -704,7 +704,10 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
     // Free: Spotify's own search page in the web player answers (its
     // limits are the account's own; the public Web API's shared quota is
     // what kept answering "busy"). The Web API stays the fallback.
-    let web = remote_ok && !yt && c.svc.player.engine.is_webplayer();
+    // (Not when everything plays from YouTube Music: it would start that player, ~450 MB,
+    // for the search alone.)
+    let all_youtube = c.svc.player.youtube_all();
+    let web = remote_ok && !yt && !all_youtube && c.svc.player.engine.is_webplayer();
     let player = c.svc.player.clone();
     let ytm = c.svc.player.youtube.clone();
     let current = c.search_gen.clone();
@@ -753,7 +756,14 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
             if remote_ok && yt {
                 remote = Some(ytm.search(&q).await);
             } else if remote_ok && remote.is_none() {
-                remote = Some(catalog::search(&sp, &q).await);
+                let mut found = catalog::search(&sp, &q).await;
+                if let Err(e) = &found
+                    && all_youtube
+                {
+                    log::info!("Spotify's search: {e:#}; YouTube Music's instead");
+                    found = ytm.search(&q).await.or(found);
+                }
+                remote = Some(found);
             }
             Some((q, local, remote, more))
         },

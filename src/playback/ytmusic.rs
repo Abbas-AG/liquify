@@ -4,8 +4,8 @@
 //! search for the song, plays the result that is the same song (the same title, an artist in
 //! common, nearly the same length) and reports how it plays. Its ads play as they come.
 //!
-//! It runs only while it plays something: some minutes after the last song it played, it
-//! goes (its page is a few hundred MB).
+//! It runs only while it plays something: soon after the last song it played, or at once
+//! when it couldn't play one, it goes (its page is ~600 MB, measured).
 
 use super::webplayer::{Mode, WebPlayer};
 use crate::core::config;
@@ -22,8 +22,9 @@ use std::time::Duration;
 const FIND_LIMIT: Duration = Duration::from_secs(8);
 /// A video found before plays from its own page in ~1–2 s: past this, it's looked for again.
 const KNOWN_LIMIT: Duration = Duration::from_secs(5);
-/// How long it stays after the last song it played (another blocked song soon starts at once).
-const STAY: Duration = Duration::from_secs(180);
+/// How long it stays after the last song it played: when the next one needs it too, it's
+/// asked for within a second or two. (It was 3 min: a whole next song long.)
+const STAY: Duration = Duration::from_secs(20);
 
 /// What Liquify asks YouTube Music for.
 #[derive(Debug, Clone, PartialEq)]
@@ -190,12 +191,16 @@ impl YtMusic {
         web.command(json!({"cmd": "load", "url": url}))?;
         let answer = tokio::time::timeout(limit, rx).await;
         self.0.waiting.lock().remove(&n);
+        // Nothing plays in it (and no other song was asked for meanwhile): it goes soon.
+        // (Nothing else closed it, so it stayed until Liquify quit.)
+        if !matches!(answer, Ok(Ok(Some(_)))) && self.0.current.load(Ordering::Relaxed) == n {
+            self.stop();
+        }
         match answer {
             Ok(Ok(found)) => Ok(found),
             Ok(Err(_)) => Err(anyhow!("YouTube Music's player stopped")),
             Err(_) => {
                 log::warn!("YouTube Music didn't answer in {} s", limit.as_secs());
-                self.act("stop", None);
                 Ok(None)
             }
         }
@@ -229,7 +234,7 @@ impl YtMusic {
             if me.0.used.load(Ordering::Relaxed) == seen
                 && let Some(w) = me.0.web.lock().take()
             {
-                log::info!("YouTube Music's player goes (unused for {} min)", STAY.as_secs() / 60);
+                log::info!("YouTube Music's player goes (unused for {} s)", STAY.as_secs());
                 w.stop();
             }
         });

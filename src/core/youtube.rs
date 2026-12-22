@@ -1065,7 +1065,16 @@ impl YouTube {
             Err(e) if format!("{e:#}").contains("403") => {
                 log::info!("YouTube Music: the audio address was refused; asking again");
                 let (url, len) = self.audio_url_now(video_id).await?;
-                self.fetch_audio(video_id, &url, len).await
+                match self.fetch_audio(video_id, &url, len).await {
+                    // Refused again: the anonymous session is what's stale, once more with a
+                    // new one. (Else the song goes to the web player, ~600 MB.)
+                    Err(e) if format!("{e:#}").contains("403") => {
+                        self.new_session().await;
+                        let (url, len) = self.audio_url_now(video_id).await?;
+                        self.fetch_audio(video_id, &url, len).await
+                    }
+                    r => r,
+                }
             }
             r => r,
         };
@@ -1178,6 +1187,13 @@ impl YouTube {
         });
     }
 
+    /// Forgets the anonymous session: the next request starts a new one.
+    async fn new_session(&self) {
+        log::info!("YouTube Music: a new anonymous session");
+        let _ = std::fs::remove_file(dir().join("visitor"));
+        *self.0.visitor.lock().await = None;
+    }
+
     /// The direct URL of the song's AAC audio and its length.
     async fn audio_url_now(&self, video_id: &str) -> Result<(String, u64)> {
         // Testing: as if YouTube handed out no direct audio (the web player's turn).
@@ -1188,9 +1204,7 @@ impl YouTube {
         // "Sign in to confirm you're not a bot" (checked: what a missing or stale anonymous
         // session gets) or "the page needs to be reloaded": a new session, once.
         if v["playabilityStatus"]["status"] == "UNPLAYABLE" && v["playabilityStatus"]["reason"].as_str().is_some_and(|r| r.contains("bot") || r.contains("reload")) {
-            log::info!("YouTube Music: a new anonymous session");
-            let _ = std::fs::remove_file(dir().join("visitor"));
-            *self.0.visitor.lock().await = None;
+            self.new_session().await;
             v = self.call(&VISIONOS, "player", json!({"videoId": video_id, "contentCheckOk": true, "racyCheckOk": true})).await?;
         }
         let st = &v["playabilityStatus"];

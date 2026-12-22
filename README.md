@@ -48,6 +48,11 @@ When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, 
 
 ---
 
+## 🆕 New in 0.5.1
+
+- 🪶 **Much less memory** on Linux when a song needs the hidden player: around 200 MB less, and the player closes 20 seconds after it's last needed.
+- 🛟 **Nothing lost**: likes made offline are kept, and songs on an unplugged drive stay in your library and playlists.
+
 ## 🆕 New in 0.5.0
 
 - ⬇️ **Downloads.** Any song, or a whole album, playlist or your Liked Songs, plays without a connection, on a page of its own. Spotify's songs too.

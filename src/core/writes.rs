@@ -96,17 +96,21 @@ pub struct Writes {
     wake: tokio::sync::Notify,
     events: tokio::sync::broadcast::Sender<Outcome>,
     pending: tokio::sync::watch::Sender<usize>,
+    /// The edit on its way to Spotify now: too late to cancel, so its opposite is sent too.
+    sending: parking_lot::Mutex<Option<i64>>,
 }
 
 impl Writes {
     pub fn new(store: Arc<Store>) -> Arc<Self> {
         let n = queued(&store).len();
-        Arc::new(Self { store, wake: tokio::sync::Notify::new(), events: tokio::sync::broadcast::channel(64).0, pending: tokio::sync::watch::channel(n).0 })
+        Arc::new(Self { store, wake: tokio::sync::Notify::new(), events: tokio::sync::broadcast::channel(64).0, pending: tokio::sync::watch::channel(n).0, sending: Default::default() })
     }
 
     /// Queue an edit; the worker sends it as soon as Spotify allows.
     pub fn enqueue(&self, edit: Edit) {
-        let pending = queued(&self.store);
+        let sending = self.sending.lock();
+        let mut pending = queued(&self.store);
+        pending.retain(|(id, _)| Some(*id) != *sending);
         let (drop_ids, keep) = coalesce(&pending, &edit);
         for id in drop_ids {
             self.store.remove_edit(id);
@@ -114,6 +118,7 @@ impl Writes {
         if keep {
             self.store.push_edit(&edit);
         }
+        drop(sending);
         self.publish();
         self.wake.notify_one();
     }
@@ -143,7 +148,13 @@ impl Writes {
     pub async fn run(self: Arc<Self>, sp: Spotify) {
         let mut attempt = 0u32;
         loop {
-            let Some((id, edit)) = queued(&self.store).into_iter().next() else {
+            let first = {
+                let mut sending = self.sending.lock();
+                let first = queued(&self.store).into_iter().next();
+                *sending = first.as_ref().map(|(id, _)| *id);
+                first
+            };
+            let Some((id, edit)) = first else {
                 attempt = 0;
                 self.wake.notified().await;
                 continue;
@@ -153,17 +164,22 @@ impl Writes {
                 Edit::Library { uri, saved } => sp.library_write(uri, *saved).await,
                 _ => sp.playlist_write(&edit).await,
             };
+            {
+                let mut sending = self.sending.lock();
+                if !matches!(sent, Err(WriteFail::Retry(_))) {
+                    self.store.remove_edit(id);
+                }
+                *sending = None;
+            }
             match sent {
                 Ok(()) => {
                     attempt = 0;
-                    self.store.remove_edit(id);
                     sp.edited(edit.playlist(), matches!(edit, Edit::Library { .. })).await;
                     let _ = self.events.send(Outcome::Done(edit));
                 }
                 Err(WriteFail::Definitive(msg)) => {
                     attempt = 0;
                     log::warn!("edit rejected by Spotify: {msg}");
-                    self.store.remove_edit(id);
                     let _ = self.events.send(Outcome::Rejected(edit, msg));
                 }
                 Err(WriteFail::Retry(after)) => {
@@ -213,6 +229,17 @@ mod tests {
         let (m, path, _, body) = edits[1].request();
         assert_eq!((m, path.as_str()), ("DELETE", "/playlists/p/items"));
         assert_eq!(body.unwrap(), json!({"items": [{"uri": "spotify:track:b"}], "snapshot_id": "s"}));
+    }
+
+    #[test]
+    fn unliking_while_the_like_is_on_its_way_is_sent_too() {
+        let store = Arc::new(Store::in_memory());
+        let q = Writes::new(store.clone());
+        q.enqueue(like("spotify:track:a", true));
+        *q.sending.lock() = Some(queued(&store)[0].0);
+        q.enqueue(like("spotify:track:a", false));
+        assert_eq!(q.pending_saved("spotify:track:a"), Some(false));
+        assert_eq!(queued(&store).len(), 2);
     }
 
     #[test]

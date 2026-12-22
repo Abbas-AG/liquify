@@ -302,7 +302,8 @@ impl Library {
         }
         // Remove rows for vanished files that were inside the scanned roots.
         for path in known.keys() {
-            let inside = dirs.iter().any(|d| Path::new(path).starts_with(d));
+            // A folder that isn't there now (an unplugged drive) keeps its songs, and their places in playlists.
+            let inside = dirs.iter().any(|d| Path::new(path).starts_with(d) && Path::new(d).is_dir());
             if inside && !seen.contains(path) {
                 tx.execute("DELETE FROM tracks WHERE path=?1", [path])?;
                 rep.removed += 1;
@@ -689,6 +690,12 @@ mod tests {
         std::fs::remove_file(&dest).unwrap();
         let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
         assert_eq!((rep.scanned, rep.added_or_updated, rep.removed), (2, 0, 1));
+
+        // An unplugged drive: its folder is gone, its songs stay.
+        std::fs::rename(&lib_root, base.join("unplugged")).unwrap();
+        let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!((rep.scanned, rep.removed), (0, 0));
+        assert_eq!(l2.tracks(None).unwrap().len(), 2);
         std::fs::remove_dir_all(&base).ok();
     }
 }

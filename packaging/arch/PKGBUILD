@@ -5,8 +5,8 @@ pkgname=liquify
 # Liquify Frozen: a new line that starts again at 0.1.0 (beta); the epoch keeps it
 # ahead of the classic 6.x packages it replaces in place.
 epoch=1
-pkgver=0.5.0_beta
-pkgrel=3
+pkgver=0.5.1_beta
+pkgrel=1
 pkgdesc="Liquify Frozen (beta): native Rust music player for your own files, Spotify (Premium and Free) and YouTube Music (no account), which can play your Spotify library too"
 arch=('x86_64')
 license=('MIT')

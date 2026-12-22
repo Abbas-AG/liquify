@@ -211,7 +211,9 @@ fn with_env<T>(f: impl FnOnce(&mut JNIEnv, &JObject) -> jni::errors::Result<T>) 
     let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr().cast()) }?;
     let mut env = vm.attach_current_thread_permanently()?;
     let activity = unsafe { JObject::from_raw(app.activity_as_ptr().cast()) };
-    let res = f(&mut env, &activity);
+    // (A frame of its own: these threads stay attached, and what a call makes in Java would
+    // otherwise be kept for as long as Liquify runs.)
+    let res = env.with_local_frame(16, |env| f(env, &activity));
     if env.exception_check().unwrap_or(false) {
         let _ = env.exception_describe();
         let _ = env.exception_clear();

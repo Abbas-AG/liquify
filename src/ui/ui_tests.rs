@@ -605,6 +605,27 @@ fn the_player_bar_keeps_its_buttons_inside_at_every_width() {
 }
 
 #[test]
+fn the_greeting_has_the_whole_width_on_a_phone() {
+    // "Happy holidays" was cut off by the Wrapped and Downloads buttons (seen 2026-12-22).
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    s.set_page("home".into());
+    s.set_date_text("Wednesday, December 30".into());
+    s.set_greeting("Happy New Year's Eve".into());
+    for w in [360.0, 422.0] {
+        ui.window().set_size(slint::LogicalSize::new(w, 944.0));
+        settle();
+        let (_, gy, gw, _) = rect(&ElementHandle::find_by_accessible_label(&ui, "Happy New Year's Eve").next().expect("the greeting"));
+        assert!(gw > w * 0.8, "screen {w}: the greeting has {gw}");
+        for b in ["Wrapped", "Downloads"] {
+            let (x, y, bw, h) = rect(&find(&ui, b));
+            assert!(x + bw <= w && y + h <= gy, "screen {w}: {b} at {x},{y} {bw}x{h}, greeting at {gy}");
+        }
+    }
+}
+
+#[test]
 fn hover_controls_take_no_clicks_while_hidden() {
     // A row's ⋯ button is hidden until the row is hovered. Hidden, it must
     // not exist for input; shown, one click on it opens the row's menu. Its

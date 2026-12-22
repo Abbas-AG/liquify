@@ -11,6 +11,13 @@
 (() => {
   if (window.__liquify) return;
   const R = (window.__liquify = { handlers: {}, pos: null, adblock: !!window.__liquifyAdblock, media: new Set() });
+  // No service worker: it copies the whole web app for offline use and compiles all of it
+  // ~10 s after the page loads (~100 MB the page never gives back, 2 s of a core; measured
+  // Dec 2026). Nobody uses this page offline; the browser's own cache keeps its files.
+  try {
+    navigator.serviceWorker.getRegistrations().then((all) => all.forEach((r) => r.unregister()), () => {});
+    delete Navigator.prototype.serviceWorker;
+  } catch (e) {}
   // The player's media elements (not in the document): playing ones are
   // remembered so an ad that gets through the ad blocker can be muted and
   // ended. Nothing is changed unless the listener turned the blocker on.

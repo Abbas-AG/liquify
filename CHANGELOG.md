@@ -2,6 +2,20 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.5.1 (beta) — Much less memory
+
+- **YouTube Music's hidden player closes as soon as it isn't needed.** It only comes in for songs whose sound Liquify can't get directly, but it stayed for three minutes after each, and for good when a song wouldn't play at all: ~600 MB on top of Liquify's own.
+- **Spotify's player isn't started for nothing** when everything plays from YouTube Music: searching uses YouTube Music, and a player that isn't used closes after a minute.
+- **Both hidden players are lighter**: no offline copy of the web app (~100 MB and seconds of work on every new version of it), and freed memory goes back to the system.
+- **A song that YouTube cuts off no longer stops the music**: after 12 seconds of nothing, the list goes on.
+- **A refused sound address gets one more try** with a fresh session before the hidden player comes in.
+- **Liking a song and taking it back at once now sticks**: the like already on its way used to win on Spotify.
+- **Songs on an unplugged drive stay in your library and playlists**: scanning without the drive used to drop them.
+- **Likes and playlist changes made offline are kept** and sent when the connection is back; some were dropped when the sign-in needed renewing at that moment.
+- **Very long lists keep only the covers near the ones on screen.**
+- **Phone: the greeting on Home is no longer cut off** by the Wrapped and Downloads buttons.
+- **Phone: a little less left behind**: covers cached for other pages go when Liquify leaves the screen, and commands to the hidden player no longer leave a bit of memory behind each time.
+
 ## Frozen 0.5.0 (beta) — Downloads, and smoother everywhere
 
 - **Download any song to play offline**: Download in a song's menu, Spotify's songs too (through their match on YouTube Music). They stay until you remove them: the cache's cleanup and the phone's own leave them alone.

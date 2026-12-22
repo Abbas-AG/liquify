@@ -753,6 +753,12 @@ impl Spotify {
 
     /// Send through the gate, handling 401 (refresh once), 429 (cooldown,
     /// then wait and retry within the wait budget) and 5xx (two retries).
+    /// No token: only final when the sign-in is gone. Otherwise it's the connection, and an
+    /// edit made meanwhile waits instead of being dropped.
+    fn token_fail(&self, e: anyhow::Error) -> Fail {
+        if self.has_refresh_token() { Fail::Offline(e.to_string()) } else { Fail::Other(e.to_string()) }
+    }
+
     async fn send(&self, method: Method, rel: String, query: Option<Vec<(String, String)>>, body: Option<Value>) -> Result<Value, Fail> {
         let url = format!("{}{rel}", self.base);
         let is_get = method == Method::GET;
@@ -764,7 +770,7 @@ impl Spotify {
                 return Err(Fail::Limited(until - Instant::now()));
             }
             let permit = self.admit().await?;
-            let token = self.access_token(false).await.map_err(|e| Fail::Other(e.to_string()))?;
+            let token = self.access_token(false).await.map_err(|e| self.token_fail(e))?;
             let mut req = self.http.request(method.clone(), &url).bearer_auth(&token);
             if let Some(q) = &query {
                 req = req.query(q);
@@ -811,7 +817,7 @@ impl Spotify {
             log::debug!("{method} {rel} → {}", status.as_u16());
             if status == StatusCode::UNAUTHORIZED && !tried_refresh {
                 tried_refresh = true;
-                self.access_token(true).await.map_err(|e| Fail::Other(e.to_string()))?;
+                self.access_token(true).await.map_err(|e| self.token_fail(e))?;
                 continue;
             }
             if status.is_server_error() && server_errors < 2 {
@@ -1398,6 +1404,18 @@ mod tests {
         assert!(all.iter().all(|r| r.as_ref().is_ok_and(|t| t == "at0")), "{all:?}");
         assert_eq!(hits.load(Ordering::SeqCst), 1, "one refresh for six callers");
         assert_eq!(config::load_secrets_at(&secrets).refresh_token.as_deref(), Some("rt1"), "rotated token saved, not wiped");
+    }
+
+    #[tokio::test]
+    async fn an_edit_made_offline_waits_when_the_token_ran_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let secrets = dir.path().join("secrets.json");
+        config::save_secrets_at(&secrets, &config::Secrets { refresh_token: Some("rt".into()) }).unwrap();
+        // Nothing listens on port 9: no connection.
+        let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), "http://127.0.0.1:9/token".into(), secrets.clone());
+        assert_eq!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Retry(None)));
+        config::save_secrets_at(&secrets, &config::Secrets::default()).unwrap();
+        assert!(matches!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Definitive(_))), "signed out");
     }
 
     #[tokio::test]

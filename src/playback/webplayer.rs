@@ -458,6 +458,9 @@ fn launch(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mod
     cmd.env("LIQUIFY_WEB_DATA", &data)
         .env("LIQUIFY_WEB_CACHE", &cache)
         .env("QTWEBENGINE_CHROMIUM_FLAGS", chromium_flags(widevine))
+        // glibc gives every thread its own heap and keeps what's freed: ~60 MB of the page's
+        // memory was that slack (measured: 393 -> 329 MB for the whole engine).
+        .envs([("MALLOC_ARENA_MAX", "2"), ("MALLOC_TRIM_THRESHOLD_", "131072"), ("MALLOC_MMAP_THRESHOLD_", "65536")])
         .env_remove("PIPEWIRE_NODE")
         .env_remove("LIQUIFY_WEB_SHOW")
         .env_remove("LIQUIFY_WEB_SIGNIN_URL")

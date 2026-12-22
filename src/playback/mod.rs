@@ -454,7 +454,11 @@ impl Player {
         }
         let tx = ev_tx.clone();
         let engine = Engine::new(Arc::new(move |e| drop(tx.send(Ev::Engine(e)))));
-        engine.spawn_idle_reaper(|| config::load_settings().webplayer_idle_minutes);
+        engine.spawn_idle_reaper(|| {
+            let s = config::load_settings();
+            // (Everything plays from YouTube Music: Spotify's player had one song to play.)
+            if s.youtube_all { s.webplayer_idle_minutes.min(1) } else { s.webplayer_idle_minutes }
+        });
 
         let tx = ev_tx.clone();
         let ytm = ytmusic::YtMusic::new(Arc::new(move |v| drop(tx.send(Ev::YouTube(v)))));
@@ -1832,6 +1836,9 @@ impl Player {
                 np.position_at = Instant::now();
             }
             np.can_seek = !ad;
+            if v["stalled"] == true {
+                log::warn!("YouTube cut the song off in its player; the list goes on");
+            }
             v["ended"] == true
         };
         self.publish();
@@ -2530,7 +2537,7 @@ impl Player {
                 }
                 self.publish();
                 self.ytm.act("pause", None);
-                self.ytm.close_if_unused(std::time::Duration::from_secs(600));
+                self.ytm.close_if_unused(std::time::Duration::from_secs(120));
                 Ok(())
             }
             Source::None => Ok(()),

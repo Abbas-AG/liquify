@@ -23,6 +23,13 @@ global Page {
 
 // Large title + optional caption; the network pill sits on the right (on a phone it
 // floats above the player instead, see app.slint: here it pushed the row off the screen).
+component Caption inherits Text {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: Theme.text-3;
+}
+
 component PageHeader inherits HorizontalLayout {
     in property <string> title;
     in property <string> caption;
@@ -33,13 +40,7 @@ component PageHeader inherits HorizontalLayout {
         horizontal-stretch: 1;
         min-width: 0px;
         spacing: 2px;
-        if root.caption != "": Text {
-            text: root.caption.to-uppercase();
-            font-size: 12px;
-            font-weight: 700;
-            letter-spacing: 1.2px;
-            color: Theme.text-3;
-        }
+        if root.caption != "": Caption { text: root.caption.to-uppercase(); }
         Text {
             text: root.title;
             font-family: Theme.display-font;
@@ -249,16 +250,18 @@ export component HomePage inherits Rectangle {
             spacing: State.phone ? 22px : 30px;
             alignment: start;
             if State.frozen: ChristmasLights { }
-            PageHeader {
-                title: State.greeting;
-                caption: State.date-text;
-                // (A computer has it in the sidebar.)
-                if State.phone: HorizontalLayout {
-                    alignment: center;
+            if !State.phone: PageHeader { title: State.greeting; caption: State.date-text; }
+            // A phone has Wrapped and Downloads here (a computer, in the sidebar): on the
+            // date's line, so the greeting has the whole width ("Happy New Year's Eve").
+            if State.phone: VerticalLayout {
+                spacing: 4px;
+                HorizontalLayout {
                     spacing: 8px;
-                    GlassButton { y: (parent.height - self.height) / 2; height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
-                    GlassButton { y: (parent.height - self.height) / 2; height: 38px; width: 38px; icon: Icons.import; has-icon: true; icon-size: 17px; label: "Downloads"; clicked => { State.navigate("downloads"); } }
+                    Caption { text: State.date-text.to-uppercase(); vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    GlassButton { height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
+                    GlassButton { height: 38px; width: 38px; icon: Icons.import; has-icon: true; icon-size: 17px; label: "Downloads"; clicked => { State.navigate("downloads"); } }
                 }
+                PageHeader { title: State.greeting; }
             }
             SourceSwitch { }
             if !State.logged-in && State.music-source == "spotify": ContentCard {

@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.1" type="stable" date="2026-12-22">
+      <description><p>Liquify Frozen 0.5.1 (beta). Much less memory: the hidden YouTube Music and Spotify players are lighter and close as soon as they aren't needed. A song YouTube cuts off no longer stops the music.</p></description>
+    </release>
     <release version="0.5.0" type="stable" date="2026-12-19">
       <description><p>Liquify Frozen 0.5.0 (beta). Download any song, or a whole album, playlist or Liked Songs, to play offline, on a Downloads page of its own, and save downloads as MP3 files. Smoother everywhere: back from the mini player at once, pages and lists open without a stall. Volume in a bubble in narrow windows, and Discord's status keeps up with seeking.</p></description>
     </release>
