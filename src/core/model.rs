@@ -132,6 +132,10 @@ impl Track {
     pub fn target(&self) -> &str {
         if self.is_local() { &self.path } else { &self.uri }
     }
+    /// Whether this is the song playing as `target` (a relinked one plays under its other version's ID).
+    pub fn plays_as(&self, target: &str) -> bool {
+        !target.is_empty() && (self.target() == target || self.linked.iter().any(|l| l == target))
+    }
 }
 
 /// `3:07`, `1:02:03`.
@@ -406,6 +410,13 @@ pub fn greeting(hour: u32) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_relinked_song_is_the_one_playing_under_either_id() {
+        let t = super::Track { uri: "spotify:track:A".into(), linked: vec!["spotify:track:B".into()], ..Default::default() };
+        assert!(t.plays_as("spotify:track:A") && t.plays_as("spotify:track:B"));
+        assert!(!t.plays_as("spotify:track:C") && !super::Track::default().plays_as(""));
+    }
+
     #[test]
     fn youtube_pictures_are_fetched_at_the_size_drawn() {
         let u = "https://yt3.googleusercontent.com/abc=w60-h60-l90-rj";

@@ -607,8 +607,7 @@ impl Ctx {
     fn ui_row(&mut self, list: &str, i: usize, t: &Track) -> UiRow {
         let size = self.thumb_px(42.0);
         let img = self.images.get(&(t.art.key(), size));
-        // A relinked song plays under its other version's ID.
-        let active = self.np.active() && !t.target().is_empty() && (self.np.target == t.target() || t.linked.contains(&self.np.target));
+        let active = self.np.active() && t.plays_as(&self.np.target);
         let artists = if t.is_local() && t.artists.is_empty() { "Unknown artist".to_string() } else { t.artist_names() };
         // Spotify won't play it here (dimmed, like Spotify's own apps); a download plays.
         let downloaded = self.downloaded.contains(&t.uri);
@@ -789,7 +788,7 @@ impl Ctx {
                         stale.push((list.clone(), i, t.clone()));
                         continue;
                     }
-                    let active = !target.is_empty() && t.target() == target;
+                    let active = t.plays_as(&target);
                     let liked = self.liked_cache.get(&t.uri).copied().unwrap_or(false);
                     if r.active != active || r.liked != liked {
                         r.active = active;

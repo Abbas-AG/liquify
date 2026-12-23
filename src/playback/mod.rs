@@ -894,11 +894,13 @@ impl Player {
         }
         let cur = g.queue.current()?;
         Some({
-            // shortcut: the list's first 500 songs are kept (a longer list starts over from there).
-            let mut list: Vec<Track> = g.queue.list().iter().take(500).cloned().collect();
             // (Queued songs aren't in the list itself: they go where they'd play.)
             let (at, queued) = g.queue.queued();
-            let mut at = at.min(list.len());
+            // shortcut: 500 songs of the list are kept, up to 100 of them before this one; all, once
+            // someone misses the rest (the file is written again every 30 s).
+            let from = at.saturating_sub(100).min(g.queue.list().len().saturating_sub(500));
+            let mut list: Vec<Track> = g.queue.list().iter().skip(from).take(500).cloned().collect();
+            let mut at = (at - from).min(list.len());
             list.splice(at..at, queued);
             if list.get(at).is_none_or(|t| t.target() != cur.target()) {
                 at = at.saturating_sub(1); // the list's own song, before the queued ones
@@ -3306,6 +3308,25 @@ mod tests {
         let np = p.now();
         assert_eq!((np.source, np.target.as_str()), (Source::Local, "spotify:track:liquifydl2"));
         assert_eq!(p.inner.lock().queue.list().len(), 2);
+    }
+
+    /// Deep in a long list (Liked Songs), nothing came after the song playing at the next start.
+    #[tokio::test]
+    async fn a_long_list_is_saved_around_the_song_playing() {
+        let lib = Arc::new(Mutex::new(Library::open_in_memory().unwrap()));
+        let (p, _np, _notices) = Player::new(lib);
+        let list: Vec<Track> = (0..1200).map(|i| Track { title: format!("t{i}"), path: format!("/nowhere/{i}.flac"), ..Default::default() }).collect();
+        p.inner.lock().queue.shuffle = false;
+        for (at, first, after) in [(0, 0, 499), (700, 601, 400), (1199, 700, 0)] {
+            {
+                let mut g = p.inner.lock();
+                g.np.source = Source::Local;
+                g.queue.set(list.clone(), at);
+            }
+            let q = p.queue_snapshot().unwrap();
+            assert_eq!((q.list[q.at].title.as_str(), q.list[0].title.as_str()), (format!("t{at}").as_str(), format!("t{first}").as_str()));
+            assert_eq!((q.list.len(), q.list.len() - q.at - 1), (500, after));
+        }
     }
 
     #[test]

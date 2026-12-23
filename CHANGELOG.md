@@ -2,6 +2,11 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Unreleased
+
+- **A long list goes on after a restart**: from the 501st song of a list on (Liked Songs, say), nothing came after the song that was playing.
+- **The song playing stays marked in its list** when Spotify plays it under its other ID: the mark went away with the next heart or download.
+
 ## Frozen 0.5.3 (beta) — Find in a list, sleep timer, Play next
 
 - **Find in this list**: playlists, albums, Liked Songs, Downloads and Local songs have a field that narrows them by title, artist or album as you type (`Ctrl F`).
