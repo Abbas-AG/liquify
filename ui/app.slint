@@ -437,7 +437,9 @@ component Sidebar inherits Rectangle {
         : State.page == "settings" ? 8 : -1;
     // item tops, measured from the layout below
     property <length> top: 66px;
-    property <length> item-h: 40px;
+    // (Lower in a short window, or Settings lies under the account chip: 212px is all that isn't a row.)
+    property <length> item-h: clamp((root.height - 212px - (root.expander ? 42px : 0px)) / 9, 26px, 40px);
+    property <bool> expander: root.collapsed && State.sidebar-pinned-compact && State.width-class == 2;
     property <length> gap: 2px;
     property <length> section: 34px;
     property <length> target: root.top + max(0, root.sel) * (root.item-h + root.gap)
@@ -502,8 +504,8 @@ component Sidebar inherits Rectangle {
         width: parent.width - 20px;
         spacing: root.gap;
         alignment: start;
-        NavItem { icon: Icons.home; label: "Home"; collapsed: root.collapsed; selected: root.sel == 0; clicked => { State.navigate("home"); } }
-        NavItem { icon: Icons.search; label: "Search"; collapsed: root.collapsed; selected: root.sel == 1; clicked => { State.navigate("search"); } }
+        NavItem { height: root.item-h; icon: Icons.home; label: "Home"; collapsed: root.collapsed; selected: root.sel == 0; clicked => { State.navigate("home"); } }
+        NavItem { height: root.item-h; icon: Icons.search; label: "Search"; collapsed: root.collapsed; selected: root.sel == 1; clicked => { State.navigate("search"); } }
         Rectangle {
             height: root.section - root.gap;
             Text {
@@ -526,15 +528,15 @@ component Sidebar inherits Rectangle {
                 opacity: root.collapsed ? 1 : 0;
             }
         }
-        NavItem { icon: Icons.playlist; label: "Playlists"; collapsed: root.collapsed; selected: root.sel == 2; clicked => { State.set-library-tab("playlists"); State.navigate("library"); } }
-        NavItem { icon: Icons.album; label: "Albums"; collapsed: root.collapsed; selected: root.sel == 3; clicked => { State.set-library-tab("albums"); State.navigate("library"); } }
-        NavItem { icon: Icons.artist; label: "Artists"; collapsed: root.collapsed; selected: root.sel == 4; clicked => { State.set-library-tab("artists"); State.navigate("library"); } }
-        NavItem { icon: Icons.sparkle; label: "Wrapped"; collapsed: root.collapsed; selected: root.sel == 5; clicked => { State.navigate("wrapped"); } }
+        NavItem { height: root.item-h; icon: Icons.playlist; label: "Playlists"; collapsed: root.collapsed; selected: root.sel == 2; clicked => { State.set-library-tab("playlists"); State.navigate("library"); } }
+        NavItem { height: root.item-h; icon: Icons.album; label: "Albums"; collapsed: root.collapsed; selected: root.sel == 3; clicked => { State.set-library-tab("albums"); State.navigate("library"); } }
+        NavItem { height: root.item-h; icon: Icons.artist; label: "Artists"; collapsed: root.collapsed; selected: root.sel == 4; clicked => { State.set-library-tab("artists"); State.navigate("library"); } }
+        NavItem { height: root.item-h; icon: Icons.sparkle; label: "Wrapped"; collapsed: root.collapsed; selected: root.sel == 5; clicked => { State.navigate("wrapped"); } }
         Rectangle { height: 14px - root.gap; Rectangle { x: 12px; width: parent.width - 24px; height: 1px; y: 6px; background: Theme.separator; } }
-        NavItem { icon: Icons.import; label: "Downloads"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("downloads"); } }
-        NavItem { icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 7; clicked => { State.navigate("local"); } }
+        NavItem { height: root.item-h; icon: Icons.import; label: "Downloads"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("downloads"); } }
+        NavItem { height: root.item-h; icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 7; clicked => { State.navigate("local"); } }
         Rectangle { height: 14px - root.gap; }
-        NavItem { icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 8; clicked => { State.navigate("settings"); } }
+        NavItem { height: root.item-h; icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 8; clicked => { State.navigate("settings"); } }
     }
     // expand (collapsed) and the account chip
     VerticalLayout {
@@ -543,11 +545,12 @@ component Sidebar inherits Rectangle {
         height: self.preferred-height;
         y: parent.height - self.height - 12px;
         spacing: 8px;
-        if root.collapsed && State.sidebar-pinned-compact && State.width-class == 2: HorizontalLayout {
+        if root.expander: HorizontalLayout {
             alignment: center;
             ToolbarButton { icon: Icons.sidebar; size: 34px; icon-size: 17px; tint: Theme.text-2; clicked => { State.sidebar-pinned-compact = false; } }
         }
         account := Tap {
+            accessible-label: State.logged-in ? "Account" : "Sign in";
             height: 52px;
             clicked => { if State.logged-in { State.settings-section = "account"; State.navigate("settings"); } else { State.login(); } }
             Rectangle {

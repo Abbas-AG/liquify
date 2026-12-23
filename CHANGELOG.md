@@ -6,6 +6,13 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 - **A long list goes on after a restart**: from the 501st song of a list on (Liked Songs, say), nothing came after the song that was playing.
 - **The song playing stays marked in its list** when Spotify plays it under its other ID: the mark went away with the next heart or download.
+- **An unplugged music drive keeps its songs in Local Music and in your playlists**, also when it leaves an empty folder behind, and so does a folder that can't be read for a moment.
+- **Taking a music folder off the list takes its songs along**: they stayed in Local Music for good. Songs in one of your local playlists stay.
+- **Each local album has one card**: songs without an album artist could show the same album several times. Albums with a backslash in their name open.
+- **Lyrics are looked up again when there were none**: one failed try, or lyrics added later, and a song never got them. The version closest in length is picked.
+- **A cover that didn't download right is fetched again** instead of staying blank.
+- **Settings stays clear of the account button** in a short window, and long messages on a phone's empty pages wrap.
+- **An update waiting for a restart isn't offered again.**
 
 ## Frozen 0.5.3 (beta) — Find in a list, sleep timer, Play next
 

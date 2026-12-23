@@ -1983,7 +1983,7 @@ export component SettingsPage inherits Rectangle {
                     }
                     if State.frozen: SettingRow {
                         title: "Snowfall";
-                        detail: State.reduce-motion ? "Off while Reduce motion is on." : State.phone ? "Snow falling behind the glass. Gently: the screen redraws 30 times a second while Liquify is open." : "Snow falling behind the glass, and the Christmas lights twinkling.";
+                        detail: State.reduce-motion ? "Off while Reduce motion is on." : State.phone ? "Snow falling behind the glass. It settles when you leave the screen alone, to save battery." : "Snow falling behind the glass, and the Christmas lights twinkling.";
                         GlassSwitch { label: "Snowfall"; checked: State.snowfall; toggled(v) => { State.set-toggle("snowfall", v); } }
                     }
                     SettingRow { title: "Reduce transparency"; detail: "Solid surfaces instead of glass. Easier to read, lighter on the GPU."; GlassSwitch { label: "Reduce transparency"; checked: State.reduce-transparency; toggled(v) => { State.set-toggle("reduce-transparency", v); } } }

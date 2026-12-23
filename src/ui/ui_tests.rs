@@ -559,6 +559,20 @@ fn sliders_sit_on_their_buttons_line() {
 }
 
 #[test]
+fn settings_stays_clear_of_the_account_chip_in_the_shortest_window() {
+    let (ui, _log) = app();
+    for (h, pinned) in [(520.0, false), (520.0, true), (820.0, true)] {
+        ui.global::<State>().set_sidebar_pinned_compact(pinned);
+        ui.window().set_size(slint::LogicalSize::new(1280.0, h));
+        settle();
+        let (_, y, _, height) = rect(&find(&ui, "Settings"));
+        let chip = rect(&find(&ui, "Sign in")).1 - if pinned { 42.0 } else { 0.0 };
+        assert!(y + height <= chip, "{h}: Settings ends at {} and the chip starts at {chip}", y + height);
+        assert!(h < 600.0 || height == 40.0);
+    }
+}
+
+#[test]
 fn player_bar_has_the_heart_at_every_width() {
     // Liked Songs for the song playing, in the bar at every width (the phone's
     // mini player is the compact one), one click each.

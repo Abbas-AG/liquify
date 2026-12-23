@@ -861,7 +861,7 @@ export component EmptyState inherits VerticalLayout {
             Icon { source: root.icon; width: 32px; height: 32px; tint: Theme.accent; }
         }
     }
-    Text { text: root.title; color: Theme.text; font-size: 19px; font-weight: 700; horizontal-alignment: center; font-family: Theme.display-font; }
+    Text { text: root.title; color: Theme.text; font-size: 19px; font-weight: 700; horizontal-alignment: center; wrap: word-wrap; font-family: Theme.display-font; }
     Text { text: root.text; color: Theme.text-2; font-size: 14px; horizontal-alignment: center; wrap: word-wrap; }
     if root.action != "" || root.action2 != "": HorizontalLayout {
         alignment: center;

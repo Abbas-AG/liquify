@@ -52,6 +52,10 @@ pub(crate) fn start(rt: &tokio::runtime::Handle) {
 /// Asks GitHub. `manual` (Check now): says what it found either way, and
 /// offers a newer version even if it was offered recently.
 pub(crate) fn check(c: &mut Ctx, manual: bool) {
+    // (On its way, or in and waiting for the restart: the daily check offered it again.)
+    if c.ui().is_some_and(|ui| matches!(ui.global::<State>().get_update_state().as_str(), "downloading" | "installing" | "installed")) {
+        return;
+    }
     if manual {
         set_state(c, "checking");
     }
