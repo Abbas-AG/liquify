@@ -337,6 +337,14 @@ impl Library {
         Ok(())
     }
 
+    pub fn kv_get(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM kv WHERE key=?1", [key], |r| r.get(0)).optional()?)
+    }
+    pub fn kv_put(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO kv(key,value) VALUES(?1,?2)", params![key, value])?;
+        Ok(())
+    }
+
     pub fn lyrics_get(&self, key: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT json FROM lyrics_cache WHERE key=?1", [key], |r| r.get(0)).optional()?)
     }
@@ -442,6 +450,33 @@ impl Library {
 /// One scan or import at a time: a scan would read files still being copied.
 static FILES: Mutex<()> = Mutex::new(());
 
+fn remember(marks: &mut std::collections::HashMap<String, String>, dir: &Path) {
+    match dir_mark(dir) {
+        Some(m) => marks.insert(dir.to_string_lossy().into_owned(), m),
+        None => marks.remove(dir.to_string_lossy().as_ref()),
+    };
+}
+
+/// Which directory this is, not just where: a drive's own folder and the empty one it leaves
+/// behind when it's unplugged differ. None where that can't be told.
+fn dir_mark(p: &Path) -> Option<String> {
+    let m = std::fs::metadata(p).ok().filter(|m| m.is_dir())?;
+    let born = m.created().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
+    #[cfg(unix)]
+    return Some(format!("{born}:{}", std::os::unix::fs::MetadataExt::ino(&m)));
+    #[cfg(not(unix))]
+    Some(born.to_string())
+}
+
+#[cfg(unix)]
+fn device(m: &std::fs::Metadata) -> u64 {
+    std::os::unix::fs::MetadataExt::dev(m)
+}
+#[cfg(not(unix))]
+fn device(_: &std::fs::Metadata) -> u64 {
+    0
+}
+
 /// Incremental scan: only re-reads files whose mtime changed; drops rows for files that
 /// disappeared from the scanned folders. The files are read with `lib` let go: the first
 /// scan of a big library takes minutes, and hearts, history and searches need it meanwhile.
@@ -465,13 +500,23 @@ pub fn scan(lib: &Mutex<Library>, dirs: &[String]) -> Result<ScanReport> {
     let mut seen = std::collections::HashSet::new();
     // Folders that didn't open, or whose reading broke off: what's in them isn't gone.
     let mut unread: Vec<PathBuf> = vec![];
+    // The music folders and the drives mounted inside them, as they were when they last had
+    // something in them (see `dir_mark`).
+    let marks_before: std::collections::HashMap<String, String> = lib.lock().kv_get("folder_marks")?.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+    let mut marks = marks_before.clone();
+    let has_files = |p: &Path| std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_some());
     for dir in dirs {
         let root = Path::new(dir);
-        // (An unplugged drive can leave its folder behind, empty.)
-        if !std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_some()) {
+        // An unplugged drive can leave its folder behind, empty. The same folder as before,
+        // now empty, was emptied.
+        if !has_files(root) && (marks_before.get(dir).is_none() || dir_mark(root).as_ref() != marks_before.get(dir)) {
             unread.push(root.into());
             continue;
         }
+        if has_files(root) {
+            remember(&mut marks, root);
+        }
+        let root_dev = std::fs::metadata(root).map(|m| device(&m)).unwrap_or(0);
         for e in walkdir::WalkDir::new(root).follow_links(true) {
             let e = match e {
                 Ok(e) => e,
@@ -481,6 +526,9 @@ pub fn scan(lib: &Mutex<Library>, dirs: &[String]) -> Result<ScanReport> {
                 }
             };
             let p = e.path();
+            if e.file_type().is_dir() && e.depth() > 0 && e.metadata().is_ok_and(|m| device(&m) != root_dev) && has_files(p) {
+                remember(&mut marks, p);
+            }
             if !e.file_type().is_file() || !is_audio(p) {
                 continue;
             }
@@ -508,6 +556,11 @@ pub fn scan(lib: &Mutex<Library>, dirs: &[String]) -> Result<ScanReport> {
         }
     }
     save(&mut read)?;
+    // A drive inside a music folder that isn't there now.
+    unread.extend(marks_before.iter().map(|(p, m)| (Path::new(p), m)).filter(|(p, m)| !has_files(p) && dir_mark(p).as_ref() != Some(m)).map(|(p, _)| p.to_path_buf()));
+    if marks != marks_before {
+        lib.lock().kv_put("folder_marks", &serde_json::to_string(&marks)?)?;
+    }
     // Remove rows for vanished files that were inside the scanned roots.
     // A folder that can't be read now (an unplugged drive) keeps its songs, and their places in playlists.
     let gone: Vec<&String> = known.keys().filter(|p| !seen.contains(*p) && dirs.iter().any(|d| Path::new(p).starts_with(d)) && !unread.iter().any(|u| Path::new(p).starts_with(u))).collect();
@@ -601,6 +654,40 @@ mod tests {
         let rep = scan(&l, &root).unwrap();
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!((rep.scanned, rep.removed), (0, 1), "only the one that was deleted");
+    }
+
+    #[test]
+    fn a_folder_emptied_on_purpose_and_an_unplugged_drive_are_told_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("music");
+        let drive = root.join("drive");
+        std::fs::create_dir_all(&drive).unwrap();
+        for f in [root.join("a.wav"), drive.join("b.wav")] {
+            write_wav(&f, 1);
+        }
+        let l = Mutex::new(Library::open_in_memory().unwrap());
+        let dirs = [root.to_string_lossy().into_owned()];
+        let paths = || l.lock().tracks(None).unwrap().len();
+        assert_eq!(scan(&l, &dirs).unwrap().scanned, 2);
+        // As if `drive` had been a drive's own folder: the one left behind is another.
+        let key = drive.to_string_lossy().into_owned();
+        let mut marks: std::collections::HashMap<String, String> = serde_json::from_str(&l.lock().kv_get("folder_marks").unwrap().unwrap()).unwrap();
+        assert!(!marks.contains_key(&key), "a plain folder inside isn't a drive");
+        marks.insert(key, "of the drive".into());
+        l.lock().kv_put("folder_marks", &serde_json::to_string(&marks).unwrap()).unwrap();
+        std::fs::remove_file(drive.join("b.wav")).unwrap();
+        assert_eq!(scan(&l, &dirs).unwrap().removed, 0, "unplugged, its empty folder left");
+        std::fs::remove_dir(&drive).unwrap();
+        assert_eq!(scan(&l, &dirs).unwrap().removed, 0, "unplugged, its folder gone too");
+        // The music folder: another one in its place keeps the songs, the same one emptied doesn't.
+        let away = dir.path().join("away");
+        std::fs::rename(&root, &away).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert_eq!((scan(&l, &dirs).unwrap().removed, paths()), (0, 2));
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::rename(&away, &root).unwrap();
+        std::fs::remove_file(root.join("a.wav")).unwrap();
+        assert_eq!((scan(&l, &dirs).unwrap().removed, paths()), (1, 1), "emptied; the drive's song stays");
     }
 
     #[test]

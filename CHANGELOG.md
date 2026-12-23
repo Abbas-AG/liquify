@@ -8,6 +8,8 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **A long list goes on after a restart**: from the 501st song of a list on (Liked Songs, say), nothing came after the song that was playing.
 - **The song playing stays marked in its list** when Spotify plays it under its other ID: the mark went away with the next heart or download.
 - **An unplugged music drive keeps its songs in Local Music and in your playlists**, also when it leaves an empty folder behind, and so does a folder that can't be read for a moment.
+- **A music folder you emptied is empty in Local Music too**: Liquify now tells it apart from an unplugged drive's empty folder, also for a drive inside a music folder.
+- **The sleep timer goes by the clock**: the time the computer was suspended didn't count.
 - **Taking a music folder off the list takes its songs along**: they stayed in Local Music for good. Songs in one of your local playlists stay.
 - **Each local album has one card**: songs without an album artist could show the same album several times. Albums with a backslash in their name open.
 - **Lyrics are looked up again when there were none**: one failed try, or lyrics added later, and a song never got them. The version closest in length is picked.
