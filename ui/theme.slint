@@ -14,7 +14,9 @@ export global Theme {
     out property <color> text-3: dark ? #ffffff80 : #0d0e1280;
     out property <color> text-4: dark ? #ffffff4d : #0d0e124d;
     // The artwork's colour, kept legible: lighter in dark, deeper in light.
-    out property <color> accent: dark ? State.accent : State.accent.darker(0.35);
+    // Light: the same hue, deeper and richer, to read on white (and white on it): about 4:1.
+    out property <color> accent: dark ? State.accent
+        : hsv(State.accent.to-hsv().hue, min(1, State.accent.to-hsv().saturation * 1.6), State.accent.to-hsv().value * 0.58);
     out property <color> on-accent: dark ? #0b0c12 : #ffffff;
     out property <color> danger: dark ? #ff6b7a : #d92d45;
 

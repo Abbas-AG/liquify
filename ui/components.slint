@@ -640,6 +640,8 @@ export component TrackRow inherits Rectangle {
                     // Spotify keeps it from this country: it plays from another release, the
                     // listener's own copy or YouTube Music (a tap finds out which).
                     if !root.data.playable && !root.data.local: Icon { y: 1px; source: Icons.globe; width: 13px; height: 13px; tint: Theme.text-3; }
+                    // On this device (the Downloads page needn't say so on every row).
+                    if root.data.downloaded && root.data.list != "downloads": Icon { y: 1px; source: Icons.import; width: 13px; height: 13px; tint: Theme.accent; }
                     if root.data.explicit: Rectangle {
                         width: 15px;
                         height: 15px;
@@ -708,6 +710,8 @@ export component TrackRow inherits Rectangle {
                 tint: root.data.liked ? Theme.accent : root.hot ? Theme.text-2 : Theme.text-3;
                 clicked => { State.haptic(0); State.like-row(root.data.list, root.data.index); }
             }
+            // (A song on this device has no heart: its place stays, so a mixed list lines up.)
+            if root.data.local && !Motion.touch && !root.add-button && root.show-album && State.width-class > 0: Rectangle { width: 32px; }
             if root.add-button: ToolbarButton {
                 y: (parent.height - self.height) / 2;
                 label: "Add " + root.data.title + " to this list";
@@ -718,9 +722,9 @@ export component TrackRow inherits Rectangle {
                 tint: Theme.text;
                 clicked => { State.haptic(1); root.add(); }
             }
-            // (A phone's narrow row keeps its room for the title and the buttons, as
+            // (A narrow row keeps its room for the title and the buttons, as
             // Spotify's own phone app does: no duration there.)
-            if (!root.add-button || State.width-class > 0) && !(Motion.touch && State.width-class == 0): Text {
+            if State.width-class > 0: Text {
                 width: 44px;
                 text: root.data.duration;
                 color: Theme.text-3;

@@ -67,6 +67,7 @@ const IOS_MUSIC: Client = Client {
 };
 
 const FILTER_SONGS: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D";
+const FILTER_ALBUMS: &str = "EgWKAQIYAWoKEAkQBRAKEAMQBA%3D%3D";
 /// What the cache of downloaded songs may hold (oldest played go first).
 const CACHE_BYTES: u64 = if cfg!(target_os = "android") { 400 } else { 1024 } * 1024 * 1024;
 
@@ -196,6 +197,11 @@ pub fn is_downloaded(uri: &str) -> bool {
     KEPT.lock().iter().any(|(_, t)| t.uri == uri)
 }
 
+/// The downloads' URIs, for marking them in lists.
+pub fn downloaded_uris() -> std::collections::HashSet<String> {
+    KEPT.lock().iter().map(|(_, t)| t.uri.clone()).collect()
+}
+
 /// Every one of `tracks` is a download.
 pub fn all_downloaded(tracks: &[Track]) -> bool {
     let kept = KEPT.lock();
@@ -254,13 +260,18 @@ fn unkeep(cache: &std::path::Path, kept_dir: &std::path::Path, kept: &mut Vec<(S
     // (Another downloaded song can have the same video: a Spotify song and YouTube's own.)
     if !kept.iter().any(|(k, _)| *k == id) {
         let file = kept_dir.join(format!("{id}.m4a"));
-        let _ = std::fs::rename(&file, cache.join(format!("{id}.m4a"))).or_else(|_| std::fs::remove_file(&file));
+        let _ = std::fs::rename(&file, cache.join(format!("{id}.m4a")));
+        // (Two names of one file, when the cache still has its own: the rename leaves both.)
+        let _ = std::fs::remove_file(&file);
     }
     true
 }
 
 /// `t`'s song was played just now: the cache keeps it longest (the oldest played go first).
 pub fn touch(path: &std::path::Path) {
+    if !is_audio_file(path) {
+        return; // the listener's own files keep their dates
+    }
     let _ = std::fs::File::options().append(true).open(path).and_then(|f| f.set_modified(std::time::SystemTime::now()));
 }
 
@@ -680,8 +691,9 @@ impl YouTube {
     }
 
     async fn search_now(&self, q: &str) -> Result<SearchResults> {
-        let (songs, all) = tokio::join!(
+        let (songs, albums, all) = tokio::join!(
             self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_SONGS})),
+            self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_ALBUMS})),
             self.call(&WEB_REMIX, "search", json!({"query": q})),
         );
         let all = all?;
@@ -697,6 +709,15 @@ impl YouTube {
                     CardKind::Playlist => out.playlists.push(c),
                     _ => {}
                 },
+            }
+        }
+        // (The mixed search has only a few albums.)
+        for item in albums.map(|v| items(&v)).unwrap_or_default() {
+            if let Item::Card(c) = item
+                && c.kind == CardKind::Album
+                && !out.albums.iter().any(|a| a.id == c.id)
+            {
+                out.albums.push(c);
             }
         }
         let songs: Vec<Track> = songs.map(|v| items(&v).into_iter().filter_map(Item::track).collect()).unwrap_or_default();
@@ -2223,6 +2244,12 @@ mod downloads_tests {
         assert!(!unkeep(&cache, &kept, &mut list, "spotify:track:a"), "already gone");
         assert!(unkeep(&cache, &kept, &mut list, "ytmusic:track:vid1"));
         assert!(list.is_empty() && !kept.join("vid1.m4a").exists() && cache.join("vid1.m4a").exists());
+
+        // The cache still has it, as the same file under a second name: the download goes all the same.
+        std::fs::hard_link(cache.join("vid1.m4a"), kept.join("vid1.m4a")).unwrap();
+        let mut list = vec![("vid1".to_string(), song("spotify:track:a"))];
+        assert!(unkeep(&cache, &kept, &mut list, "spotify:track:a"));
+        assert!(!kept.join("vid1.m4a").exists() && cache.join("vid1.m4a").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

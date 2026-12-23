@@ -116,6 +116,26 @@ export component CardGrid inherits Rectangle {
     GlassScrollEdges { height: 80px; scrolled: -lv.content-y; size: 56px; }
 }
 
+// Search's cards: a row each beside other results, a grid when only one kind is shown.
+component ResultCards inherits Rectangle {
+    in property <[Card]> cards;
+    in property <length> art-size: 164px;
+    property <bool> all: State.search-filter == "all";
+    property <int> cols: max(2, floor((self.width + 22px) / (156px + 22px)));
+    property <length> art: max(96px, (self.width + 22px) / cols - 22px);
+    height: all ? art-size + 66px : ceil(cards.length / cols) * (art + 84px);
+    if root.all: CardRow { width: 100%; cards: root.cards; art-size: root.art-size; }
+    // shortcut: every card is built (a search has about 25), CardGrid only what's on screen.
+    if !root.all: Rectangle {
+        for c[i] in root.cards: CardTile {
+            x: mod(i, root.cols) * (root.art + 22px);
+            y: floor(i / root.cols) * (root.art + 84px);
+            card: c;
+            art-size: root.art;
+        }
+    }
+}
+
 component SkeletonGrid inherits VerticalLayout {
     padding-left: Page.side;
     padding-top: 10px;
@@ -258,7 +278,9 @@ export component HomePage inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
                     Caption { text: State.date-text.to-uppercase(); vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                    GlassButton { height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
+                    // (The narrowest phones: the date needs the room.)
+                    if root.width >= 390px: GlassButton { height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
+                    if root.width < 390px: GlassButton { height: 38px; width: 38px; icon: Icons.sparkle; has-icon: true; icon-size: 17px; label: "Wrapped"; clicked => { State.navigate("wrapped"); } }
                     GlassButton { height: 38px; width: 38px; icon: Icons.import; has-icon: true; icon-size: 17px; label: "Downloads"; clicked => { State.navigate("downloads"); } }
                 }
                 PageHeader { title: State.greeting; }
@@ -495,6 +517,47 @@ export component WrappedPage inherits Rectangle {
     GlassScrollEdges { height: 90px; scrolled: -fl.content-y; size: 60px; }
 }
 
+// "Find in this list": a field over the songs. Enter plays the first one found.
+component FindRow inherits Rectangle {
+    in property <int> found;
+    in property <[Row]> first;
+    property <bool> none: State.find != "" && root.found == 0;
+    height: root.none ? 130px : 42px;
+    field := GlassField {
+        x: 0px;
+        y: 0px;
+        width: min(root.width, 340px);
+        height: 42px;
+        icon: Icons.search;
+        placeholder: "Find in this list";
+        text <=> State.find;
+        edited(t) => { State.find-in-list(t); }
+        cleared => { State.find-in-list(""); }
+        accepted(t) => { if t != "" && root.found > 0 { State.play-row(root.first[0].list, root.first[0].index); } }
+        init => { if State.find-wanted { State.find-wanted = false; self.focus-input(); } }
+    }
+    // Ctrl+F while it's on screen (just made, `init` has it).
+    property <bool> wanted: State.find-wanted;
+    changed wanted => { if self.wanted { State.find-wanted = false; field.focus-input(); field.select-all(); } }
+    if State.find != "" && root.found > 0 && root.width > 460px: Text {
+        x: field.width + 16px;
+        height: 42px;
+        text: root.found == 1 ? "1 song" : root.found + " songs";
+        color: Theme.text-3;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    if root.none: Text {
+        x: 4px;
+        y: 62px;
+        width: root.width - 8px;
+        text: "No song here matches “" + State.find + "”.";
+        color: Theme.text-2;
+        font-size: 14.5px;
+        overflow: elide;
+    }
+}
+
 // ------------------------------------------------------------------ Downloads
 // What plays offline, as a page of its own (as Wrapped): how much is here, Play / Shuffle /
 // Save as MP3, what's downloading now, and the songs. The songs are a ListView's rows (only
@@ -597,12 +660,16 @@ export component DownloadsPage inherits Rectangle {
                     GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.on-accent; elevated: true; clicked => { State.downloads-play(false); } }
                     GlassToolbar {
                         height: 44px;
-                        ToolbarButton { text: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; clicked => { State.downloads-play(true); } }
+                        ToolbarButton { text: root.width < 380px ? "" : "Shuffle"; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; clicked => { State.downloads-play(true); } }
                         ToolbarButton { text: State.width-class > 0 ? "Save all as MP3" : "MP3"; label: "Save every downloaded song as an MP3 file in Music/Liquify"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.downloads-export(); } }
                         if State.dl-can-open: ToolbarButton { text: State.width-class > 0 ? "MP3 folder" : ""; label: "Open the MP3 folder"; icon: Icons.folder; size: 38px; icon-size: 16px; clicked => { State.downloads-folder(); } }
                     }
                 }
-                if !State.dl-empty: SectionTitle { text: "Songs"; }
+                if !State.dl-empty: HorizontalLayout {
+                    spacing: 16px;
+                    SectionTitle { text: "Songs"; vertical-alignment: center; horizontal-stretch: 0; max-height: 42px; }
+                    if State.page == "downloads" && State.find-can: FindRow { horizontal-stretch: 1; found: root.nrows; first: State.dl-songs; }
+                }
             }
             if i >= 1 && i <= root.nrows: TrackRow {
                 x: Page.side - 8px;
@@ -755,7 +822,7 @@ export component SearchPage inherits Rectangle {
             if !root.has-query && State.recent-searches.length > 0: Reveal {
                 order: 0;
                 HorizontalLayout {
-                    SectionTitle { text: "Recent searches"; vertical-alignment: center; }
+                    SectionTitle { text: "Recent searches"; vertical-alignment: center; horizontal-stretch: 1; }
                     ActionButton { text: "Clear"; height: 34px; clicked => { State.search-clear-recent(); } }
                 }
                 for q in State.recent-searches: RecentSearch { text: q; }
@@ -781,8 +848,8 @@ export component SearchPage inherits Rectangle {
                 SectionTitle { text: "In your library"; }
                 VerticalLayout { for r in State.search-library-tracks: TrackRow { data: r; } }
             }
-            if root.has-query && (f == "all" || f == "artists") && State.search-library-artists.length > 0: Reveal { order: 1; SectionTitle { text: "Artists you follow"; } CardRow { cards: State.search-library-artists; art-size: 148px; } }
-            if root.has-query && (f == "all" || f == "albums") && State.search-library-albums.length > 0: Reveal { order: 1; SectionTitle { text: "Your albums"; } CardRow { cards: State.search-library-albums; } }
+            if root.has-query && (f == "all" || f == "artists") && State.search-library-artists.length > 0: Reveal { order: 1; SectionTitle { text: "Artists you follow"; } ResultCards { cards: State.search-library-artists; art-size: 148px; } }
+            if root.has-query && (f == "all" || f == "albums") && State.search-library-albums.length > 0: Reveal { order: 1; SectionTitle { text: "Your albums"; } ResultCards { cards: State.search-library-albums; } }
             if f == "all" && State.search-top.length > 0: Reveal {
                 order: 1;
                 SectionTitle { text: "Top result"; }
@@ -798,10 +865,10 @@ export component SearchPage inherits Rectangle {
                 SectionTitle { text: State.phone ? "On this phone" : "On this computer"; }
                 VerticalLayout { for r in State.search-local-tracks: TrackRow { data: r; } }
             }
-            if (f == "all" || f == "artists") && State.search-artists.length > 0: Reveal { order: 4; SectionTitle { text: "Artists"; } CardRow { cards: State.search-artists; art-size: 148px; } }
-            if (f == "all" || f == "albums") && State.search-albums.length > 0: Reveal { order: 5; SectionTitle { text: "Albums"; } CardRow { cards: State.search-albums; } }
-            if (f == "all" || f == "playlists") && State.search-playlists.length > 0: Reveal { order: 6; SectionTitle { text: "Playlists"; } CardRow { cards: State.search-playlists; } }
-            if (f == "all" || f == "local" || f == "albums") && State.search-local.length > 0: Reveal { order: 7; SectionTitle { text: "Local albums"; } CardRow { cards: State.search-local; } }
+            if (f == "all" || f == "artists") && State.search-artists.length > 0: Reveal { order: 4; SectionTitle { text: "Artists"; } ResultCards { cards: State.search-artists; art-size: 148px; } }
+            if (f == "all" || f == "albums") && State.search-albums.length > 0: Reveal { order: 5; SectionTitle { text: "Albums"; } ResultCards { cards: State.search-albums; } }
+            if (f == "all" || f == "playlists") && State.search-playlists.length > 0: Reveal { order: 6; SectionTitle { text: "Playlists"; } ResultCards { cards: State.search-playlists; } }
+            if (f == "all" || f == "local" || f == "albums") && State.search-local.length > 0: Reveal { order: 7; SectionTitle { text: "Local albums"; } ResultCards { cards: State.search-local; } }
             if root.has-query && (f == "all" || f == "songs") && State.search-browsed.length > 0: Reveal {
                 order: 8;
                 SectionTitle { text: "Songs you've browsed"; }
@@ -841,7 +908,7 @@ export component LibraryPage inherits Rectangle {
             padding-left: Page.side;
             alignment: start;
             GlassTabs {
-                width: 330px;
+                width: min(330px, root.width - 2 * Page.side);
                 labels: ["Playlists", "Albums", "Artists"];
                 values: ["playlists", "albums", "artists"];
                 current: State.library-tab;
@@ -914,7 +981,7 @@ export component LocalPage inherits Rectangle {
             spacing: 14px;
             alignment: start;
             GlassTabs {
-                width: 330px;
+                width: min(330px, root.width - 2 * Page.side);
                 labels: ["Albums", "Songs", "Playlists"];
                 values: ["albums", "tracks", "playlists"];
                 current: State.local-tab;
@@ -930,6 +997,13 @@ export component LocalPage inherits Rectangle {
             // A phone reads its Music and Download folders (no folder picker there yet).
             action: State.local-tab == "playlists" ? "New playlist" : State.phone ? "Look again" : "Choose folder";
             act => { if State.local-tab == "playlists" { State.new-playlist(); } else if State.phone { State.rescan(); } else { State.add-music-dir(); } }
+        }
+        // (A long scan of the music folders keeps the library busy.)
+        if State.loading && State.grid-empty == "" && State.grid-cards.length == 0 && State.grid-rows.length == 0 && State.find == "": SkeletonGrid { }
+        if State.page == "local" && State.local-tab == "tracks" && State.find-can: HorizontalLayout {
+            padding-left: Page.side;
+            padding-right: Page.side;
+            FindRow { found: State.grid-rows.length; first: State.grid-rows; }
         }
         if State.local-tab != "tracks": CardGrid {
             vertical-stretch: 1;
@@ -1026,7 +1100,17 @@ component DetailHeader inherits Rectangle {
                 }
                 if State.d-can-download: ToolbarButton { text: root.words ? "Download" : ""; label: "Download every song of this list"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.detail-download(); } }
                 if State.d-can-rename: ToolbarButton { text: "Rename"; size: 38px; clicked => { State.detail-rename(); } }
-                if State.d-can-delete: ToolbarButton { text: "Delete"; size: 38px; tint: Theme.danger; clicked => { State.detail-delete(); } }
+                if State.d-can-delete: ToolbarButton {
+                    // There's no undo: it takes a second press.
+                    property <bool> sure;
+                    property <string> of: State.d-title;
+                    changed of => { self.sure = false; }
+                    text: self.sure ? "Really delete?" : "Delete";
+                    size: 38px;
+                    tint: Theme.danger;
+                    clicked => { if self.sure { self.sure = false; State.detail-delete(); } else { self.sure = true; } }
+                    Timer { interval: 4s; running: parent.sure; triggered => { parent.sure = false; } }
+                }
             }
         }
     }
@@ -1067,7 +1151,7 @@ component RecoTitle inherits Rectangle {
 export component DetailPage inherits Rectangle {
     property <int> nrows: State.d-rows.length;
     // "Recommended songs" below the list: a title, then its rows.
-    property <bool> reco: State.d-reco-title != "" && nrows > 0;
+    property <bool> reco: State.d-reco-title != "" && nrows > 0 && State.find == "";
     property <int> nreco: reco ? State.d-reco.length : 0;
     property <int> rt: 2 + nrows;                       // its title's index
     property <int> after: rt + (reco ? 1 + nreco : 0);  // what follows it
@@ -1075,7 +1159,11 @@ export component DetailPage inherits Rectangle {
     property <int> cols: max(2, floor((self.width - 2 * Page.side + 22px) / (178px)));
     property <length> art: (self.width - 2 * Page.side + 22px) / cols - 22px;
     property <int> card-rows: State.d-cards.length > 0 ? ceil(State.d-cards.length / cols) : 0;
-    property <bool> skeleton: State.loading && nrows == 0;
+    property <bool> skeleton: State.loading && nrows == 0 && State.find == "";
+    // The list's own search, in the row above the songs.
+    property <bool> find: State.page == "detail" && State.find-can;
+    property <bool> find-wanted: root.find && State.find-wanted;
+    changed find-wanted => { if self.find-wanted { lv.viewport-y = 0; } }
     property <length> scrolled: -lv.content-y;
     init => { State.d-scrolled = root.scrolled; }
     changed scrolled => { State.d-scrolled = root.scrolled; }
@@ -1088,7 +1176,7 @@ export component DetailPage inherits Rectangle {
             property <int> ci: i - 1 - root.after;   // card row index
             property <int> ri: i - 1 - root.rt;      // recommended row index
             height: i == 0 ? root.header-h
-                : i == 1 ? (root.skeleton ? 360px : State.d-rows-title != "" ? 52px : 14px)
+                : i == 1 ? (root.skeleton ? 360px : root.find ? (nrows == 0 ? 150px : 62px) : State.d-rows-title != "" ? 52px : 14px)
                 : i < 2 + root.nrows ? 56px
                 : root.reco && i == root.rt ? 92px
                 : root.reco && ri >= 0 && ri < root.nreco ? 56px
@@ -1096,7 +1184,8 @@ export component DetailPage inherits Rectangle {
                 : ci >= 0 && ci < root.card-rows ? root.art + 84px
                 : Page.bottom + 20px;
             if i == 0: DetailHeader { }
-            if i == 1 && State.d-rows-title != "": SectionTitle { x: Page.side; text: State.d-rows-title; }
+            if i == 1 && root.find: FindRow { x: Page.side; width: parent.width - 2 * Page.side; found: root.nrows; first: State.d-rows; }
+            if i == 1 && !root.find && State.d-rows-title != "": SectionTitle { x: Page.side; text: State.d-rows-title; }
             if i == 1 && root.skeleton: SkeletonRows { x: Page.side - 8px; width: parent.width - 2 * Page.side + 16px; count: 6; }
             if i >= 2 && i < 2 + root.nrows: TrackRow {
                 x: Page.side - 8px;
@@ -1913,6 +2002,7 @@ export component SettingsPage inherits Rectangle {
                     SettingRow { title: "Space  ·  Ctrl ← →  ·  Shift ← →"; detail: "Play/pause · previous/next · seek 10 s"; }
                     SettingRow { title: "Enter  ·  Ctrl ↑ ↓  ·  M  ·  S  ·  R"; detail: "Play the selected song · volume · mute · shuffle · repeat"; }
                     SettingRow { title: "Ctrl K or /  ·  Q  ·  L  ·  F"; detail: "Search · queue · lyrics · full-screen player"; }
+                    SettingRow { title: "Ctrl F"; detail: "Find in the open list"; }
                     SettingRow { title: "Alt ← →  ·  Ctrl ,  ·  Ctrl M  ·  Ctrl Q"; detail: "Back/forward · settings · mini player · quit"; last: true; }
                 }
             }
@@ -1946,9 +2036,9 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
                     if !root.portable: SettingRow {
-                        title: "Check for updates";
-                        detail: "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it in one click.";
-                        GlassSwitch { label: "Check for updates"; checked: State.s-update-checks; toggled(v) => { State.set-toggle("update-checks", v); } }
+                        title: "Check automatically";
+                        detail: "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it when you say so.";
+                        GlassSwitch { label: "Check automatically"; checked: State.s-update-checks; toggled(v) => { State.set-toggle("update-checks", v); } }
                     }
                     SettingRow { title: "Liquid Glass"; detail: "Material ported from Glass-HQ's liquid-glass (MIT): refraction, frost, tone, rim light and specular, drawn by Liquify's renderer."; }
                     SettingRow { title: "Spotify requests this session"; detail: State.net-stats; }

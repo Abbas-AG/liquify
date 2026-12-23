@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.3" type="stable" date="2026-12-23">
+      <description><p>Liquify Frozen 0.5.3 (beta). Find in a list, a sleep timer, Play next, downloads that play offline, and a queue that survives a restart.</p></description>
+    </release>
     <release version="0.5.2" type="stable" date="2026-12-22">
       <description><p>Liquify Frozen 0.5.2 (beta). A portable Windows zip for package managers, which stays in its own folder.</p></description>
     </release>

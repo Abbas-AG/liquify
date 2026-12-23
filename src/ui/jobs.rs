@@ -109,6 +109,9 @@ fn pump(c: &mut Ctx) {
 }
 
 fn finished(c: &mut Ctx, batch: u64, job: Job, r: anyhow::Result<()>) {
+    if r.is_ok() {
+        c.sync_downloads();
+    }
     if batch != c.jobs.batch {
         return;
     }
@@ -137,7 +140,7 @@ fn finished(c: &mut Ctx, batch: u64, job: Job, r: anyhow::Result<()>) {
     }
     let mut msg = match (mp3s, done) {
         (0, 0) => String::new(),
-        (0, n) => format!("Downloaded {}: they play offline now", crate::core::model::songs(n)),
+        (0, n) => format!("Downloaded {}: ready to play offline", crate::core::model::songs(n)),
         (n, _) => format!("Saved {} as MP3 in {}", crate::core::model::songs(n), mp3::export_dir().display()),
     };
     if failed > 0 {

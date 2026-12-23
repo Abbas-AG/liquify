@@ -319,6 +319,14 @@ fn move_youtube_all(s: &mut Settings) -> bool {
     s.youtube_all_moved = true;
     true
 }
+/// Changes the settings: one change at a time, so none overwrites another.
+pub fn change_settings(f: impl FnOnce(&mut Settings)) -> Result<()> {
+    static CHANGING: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+    let _one = CHANGING.lock();
+    let mut s = load_settings();
+    f(&mut s);
+    save_settings(&s)
+}
 pub fn save_settings(s: &Settings) -> Result<()> {
     let path = config_dir().join("settings.json");
     write_private(&path, &serde_json::to_vec_pretty(s)?, 0o644)?;

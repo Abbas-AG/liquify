@@ -145,7 +145,9 @@ fn open_file(path: &Path) -> Result<Opened, String> {
     let (media, len, seekable): (Box<dyn Media>, u64, bool) = match crate::core::youtube::growing(path) {
         Some((g, len)) => (Box::new(g), len, false),
         None => {
-            let file = std::fs::File::open(path).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
+            // (Its download was made or removed meanwhile: the same song's other place.)
+            let id = path.file_stem().and_then(|s| s.to_str()).filter(|_| !path.exists() && crate::core::youtube::is_audio_file(path));
+            let file = std::fs::File::open(id.map_or_else(|| path.to_path_buf(), crate::core::youtube::audio_path)).map_err(|e| format!("Can't open {}: {e}", path.display()))?;
             let len = file.metadata().map(|m| m.len()).unwrap_or(0);
             (Box::new(file), len, true)
         }

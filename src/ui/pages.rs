@@ -102,6 +102,9 @@ pub(crate) fn refresh_me(c: &mut Ctx) {
     }
     let sp = c.svc.spotify.clone();
     c.spawn(async move { catalog::me(&sp).await }, |c, r| {
+        if not_logged_in(c) {
+            return; // signed out meanwhile
+        }
         if let Ok(me) = r {
             if let Some(ui) = c.ui() {
                 let s = ui.global::<State>();
@@ -769,7 +772,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
         },
         move |c, r| {
             let Some((q, local, remote, more)) = r else { return };
-            if c.search_gen.load(Ordering::SeqCst) != g {
+            if c.search_gen.load(Ordering::SeqCst) != g || c.page != Page::Search {
                 return;
             }
             let Some(ui) = c.ui() else { return };
@@ -888,19 +891,15 @@ pub(crate) fn push_recent(list: &mut Vec<String>, q: &str) {
 }
 
 pub(crate) fn remember_search(c: &mut Ctx, q: &str) {
-    let mut st = crate::core::config::load_settings();
-    push_recent(&mut st.recent_searches, q);
-    let _ = crate::core::config::save_settings(&st);
+    let _ = crate::core::config::change_settings(|st| push_recent(&mut st.recent_searches, q));
     show_recent_searches(c);
 }
 
 pub(crate) fn forget_search(c: &mut Ctx, q: Option<&str>) {
-    let mut st = crate::core::config::load_settings();
-    match q {
+    let _ = crate::core::config::change_settings(|st| match q {
         Some(q) => st.recent_searches.retain(|x| x != q),
         None => st.recent_searches.clear(),
-    }
-    let _ = crate::core::config::save_settings(&st);
+    });
     show_recent_searches(c);
 }
 
@@ -947,6 +946,13 @@ pub(crate) fn library(c: &mut Ctx) {
         move |c, r| {
             let Some(ui) = c.ui() else { return };
             let s = ui.global::<State>();
+            // Another tab was picked meanwhile: its own answer fills the page.
+            if s.get_library_tab().as_str() != tab {
+                if tab == "playlists" && !from_youtube && let Ok((_, pl)) = r {
+                    c.my_playlists = pl;
+                }
+                return;
+            }
             s.set_loading(false);
             match r {
                 Ok((cards, pl)) => {
@@ -1007,11 +1013,14 @@ pub(crate) fn local(c: &mut Ctx) {
         move |c, (cards, rows, empty)| {
             let Some(ui) = c.ui() else { return };
             let s = ui.global::<State>();
+            if s.get_local_tab().as_str() != tab {
+                return;
+            }
             s.set_loading(false);
             s.set_grid_empty(ss(if empty {
                 "No music found yet. Add the folders that hold your music (FLAC, MP3, WAV, Ogg, Opus, M4A …)."
             } else if tab == "playlists" && cards.is_empty() {
-                "No local playlists yet. Create one with “New”, then add songs from their ⋯ menu."
+                "Create one, then add songs to it with their + button."
             } else {
                 ""
             }));

@@ -444,9 +444,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
     if player.engine.status().has_credentials || spotify.has_refresh_token() || !settings.last_tier.is_empty() {
         let (sp, e) = (spotify.clone(), player.engine.clone());
         rt.spawn(async move {
-            if let Err(e2) = crate::connect_engine(&sp, &e).await {
-                log::warn!("Spotify reconnect failed: {e2}");
-            }
+            crate::connect_engine_at_start(&sp, &e).await;
         });
     }
 

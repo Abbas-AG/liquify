@@ -670,3 +670,50 @@ fn about_opens_the_authors_instagram() {
     click(&ui, x, y, 60);
     assert_eq!(opened.get(), 1);
 }
+
+#[test]
+fn ctrl_f_types_into_the_open_lists_own_field() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+    let a = asked.clone();
+    s.on_find_in_list(move |q| *a.borrow_mut() = q.to_string());
+    s.set_page("local".into());
+    s.set_local_tab("tracks".into());
+    let rows = |n: i32| ModelRc::new(VecModel::from((0..n).map(|i| row("grid-rows", i, &format!("Song {i}"))).collect::<Vec<_>>()));
+    s.set_grid_rows(rows(3));
+    settle();
+    assert!(!s.get_find_can(), "a list this short needs no field");
+    s.set_grid_rows(rows(30));
+    settle();
+    s.set_find_wanted(true);
+    settle();
+    assert!(!s.get_find_wanted(), "the field took the keyboard");
+    ui.window().dispatch_event(WindowEvent::KeyPressed { text: "7".into() });
+    ui.window().dispatch_event(WindowEvent::KeyReleased { text: "7".into() });
+    settle();
+    assert_eq!((s.get_find().as_str(), asked.borrow().as_str()), ("7", "7"));
+    s.set_grid_rows(rows(0));
+    settle();
+    assert!(s.get_find_can(), "nothing found: the field stays, to change the words");
+}
+
+#[test]
+fn a_menu_taller_than_the_window_scrolls_to_its_last_entry() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_menu_entries(ModelRc::new(VecModel::from((0..40).map(|i| entry(&format!("pl:{i}"), &format!("Playlist {i}"))).collect::<Vec<_>>())));
+    s.set_menu_x(600.0);
+    s.set_menu_y(100.0);
+    s.set_menu_max_h(400.0);
+    s.set_menu_open(true);
+    settle();
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(700.0, 300.0) });
+    for _ in 0..30 {
+        ui.window().dispatch_event(WindowEvent::PointerScrolled { position: LogicalPosition::new(700.0, 300.0), delta_x: 0.0, delta_y: -100.0 });
+        mock_elapsed_time(Duration::from_millis(16));
+    }
+    settle();
+    click(&ui, 700.0, 475.0, 60);
+    assert_eq!(taken(&log), ["menu-pick pl:39"]);
+}

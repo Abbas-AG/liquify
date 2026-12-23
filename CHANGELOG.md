@@ -2,8 +2,33 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
-## Unreleased
+## Frozen 0.5.3 (beta) — Find in a list, sleep timer, Play next
 
+- **Find in this list**: playlists, albums, Liked Songs, Downloads and Local songs have a field that narrows them by title, artist or album as you type (`Ctrl F`).
+- **Sleep timer** in the full player: the music pauses after 15 minutes up to 2 hours.
+- **Play next** in a song's menu, also for one already in the queue; Add to queue now says it did.
+- **Songs kept on this device show a small mark** in every list, and stay playable where Spotify says "Not available here".
+- **The rest of the list survives a restart** when a queued song was playing, and the songs still waiting in the queue too.
+- **Closing the computer mid-song loses nothing**: changes to the queue are saved as they're made, and the place in the song every half minute. Only a normal quit saved them.
+- **Shuffle goes on in the same order after a restart**: it was shuffled anew, and songs already played came back. Songs you queued keep their place in it.
+- **Playing your own music files no longer changes their dates**: Local Music read them all again at the next start, and sorting by date or a backup saw them as new.
+- **The keyboard works again after typing in a search field**: Space, Escape and the rest did nothing in the full player or a menu, or went to the field.
+- **Messages show over the full player too**, such as when the sleep timer pauses the music.
+- **Deleting a local playlist asks first**: there's no undo.
+- **Skipping through songs no longer downloads every one of them**, only the one you stop at.
+- **Searching YouTube Music finds many more albums**, and the Artists, Albums and Playlists tabs show their results as a grid.
+- **Spotify Premium connects by itself when Liquify started offline.**
+- **Hearts, searches and Local Music keep working while a big library is scanned or imported**: they waited until it was done.
+- **Easier to read**: labels on dark glass stay clear over white covers, and light mode's colour is deeper, so buttons and the picked tab stand out. Search's tabs have more room on a phone.
+- **Tabs and pages keep to their own content**: a slow answer for the Library tab, search or artist you had just left could still fill or replace the page you were on.
+- **An open menu closes when the page changes**, and muting after a volume change from the keyboard mutes.
+- **Removing a download frees its space**: the file stayed on the disk when the cache had it too.
+- **Spotify Premium reconnects however long the network was away**: it gave up after about two minutes.
+- **Previous works on a song restored at start**, and removing the download of the song playing no longer breaks seeking in it.
+- **Adding a song on this device to a playlist can make a new one** on the spot; with none yet, it only showed an error.
+- **Small phones**: the Downloads buttons, the tabs in Library and Local Music and the date on Home fit a 360 px screen.
+- **On a phone**, tapping Settings inside one of its sections goes back to the list, and the queue is readable over a dark cover in light mode. Song titles have more room in narrow windows.
+- **Adding to a playlist offers all of them**: the menu stopped at 14. It scrolls when it's taller than the window.
 - **The Downloads page always plays the files on the device**, also with "Play everything from YouTube Music" off: they went to Spotify then, and needed a connection.
 - **Updates are checked before they're installed**: the file has to be exactly the one GitHub has. They download straight to the disk instead of into memory (up to ~115 MB).
 - **Downloading a list waits for the connection**: when it went away, every song left failed within seconds.

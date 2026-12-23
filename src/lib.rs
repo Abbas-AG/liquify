@@ -85,6 +85,24 @@ pub fn install_crypto_provider() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }
 
+/// [`connect_engine`] as Liquify starts: with no connection yet, again until there is one.
+pub(crate) async fn connect_engine_at_start(spotify: &Spotify, engine: &Engine) {
+    let mut wait = 5;
+    while let Err(e) = connect_engine(spotify, engine).await {
+        log::warn!("Spotify reconnect failed: {e}");
+        if config::credentials_refused(&format!("{e:#}")) {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+        wait = (wait * 2).min(120);
+        // Signed in or out meanwhile: nothing left to do.
+        let s = engine.status();
+        if s.connected || s.connecting || !(s.has_credentials || spotify.has_refresh_token()) {
+            return;
+        }
+    }
+}
+
 /// Start Spotify playback using whatever login we have: librespot's stored
 /// credentials, else a fresh access token from the saved Spotify login.
 pub async fn connect_engine(spotify: &Spotify, engine: &Engine) -> anyhow::Result<()> {
@@ -465,9 +483,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
     if player.engine.status().has_credentials || spotify.has_refresh_token() || !settings.last_tier.is_empty() {
         let (sp, e) = (spotify.clone(), player.engine.clone());
         rt.spawn(async move {
-            if let Err(e2) = connect_engine(&sp, &e).await {
-                log::warn!("Spotify reconnect failed: {e2}");
-            }
+            connect_engine_at_start(&sp, &e).await;
         });
     }
 

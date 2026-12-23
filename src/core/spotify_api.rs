@@ -1142,6 +1142,9 @@ impl Inner {
                 self.expire().await;
                 bail!("Spotify ended Liquify's sign-in; signing in again");
             }
+            if config::load_secrets_at(&self.secrets_file).refresh_token.is_none() {
+                bail!("not logged in"); // signed out meanwhile
+            }
             return self.store_token_response(resp).await;
         }
     }

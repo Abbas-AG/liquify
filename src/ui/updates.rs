@@ -57,7 +57,9 @@ pub(crate) fn check(c: &mut Ctx, manual: bool) {
     }
     c.spawn(async move { update::check(&http()).await }, move |c, r| {
         let mut s = config::load_settings();
-        s.update_checked_at = now();
+        if r.is_ok() {
+            s.update_checked_at = now(); // (offline: asked again in a few hours, not tomorrow)
+        }
         match r {
             Ok(Some(rel)) => {
                 if let Some(ui) = c.ui() {
@@ -89,7 +91,9 @@ pub(crate) fn check(c: &mut Ctx, manual: bool) {
                 }
             }
         }
-        if let Err(e) = config::save_settings(&s) {
+        if let Err(e) = config::change_settings(|st| {
+            (st.update_checked_at, st.update_offered, st.update_offered_at) = (s.update_checked_at, s.update_offered, s.update_offered_at);
+        }) {
             log::warn!("saving settings failed: {e}");
         }
     });

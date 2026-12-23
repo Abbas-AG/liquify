@@ -421,6 +421,7 @@ component PhoneNav inherits GlassTabs {
         if v == "settings" { State.settings-list = true; }
         State.navigate(v);
     }
+    repicked(v) => { if v == "settings" { State.settings-list = true; } }
 }
 
 component Sidebar inherits Rectangle {
@@ -1518,12 +1519,14 @@ component NowPlaying inherits Rectangle {
                     if !State.phone: Rectangle { width: 8px; }
                     if !State.phone: ToolbarButton { label: "Lyrics"; y: (parent.height - self.height) / 2; icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
                     if !State.phone: ToolbarButton { label: "Queue"; y: (parent.height - self.height) / 2; icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
+                    if !State.phone: ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; y: (parent.height - self.height) / 2; icon: Icons.moon; size: 36px; icon-size: 18px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
                     if !State.phone && State.np-has-album: ToolbarButton { label: "Album"; y: (parent.height - self.height) / 2; icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
                 }
                 if State.phone: HorizontalLayout {
                     alignment: space-around;
                     ToolbarButton { label: "Lyrics"; icon: Icons.lyrics; size: 52px; icon-size: 19px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.haptic(0); State.set-panel("lyrics"); } }
                     ToolbarButton { label: "Queue"; icon: Icons.queue; size: 52px; icon-size: 19px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.haptic(0); State.set-panel("queue"); } }
+                    ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; icon: Icons.moon; size: 52px; icon-size: 19px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
                     if State.np-has-album: ToolbarButton { label: "Album"; icon: Icons.album; size: 52px; icon-size: 19px; clicked => { State.np-expanded = false; State.open-np-album(); } }
                 }
             }
@@ -1541,6 +1544,8 @@ component NowPlaying inherits Rectangle {
         material: 2;
         elevated: true;
         visible: self.x < parent.width;
+        // (Over a dark cover the light theme's grey words need a lighter ground.)
+        if root.narrow && !Theme.dark: Rectangle { border-radius: Theme.r-xl; background: Theme.base.with-alpha(0.7); }
         VerticalLayout {
             padding: 18px;
             spacing: 14px;
@@ -1792,7 +1797,8 @@ component ContextMenu inherits Rectangle {
     property <bool> shown;
     init => { self.shown = true; }
     width: State.menu-w;
-    height: State.menu-entries.length * State.menu-item-h + 12px;
+    property <length> all-h: State.menu-entries.length * State.menu-item-h + 12px;
+    height: min(root.all-h, State.menu-max-h);
     x: State.menu-x;
     y: State.menu-y;
     // It grows out of a drop of glass where it was opened (SwiftUI's glass materializing),
@@ -1810,11 +1816,17 @@ component ContextMenu inherits Rectangle {
         Rectangle {
           clip: true;
           border-radius: 18px;
-          VerticalLayout {
+          // (More playlists than the window is tall: they scroll.)
+          Flickable {
+           width: root.width;
+           height: root.height;
+           content-height: root.all-h;
+           interactive: root.all-h > root.height;
+           VerticalLayout {
             x: 0;
             y: 0;
             width: root.width;
-            height: root.height;
+            height: root.all-h;
             padding: 6px;
             for m[mi] in State.menu-entries: item := Tap {
                 accessible-label: m.label;
@@ -1844,6 +1856,7 @@ component ContextMenu inherits Rectangle {
                     if m.checked: Icon { y: (parent.height - self.height) / 2; source: Icons.check; width: 15px; height: 15px; tint: Theme.accent; }
                 }
             }
+           }
           }
         }
     }
@@ -1902,6 +1915,9 @@ export component AppWindow inherits Window {
     // with it whatever had focus: hand focus back to the shortcut scope.
     property <bool> mini: State.mini-mode;
     changed mini => { keys.focus(); }
+    // (A text field beneath the full player or a menu kept the keys to itself.)
+    property <bool> over: State.np-expanded || State.menu-open;
+    changed over => { if self.over { keys.focus(); } }
 
     property <bool> collapsed: State.width-class < 2 || State.sidebar-pinned-compact;
     property <length> side-w: collapsed ? 76px : 236px;
@@ -2156,6 +2172,31 @@ export component AppWindow inherits Window {
                 y: root.np-y;
                 height: parent.height;
                 visible: self.y < parent.height;
+            }
+            // The page's messages are hidden beneath the full player: they show over it.
+            if State.toast-visible && root.np-covers: GlassSurface {
+                x: (parent.width - self.width) / 2;
+                y: (State.phone ? 20px : 78px) + State.safe-top;
+                // (Between the round buttons in the top corners.)
+                width: min(parent.width - 140px, np-toast.preferred-width);
+                height: max(46px, np-toast.preferred-height);
+                radius: 23px;
+                material: 2;
+                elevated: true;
+                np-toast := HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: State.toast-action != "" ? 6px : 18px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 8px;
+                    Text {
+                        text: State.toast; color: State.toast-error ? Theme.danger : Theme.text; font-size: 13.5px; vertical-alignment: center;
+                        horizontal-stretch: 1;
+                        wrap: State.phone ? TextWrap.word-wrap : TextWrap.no-wrap;
+                        overflow: State.phone ? TextOverflow.clip : TextOverflow.elide;
+                    }
+                    if State.toast-action != "": ActionButton { y: (parent.height - self.height) / 2; height: 34px; text: State.toast-action; primary: true; clicked => { State.toast-act(); } }
+                }
             }
 
             // Over the pages and the full player alike. The grab bar: the top of the window moves it (twice quickly: maximize), as a title

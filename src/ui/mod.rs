@@ -171,10 +171,14 @@ pub(crate) struct DetailCtx {
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum PromptFor {
     SpotifyPlaylist,
-    LocalPlaylist,
+    /// ... starting with this song.
+    LocalPlaylist(Option<i64>),
     RenameSpotify,
     RenameLocal,
 }
+
+/// The lists "Find in this list" works on (one is on screen at a time).
+const FIND_LISTS: [&str; 3] = ["detail", "downloads", "grid-rows"];
 
 pub(crate) struct Ctx {
     pub ui: slint::Weak<AppWindow>,
@@ -250,6 +254,12 @@ pub(crate) struct Ctx {
     pub liked_touched: HashSet<String>,
     /// The YouTube Music songs saved in Liquify (`liked_cache` also has the account's).
     pub yt_saved: HashSet<String>,
+    /// The songs downloaded (see `sync_downloads`).
+    pub downloaded: HashSet<String>,
+    /// What "Find in this list" looks for in the open page's songs.
+    pub find: String,
+    /// The sleep timer under way.
+    pub sleep: Option<tokio::task::AbortHandle>,
     pub devices: Vec<crate::core::devices::OutputDevice>,
     /// What the user asked of playback and the engine hasn't confirmed.
     pub intents: interaction::Intents,
@@ -334,6 +344,12 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
         Ok(mut g) => g.as_mut().map(f),
         Err(_) => None,
     })
+}
+
+/// Where the open menu is.
+fn open_menu_rect(s: &State) -> interaction::Rect {
+    let h = s.get_menu_entries().row_count() as f32 * interaction::MENU_ITEM_H + interaction::MENU_PAD;
+    interaction::Rect { x: s.get_menu_x(), y: s.get_menu_y(), w: interaction::MENU_W, h: h.min(s.get_menu_max_h()) }
 }
 
 /// Run `f` with the UI context now, or — if a UI call made further up the
@@ -467,13 +483,44 @@ impl Ctx {
             && *items == tracks
             && *was == context
         {
-            return ModelRc::from(model.clone());
+            return self.found(list, model.clone());
         }
         let model = Rc::new(VecModel::from(tracks.iter().enumerate().map(|(i, t)| self.ui_row(list, i, t)).collect::<Vec<_>>()));
         self.lists.insert(list.to_string(), ListData::Rows { model: model.clone(), items: tracks, context });
         self.covered.remove(list);
         self.art_inflight.retain(|(l, _)| l != list);
-        ModelRc::from(model)
+        self.found(list, model)
+    }
+
+    /// A list's rows as shown: all, or those "Find in this list" matches. A live view of the
+    /// same rows, each with its own place in the list, so playing one plays the list from it.
+    fn found(&self, list: &str, model: Rc<VecModel<UiRow>>) -> ModelRc<UiRow> {
+        if self.find.is_empty() || !FIND_LISTS.contains(&list) {
+            return ModelRc::from(model);
+        }
+        let find = self.find.clone();
+        ModelRc::new(slint::FilterModel::new(model, move |r: &UiRow| interaction::finds(&find, &[&r.title, &r.subtitle, &r.album])))
+    }
+
+    pub fn set_find(&mut self, text: &str) {
+        self.find = text.trim().to_lowercase();
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<State>();
+        for list in FIND_LISTS {
+            let Some(ListData::Rows { model, .. }) = self.lists.get(list) else { continue };
+            let m = self.found(list, model.clone());
+            match list {
+                "detail" => s.set_d_rows(m),
+                "downloads" => s.set_dl_songs(m),
+                _ => s.set_grid_rows(m),
+            }
+        }
+    }
+
+    /// A song was downloaded, or its download removed: its mark in every list.
+    pub fn sync_downloads(&mut self) {
+        self.downloaded = crate::core::youtube::downloaded_uris();
+        self.refresh_rows();
     }
 
     /// Put `tracks` at rows `offset..` of a row list. Rows that already show
@@ -563,8 +610,9 @@ impl Ctx {
         // A relinked song plays under its other version's ID.
         let active = self.np.active() && !t.target().is_empty() && (self.np.target == t.target() || t.linked.contains(&self.np.target));
         let artists = if t.is_local() && t.artists.is_empty() { "Unknown artist".to_string() } else { t.artist_names() };
-        // Spotify won't play it here (dimmed, like Spotify's own apps).
-        let unavailable = !t.playable && !t.is_local() && !t.uri.starts_with("spotify:local:");
+        // Spotify won't play it here (dimmed, like Spotify's own apps); a download plays.
+        let downloaded = self.downloaded.contains(&t.uri);
+        let unavailable = !t.playable && !downloaded && !t.is_local() && !t.uri.starts_with("spotify:local:");
         UiRow {
             list: ss(list),
             index: i as i32,
@@ -583,7 +631,8 @@ impl Ctx {
             has_image: img.is_some(),
             image: img.unwrap_or_default(),
             explicit: t.explicit,
-            playable: t.playable || t.is_local(),
+            playable: t.playable || downloaded || t.is_local(),
+            downloaded,
             active,
             liked: self.liked_cache.get(&t.uri).copied().unwrap_or(false),
             local: t.is_local(),
@@ -730,10 +779,16 @@ impl Ctx {
     pub fn refresh_rows(&mut self) {
         self.sync_np_liked();
         let target = if self.np.active() { self.np.target.clone() } else { String::new() };
-        for data in self.lists.values() {
+        // Downloaded (or no longer): its words change too, not only a flag.
+        let mut stale: Vec<(String, usize, Track)> = vec![];
+        for (list, data) in &self.lists {
             if let ListData::Rows { model, items, .. } = data {
                 for (i, t) in items.iter().enumerate() {
                     let Some(mut r) = model.row_data(i) else { continue };
+                    if r.downloaded != self.downloaded.contains(&t.uri) {
+                        stale.push((list.clone(), i, t.clone()));
+                        continue;
+                    }
                     let active = !target.is_empty() && t.target() == target;
                     let liked = self.liked_cache.get(&t.uri).copied().unwrap_or(false);
                     if r.active != active || r.liked != liked {
@@ -742,6 +797,12 @@ impl Ctx {
                         model.set_row_data(i, r);
                     }
                 }
+            }
+        }
+        for (list, i, t) in stale {
+            let row = self.ui_row(&list, i, &t);
+            if let Some(ListData::Rows { model, .. }) = self.lists.get(&list) {
+                model.set_row_data(i, row);
             }
         }
     }
@@ -815,6 +876,16 @@ impl Ctx {
 
     pub fn navigate_dir(&mut self, page: Page, push: bool, dir: i32) {
         self.page_failed = false;
+        if self.page != page && let Some(ui) = self.ui() {
+            ui.global::<State>().set_menu_open(false);
+        }
+        // Another page starts with its whole list.
+        if self.page != page && !self.find.is_empty() {
+            if let Some(ui) = self.ui() {
+                ui.global::<State>().set_find(ss(""));
+            }
+            self.set_find("");
+        }
         // A list (album, playlist, artist…) opening or closing slides in; tabs swap at once.
         let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads);
         let slide = !(tab(&page) && tab(&self.page));
@@ -1004,6 +1075,9 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         update: None,
         liked_touched: HashSet::new(),
         yt_saved: HashSet::new(),
+        downloaded: crate::core::youtube::downloaded_uris(),
+        find: String::new(),
+        sleep: None,
         devices: vec![],
         intents: interaction::Intents::default(),
         volume_pending: None,
@@ -1233,6 +1307,7 @@ fn test_hooks(c: &mut Ctx) {
     // id> (a card's play button), shuffle and repeat (the player bar's
     // buttons), next, login and logout (the Sign in / Sign out buttons),
     // hover:<x>:<y> (the pointer moves there), page:<page>[:<tab>],
+    // find:<words> (in the open list), expand:[<panel>] (the full player),
     // localalbum:<artist>/<album>, toast:<text> (a message), snap:<png> (a snapshot).
     if let Some(plan) = var("LIQUIFY_TEST_UI") {
         for item in plan.split(',') {
@@ -1255,6 +1330,14 @@ fn test_hooks(c: &mut Ctx) {
                             s.set_yt_signing_in(false);
                             s.set_yt_signed_in(true);
                             s.set_yt_name(ss("AG"));
+                        }
+                        Some(("find", q)) => {
+                            s.set_find(ss(q));
+                            c.set_find(q);
+                        }
+                        Some(("expand", panel)) => {
+                            s.set_np_panel(ss(panel));
+                            s.set_np_expanded(true);
                         }
                         Some(("seek", ms)) => actions::seek_to(c, ms.parse().unwrap_or(0)),
                         Some(("toggle-setting", t)) => {
@@ -1644,11 +1727,11 @@ fn local_tm() -> libc::tm {
 
 const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/// `2026-12-17` as "17 December".
+/// `2026-12-17` as "17 Dec".
 pub(crate) fn day_text(date: &str) -> String {
     let mut p = date.split('-').skip(1).filter_map(|x| x.parse::<usize>().ok());
     match (p.next(), p.next()) {
-        (Some(m @ 1..=12), Some(d)) => format!("{d} {}", MONTHS[m - 1]),
+        (Some(m @ 1..=12), Some(d)) => format!("{d} {}", &MONTHS[m - 1][..3]),
         _ => date.to_string(),
     }
 }
@@ -1664,6 +1747,13 @@ pub(crate) fn date_text() -> String {
 fn local_time() -> (u32, u32, u32) {
     let tm = local_tm();
     (tm.tm_mon as u32 + 1, tm.tm_mday as u32, tm.tm_hour as u32)
+}
+
+/// The clock `minutes` from now: "23:45".
+pub(crate) fn clock_in(minutes: u64) -> String {
+    let tm = local_tm();
+    let at = (tm.tm_hour as u64 * 60 + tm.tm_min as u64 + minutes) % (24 * 60);
+    format!("{:02}:{:02}", at / 60, at % 60)
 }
 
 /// Home's greeting: the season's with the Frozen look.
@@ -1758,12 +1848,7 @@ fn install_input_hook(ui: &AppWindow) {
             }
             WindowEvent::CursorLeft { .. } => s.set_pointer_in(false),
             WindowEvent::MouseInput { state: ElementState::Pressed, .. } if s.get_menu_open() => {
-                let menu = interaction::Rect {
-                    x: s.get_menu_x(),
-                    y: s.get_menu_y(),
-                    w: interaction::MENU_W,
-                    h: s.get_menu_entries().row_count() as f32 * interaction::MENU_ITEM_H + 12.0,
-                };
+                let menu = open_menu_rect(&s);
                 if cursor.0.is_nan() || interaction::press_dismisses_menu(menu, cursor.0, cursor.1) {
                     s.set_menu_open(false);
                 }
@@ -1796,12 +1881,7 @@ fn install_input_hook(ui: &AppWindow) {
             prewarm_now();
         }
         if phase == PointerPhase::Down && s.get_menu_open() {
-            let menu = interaction::Rect {
-                x: s.get_menu_x(),
-                y: s.get_menu_y(),
-                w: interaction::MENU_W,
-                h: s.get_menu_entries().row_count() as f32 * interaction::MENU_ITEM_H + 12.0,
-            };
+            let menu = open_menu_rect(&s);
             if interaction::press_dismisses_menu(menu, p.x, p.y) {
                 s.set_menu_open(false);
             }

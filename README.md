@@ -196,6 +196,7 @@ It's worked out on your device, from what that device played, and nothing is sen
 | `Ctrl` `↑` `↓` · `M` | Volume · mute |
 | `S` · `R` | Shuffle · repeat |
 | `Ctrl K` or `/` | Search |
+| `Ctrl F` | Find in the open list |
 | `Q` · `L` · `F` | Queue · lyrics · full-screen player |
 | `Ctrl M` | Mini player |
 

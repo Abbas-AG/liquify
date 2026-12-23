@@ -357,14 +357,16 @@ impl Engine {
         let me = e.clone();
         tokio::spawn(async move {
             while let Some(mut dead) = rx.recv().await {
-                for delay in [2u64, 5, 10, 30, 60] {
+                for delay in [2u64, 5, 10, 30].into_iter().chain(std::iter::repeat(60)) {
                     tokio::time::sleep(Duration::from_secs(delay)).await;
                     // Someone (user, settings change) restarted meanwhile.
                     if me.inner.lock().generation != dead {
                         break;
                     }
-                    if me.start(None, None).await.is_ok() {
-                        break;
+                    match me.start(None, None).await {
+                        Ok(()) => break,
+                        Err(e) if config::credentials_refused(&format!("{e:#}")) => break,
+                        Err(_) => {}
                     }
                     // A failed start() bumped the generation; keep retrying from there.
                     dead = me.inner.lock().generation;
@@ -560,10 +562,8 @@ impl Engine {
     }
 
     fn remember_tier(&self, tier: &str) {
-        let mut s = config::load_settings();
-        if s.last_tier != tier {
-            s.last_tier = tier.to_string();
-            let _ = config::save_settings(&s);
+        if config::load_settings().last_tier != tier {
+            let _ = config::change_settings(|s| s.last_tier = tier.to_string());
         }
         self.inner.lock().status.tier = Some(tier.to_string());
     }
@@ -599,9 +599,7 @@ impl Engine {
             }
             _ => {
                 log::warn!("librespot can't play for this account; using Spotify's web player");
-                let mut s = config::load_settings();
-                s.librespot_failed_at = unix_now();
-                let _ = config::save_settings(&s);
+                let _ = config::change_settings(|s| s.librespot_failed_at = unix_now());
                 let message = if super::webplayer::AVAILABLE {
                     "Spotify only lets this account play through its own player, so Liquify uses Spotify's web player (still Premium, no ads)."
                 } else {
@@ -1364,9 +1362,7 @@ impl Engine {
             crate::android_web::forget();
         }
         let _ = std::fs::remove_file(creds_dir().join("credentials.json"));
-        let mut s = config::load_settings();
-        s.last_tier.clear();
-        let _ = config::save_settings(&s);
+        let _ = config::change_settings(|s| s.last_tier.clear());
         {
             let mut i = self.inner.lock();
             i.status.has_credentials = false;

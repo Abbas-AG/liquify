@@ -126,6 +126,36 @@ impl Queue {
         &self.items[..self.items.len() - self.picks]
     }
 
+    /// The queued songs (the one playing first), and where in the list they play.
+    pub fn queued(&self) -> (usize, Vec<Track>) {
+        let at = self.order.get(self.pos).map_or(0, |i| i + 1).min(self.list().len());
+        (at, self.playing_up_next.iter().chain(&self.up_next).cloned().collect())
+    }
+
+    /// The shuffled order, and the place in it, for the next start, of the list with the queued
+    /// songs in it (where [`Queue::queued`] says); None with Smart Shuffle's picks (it's
+    /// shuffled anew then).
+    pub fn shuffled(&self) -> Option<(Vec<usize>, usize)> {
+        if !self.shuffle || self.picks > 0 {
+            return None;
+        }
+        let (at, queued) = self.queued();
+        let mut order: Vec<usize> = self.order.iter().map(|&i| if i >= at { i + queued.len() } else { i }).collect();
+        let next = (self.pos + 1).min(order.len());
+        order.splice(next..next, at..at + queued.len());
+        Some((order, if self.playing_up_next.is_some() { next } else { self.pos }))
+    }
+
+    /// Back to that order, when it's one of this list and has the same song at `pos`.
+    pub fn set_shuffled(&mut self, order: Vec<usize>, pos: usize) {
+        let mut sorted = order.clone();
+        sorted.sort_unstable();
+        let here = |o: &[usize], p: usize| o.get(p).and_then(|&i| self.items.get(i)).map(|t| t.target().to_string());
+        if self.shuffle && sorted.into_iter().eq(0..self.items.len()) && here(&order, pos).is_some() && here(&order, pos) == here(&self.order, self.pos) {
+            (self.order, self.pos) = (order, pos);
+        }
+    }
+
     pub fn current(&self) -> Option<&Track> {
         if let Some(t) = &self.playing_up_next {
             return Some(t);
@@ -178,6 +208,15 @@ impl Queue {
         self.up_next.push(t);
     }
 
+    /// `t` plays right after the current track; `from`: it's that entry of
+    /// [`Queue::upcoming`], moved up.
+    pub fn play_next(&mut self, t: Track, from: Option<usize>) {
+        if let Some(i) = from {
+            self.remove_upcoming(i);
+        }
+        self.up_next.insert(0, t);
+    }
+
     /// Track that would play after the current one (for gapless preloading).
     pub fn peek_next(&self) -> Option<&Track> {
         if self.repeat == Repeat::One {
@@ -215,14 +254,14 @@ impl Queue {
             self.playing_up_next = Some(self.up_next.remove(0));
             return self.playing_up_next.as_ref();
         }
-        self.playing_up_next = None;
         if self.pos + 1 < self.order.len() {
             self.pos += 1;
         } else if self.repeat != Repeat::Off && !self.order.is_empty() {
             self.pos = 0;
         } else {
-            return None;
+            return None; // (a queued song that ended last stays the current one)
         }
+        self.playing_up_next = None;
         self.current()
     }
 
@@ -313,6 +352,83 @@ mod tests {
     }
     fn title(t: Option<&Track>) -> String {
         t.map(|t| t.title.clone()).unwrap_or_else(|| "-".into())
+    }
+
+    #[test]
+    fn play_next_goes_before_the_queue_and_moves_a_queued_song_up() {
+        let mut q = Queue::default();
+        q.set(tracks(4), 0);
+        let extra = |s: &str| Track { title: s.into(), ..Default::default() };
+        q.add_next(extra("queued"));
+        q.play_next(extra("first"), None);
+        let up = |q: &Queue| q.upcoming(9).iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+        assert_eq!(up(&q), ["first", "queued", "t1", "t2", "t3"]);
+        let t3 = q.upcoming(9)[4].clone();
+        q.play_next(t3, Some(4));
+        assert_eq!(up(&q), ["t3", "first", "queued", "t1", "t2"], "moved, not twice");
+        assert_eq!(title(q.next(true)), "t3");
+        assert_eq!(title(q.next(true)), "first");
+        let (at, queued) = q.queued();
+        assert_eq!((at, queued.len()), (1, 2), "saved after t0: the one playing and the one waiting");
+    }
+
+    #[test]
+    fn the_shuffled_order_comes_back() {
+        let mut q = Queue::default();
+        q.set(tracks(20), 0);
+        q.set_shuffle(true);
+        for _ in 0..5 {
+            q.next(false);
+        }
+        let (order, pos) = q.shuffled().unwrap();
+        let at = order[pos];
+        let restart = || {
+            let mut n = Queue::default();
+            n.set(tracks(20), at);
+            n.set_shuffle(true);
+            n
+        };
+        let mut n = restart();
+        n.set_shuffled(order.clone(), pos);
+        assert_eq!(n.upcoming(99), q.upcoming(99));
+        assert_eq!(title(n.peek_prev()), title(q.peek_prev()));
+        // One that isn't this list's, or is somewhere else in it, is left alone.
+        for (o, p) in [(vec![0; 20], pos), (order[1..].to_vec(), 0), (order.clone(), pos + 1), (order, 99)] {
+            let mut n = restart();
+            n.set_shuffled(o, p);
+            assert_eq!((title(n.current()), n.upcoming(99).len()), (format!("t{at}"), 19));
+        }
+        // Queued songs come back in their place too: waiting, and with one of them playing.
+        for title_ in ["x", "y"] {
+            q.add_next(Track { title: title_.into(), uri: title_.into(), ..Default::default() });
+        }
+        for playing in [false, true] {
+            if playing {
+                assert_eq!(title(q.next(false)), "x");
+            }
+            let (order, pos) = q.shuffled().unwrap();
+            let (at, queued) = q.queued();
+            let mut list = q.list().to_vec();
+            list.splice(at..at, queued);
+            let mut n = Queue::default();
+            n.set(list, order[pos]);
+            n.set_shuffle(true);
+            n.set_shuffled(order, pos);
+            assert_eq!(title(n.current()), title(q.current()));
+            assert_eq!(n.upcoming(99), q.upcoming(99));
+        }
+    }
+
+    #[test]
+    fn a_queued_song_that_ends_last_stays_the_current_one() {
+        let mut q = Queue::default();
+        q.set(tracks(1), 0);
+        q.play_next(Track { title: "x".into(), ..Default::default() }, None);
+        assert_eq!(title(q.next(true)), "x");
+        assert!(q.next(true).is_none());
+        assert_eq!(title(q.current()), "x");
+        q.go_on_with(tracks(1));
+        assert_eq!(title(q.next(true)), "t0");
     }
 
     #[test]

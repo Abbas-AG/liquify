@@ -137,7 +137,7 @@ impl Rect {
 
 pub(crate) const MENU_W: f32 = 250.0;
 pub(crate) const MENU_ITEM_H: f32 = 38.0;
-const MENU_PAD: f32 = 12.0;
+pub(crate) const MENU_PAD: f32 = 12.0;
 const MENU_MARGIN: f32 = 10.0;
 
 /// Where a menu of `entries` asked for at (`x`, `y`) goes in a window of
@@ -153,11 +153,18 @@ pub(crate) fn menu_rect(x: f32, y: f32, entries: usize, win_w: f32, win_h: f32) 
 /// above the point when it would run past the bottom.
 pub(crate) fn menu_rect_in(x: f32, y: f32, entries: usize, win_w: f32, top: f32, bottom: f32) -> Rect {
     let w = MENU_W;
-    let h = entries as f32 * MENU_ITEM_H + MENU_PAD;
+    // (Taller than the window: it scrolls.)
+    let h = (entries as f32 * MENU_ITEM_H + MENU_PAD).min((bottom - top - 2.0 * MENU_MARGIN).max(MENU_ITEM_H + MENU_PAD));
     let mx = x.min(win_w - w - MENU_MARGIN).max(MENU_MARGIN);
     let (lo, hi) = (top + MENU_MARGIN, bottom - MENU_MARGIN);
     let my = if y + h > hi { (y - h).max(lo) } else { y.max(lo) };
     Rect { x: mx, y: my, w, h }
+}
+
+/// Every word of `find` (lowercase) is somewhere in the row's words.
+pub(crate) fn finds(find: &str, row: &[&str]) -> bool {
+    let row: Vec<String> = row.iter().map(|w| w.to_lowercase()).collect();
+    find.split_whitespace().all(|w| row.iter().any(|r| r.contains(w)))
 }
 
 /// Whether a press at (`px`, `py`) closes an open menu at `menu`: any
@@ -192,6 +199,14 @@ pub(crate) fn kde_animations_off(kdeglobals: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finding_takes_the_words_in_any_order_and_field() {
+        let row = ["Blue Hair", "TV Girl", "Death of a Party Girl"];
+        assert!(finds("hair tv", &row) && finds("BLUE".to_lowercase().as_str(), &row) && finds("", &row));
+        assert!(!finds("blue sky", &row));
+        assert!(finds("أغنية", &["أغنية جديدة"]));
+    }
 
     fn t0() -> Instant {
         Instant::now()

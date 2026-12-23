@@ -270,6 +270,8 @@ fn show(c: &SystemMediaTransportControls, last: &NowPlaying, now: &NowPlaying) -
             && let Ok(uri) = Uri::CreateUri(&HSTRING::from(u))
         {
             d.SetThumbnail(&RandomAccessStreamReference::CreateFromUri(&uri)?)?;
+        } else {
+            d.SetThumbnail(None::<&RandomAccessStreamReference>)?; // not the last song's
         }
         d.Update()?;
     }

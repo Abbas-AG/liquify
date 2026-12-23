@@ -573,6 +573,7 @@ export component GlassTabs inherits Rectangle {
     in property <length> icon-size: 22px;
     in property <bool> elevated;
     callback picked(string);
+    callback repicked(string); // a tap on the current one
     height: 40px;
     min-width: max(1, root.labels.length) * root.item-min + 8px;
     property <int> idx: root.index-of(root.current);
@@ -706,7 +707,7 @@ export component GlassTabs inherits Rectangle {
                 }
             }
         }
-        clicked => { if root.values[i] != root.current { State.haptic(0); root.picked(root.values[i]); } }
+        clicked => { if root.values[i] != root.current { State.haptic(0); root.picked(root.values[i]); } else { root.repicked(root.values[i]); } }
         if root.icons.length > i: Image {
             x: (parent.width - self.width) / 2;
             y: root.captions ? (parent.height - self.height - 14px) / 2 : (parent.height - self.height) / 2;
@@ -733,7 +734,7 @@ export component GlassTabs inherits Rectangle {
         // don't shift.
         if root.icons.length <= i: Text {
             text: label;
-            font-size: 14px;
+            font-size: root.seg < 62px ? 12.5px : 14px;   // (six tabs on a phone)
             font-weight: 600;
             letter-spacing: 0.15px;
             color: i == root.lit ? Theme.text : Theme.text.with-alpha(Theme.dark ? 0.66 : 0.62);

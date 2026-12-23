@@ -211,6 +211,8 @@ struct Inner {
     /// much, and since when it plays (see [`Player::count_heard`]).
     heard: std::time::Duration,
     playing_since: Option<Instant>,
+    /// When a song was last asked for that had to be downloaded.
+    last_load: Option<Instant>,
 }
 
 #[derive(Clone)]
@@ -273,8 +275,14 @@ fn show_own(inner: &mut Inner, t: &Track, duration_ms: u64) {
 struct SavedQueue {
     list: Vec<Track>,
     current: String,
+    /// Where `current` is in `list` (a queued song can be in it twice).
+    #[serde(default)]
+    at: usize,
     position_ms: u64,
     shuffle: bool,
+    /// The shuffled order and where in it (see [`Queue::shuffled`]).
+    #[serde(default)]
+    order: Option<(Vec<usize>, usize)>,
     repeat: u8,
 }
 
@@ -284,7 +292,10 @@ fn saved_queue_path() -> PathBuf {
 
 fn write_queue(q: &SavedQueue) {
     if let Ok(b) = serde_json::to_vec(q) {
-        let _ = std::fs::write(saved_queue_path(), b);
+        let tmp = saved_queue_path().with_extension("tmp");
+        if std::fs::write(&tmp, b).is_ok() {
+            let _ = std::fs::rename(&tmp, saved_queue_path());
+        }
     }
 }
 
@@ -471,7 +482,7 @@ impl Player {
             youtube_all: Arc::new(settings.youtube_all.into()),
             effects: fx,
             local,
-            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None })),
+            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, last_load: None })),
             turn: Default::default(),
             np_tx: Arc::new(np_tx),
             notice_tx,
@@ -527,6 +538,7 @@ impl Player {
         // (Every half minute, and at a pause: little is lost if Liquify is killed.)
         if heard >= std::time::Duration::from_secs(30) || (!np.playing && heard >= std::time::Duration::from_secs(1)) {
             self.save_heard();
+            self.save_queue(); // where in the song, too
         }
         self.np_tx.send_if_modified(|cur| {
             if *cur != np {
@@ -539,6 +551,9 @@ impl Player {
     }
 
     fn notice(&self, n: Notice) {
+        if matches!(n, Notice::QueueChanged) {
+            self.save_queue();
+        }
         let _ = self.notice_tx.send(n);
     }
 
@@ -622,8 +637,16 @@ impl Player {
             self.inner.lock().np.position_ms = from;
             self.publish();
         }
+        // Skipping quickly: only the song stopped at is downloaded.
+        let quick = self.inner.lock().last_load.replace(Instant::now()).is_some_and(|a| a.elapsed() < std::time::Duration::from_millis(700));
         let (me, t) = (self.clone(), t.clone());
         tokio::spawn(async move {
+            if quick {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                if !me.wanted(turn, &t) {
+                    return;
+                }
+            }
             let at = Instant::now();
             let mut tries = 0u32;
             let mut gone = None;
@@ -847,10 +870,21 @@ impl Player {
         inner.np.artist_uri = artist_uri(row);
     }
 
-    /// Keeps Liquify's own queue (a YouTube Music or local list) for the next start.
+    /// Saves Liquify's own queue (a YouTube Music or local list) for the next start: at every
+    /// song start, pause and change of the queue. (A thread: it waits for whoever holds the
+    /// state, and needs no runtime.)
     fn save_queue(&self) {
-        let Some(saved) = self.queue_snapshot() else { return };
-        tokio::task::spawn_blocking(move || write_queue(&saved));
+        let me = self.clone();
+        std::thread::spawn(move || me.save_queue_now());
+    }
+
+    fn save_queue_now(&self) {
+        // One at a time, each as the queue is at its turn: the last one written is the newest.
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _one = WRITING.lock();
+        if let Some(q) = self.queue_snapshot() {
+            write_queue(&q);
+        }
     }
 
     fn queue_snapshot(&self) -> Option<SavedQueue> {
@@ -862,15 +896,24 @@ impl Player {
         Some({
             // shortcut: the list's first 500 songs are kept (a longer list starts over from there).
             let mut list: Vec<Track> = g.queue.list().iter().take(500).cloned().collect();
-            // (A song from "Up next" or the radio isn't in the list itself.)
+            // (Queued songs aren't in the list itself: they go where they'd play.)
+            let (at, queued) = g.queue.queued();
+            let mut at = at.min(list.len());
+            list.splice(at..at, queued);
+            if list.get(at).is_none_or(|t| t.target() != cur.target()) {
+                at = at.saturating_sub(1); // the list's own song, before the queued ones
+            }
             if !list.iter().any(|t| t.target() == cur.target()) {
                 list.push(cur.clone());
             }
             SavedQueue {
                 current: cur.target().to_string(),
+                at,
                 list,
-                position_ms: g.np.position_now(),
+                // (Over: from its start next time.)
+                position_ms: Some(g.np.position_now()).filter(|p| g.np.duration_ms == 0 || p + 1000 < g.np.duration_ms).unwrap_or(0),
                 shuffle: g.queue.shuffle,
+                order: g.queue.shuffled().filter(|(o, _)| o.len() <= 500),
                 repeat: match g.queue.repeat {
                     Repeat::Off => 0,
                     Repeat::All => 1,
@@ -887,10 +930,11 @@ impl Player {
         if q.current != last {
             return;
         }
-        let Some(index) = q.list.iter().position(|t| t.target() == q.current) else { return };
+        let is_it = |t: &Track| t.target() == q.current;
+        let Some(index) = Some(q.at).filter(|&i| q.list.get(i).is_some_and(is_it)).or_else(|| q.list.iter().position(is_it)) else { return };
         // (Spotify's songs, from when everything played from YouTube Music, and it doesn't
         // anymore: Spotify's player shows what it played last itself.)
-        if !q.list.iter().all(|t| self.own(t)) && !self.from_downloads(&q.list, None) {
+        if !q.list.iter().all(|t| self.own(t) || youtube::is_downloaded(&t.uri)) {
             return;
         }
         {
@@ -901,6 +945,9 @@ impl Player {
             g.queue.shuffle = false;
             g.queue.set(q.list.clone(), index);
             g.queue.set_shuffle(q.shuffle);
+            if let Some((order, pos)) = q.order {
+                g.queue.set_shuffled(order, pos);
+            }
             g.queue.repeat = match q.repeat {
                 1 => Repeat::All,
                 2 => Repeat::One,
@@ -928,6 +975,11 @@ impl Player {
         self.local.set_next(None);
         let (me, t) = (self.clone(), t.clone());
         tokio::spawn(async move {
+            // (Skipping through songs doesn't download each one's next.)
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            if me.inner.lock().queue.peek_next().is_none_or(|n| n.uri != t.uri) {
+                return;
+            }
             let file = async {
                 let id = me.youtube.match_song(&t).await?.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))?;
                 me.youtube.audio_file(&id).await
@@ -1600,7 +1652,7 @@ impl Player {
     /// Play `tracks` starting at `index`. Local tracks use Liquify's queue;
     /// Spotify tracks play in `context_uri` (album/playlist) when given.
     pub async fn play_list(&self, tracks: Vec<Track>, index: usize, context_uri: Option<String>) -> Result<()> {
-        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("nothing to play"))?;
+        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("Nothing to play"))?;
         let downloads = self.from_downloads(&tracks, context_uri.as_deref());
         let own = |t: &Track| downloads || self.own(t);
         {
@@ -1672,7 +1724,7 @@ impl Player {
 
     /// [`Player::play_list`]'s Spotify half: `tracks` from `index` in Spotify's player.
     async fn play_on_spotify(&self, tracks: Vec<Track>, index: usize, context_uri: Option<String>) -> Result<()> {
-        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("nothing to play"))?;
+        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("Nothing to play"))?;
         if !t.playable {
             return Err(anyhow!("“{}” isn't available in your country", t.title));
         }
@@ -1762,7 +1814,7 @@ impl Player {
     /// song (its cover, its heart), and the list goes on from the next row when it's over.
     /// False when YouTube Music doesn't have it either.
     pub async fn play_from_youtube(&self, tracks: Vec<Track>, index: usize, context: Option<String>) -> Result<bool> {
-        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("nothing to play"))?;
+        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("Nothing to play"))?;
         let was = self.source();
         if was == Source::Spotify && self.now().playing {
             let _ = self.engine_cmd(json!({"command": "pause"})).await;
@@ -1894,7 +1946,7 @@ impl Player {
     /// listener's own copy or YouTube Music (see elsewhere.rs), and the list goes on after
     /// it. Shown at once either way.
     pub async fn play_index(&self, tracks: Vec<Track>, index: usize, context: Option<String>) -> Result<()> {
-        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("nothing to play"))?;
+        let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("Nothing to play"))?;
         if !is_banned(&t) || self.own(&t) || self.from_downloads(&tracks, context.as_deref()) {
             return self.play_list(tracks, index, context).await;
         }
@@ -2611,8 +2663,7 @@ impl Player {
             Source::Local => {
                 // Like every player: restart the track unless we're at its start.
                 if self.now().position_now() > 3000 {
-                    self.local.seek(0);
-                    return Ok(());
+                    return self.seek(0).await;
                 }
                 let prev = self.inner.lock().queue.prev().cloned();
                 if let Some(t) = prev {
@@ -2710,10 +2761,8 @@ impl Player {
         self.local.volume(v);
         self.engine.set_volume_hint(v);
         if persist {
-            let mut s = config::load_settings();
-            if s.local_volume != v {
-                s.local_volume = v;
-                let _ = config::save_settings(&s);
+            if config::load_settings().local_volume != v {
+                let _ = config::change_settings(|s| s.local_volume = v);
             }
         }
         if self.source() == Source::Spotify {
@@ -2851,7 +2900,7 @@ impl Player {
     }
 
     pub async fn add_to_queue(&self, t: Track) -> Result<()> {
-        if self.own(&t) {
+        if self.own(&t) || self.can_play_next(&t) {
             if self.source() != Source::Local {
                 return Err(anyhow!("Play something first, then add songs to the queue"));
             }
@@ -2864,9 +2913,29 @@ impl Player {
             self.notice(Notice::QueueChanged);
             return Ok(());
         }
+        // (Spotify's player has a queue of its own, which doesn't play now.)
+        if self.source() == Source::Local {
+            return Err(anyhow!("Spotify plays this song, so it can't join the queue playing now. Settings → Playback → Play everything from YouTube Music lets it"));
+        }
         self.engine_cmd(json!({"command": "add_to_queue", "uri": t.uri})).await?;
         self.notice(Notice::QueueChanged);
         Ok(())
+    }
+
+    /// Whether "Play next" can be offered: Liquify's own queue plays, and can play `t`.
+    pub fn can_play_next(&self, t: &Track) -> bool {
+        self.source() == Source::Local && (self.own(t) || youtube::is_downloaded(&t.uri))
+    }
+
+    /// `t` right after the song playing (`from`: its place in the queue, when it's there already).
+    pub fn play_next(&self, t: Track, from: Option<usize>) {
+        let next = {
+            let mut g = self.inner.lock();
+            g.queue.play_next(t, from);
+            g.queue.peek_next().cloned()
+        };
+        self.set_next_own(next.as_ref());
+        self.notice(Notice::QueueChanged);
     }
 
     /// Upcoming local tracks (Spotify's queue comes from the Web API).
@@ -2995,11 +3064,12 @@ impl Player {
             Self::count_heard(&mut g);
             std::mem::take(&mut g.heard).as_millis() as u64
         };
-        let _ = self.library.lock().history_heard(heard);
-        if !np.restored
-            && let Some(q) = self.queue_snapshot()
-        {
-            write_queue(&q);
+        // (Quitting doesn't wait for whoever holds the library.)
+        if let Some(l) = self.library.try_lock_for(std::time::Duration::from_secs(1)) {
+            let _ = l.history_heard(heard);
+        }
+        if !np.restored {
+            self.save_queue_now();
         }
         self.ytm.shutdown();
         self.local.stop();

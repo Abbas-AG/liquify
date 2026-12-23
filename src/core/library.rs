@@ -5,6 +5,7 @@
 use anyhow::{Context, Result, bail};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::{Accessor, ItemKey};
+use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -247,72 +248,6 @@ impl Library {
         Ok(self.conn.query_row("SELECT id FROM tracks WHERE path=?1", [&t.path], |r| r.get(0))?)
     }
 
-    /// Incremental scan: only re-reads files whose mtime changed; drops rows
-    /// for files that disappeared from the scanned folders.
-    pub fn scan(&mut self, dirs: &[String]) -> Result<ScanReport> {
-        let mut rep = ScanReport::default();
-        let known: std::collections::HashMap<String, i64> = {
-            let mut st = self.conn.prepare("SELECT path, mtime FROM tracks")?;
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|r| r.ok()).collect()
-        };
-        let mut seen = std::collections::HashSet::new();
-        let tx = self.conn.transaction()?;
-        for dir in dirs {
-            let root = Path::new(dir);
-            if !root.is_dir() {
-                continue;
-            }
-            for e in walkdir::WalkDir::new(root).follow_links(true).into_iter().filter_map(|e| e.ok()) {
-                let p = e.path();
-                if !e.file_type().is_file() || !is_audio(p) {
-                    continue;
-                }
-                rep.scanned += 1;
-                let ps = p.to_string_lossy().into_owned();
-                seen.insert(ps.clone());
-                let mt = mtime(p);
-                if known.get(&ps) == Some(&mt) {
-                    continue;
-                }
-                match read_track(p) {
-                    Ok(t) => {
-                        tx.execute(
-                            "INSERT INTO tracks(path,title,artist,album,album_artist,track_no,disc_no,year,genre,duration_ms,codec,
-                                sample_rate,bit_depth,bitrate_kbps,channels,has_art,mtime)
-                             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)
-                             ON CONFLICT(path) DO UPDATE SET title=excluded.title,artist=excluded.artist,album=excluded.album,
-                               album_artist=excluded.album_artist,track_no=excluded.track_no,disc_no=excluded.disc_no,year=excluded.year,
-                               genre=excluded.genre,duration_ms=excluded.duration_ms,codec=excluded.codec,sample_rate=excluded.sample_rate,
-                               bit_depth=excluded.bit_depth,bitrate_kbps=excluded.bitrate_kbps,channels=excluded.channels,
-                               has_art=excluded.has_art,mtime=excluded.mtime",
-                            params![
-                                t.path, t.title, t.artist, t.album, t.album_artist, t.track_no, t.disc_no, t.year, t.genre,
-                                t.duration_ms as i64, t.codec, t.sample_rate, t.bit_depth, t.bitrate_kbps, t.channels, t.has_art, mt
-                            ],
-                        )?;
-                        rep.added_or_updated += 1;
-                    }
-                    Err(e) => {
-                        if rep.errors.len() < 50 {
-                            rep.errors.push(e.to_string());
-                        }
-                    }
-                }
-            }
-        }
-        // Remove rows for vanished files that were inside the scanned roots.
-        for path in known.keys() {
-            // A folder that isn't there now (an unplugged drive) keeps its songs, and their places in playlists.
-            let inside = dirs.iter().any(|d| Path::new(path).starts_with(d) && Path::new(d).is_dir());
-            if inside && !seen.contains(path) {
-                tx.execute("DELETE FROM tracks WHERE path=?1", [path])?;
-                rep.removed += 1;
-            }
-        }
-        tx.commit()?;
-        Ok(rep)
-    }
-
     pub fn tracks(&self, filter: Option<&str>) -> Result<Vec<LocalTrack>> {
         let base = "SELECT * FROM tracks";
         let order = " ORDER BY album_artist COLLATE NOCASE, album COLLATE NOCASE, disc_no, track_no, title COLLATE NOCASE";
@@ -388,58 +323,6 @@ impl Library {
             self.conn.execute("DELETE FROM playlist_tracks WHERE rowid=?1", [r])?;
         }
         Ok(())
-    }
-
-    /// Copy (or move) files into `<root>/Artist/Album/NN - Title.ext` and
-    /// register them. Existing files at the destination are never overwritten.
-    pub fn import(&self, files: &[String], root: &Path, move_files: bool) -> Result<ScanReport> {
-        let mut rep = ScanReport::default();
-        let mut queue: Vec<PathBuf> = Vec::new();
-        for f in files {
-            let p = PathBuf::from(f);
-            if p.is_dir() {
-                queue.extend(walkdir::WalkDir::new(&p).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file() && is_audio(e.path())).map(|e| e.into_path()));
-            } else if is_audio(&p) {
-                queue.push(p);
-            }
-        }
-        for src in queue {
-            rep.scanned += 1;
-            let res = (|| -> Result<()> {
-                let t = read_track(&src)?;
-                let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("bin");
-                let mut dest = organized_path(root, &t, ext);
-                if dest == src {
-                    self.upsert(&t, mtime(&src))?;
-                    return Ok(());
-                }
-                let mut n = 2;
-                let stem = dest.file_stem().unwrap_or_default().to_string_lossy().into_owned();
-                while dest.exists() {
-                    dest.set_file_name(format!("{stem} ({n}).{}", ext.to_ascii_lowercase()));
-                    n += 1;
-                }
-                std::fs::create_dir_all(dest.parent().unwrap())?;
-                if !(move_files && std::fs::rename(&src, &dest).is_ok()) {
-                    // (Half a copy, the drive full, isn't left in the library.)
-                    std::fs::copy(&src, &dest).inspect_err(|_| {
-                        let _ = std::fs::remove_file(&dest);
-                    })?;
-                    if move_files {
-                        std::fs::remove_file(&src)?;
-                    }
-                }
-                let mut t2 = t;
-                t2.path = dest.to_string_lossy().into_owned();
-                self.upsert(&t2, mtime(&dest))?;
-                rep.added_or_updated += 1;
-                Ok(())
-            })();
-            if let Err(e) = res {
-                rep.errors.push(format!("{}: {e}", src.display()));
-            }
-        }
-        Ok(rep)
     }
 
     pub fn lyrics_get(&self, key: &str) -> Result<Option<String>> {
@@ -542,6 +425,131 @@ impl Library {
         Ok(self.conn.query_row("SELECT * FROM tracks WHERE path=?1", [path], row_to_track).optional()?)
     }
 
+}
+
+/// One scan or import at a time: a scan would read files still being copied.
+static FILES: Mutex<()> = Mutex::new(());
+
+/// Incremental scan: only re-reads files whose mtime changed; drops rows for files that
+/// disappeared from the scanned folders. The files are read with `lib` let go: the first
+/// scan of a big library takes minutes, and hearts, history and searches need it meanwhile.
+pub fn scan(lib: &Mutex<Library>, dirs: &[String]) -> Result<ScanReport> {
+    let _one = FILES.lock();
+    let mut rep = ScanReport::default();
+    let known: std::collections::HashMap<String, i64> = {
+        let l = lib.lock();
+        let mut st = l.conn.prepare("SELECT path, mtime FROM tracks")?;
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.filter_map(|r| r.ok()).collect()
+    };
+    let save = |read: &mut Vec<(LocalTrack, i64)>| -> Result<()> {
+        let l = lib.lock();
+        let tx = l.conn.unchecked_transaction()?;
+        for (t, mt) in read.drain(..) {
+            l.upsert(&t, mt)?;
+        }
+        Ok(tx.commit()?)
+    };
+    let mut read = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for dir in dirs {
+        let root = Path::new(dir);
+        if !root.is_dir() {
+            continue;
+        }
+        for e in walkdir::WalkDir::new(root).follow_links(true).into_iter().filter_map(|e| e.ok()) {
+            let p = e.path();
+            if !e.file_type().is_file() || !is_audio(p) {
+                continue;
+            }
+            rep.scanned += 1;
+            let ps = p.to_string_lossy().into_owned();
+            seen.insert(ps.clone());
+            let mt = mtime(p);
+            if known.get(&ps) == Some(&mt) {
+                continue;
+            }
+            match read_track(p) {
+                Ok(t) => {
+                    read.push((t, mt));
+                    rep.added_or_updated += 1;
+                    if read.len() >= 100 {
+                        save(&mut read)?;
+                    }
+                }
+                Err(e) => {
+                    if rep.errors.len() < 50 {
+                        rep.errors.push(e.to_string());
+                    }
+                }
+            }
+        }
+    }
+    save(&mut read)?;
+    // Remove rows for vanished files that were inside the scanned roots.
+    // A folder that isn't there now (an unplugged drive) keeps its songs, and their places in playlists.
+    let gone: Vec<&String> = known.keys().filter(|p| !seen.contains(*p) && dirs.iter().any(|d| Path::new(p).starts_with(d) && Path::new(d).is_dir())).collect();
+    let l = lib.lock();
+    let tx = l.conn.unchecked_transaction()?;
+    for path in gone {
+        l.conn.execute("DELETE FROM tracks WHERE path=?1", [path])?;
+        rep.removed += 1;
+    }
+    tx.commit()?;
+    Ok(rep)
+}
+
+/// Copy (or move) files into `<root>/Artist/Album/NN - Title.ext` and
+/// register them. Existing files at the destination are never overwritten.
+/// (`lib` is held only to register them, as in [`scan`].)
+pub fn import(lib: &Mutex<Library>, files: &[String], root: &Path, move_files: bool) -> Result<ScanReport> {
+    let _one = FILES.lock();
+    let mut rep = ScanReport::default();
+    let mut queue: Vec<PathBuf> = Vec::new();
+    for f in files {
+        let p = PathBuf::from(f);
+        if p.is_dir() {
+            queue.extend(walkdir::WalkDir::new(&p).into_iter().filter_map(|e| e.ok()).filter(|e| e.file_type().is_file() && is_audio(e.path())).map(|e| e.into_path()));
+        } else if is_audio(&p) {
+            queue.push(p);
+        }
+    }
+    for src in queue {
+        rep.scanned += 1;
+        let res = (|| -> Result<()> {
+            let t = read_track(&src)?;
+            let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("bin");
+            let mut dest = organized_path(root, &t, ext);
+            if dest == src {
+                lib.lock().upsert(&t, mtime(&src))?;
+                return Ok(());
+            }
+            let mut n = 2;
+            let stem = dest.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+            while dest.exists() {
+                dest.set_file_name(format!("{stem} ({n}).{}", ext.to_ascii_lowercase()));
+                n += 1;
+            }
+            std::fs::create_dir_all(dest.parent().unwrap())?;
+            if !(move_files && std::fs::rename(&src, &dest).is_ok()) {
+                // (Half a copy, the drive full, isn't left in the library.)
+                std::fs::copy(&src, &dest).inspect_err(|_| {
+                    let _ = std::fs::remove_file(&dest);
+                })?;
+                if move_files {
+                    std::fs::remove_file(&src)?;
+                }
+            }
+            let mut t2 = t;
+            t2.path = dest.to_string_lossy().into_owned();
+            lib.lock().upsert(&t2, mtime(&dest))?;
+            rep.added_or_updated += 1;
+            Ok(())
+        })();
+        if let Err(e) = res {
+            rep.errors.push(format!("{}: {e}", src.display()));
+        }
+    }
+    Ok(rep)
 }
 
 #[cfg(test)]
@@ -664,42 +672,42 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         write_wav(&src.join("Tune.wav"), 1);
         write_wav(&src.join("Moved.wav"), 2);
-        let l = Library::open_in_memory().unwrap();
+        let l = Mutex::new(Library::open_in_memory().unwrap());
 
-        let r = l.import(&[src.join("Tune.wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
+        let r = import(&l, &[src.join("Tune.wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
         assert_eq!((r.scanned, r.added_or_updated, r.errors.len()), (1, 1, 0), "{:?}", r.errors);
         let dest = lib_root.join("Unknown").join("Singles").join("Tune.wav");
         assert!(dest.exists() && src.join("Tune.wav").exists(), "copy keeps source");
 
         // Importing again must not overwrite: it gets a numbered sibling.
-        l.import(&[src.join("Tune.wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
+        import(&l, &[src.join("Tune.wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
         assert!(lib_root.join("Unknown/Singles/Tune (2).wav").exists());
 
-        let r = l.import(&[src.join("Moved.wav").to_string_lossy().into_owned()], &lib_root, true).unwrap();
+        let r = import(&l, &[src.join("Moved.wav").to_string_lossy().into_owned()], &lib_root, true).unwrap();
         assert_eq!(r.added_or_updated, 1);
         assert!(!src.join("Moved.wav").exists(), "move removes source");
-        let t = l.tracks(Some("Moved")).unwrap();
+        let t = l.lock().tracks(Some("Moved")).unwrap();
         assert_eq!(t.len(), 1);
         assert_eq!(t[0].duration_ms / 1000, 2);
         assert_eq!(t[0].codec, "WAV");
 
         // Scan picks everything up and prunes deleted files.
-        let mut l2 = Library::open_in_memory().unwrap();
-        let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
+        let l2 = Mutex::new(Library::open_in_memory().unwrap());
+        let rep = scan(&l2, &[lib_root.to_string_lossy().into_owned()]).unwrap();
         assert_eq!(rep.scanned, 3);
         std::fs::remove_file(&dest).unwrap();
-        let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
+        let rep = scan(&l2, &[lib_root.to_string_lossy().into_owned()]).unwrap();
         assert_eq!((rep.scanned, rep.added_or_updated, rep.removed), (2, 0, 1));
 
         // An unplugged drive: its folder is gone, its songs stay.
         std::fs::rename(&lib_root, base.join("unplugged")).unwrap();
-        let rep = l2.scan(&[lib_root.to_string_lossy().into_owned()]).unwrap();
+        let rep = scan(&l2, &[lib_root.to_string_lossy().into_owned()]).unwrap();
         assert_eq!((rep.scanned, rep.removed), (0, 0));
-        assert_eq!(l2.tracks(None).unwrap().len(), 2);
+        assert_eq!(l2.lock().tracks(None).unwrap().len(), 2);
         // Two of a name with brackets: the name stays whole.
         write_wav(&src.join("Tune (Live).wav"), 1);
         for _ in 0..2 {
-            l.import(&[src.join("Tune (Live).wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
+            import(&l, &[src.join("Tune (Live).wav").to_string_lossy().into_owned()], &lib_root, false).unwrap();
         }
         assert!(dest.with_file_name("Tune (Live) (2).wav").exists());
         std::fs::remove_dir_all(&base).ok();

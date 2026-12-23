@@ -28,6 +28,7 @@ export struct Row {
     playable: bool,
     active: bool,      // this row is the playing track
     liked: bool,
+    downloaded: bool,  // on this device: plays without a connection
     local: bool,
     youtube: bool,     // a YouTube Music song (saved in Liquify; no playlists)
     pick: bool,        // Smart Shuffle added it (a recommendation)
@@ -336,6 +337,7 @@ export global State {
     // also closes it on a press outside it, letting that press through).
     in property <length> menu-x;
     in property <length> menu-y;
+    in property <length> menu-max-h: 10000px;   // taller than the window: it scrolls
     out property <length> menu-w: 250px;
     out property <length> menu-item-h: 38px;
 
@@ -417,6 +419,18 @@ export global State {
     callback navigate(string);              // page id
     callback back();
     callback forward();
+    // "Find in this list": the open page's songs that have these words. `find-wanted` asks
+    // the page's field for the keyboard (Ctrl+F), `find-can` says there's one.
+    in-out property <string> find;
+    in-out property <bool> find-wanted;
+    out property <bool> find-can: find != ""
+        || (page == "detail" && d-kind != "Artist" && d-rows.length >= 10)
+        || (page == "downloads" && dl-songs.length >= 10)
+        || (page == "local" && local-tab == "tracks" && grid-rows.length >= 10);
+    callback find-in-list(string);
+    // The sleep timer: when the music pauses ("23:45"), "" while it's off.
+    in property <string> sleep-at;
+    callback pick-sleep(length, length);
     callback open-card(Card);
     callback play-card(Card);
     callback card-art(string, int, length); // list, index, drawn size (lazy artwork)

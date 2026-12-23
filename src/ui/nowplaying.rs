@@ -682,6 +682,10 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
 pub(crate) fn load_queue(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
+    // (Its rows move: an open menu would act on another song.)
+    if s.get_menu_open() && c.menu_target.as_ref().is_some_and(|(l, _)| l == "queue") {
+        s.set_menu_open(false);
+    }
     match c.np.source {
         Source::Local | Source::None => {
             let marked = c.svc.player.local_upcoming_marked(200);
@@ -699,7 +703,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
                 "YouTube Music's radio goes on after this song."
             } else if up.is_empty() {
                 "Nothing queued. Use “Add to queue” from a song's ⋯ menu."
-            } else if c.np.smart {
+            } else if c.svc.player.now().smart {
                 "Smart Shuffle: songs with a sparkle are recommended for this list"
             } else {
                 ""

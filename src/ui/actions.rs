@@ -59,7 +59,7 @@ fn open_artist(c: &mut Ctx, name: &str, id: &str) {
     }
     let yt = c.svc.player.youtube.clone();
     let q = name.clone();
-    c.spawn(async move { yt.search(&q).await }, move |c, r| {
+    c.spawn_page(async move { yt.search(&q).await }, move |c, r| {
         let artist = r.ok().and_then(|r| r.top.filter(|t| t.kind == CardKind::Artist).into_iter().chain(r.artists).find(|a| !a.id.is_empty()));
         match artist {
             Some(a) => c.navigate(Page::Artist(a.id), true),
@@ -153,6 +153,8 @@ pub(crate) fn wire(ui: &AppWindow) {
         });
     });
     s.on_menu_pick(|id| on(move |c| menu_pick(c, &id)));
+    s.on_find_in_list(|q| on(move |c| c.set_find(&q)));
+    s.on_pick_sleep(|x, y| on(move |c| open_sleep_picker(c, x, y)));
     s.on_pick_device(|x, y| on(move |c| open_device_picker(c, x, y)));
     s.on_pick_fx_preset(|x, y| on(move |c| open_fx_preset_picker(c, x, y)));
     s.on_fx_band(|i, db, done| {
@@ -434,14 +436,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_new_playlist(|| {
         on(move |c| {
             let local = c.page == Page::Local;
-            c.prompt = Some(if local { PromptFor::LocalPlaylist } else { PromptFor::SpotifyPlaylist });
-            if let Some(ui) = c.ui() {
-                let s = ui.global::<State>();
-                s.set_prompt_title(ss(if local { "New local playlist" } else { "New Spotify playlist" }));
-                s.set_prompt_text(ss(""));
-                s.set_prompt_action(ss("Create"));
-                s.set_prompt_open(true);
-            }
+            ask_playlist_name(c, if local { PromptFor::LocalPlaylist(None) } else { PromptFor::SpotifyPlaylist });
         });
     });
     s.on_detail_rename(|| {
@@ -636,7 +631,7 @@ pub(crate) fn wire(ui: &AppWindow) {
                         return Ok(None);
                     }
                     let root = std::path::PathBuf::from(config::load_settings().import_dir);
-                    let rep = tokio::task::spawn_blocking(move || lib.lock().import(&files, &root, move_files)).await??;
+                    let rep = tokio::task::spawn_blocking(move || crate::core::library::import(&lib, &files, &root, move_files)).await??;
                     anyhow::Ok(Some(rep))
                 },
                 |c, r| match r {
@@ -736,6 +731,10 @@ pub(crate) fn quit() {
 }
 
 pub(crate) fn play_row(c: &mut Ctx, list: &str, idx: usize) {
+    // (From a search field: Space and the rest are the player's again.)
+    if let Some(ui) = c.ui() {
+        ui.invoke_focus_root();
+    }
     c.np_dir = (0, Some(Instant::now()));
     if list.starts_with("search:") {
         remember_current_search(c);
@@ -1031,10 +1030,8 @@ fn send_volume(c: &mut Ctx) {
             c.spawn(
                 async move {
                     let _ = tokio::task::spawn_blocking(move || {
-                        let mut st = config::load_settings();
-                        if st.local_volume != v {
-                            st.local_volume = v;
-                            let _ = config::save_settings(&st);
+                        if config::load_settings().local_volume != v {
+                            let _ = config::change_settings(|st| st.local_volume = v);
                         }
                     })
                     .await;
@@ -1118,6 +1115,56 @@ fn open_device_picker(c: &mut Ctx, x: f32, y: f32) {
     c.menu_target = None;
     c.menu_mode = "picker".into();
     show_menu(c, entries, x, y);
+}
+
+/// The sleep timer's choices, at (x, y).
+fn open_sleep_picker(c: &mut Ctx, x: f32, y: f32) {
+    let Some(ui) = c.ui() else { return };
+    let ic = icons(&ui);
+    let label = |m: u64| match m {
+        60 => "1 hour".to_string(),
+        120 => "2 hours".to_string(),
+        m => format!("{m} minutes"),
+    };
+    let mut entries: Vec<_> = [15, 30, 45, 60, 120].into_iter().map(|m| menu_entry(&format!("sleep:{m}"), &label(m), ic.get_clock(), false)).collect();
+    if c.sleep.is_some() {
+        entries.push(menu_entry("sleep:0", "Turn off the timer", ic.get_close(), true));
+    }
+    c.menu_target = None;
+    c.menu_mode = "picker".into();
+    show_menu(c, entries, x, y);
+}
+
+/// Pause the music in `minutes` (0: never mind).
+fn set_sleep(c: &mut Ctx, minutes: u64) {
+    if let Some(old) = c.sleep.take() {
+        old.abort();
+    }
+    let Some(ui) = c.ui() else { return };
+    ui.global::<State>().set_sleep_at(ss(""));
+    if minutes == 0 {
+        return c.toast("Sleep timer off", false);
+    }
+    let at = super::clock_in(minutes);
+    ui.global::<State>().set_sleep_at(ss(&at));
+    c.toast(format!("The music pauses at {at}"), false);
+    let p = c.svc.player.clone();
+    // (Paused from the timer itself: a phone with its screen off may not run the UI.)
+    let task = c.svc.rt.spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(minutes * 60)).await;
+        if let Err(e) = p.pause().await {
+            log::warn!("sleep timer: {e:#}");
+        }
+        let _ = slint::invoke_from_event_loop(|| {
+            on(|c| {
+                c.sleep = None;
+                if let Some(ui) = c.ui() {
+                    ui.global::<State>().set_sleep_at(ss(""));
+                }
+            })
+        });
+    });
+    c.sleep = Some(task.abort_handle());
 }
 
 thread_local! {
@@ -1336,7 +1383,7 @@ fn show_youtube_account(c: &mut Ctx) {
 
 fn toggle_mute(c: &mut Ctx) {
     let cur = c.ui().map(|ui| ui.global::<State>().get_volume().clamp(0, 100) as u8).unwrap_or(c.np.volume);
-    let target = match c.muted_from.take() {
+    let target = match c.muted_from.take().filter(|_| cur == 0) {
         Some(v) => v,
         None if cur > 0 => {
             c.muted_from = Some(cur);
@@ -1387,8 +1434,14 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
     let mut e = vec![];
     if list != "queue" {
         e.push(menu_entry("play", "Play", ic.get_play(), false));
+        if c.svc.player.can_play_next(&t) {
+            e.push(menu_entry("next", "Play next", ic.get_next(), false));
+        }
         e.push(menu_entry("queue", "Add to queue", ic.get_queue(), false));
     } else if c.np.source == Source::Local {
+        if idx > 0 {
+            e.push(menu_entry("next", "Play next", ic.get_next(), false));
+        }
         e.push(menu_entry("queue-remove", "Remove from queue", ic.get_close(), true));
     }
     if t.is_local() {
@@ -1447,12 +1500,9 @@ fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         let lib = c.svc.library.clone();
         c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlists().unwrap_or_default()).await.unwrap_or_default() }, move |c, pls| {
             let Some(ui) = c.ui() else { return };
-            if pls.is_empty() {
-                c.toast("No local playlists yet. Create one under Local Music → Playlists.", true);
-                return;
-            }
-            let icon = icons(&ui).get_playlist();
-            let entries = pls.iter().take(14).map(|p| menu_entry(&format!("lpl:{}", p.id), &p.name, icon.clone(), false)).collect();
+            let ic = icons(&ui);
+            let mut entries = vec![menu_entry("lpl:new", "New playlist…", ic.get_plus(), false)];
+            entries.extend(pls.iter().map(|p| menu_entry(&format!("lpl:{}", p.id), &p.name, ic.get_playlist(), false)));
             show_menu(c, entries, x, y);
         });
         return;
@@ -1464,7 +1514,6 @@ fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         .my_playlists
         .iter()
         .filter(|(_, owner)| *owner == my)
-        .take(14)
         .map(|(p, _)| menu_entry(&format!("pl:{}", p.id), &p.title, icon.clone(), false))
         .collect();
     if entries.is_empty() {
@@ -1485,10 +1534,14 @@ fn show_menu(c: &mut Ctx, entries: Vec<super::slint_ui::MenuEntry>, x: f32, y: f
     s.set_menu_open(false);
     s.set_menu_x(rect.x);
     s.set_menu_y(rect.y);
+    s.set_menu_max_h(rect.h);
     s.set_menu_open(true);
 }
 
 fn menu_pick(c: &mut Ctx, id: &str) {
+    if let Some(m) = id.strip_prefix("sleep:").and_then(|m| m.parse().ok()) {
+        return set_sleep(c, m);
+    }
     if let Some(pid) = id.strip_prefix("fxp:") {
         if let Some(eq) = crate::playback::effects::preset(pid) {
             FX.with(|f| {
@@ -1526,8 +1579,11 @@ fn menu_pick(c: &mut Ctx, id: &str) {
         return;
     }
     if let Some(pid) = id.strip_prefix("lpl:") {
-        let Ok(pid) = pid.parse::<i64>() else { return };
         let Ok(tid) = t.id.parse::<i64>() else { return };
+        if pid == "new" {
+            return ask_playlist_name(c, PromptFor::LocalPlaylist(Some(tid)));
+        }
+        let Ok(pid) = pid.parse::<i64>() else { return };
         let lib = c.svc.library.clone();
         c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlist_add(pid, &[tid])).await? }, |c, r| match r {
             Ok(()) => c.toast("Added to playlist", false),
@@ -1537,7 +1593,17 @@ fn menu_pick(c: &mut Ctx, id: &str) {
     }
     match id {
         "play" => play_row(c, &list, idx),
-        "queue" => player_cmd!(c, |p| p.add_to_queue(t)),
+        "queue" => {
+            let p = c.svc.player.clone();
+            c.spawn(async move { p.add_to_queue(t).await }, |c, r| match r {
+                Ok(()) => c.toast("Added to the queue", false),
+                Err(e) => c.error(e),
+            });
+        }
+        "next" => {
+            c.svc.player.play_next(t, (list == "queue").then_some(idx));
+            c.toast("Plays next", false);
+        }
         "queue-remove" => c.svc.player.local_remove(idx),
         "album" => {
             if t.is_local() {
@@ -1553,6 +1619,7 @@ fn menu_pick(c: &mut Ctx, id: &str) {
         "like" => toggle_like(c, t.uri.clone()),
         "download" if crate::core::youtube::is_downloaded(&t.uri) => {
             crate::core::youtube::remove_download(&t.uri);
+            c.sync_downloads();
             c.toast("Removed from Downloads", false);
             if c.page == Page::Downloads {
                 c.reload();
@@ -1618,6 +1685,16 @@ fn menu_pick(c: &mut Ctx, id: &str) {
     }
 }
 
+fn ask_playlist_name(c: &mut Ctx, which: PromptFor) {
+    c.prompt = Some(which);
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    s.set_prompt_title(ss(if which == PromptFor::SpotifyPlaylist { "New Spotify playlist" } else { "New local playlist" }));
+    s.set_prompt_text(ss(""));
+    s.set_prompt_action(ss("Create"));
+    s.set_prompt_open(true);
+}
+
 fn prompt_accept(c: &mut Ctx, name: String) {
     let which = c.prompt.take();
     if let Some(ui) = c.ui() {
@@ -1628,12 +1705,19 @@ fn prompt_accept(c: &mut Ctx, name: String) {
         return;
     }
     match which {
-        Some(PromptFor::LocalPlaylist) => {
+        Some(PromptFor::LocalPlaylist(song)) => {
             let lib = c.svc.library.clone();
-            c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().create_playlist(&name)).await? }, |c, r| match r {
-                Ok(_) => {
-                    c.toast("Playlist created", false);
-                    pages::local(c);
+            let make = move || {
+                let lib = lib.lock();
+                let id = lib.create_playlist(&name)?;
+                song.map_or(Ok(()), |t| lib.playlist_add(id, &[t]))
+            };
+            c.spawn(async move { tokio::task::spawn_blocking(make).await? }, move |c, r| match r {
+                Ok(()) => {
+                    c.toast(if song.is_some() { "Playlist created, with the song in it" } else { "Playlist created" }, false);
+                    if c.page == Page::Local {
+                        pages::local(c);
+                    }
                 }
                 Err(e) => c.error(e),
             });
@@ -1802,12 +1886,10 @@ static SIGNIN_YIELD: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyL
 /// Remembers whether the person signed out themselves (then Liquify doesn't sign in again
 /// by itself when it starts).
 fn set_signed_out(on: bool) {
-    let mut st = config::load_settings();
-    if st.signed_out != on {
-        st.signed_out = on;
-        if let Err(e) = config::save_settings(&st) {
-            log::warn!("saving settings failed: {e}");
-        }
+    if config::load_settings().signed_out != on
+        && let Err(e) = config::change_settings(|st| st.signed_out = on)
+    {
+        log::warn!("saving settings failed: {e}");
     }
 }
 
@@ -2202,9 +2284,7 @@ fn show_signed_out(c: &mut Ctx) {
 // ------------------------------------------------------------------ settings
 
 fn update_settings(_c: &mut Ctx, f: impl FnOnce(&mut config::Settings)) {
-    let mut s = config::load_settings();
-    f(&mut s);
-    if let Err(e) = config::save_settings(&s) {
+    if let Err(e) = config::change_settings(f) {
         log::warn!("saving settings failed: {e}");
     }
 }
@@ -2224,11 +2304,19 @@ pub(crate) fn rescan(c: &mut Ctx) {
     c.spawn(
         async move {
             let dirs = config::load_settings().music_dirs;
-            tokio::task::spawn_blocking(move || lib.lock().scan(&dirs)).await?
+            tokio::task::spawn_blocking(move || crate::core::library::scan(&lib, &dirs)).await?
         },
         |c, r| {
             let msg = match &r {
-                Ok(rep) => format!("{} files · {} new or changed · {} removed", rep.scanned, rep.added_or_updated, rep.removed),
+                Ok(rep) => {
+                    let mut t = format!("{} files", rep.scanned);
+                    for (n, what) in [(rep.added_or_updated, "new or changed"), (rep.removed, "removed")] {
+                        if n > 0 {
+                            t += &format!(" · {n} {what}");
+                        }
+                    }
+                    t
+                },
                 Err(e) => format!("Scan failed: {e}"),
             };
             if let Some(ui) = c.ui() {
@@ -2382,6 +2470,9 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
         } else if s.get_mini_mode() {
             toggle_mini(c);
         } else {
+            if let Some(ui) = c.ui() {
+                ui.invoke_focus_root(); // out of an empty text field
+            }
             return false;
         }
         return true;
@@ -2445,6 +2536,15 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
         }
         ("r", false, false, false) => {
             cycle_repeat(c);
+            true
+        }
+        ("f", true, false, false) if s.get_np_expanded() || !s.get_find_can() => {
+            c.navigate(Page::Search, true);
+            true
+        }
+        // The open list's own field.
+        ("f", true, false, false) => {
+            s.set_find_wanted(true);
             true
         }
         ("k", true, _, _) | ("/", false, _, false) => {

@@ -606,6 +606,10 @@ vec4 renderGlass() {
         float tw = dark > 0.5 ? 0.9 : 0.8;
         vec3 toned = tone.x + tone.y * rgb + tone.z * rgb * rgb;
         rgb = glassSaturate(tw * toned + (1.0 - tw) * rgb, tone.w);
+        // LIQUIFY-PATCH (0.5.3) white covers under dark glass: its brightest part rolls off
+        // toward a mid grey, so white labels stay readable on it (about 4:1, it was 2:1).
+        float lum = dot(rgb, vec3(0.213, 0.715, 0.072));
+        if (dark > 0.5 && lum > 0.3) rgb *= (0.5 - 0.2 * exp((0.3 - lum) / 0.2)) / lum;
         backdrop = vec4(rgb, frost.a);
     } else {
         vec4 sharp = glassTap0(at);
