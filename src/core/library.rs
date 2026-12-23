@@ -253,7 +253,7 @@ impl Library {
         let order = " ORDER BY album_artist COLLATE NOCASE, album COLLATE NOCASE, disc_no, track_no, title COLLATE NOCASE";
         let out = match filter.map(str::trim).filter(|f| !f.is_empty()) {
             Some(f) => {
-                let like = format!("%{}%", f.replace('%', "\\%").replace('_', "\\_"));
+                let like = format!("%{}%", f.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
                 let mut st = self.conn.prepare(&format!(
                     "{base} WHERE title LIKE ?1 ESCAPE '\\' OR artist LIKE ?1 ESCAPE '\\' OR album LIKE ?1 ESCAPE '\\'{order}"
                 ))?;
@@ -265,6 +265,18 @@ impl Library {
             }
         };
         Ok(out)
+    }
+
+    /// A music folder was taken off the list: its songs go, but not those in the folders of `keep`
+    /// or in a playlist (adding the folder again wouldn't bring their places back).
+    pub fn forget_folder(&self, dir: &str, keep: &[String]) -> Result<()> {
+        let mut st = self.conn.prepare("SELECT path FROM tracks WHERE id NOT IN (SELECT track_id FROM playlist_tracks)")?;
+        let paths = st.query_map([], |r| r.get::<_, String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let tx = self.conn.unchecked_transaction()?;
+        for p in paths.iter().map(Path::new).filter(|p| p.starts_with(dir) && !keep.iter().any(|k| !k.is_empty() && p.starts_with(k))) {
+            self.conn.execute("DELETE FROM tracks WHERE path=?1", [p.to_string_lossy()])?;
+        }
+        Ok(tx.commit()?)
     }
 
     pub fn playlists(&self) -> Result<Vec<LocalPlaylist>> {
@@ -451,12 +463,23 @@ pub fn scan(lib: &Mutex<Library>, dirs: &[String]) -> Result<ScanReport> {
     };
     let mut read = vec![];
     let mut seen = std::collections::HashSet::new();
+    // Folders that didn't open, or whose reading broke off: what's in them isn't gone.
+    let mut unread: Vec<PathBuf> = vec![];
     for dir in dirs {
         let root = Path::new(dir);
-        if !root.is_dir() {
+        // (An unplugged drive can leave its folder behind, empty.)
+        if !std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_some()) {
+            unread.push(root.into());
             continue;
         }
-        for e in walkdir::WalkDir::new(root).follow_links(true).into_iter().filter_map(|e| e.ok()) {
+        for e in walkdir::WalkDir::new(root).follow_links(true) {
+            let e = match e {
+                Ok(e) => e,
+                Err(e) => {
+                    unread.push(e.path().unwrap_or(root).into());
+                    continue;
+                }
+            };
             let p = e.path();
             if !e.file_type().is_file() || !is_audio(p) {
                 continue;
@@ -486,8 +509,8 @@ pub fn scan(lib: &Mutex<Library>, dirs: &[String]) -> Result<ScanReport> {
     }
     save(&mut read)?;
     // Remove rows for vanished files that were inside the scanned roots.
-    // A folder that isn't there now (an unplugged drive) keeps its songs, and their places in playlists.
-    let gone: Vec<&String> = known.keys().filter(|p| !seen.contains(*p) && dirs.iter().any(|d| Path::new(p).starts_with(d) && Path::new(d).is_dir())).collect();
+    // A folder that can't be read now (an unplugged drive) keeps its songs, and their places in playlists.
+    let gone: Vec<&String> = known.keys().filter(|p| !seen.contains(*p) && dirs.iter().any(|d| Path::new(p).starts_with(d)) && !unread.iter().any(|u| Path::new(p).starts_with(u))).collect();
     let l = lib.lock();
     let tx = l.conn.unchecked_transaction()?;
     for path in gone {
@@ -558,6 +581,46 @@ mod tests {
 
     fn t(title: &str) -> LocalTrack {
         LocalTrack { path: format!("/m/{title}.flac"), title: title.into(), artist: "A".into(), album: "B".into(), album_artist: "A".into(), codec: "FLAC".into(), duration_ms: 1000, ..Default::default() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn songs_in_a_folder_that_cant_be_read_now_stay() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a"), dir.path().join("b"));
+        for d in [&a, &b] {
+            std::fs::create_dir(d).unwrap();
+            write_wav(&d.join("x.wav"), 1);
+        }
+        let l = Mutex::new(Library::open_in_memory().unwrap());
+        let root = [dir.path().to_string_lossy().into_owned()];
+        assert_eq!(scan(&l, &root).unwrap().scanned, 2);
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0)).unwrap();
+        std::fs::remove_file(b.join("x.wav")).unwrap();
+        let rep = scan(&l, &root).unwrap();
+        std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!((rep.scanned, rep.removed), (0, 1), "only the one that was deleted");
+    }
+
+    #[test]
+    fn a_folder_taken_off_the_list_takes_its_songs_along() {
+        let l = Library::open_in_memory().unwrap();
+        let ids: Vec<i64> = ["/m/a.mp3", "/m/in a playlist.mp3", "/m/import/b.mp3", "/music/c.mp3"].into_iter().map(|p| l.upsert(&LocalTrack { path: p.into(), title: p.into(), ..Default::default() }, 0).unwrap()).collect();
+        let list = l.create_playlist("P").unwrap();
+        l.playlist_add(list, &ids[1..2]).unwrap();
+        l.forget_folder("/m", &["/m/import".into(), String::new()]).unwrap();
+        let left: Vec<String> = l.tracks(None).unwrap().into_iter().map(|t| t.path).collect();
+        assert_eq!(left, ["/m/import/b.mp3", "/m/in a playlist.mp3", "/music/c.mp3"]);
+    }
+
+    #[test]
+    fn a_name_with_a_backslash_is_found() {
+        let l = Library::open_in_memory().unwrap();
+        l.upsert(&t("AC\\DC 100%"), 0).unwrap();
+        l.upsert(&t("ACDC"), 0).unwrap();
+        let found = l.tracks(Some("C\\D")).unwrap();
+        assert_eq!(found.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["AC\\DC 100%"]);
     }
 
     #[test]
@@ -704,6 +767,10 @@ mod tests {
         let rep = scan(&l2, &[lib_root.to_string_lossy().into_owned()]).unwrap();
         assert_eq!((rep.scanned, rep.removed), (0, 0));
         assert_eq!(l2.lock().tracks(None).unwrap().len(), 2);
+        // The same with its mount folder still there, empty.
+        std::fs::create_dir(&lib_root).unwrap();
+        let rep = scan(&l2, &[lib_root.to_string_lossy().into_owned()]).unwrap();
+        assert_eq!((rep.scanned, rep.removed), (0, 0));
         // Two of a name with brackets: the name stays whole.
         write_wav(&src.join("Tune (Live).wav"), 1);
         for _ in 0..2 {

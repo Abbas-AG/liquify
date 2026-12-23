@@ -14,13 +14,14 @@ pub(crate) fn local_track(t: &LocalTrack) -> Track {
 
 pub(crate) use crate::core::library::album_key;
 
-/// Group local tracks into album cards (input is sorted by album artist/album).
+/// Group local tracks into album cards, in the order of each album's first song.
 pub(crate) fn local_albums(tracks: &[LocalTrack]) -> Vec<Card> {
     let mut out: Vec<Card> = Vec::new();
-    let mut counts: Vec<usize> = Vec::new();
+    // (All those seen, not only the last: a blank album artist or a name written two ways mixes albums.)
+    let mut seen = std::collections::HashSet::new();
     for t in tracks {
         let key = album_key(t);
-        if out.last().map(|c| c.id != key).unwrap_or(true) {
+        if seen.insert(key.clone()) {
             let artist = if t.album_artist.is_empty() { t.artist.clone() } else { t.album_artist.clone() };
             out.push(Card {
                 kind: CardKind::LocalAlbum,
@@ -33,9 +34,7 @@ pub(crate) fn local_albums(tracks: &[LocalTrack]) -> Vec<Card> {
                 },
                 art: Art::File(t.path.clone()),
             });
-            counts.push(0);
         }
-        *counts.last_mut().unwrap() += 1;
     }
     out
 }
@@ -636,6 +635,18 @@ fn with_hidden(hidden: &[Track], tracks: Vec<Track>) -> Vec<Track> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_album_has_one_card_however_its_songs_are_sorted() {
+        let lib = crate::core::library::Library::open_in_memory().unwrap();
+        // A blank album artist; and one album's name written two ways.
+        for (i, (artist, album_artist, album)) in [("A", "", "Mix"), ("B", "", "Mix"), ("A", "", "Mix"), ("C", "C", "Road"), ("C", "C", "road"), ("C", "C", "Road")].into_iter().enumerate() {
+            let t = LocalTrack { path: format!("/m/{i}.mp3"), artist: artist.into(), album_artist: album_artist.into(), album: album.into(), track_no: Some(i as u32), ..Default::default() };
+            lib.upsert(&t, 0).unwrap();
+        }
+        let ids: Vec<String> = local_albums(&lib.tracks(None).unwrap()).into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["A\u{1f}Mix", "B\u{1f}Mix", "C\u{1f}Road", "C\u{1f}road"]);
+    }
 
     #[test]
     fn songs_spotify_hides_here_lead_the_search_once() {

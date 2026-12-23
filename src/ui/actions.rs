@@ -611,13 +611,25 @@ pub(crate) fn wire(ui: &AppWindow) {
     });
     s.on_remove_music_dir(|i| {
         on(move |c| {
+            let mut dir = None;
             update_settings(c, |s| {
                 if (i as usize) < s.music_dirs.len() {
-                    s.music_dirs.remove(i as usize);
+                    dir = Some(s.music_dirs.remove(i as usize));
                 }
             });
             load_settings_into_ui_ctx(c);
-            rescan(c);
+            let Some(dir) = dir else { return };
+            let lib = c.svc.library.clone();
+            let task = move || {
+                let st = config::load_settings();
+                lib.lock().forget_folder(&dir, &[st.music_dirs, vec![st.import_dir]].concat())
+            };
+            c.spawn(async move { tokio::task::spawn_blocking(task).await? }, |c, r| {
+                if let Err(e) = r {
+                    c.error(e);
+                }
+                rescan(c);
+            });
         });
     });
     s.on_rescan(|| on(rescan));
