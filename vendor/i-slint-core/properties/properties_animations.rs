@@ -178,6 +178,17 @@ impl<T: InterpolatedPropertyValue + Clone> PropertyValueAnimationData<T> {
         if !self.details.enabled {
             return (self.apply_map(to_value), true);
         }
+        // LIQUIFY-PATCH: over at once, without reading the clock: that would make this
+        // property change (and the window redraw) at the next tick for nothing.
+        if self.details.duration <= 0
+            && self.details.delay <= 0
+            && matches!(
+                self.details.direction,
+                AnimationDirection::Normal | AnimationDirection::Alternate
+            )
+        {
+            return (self.apply_map(to_value), true);
+        }
 
         let new_tick = crate::animations::current_tick();
         let mut time_progress = new_tick.duration_since(self.start_time).as_millis() as u64;

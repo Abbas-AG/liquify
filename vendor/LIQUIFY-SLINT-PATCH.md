@@ -52,6 +52,10 @@ way to ask for it per element.
   8, 8, 9 ms and 240 Hz frames by 4, 4, 4, 5 ms: an uneven pace that reads as
   judder. Delays, iterations and the end of an animation still count whole
   milliseconds. The 70 animation tests of the crate pass.
+- The same file, `compute_interpolated_value` (since Liquify 0.5.4): an animation of 0 ms
+  is at its target without reading the clock. Reading it made the property change with
+  the next clock step, so each change of a value under `animate { duration: 0ms }` drew one
+  more frame, and one more for every such property bound to it.
 
 ## i-slint-renderer-femtovg
 

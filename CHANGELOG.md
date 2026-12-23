@@ -4,6 +4,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 ## Unreleased
 
+- **Playing music draws a third as often**: each step of the progress bar redrew the whole window three times. Once is enough, which more than halves the drawing work while a song plays and nothing else moves (snow, the bass light).
 - **A long list goes on after a restart**: from the 501st song of a list on (Liked Songs, say), nothing came after the song that was playing.
 - **The song playing stays marked in its list** when Spotify plays it under its other ID: the mark went away with the next heart or download.
 - **An unplugged music drive keeps its songs in Local Music and in your playlists**, also when it leaves an empty folder behind, and so does a folder that can't be read for a moment.

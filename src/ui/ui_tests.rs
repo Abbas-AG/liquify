@@ -92,6 +92,45 @@ fn visible(e: &ElementHandle) -> bool {
     e.computed_opacity() > 0.01 && w > 0.0 && h > 0.0 && x + w > 0.0 && y + h > 0.0 && x < 1280.0 && y < 820.0
 }
 
+slint::slint! {
+    export component StillLab inherits Window {
+        in property <float> value;
+        property <float> shown: root.value;
+        animate shown { duration: 0ms; easing: spring(0.22); }
+        property <float> fill: root.shown;
+        animate fill { duration: 0ms; }
+        pure callback drawn(float) -> float;
+        out property <float> out: root.drawn(root.fill);
+    }
+}
+
+/// An animation of 0 ms used to be worked out again at the next frame, which it asked for: each
+/// step of the progress bar redrew the window three times (vendor/LIQUIFY-SLINT-PATCH.md).
+#[test]
+fn an_animation_of_no_length_needs_no_frame_after_it() {
+    INIT.with(|_| {});
+    let c = StillLab::new().unwrap();
+    let n = Rc::new(std::cell::Cell::new(0));
+    let n2 = n.clone();
+    c.on_drawn(move |v| {
+        n2.set(n2.get() + 1);
+        v
+    });
+    c.get_out();
+    for v in [0.25, 0.5] {
+        mock_elapsed_time(Duration::from_millis(100));
+        c.get_out();
+        n.set(0);
+        c.set_value(v);
+        assert_eq!(c.get_out(), v);
+        for _ in 0..3 {
+            mock_elapsed_time(Duration::from_millis(16));
+            c.get_out();
+        }
+        assert_eq!(n.get(), 1);
+    }
+}
+
 /// The control labelled `label`: a button, tab, switch, slider or list
 /// item (a Text with the same words is its own accessible element too).
 fn find(ui: &AppWindow, label: &str) -> ElementHandle {
