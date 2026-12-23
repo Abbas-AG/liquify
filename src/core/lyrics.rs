@@ -52,17 +52,20 @@ pub async fn fetch_lyrics(http: &reqwest::Client, title: &str, artist: &str, alb
         .query(&[("track_name", title), ("artist_name", artist)])
         .timeout(Duration::from_secs(10))
         .send()
-        .await?;
-    if !r.status().is_success() {
-        return Ok(Lyrics::default());
-    }
+        .await?
+        // (Busy or broken isn't "no lyrics": the caller asks again.)
+        .error_for_status()?;
     let arr = r.json::<Value>().await?;
-    let best = arr.as_array().and_then(|a| {
-        a.iter()
-            .filter(|v| duration_s == 0 || (v["duration"].as_f64().unwrap_or(0.0) - duration_s as f64).abs() <= 4.0)
-            .max_by_key(|v| v["syncedLyrics"].is_string() as u8)
-    });
-    Ok(best.map(from_lrclib).unwrap_or_default())
+    Ok(arr.as_array().and_then(|a| closest(a, duration_s)).map(from_lrclib).unwrap_or_default())
+}
+
+/// The search result nearest in length (within 4 s), timed ones first.
+fn closest(found: &[Value], duration_s: u64) -> Option<&Value> {
+    let off = |v: &Value| if duration_s == 0 { 0.0 } else { (v["duration"].as_f64().unwrap_or(0.0) - duration_s as f64).abs() };
+    found.iter().filter(|v| off(v) <= 4.0).min_by(|a, b| {
+        let timed = |v: &Value| v["syncedLyrics"].is_string();
+        timed(b).cmp(&timed(a)).then(off(a).total_cmp(&off(b)))
+    })
 }
 
 
@@ -158,6 +161,15 @@ mod tests {
         assert!(l.found && l.synced.is_some());
         let v: Value = serde_json::from_str(r#"{"plainLyrics":"","syncedLyrics":null,"instrumental":false}"#).unwrap();
         assert!(!from_lrclib(&v).found);
+    }
+
+    #[test]
+    fn the_search_result_closest_in_length_wins() {
+        let v = |id: u64, duration: f64, synced: Option<&str>| serde_json::json!({"id": id, "duration": duration, "syncedLyrics": synced});
+        let found = [v(1, 200.0, None), v(2, 201.0, Some("a")), v(3, 203.5, Some("b")), v(4, 230.0, Some("c"))];
+        assert_eq!(closest(&found, 200).unwrap()["id"], 2);
+        assert_eq!(closest(&found[..1], 200).unwrap()["id"], 1, "without timing, better than nothing");
+        assert!(closest(&found, 300).is_none());
     }
 
     #[test]

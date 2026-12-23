@@ -115,12 +115,26 @@ impl ArtCache {
         }
     }
 
+    /// The picture in `bytes`. What isn't one (a hotel Wi-Fi's sign-in page, half a file) goes
+    /// from the disk cache, so the cover is fetched again next time.
+    fn decoder(&self, art: &Art, bytes: Vec<u8>) -> impl FnOnce() -> Result<DynamicImage> + use<> {
+        let kept = if let Art::Url(u) = art { Some(self.disk_path(u)) } else { None };
+        move || {
+            image::load_from_memory(&bytes).map_err(|e| {
+                if let Some(p) = kept {
+                    let _ = std::fs::remove_file(p);
+                }
+                e.into()
+            })
+        }
+    }
+
     /// Square-ish thumbnail no larger than `size` px (physical) on its long side.
     pub async fn load(&self, art: &Art, size: u32) -> Result<Pixels> {
-        let bytes = self.bytes(art).await?;
+        let decode = self.decoder(art, self.bytes(art).await?);
         let _permit = self.decode.acquire().await?;
         tokio::task::spawn_blocking(move || -> Result<Pixels> {
-            let img = image::load_from_memory(&bytes)?;
+            let img = decode()?;
             Ok(Pixels::from_image(downscale(img, size)))
         })
         .await?
@@ -128,10 +142,10 @@ impl ArtCache {
 
     /// Blurred backdrop + palette for the Now Playing background.
     pub async fn backdrop(&self, art: &Art) -> Result<(Pixels, Palette)> {
-        let bytes = self.bytes(art).await?;
+        let decode = self.decoder(art, self.bytes(art).await?);
         let _permit = self.decode.acquire().await?;
         tokio::task::spawn_blocking(move || -> Result<(Pixels, Palette)> {
-            let img = image::load_from_memory(&bytes)?;
+            let img = decode()?;
             Ok(backdrop(&img))
         })
         .await?
@@ -343,6 +357,17 @@ mod tests {
         assert!(px.rgba.chunks(4).all(|p| p[..3].iter().zip(first).all(|(a, b)| a.abs_diff(*b) <= 2)));
         let g = grain_tile();
         assert!(g.rgba.chunks(4).all(|p| p[3] < 8));
+    }
+
+    #[tokio::test]
+    async fn a_cover_that_isnt_a_picture_isnt_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ArtCache::new(reqwest::Client::new(), dir.path().into());
+        let art = Art::Url("https://example.invalid/cover.jpg".into());
+        let kept = cache.disk_path("https://example.invalid/cover.jpg");
+        std::fs::write(&kept, "<html>Sign in to the Wi-Fi</html>").unwrap();
+        assert!(cache.load(&art, 64).await.is_err());
+        assert!(!kept.exists());
     }
 
     #[tokio::test]

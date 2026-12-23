@@ -575,16 +575,16 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
             let k2 = key.clone();
             let l2 = lib.clone();
             let cached = tokio::task::spawn_blocking(move || l2.lock().lyrics_get(&k2).ok().flatten()).await.ok().flatten();
-            // (A "none" kept from before YouTube Music was asked too is asked again.)
+            // (Not "none": lyrics come later, and a service that didn't answer looks the same.)
             if let Some(json) = cached
                 && let Ok(l) = serde_json::from_str::<lyrics::Lyrics>(&json)
-                && (l.found || l.source == "none")
+                && l.found
             {
                 return Ok(l);
             }
             // YouTube Music's songs: its own lyrics first (timed, from Musixmatch); other
             // songs: LRCLIB's, and YouTube Music's when LRCLIB has none with timing.
-            let mut l = match crate::core::youtube::video_id(&song) {
+            let l = match crate::core::youtube::video_id(&song) {
                 Some(id) => {
                     let theirs = yt.lyrics(id).await.ok().flatten();
                     match theirs {
@@ -617,10 +617,9 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
                     }
                 }
             };
-            if !l.found {
-                l.source = "none".into();
-            }
-            if let Ok(json) = serde_json::to_string(&l) {
+            if l.found
+                && let Ok(json) = serde_json::to_string(&l)
+            {
                 let _ = tokio::task::spawn_blocking(move || lib.lock().lyrics_put(&key, &json)).await;
             }
             anyhow::Ok(l)
