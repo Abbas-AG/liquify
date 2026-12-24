@@ -429,6 +429,18 @@ impl<T: InterpolatedPropertyValue + Clone, A: Fn() -> AnimationDetail> BindingCa
                 // Safety: `new_to_value` is a valid mutable reference matching the
                 // original binding's value type
                 unsafe { self.original_binding.update(&mut new_to_value as *mut T) };
+                // LIQUIFY-PATCH: at rest on that very value already (something it's worked out
+                // from changed, not the result): nothing to animate. Going on to read the clock
+                // made the property change, and the window redraw, at the next tick for nothing.
+                if new_to_value == *value
+                    && (previous_to_value.is_none()
+                        || matches!(animation_data.state, AnimationState::Done { .. }))
+                {
+                    animation_data.state = AnimationState::Done { iteration_count: 0 };
+                    animation_data.to_value = Some(new_to_value);
+                    self.state.set(AnimatedBindingState::NotAnimating);
+                    return BindingResult::KeepBinding;
+                }
                 animation_data.to_value = Some(new_to_value);
 
                 if animation_data.to_value != previous_to_value {

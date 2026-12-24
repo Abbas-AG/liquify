@@ -341,7 +341,11 @@ pub fn current_tick() -> Instant {
 pub fn animation_tick() -> u64 {
     CURRENT_ANIMATION_DRIVER
         .with(|driver| {
-            driver.set_has_active_animations();
+            // LIQUIFY-PATCH: only where something is worked out from the clock. Read in a
+            // callback (a timer that moves things itself), it asked for one more frame.
+            if crate::properties::is_currently_tracking() {
+                driver.set_has_active_animations();
+            }
             driver.current_tick()
         })
         .as_millis()

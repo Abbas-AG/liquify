@@ -217,6 +217,29 @@ impl Queue {
         self.up_next.insert(0, t);
     }
 
+    /// The files of the local albums playing in order: the one of the song playing, and of the
+    /// next (a song counts as part of its album when the one before or after it is, too).
+    pub fn albums(&self) -> Vec<Vec<std::path::PathBuf>> {
+        let mut out: Vec<Vec<std::path::PathBuf>> = vec![];
+        if self.shuffle {
+            return out;
+        }
+        let at = |p: usize| self.order.get(p).and_then(|&i| self.items.get(i)).filter(|t| t.is_local() && !t.album.is_empty());
+        for p in [self.pos, self.pos + 1] {
+            let Some(t) = at(p) else { continue };
+            let same = |o: Option<&Track>| o.is_some_and(|o| o.album_id == t.album_id);
+            if same(at(p + 1)) || p.checked_sub(1).is_some_and(|b| same(at(b))) {
+                let mut files: Vec<_> = self.items.iter().filter(|o| o.is_local() && o.album_id == t.album_id).map(|o| o.path.clone().into()).collect();
+                files.sort();
+                files.dedup();
+                if !out.contains(&files) {
+                    out.push(files);
+                }
+            }
+        }
+        out
+    }
+
     /// Track that would play after the current one (for gapless preloading).
     pub fn peek_next(&self) -> Option<&Track> {
         if self.repeat == Repeat::One {
@@ -315,6 +338,39 @@ impl Queue {
         }
     }
 
+    /// The `from`-th entry of [`Queue::upcoming`] goes to the `to`-th place in it.
+    pub fn move_upcoming(&mut self, from: usize, to: usize) {
+        let n = self.up_next.len() + self.order.len().saturating_sub(self.pos + 1);
+        let Some(t) = self.upcoming(usize::MAX).get(from).map(|t| (*t).clone()) else { return };
+        let (to, queued) = (to.min(n - 1), self.up_next.len());
+        if from == to {
+            return;
+        }
+        // Within a shuffled list only the order changes: the list stays as it is.
+        if self.shuffle && from >= queued && to >= queued {
+            let at = |i: usize| self.pos + 1 + i - queued;
+            let item = self.order.remove(at(from));
+            return self.order.insert(at(to), item);
+        }
+        self.remove_upcoming(from);
+        let queued = self.up_next.len();
+        // (From the list to just behind the queued songs it stays in the list, and the other
+        // way round it stays queued: a queued song plays even when the list is changed.)
+        if to < queued || (to == queued && from < queued + 1) {
+            return self.up_next.insert(to, t);
+        }
+        let place = (self.pos + 1 + to - queued).min(self.order.len());
+        // (Before Smart Shuffle's picks, the list's tail.)
+        let item = if self.shuffle { self.items.len() - self.picks } else { place };
+        self.items.insert(item, t);
+        for o in &mut self.order {
+            if *o >= item {
+                *o += 1;
+            }
+        }
+        self.order.insert(place, item);
+    }
+
     pub fn clear_upcoming(&mut self) {
         self.up_next.clear();
         let keep = self.pos + 1;
@@ -370,6 +426,65 @@ mod tests {
         assert_eq!(title(q.next(true)), "first");
         let (at, queued) = q.queued();
         assert_eq!((at, queued.len()), (1, 2), "saved after t0: the one playing and the one waiting");
+    }
+
+    #[test]
+    fn a_song_is_moved_to_any_place_in_the_queue() {
+        // Every move, unshuffled, shuffled and with recommended songs, against a plain list.
+        for (shuffle, picks, queued) in [(false, 0, 0), (false, 0, 2), (true, 0, 0), (true, 0, 2), (true, 2, 1)] {
+            for from in 0..8 {
+                for to in 0..8 {
+                    let mut q = Queue::default();
+                    q.set(tracks(7), 2);
+                    if shuffle {
+                        q.set_shuffle(true);
+                    }
+                    if picks > 0 {
+                        q.set_smart(true, (0..picks).map(|i| Track { title: format!("p{i}"), path: format!("/p/{i}"), ..Default::default() }).collect());
+                    }
+                    q.next(false);
+                    for i in 0..queued {
+                        q.add_next(Track { title: format!("q{i}"), path: format!("/q/{i}"), ..Default::default() });
+                    }
+                    let up = |q: &Queue| q.upcoming(99).iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+                    let (mut want, now, listed) = (up(&q), title(q.current()), q.list().len());
+                    q.move_upcoming(from, to);
+                    if from < want.len() {
+                        let t = want.remove(from);
+                        want.insert(to.min(want.len()), t);
+                    }
+                    assert_eq!(up(&q), want, "{from} to {to}, shuffle {shuffle}, {picks} picks, {queued} queued");
+                    assert_eq!(title(q.current()), now);
+                    assert_eq!(q.picks, q.items.iter().filter(|t| t.title.starts_with('p')).count(), "picks {from} {to}");
+                    assert!(q.items[q.items.len() - q.picks..].iter().all(|t| t.title.starts_with('p')));
+                    assert!(q.list().len().abs_diff(listed) <= 1);
+                    for w in want {
+                        assert_eq!(title(q.next(false)), w);
+                    }
+                }
+            }
+        }
+        // Unshuffled it's the list itself that changes, so it's the same after a restart.
+        let mut q = Queue::default();
+        q.set(tracks(4), 0);
+        q.move_upcoming(2, 0);
+        assert_eq!(q.list().iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["t0", "t3", "t1", "t2"]);
+    }
+
+    #[test]
+    fn an_album_in_order_is_one_and_a_mix_is_not() {
+        let song = |album: &str, n: u32| Track { path: format!("/{album}/{n}"), album: album.into(), album_id: album.into(), ..Default::default() };
+        let mut q = Queue::default();
+        q.set(vec![song("A", 1), song("A", 2), song("B", 1), song("B", 2), song("A", 9), song("C", 1), song("", 1), song("", 2)], 1);
+        let names = |q: &Queue| q.albums().iter().map(|a| a.len()).collect::<Vec<_>>();
+        assert_eq!(names(&q), [3, 2], "A until its end, then B");
+        q.jump(2);
+        assert_eq!(names(&q), [0; 0], "one song of A between others, then one of C");
+        q.jump(1);
+        assert_eq!(names(&q), [0; 0], "no album at all isn't one");
+        q.set(vec![song("A", 1), song("A", 2)], 0);
+        q.set_shuffle(true);
+        assert_eq!(names(&q), [0; 0]);
     }
 
     #[test]

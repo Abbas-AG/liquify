@@ -64,6 +64,9 @@ pub(crate) fn refresh(c: &mut Ctx) {
             viz.running = true;
             viz.at = Instant::now();
             viz.timer.start(slint::TimerMode::Repeated, STEP, tick);
+            if let Some(ui) = c.ui() {
+                ui.global::<State>().set_viz_running(true);
+            }
         }
     });
 }
@@ -84,7 +87,11 @@ fn tick() {
                 viz.shown = out;
                 ui.global::<State>().set_bass(out);
             }
+            // (The snow moves in the same frame.)
+            let s = ui.global::<State>();
+            s.set_viz_step(s.get_viz_step().wrapping_add(1));
             if !want && out == 0.0 {
+                s.set_viz_running(false);
                 viz.running = false;
                 viz.timer.stop();
             }

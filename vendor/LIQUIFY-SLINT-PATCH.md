@@ -57,6 +57,12 @@ way to ask for it per element.
   the next clock step, so each change of a value under `animate { duration: 0ms }` drew one
   more frame, and one more for every such property bound to it.
 
+- The same file, `AnimatedBindingCallable::evaluate` (since Liquify 0.5.4): an animated
+  property at rest, worked out again to the value it has, stays at rest without reading the
+  clock. And `animations.rs`, `animation_tick`: `animation-tick()` read in a callback asks for
+  no frame of its own. Measured on a 240 Hz screen (nested KWin): the bass light drew 115
+  frames a second for its 60 steps, the snow 111.
+
 ## i-slint-renderer-femtovg
 
 - `itemrenderer.rs`, `blur_backdrop`: an item with `glass-material` set draws

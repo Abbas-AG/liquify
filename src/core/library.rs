@@ -80,6 +80,42 @@ pub struct HistoryEntry {
 
 pub struct Library {
     conn: Connection,
+    /// Its file was damaged: this is a new one, with what could be read of the old.
+    pub rescued: bool,
+    /// Its file can't be written: this is a copy in memory.
+    pub unsaved: bool,
+}
+
+/// The library's file itself is damaged (not a full drive, a lock or a missing permission).
+fn damaged(e: &anyhow::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    e.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code()).is_some_and(|c| matches!(c, DatabaseCorrupt | NotADatabase))
+}
+
+/// Beside a library found damaged while it was in use: the next start rescues it.
+fn damage_note(path: &Path) -> PathBuf {
+    path.with_extension("damaged")
+}
+
+/// Reads through the library's file, at most once a week; damage only shows where it's read, so
+/// it could go on for months while songs and playlists went missing.
+pub fn check_file(path: &Path) -> Result<()> {
+    let week = 7 * 86_400;
+    let conn = Connection::open(path)?;
+    let fresh: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM kv WHERE key='checked_at' AND value + ?1 > CAST(strftime('%s','now') AS INTEGER))", [week], |r| r.get(0)).unwrap_or(false);
+    if fresh {
+        return Ok(());
+    }
+    let found: Result<String> = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0)).map_err(Into::into);
+    match found {
+        Ok(ok) if ok == "ok" => drop(conn.execute("INSERT OR REPLACE INTO kv(key,value) VALUES('checked_at', strftime('%s','now'))", [])?),
+        Err(e) if !damaged(&e) => return Err(e),
+        bad => {
+            log::warn!("the library's file is damaged ({bad:?}): the next start makes a new one from it");
+            std::fs::write(damage_note(path), "")?;
+        }
+    }
+    Ok(())
 }
 
 pub fn is_audio(p: &Path) -> bool {
@@ -89,7 +125,7 @@ pub fn is_audio(p: &Path) -> bool {
         .unwrap_or(false)
 }
 
-fn mtime(p: &Path) -> i64 {
+pub fn mtime(p: &Path) -> i64 {
     std::fs::metadata(p)
         .and_then(|m| m.modified())
         .ok()
@@ -178,8 +214,74 @@ impl Library {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
-        let conn = Connection::open(path)?;
-        Self::init(conn)
+        let found = damage_note(path).exists();
+        let e = match Connection::open(path).map_err(Into::into).and_then(Self::init) {
+            Ok(l) if !found => return Ok(l),
+            Err(e) if !damaged(&e) => e,
+            bad => {
+                drop(bad); // (Its connection, too: the rescue wants the file to itself.)
+                match Self::rescue(path) {
+                    Ok(l) => return Ok(l),
+                    Err(e) => e,
+                }
+            }
+        };
+        // Nothing can be written there (a full drive, most likely). Music still plays, from a
+        // copy in memory; the file stays as it is.
+        log::warn!("the library can't be written, so nothing new is kept this time: {e:#}");
+        let mut l = Self::init(Connection::open_in_memory()?)?;
+        l.unsaved = true;
+        l.copy_from(path)?;
+        Ok(l)
+    }
+
+    /// The damaged file is put aside (never deleted), and what can be read of it goes into a
+    /// new one, which takes its place once it's whole.
+    fn rescue(path: &Path) -> Result<Self> {
+        let secs = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let aside = path.with_file_name(format!("library.damaged-{secs}.sqlite3"));
+        let with = |p: &Path, end: &str| PathBuf::from(format!("{}{end}", p.display()));
+        let fresh = path.with_extension("new");
+        for end in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(with(&fresh, end));
+        }
+        let saved = {
+            let new = Self::init(Connection::open(&fresh)?)?;
+            let saved = new.copy_from(path)?;
+            new.conn.execute_batch("PRAGMA journal_mode=DELETE")?;
+            saved
+        };
+        std::fs::rename(path, &aside)?;
+        for end in ["-wal", "-shm"] {
+            let _ = std::fs::rename(with(path, end), with(&aside, end));
+        }
+        std::fs::rename(&fresh, path)?;
+        let _ = std::fs::remove_file(damage_note(path));
+        log::warn!("the library's file was damaged; it's kept as {}, and a new one has {}", aside.display(), saved.join(", "));
+        let mut new = Self::init(Connection::open(path)?)?;
+        new.rescued = true;
+        Ok(new)
+    }
+
+    /// What can be read of the library at `path`; says how much that was.
+    fn copy_from(&self, path: &Path) -> Result<Vec<String>> {
+        let mut saved = vec![];
+        let Ok(old) = Connection::open(path) else { return Ok(saved) };
+        // (No other connection: its index of the newest changes needs no file of its own then.)
+        let _ = old.execute_batch("PRAGMA locking_mode=EXCLUSIVE");
+        let tx = self.conn.unchecked_transaction()?;
+        for table in ["tracks", "playlists", "playlist_tracks", "saved_tracks", "history", "kv", "loudness", "lyrics_cache"] {
+            // From both ends, up to the damage.
+            for order in ["ASC", "DESC"] {
+                if let Err(e) = copy_rows(&old, &self.conn, table, order) {
+                    log::info!("{table}, {order}: {e:#}");
+                }
+            }
+            let n: i64 = self.conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            saved.push(format!("{n} {table}"));
+        }
+        tx.commit()?;
+        Ok(saved)
     }
 
     #[cfg_attr(not(test), allow(dead_code))]
@@ -205,6 +307,7 @@ impl Library {
                pos INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS lyrics_cache(key TEXT PRIMARY KEY, json TEXT NOT NULL,
                fetched_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
+             CREATE TABLE IF NOT EXISTS loudness(key TEXT PRIMARY KEY, stamp INTEGER NOT NULL, lufs REAL NOT NULL, peak REAL NOT NULL, secs REAL NOT NULL);
              CREATE TABLE IF NOT EXISTS kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS history(id INTEGER PRIMARY KEY, played_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
                source TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, target TEXT NOT NULL);
@@ -227,7 +330,7 @@ impl Library {
                  COMMIT;",
             )?;
         }
-        Ok(Self { conn })
+        Ok(Self { conn, rescued: false, unsaved: false })
     }
 
     pub fn upsert(&self, t: &LocalTrack, mtime: i64) -> Result<i64> {
@@ -345,6 +448,15 @@ impl Library {
         Ok(())
     }
 
+    /// A song's measured loudness (LUFS, peak, seconds), when its file's date is still `stamp`.
+    pub fn loudness_get(&self, key: &str, stamp: i64) -> Result<Option<(f32, f32, f32)>> {
+        Ok(self.conn.query_row("SELECT lufs, peak, secs FROM loudness WHERE key=?1 AND stamp=?2", params![key, stamp], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
+    }
+    pub fn loudness_put(&self, key: &str, stamp: i64, (lufs, peak, secs): (f32, f32, f32)) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO loudness(key,stamp,lufs,peak,secs) VALUES(?1,?2,?3,?4,?5)", params![key, stamp, lufs, peak, secs])?;
+        Ok(())
+    }
+
     pub fn lyrics_get(&self, key: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT json FROM lyrics_cache WHERE key=?1", [key], |r| r.get(0)).optional()?)
     }
@@ -445,6 +557,25 @@ impl Library {
         Ok(self.conn.query_row("SELECT * FROM tracks WHERE path=?1", [path], row_to_track).optional()?)
     }
 
+}
+
+/// `table`'s rows that `from` still gives and `to` hasn't got.
+fn copy_rows(from: &Connection, to: &Connection, table: &str, order: &str) -> Result<()> {
+    let mut old = from.prepare(&format!("SELECT rowid AS row, * FROM {table} ORDER BY rowid {order}"))?;
+    let known: Vec<String> = to.prepare(&format!("SELECT * FROM {table} LIMIT 0"))?.column_names().map(|c| c.to_string()).collect();
+    let columns: Vec<(usize, String)> = old.column_names().enumerate().map(|(i, c)| (i, c.to_string())).filter(|(_, c)| known.contains(c) || (c == "row" && !known.contains(&"id".to_string()))).collect();
+    let names: Vec<&str> = columns.iter().map(|(_, c)| if c == "row" { "rowid" } else { c }).collect();
+    let mut put = to.prepare(&format!("INSERT OR IGNORE INTO {table}({}) VALUES({})", names.join(","), vec!["?"; names.len()].join(",")))?;
+    let mut rows = old.query([])?;
+    while let Some(r) = rows.next()? {
+        let values = columns.iter().map(|(i, _)| r.get::<_, rusqlite::types::Value>(*i)).collect::<rusqlite::Result<Vec<_>>>()?;
+        match put.execute(rusqlite::params_from_iter(values)) {
+            // (A place in a playlist whose song is lost goes, too.)
+            Err(e) if e.sqlite_error_code() != Some(rusqlite::ErrorCode::ConstraintViolation) => return Err(e.into()),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// One scan or import at a time: a scan would read files still being copied.
@@ -654,6 +785,83 @@ mod tests {
         let rep = scan(&l, &root).unwrap();
         std::fs::set_permissions(&a, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!((rep.scanned, rep.removed), (0, 1), "only the one that was deleted");
+    }
+
+    /// A full drive kept Liquify from starting at all. (Here: the file the database needs
+    /// beside it can't be made.)
+    #[cfg(unix)]
+    #[test]
+    fn a_library_that_cant_be_written_still_opens_with_everything_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite3");
+        {
+            let l = Library::open(&path).unwrap();
+            let id = l.upsert(&t("One"), 1).unwrap();
+            let p = l.create_playlist("Mine").unwrap();
+            l.playlist_add(p, &[id]).unwrap();
+        }
+        let before = std::fs::read(&path).unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.path().join("library.sqlite3-shm")).unwrap();
+        let l = Library::open(&path).unwrap();
+        assert!(l.unsaved && !l.rescued);
+        let p = &l.playlists().unwrap()[0];
+        assert_eq!((p.name.as_str(), l.playlist_tracks(p.id).unwrap()[0].title.as_str()), ("Mine", "One"));
+        l.kv_put("works", "yes").unwrap();
+        drop(l);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        std::fs::remove_file(dir.path().join("library.sqlite3-shm")).unwrap();
+        // Damaged as well, and no room for a new one: the damaged one stays where it is.
+        std::fs::write(damage_note(&path), "").unwrap();
+        std::fs::create_dir(dir.path().join("library.new")).unwrap();
+        let l = Library::open(&path).unwrap();
+        assert!(l.unsaved && l.tracks(None).unwrap().len() == 1);
+        assert_eq!(std::fs::read(&path).unwrap(), before);
+        assert!(damage_note(&path).exists());
+    }
+
+    #[test]
+    fn a_damaged_library_is_rescued_and_kept_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("library.sqlite3");
+        let aside = || std::fs::read_dir(dir.path()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("library.damaged-") && e.file_name().to_string_lossy().ends_with(".sqlite3")).count();
+        {
+            let l = Library::open(&path).unwrap();
+            let tx = l.conn.unchecked_transaction().unwrap();
+            let ids: Vec<i64> = (0..3000).map(|i| l.upsert(&t(&format!("a song with a long enough title, number {i}")), 1).unwrap()).collect();
+            let p = l.create_playlist("Kept").unwrap();
+            l.playlist_add(p, &[ids[0], ids[2999], ids[1]]).unwrap();
+            tx.commit().unwrap();
+            l.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
+        }
+        check_file(&path).unwrap();
+        assert!(!Library::open(&path).unwrap().rescued, "nothing wrong with it");
+        // Pages in the middle of the songs overwritten: it opens, and only the check sees it.
+        let mut b = std::fs::read(&path).unwrap();
+        let mid = b.len() / 2 / 4096 * 4096;
+        b[mid..mid + 3 * 4096].fill(0xA5);
+        std::fs::write(&path, &b).unwrap();
+        check_file(&path).unwrap();
+        assert!(!damage_note(&path).exists(), "looked at this week");
+        Connection::open(&path).unwrap().execute("DELETE FROM kv", []).unwrap();
+        check_file(&path).unwrap();
+        assert!(damage_note(&path).exists());
+        let l = Library::open(&path).unwrap();
+        assert!(l.rescued && aside() == 1);
+        let left = l.tracks(None).unwrap().len();
+        assert!((2000..3000).contains(&left), "{left}");
+        let p = &l.playlists().unwrap()[0];
+        let songs: Vec<String> = l.playlist_tracks(p.id).unwrap().into_iter().map(|t| t.title[32..].to_string()).collect();
+        assert_eq!((p.name.as_str(), songs), ("Kept", vec![" number 0".to_string(), " number 2999".into(), " number 1".into()]));
+        drop(l);
+        assert!(!Library::open(&path).unwrap().rescued, "once");
+        // No database at all: a new, empty one, and Liquify starts.
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        std::fs::write(&path, vec![7u8; 9000]).unwrap();
+        assert!(Library::open(&path).unwrap().rescued && aside() == 2);
+        // Something else in the way isn't damage.
+        let other = dir.path().join("dir.sqlite3");
+        std::fs::create_dir(&other).unwrap();
+        assert!(Library::open(&other).unwrap().unsaved && other.is_dir() && aside() == 2);
     }
 
     #[test]

@@ -349,6 +349,7 @@ pub(crate) fn wire(ui: &AppWindow) {
         });
     });
     s.on_queue_remove(|i| on(move |c| c.svc.player.local_remove(i as usize)));
+    s.on_queue_move(|from, to| on(move |c| c.svc.player.local_move(from.max(0) as usize, to.max(0) as usize)));
     s.on_queue_clear(|| on(move |c| c.svc.player.local_clear()));
     s.on_toggle_mini(|| on(toggle_mini));
     s.on_window_drag(|| on(window_drag));
@@ -452,6 +453,25 @@ pub(crate) fn wire(ui: &AppWindow) {
             }
         })
     });
+    s.on_detail_export(|| {
+        on(move |c| {
+            let Some(id) = c.detail.local_playlist else { return };
+            let lib = c.svc.library.clone();
+            // Beside the MP3s Liquify saves, in the Music folder.
+            let dir = crate::core::mp3::export_dir().with_file_name("Playlists");
+            c.spawn(async move { tokio::task::spawn_blocking(move || crate::core::m3u::export(&lib, id, &dir)).await? }, |c, r| match r {
+                Ok(file) => {
+                    let msg = format!("Saved as {}", file.display());
+                    if cfg!(target_os = "android") {
+                        return c.toast(msg, false);
+                    }
+                    c.toast_link(msg, "Show", file.parent().unwrap_or(&file).to_string_lossy().into_owned());
+                }
+                Err(e) => c.error(e),
+            });
+        })
+    });
+    s.on_import_playlist(|| on(|c| import_playlists(c, None)));
     s.on_detail_delete(|| {
         on(move |c| {
             let Some(id) = c.detail.local_playlist else { return };
@@ -553,7 +573,10 @@ pub(crate) fn wire(ui: &AppWindow) {
             }
             match name.as_str() {
                 "match-rate" => c.svc.player.set_match_rate(v),
-                "normalisation" => restart_engine_if_premium(c),
+                "normalisation" => {
+                    c.svc.player.set_even_loudness(v);
+                    restart_engine_if_premium(c);
+                },
                 "blur" => c.toast("The translucent window applies the next time Liquify starts", false),
                 _ => {}
             }
@@ -2799,6 +2822,45 @@ fn toggle_maximized(c: &mut Ctx) {
     {
         use slint::winit_030::WinitWindowAccessor;
         ui.window().with_winit_window(|w| w.set_maximized(!w.is_maximized()));
+    }
+}
+
+/// Playlist files made into local playlists; None: asks which.
+pub(crate) fn import_playlists(c: &mut Ctx, files: Option<Vec<String>>) {
+    let lib = c.svc.library.clone();
+    c.spawn(
+        async move {
+            let files = match files {
+                Some(f) => f,
+                None => crate::system::portal::choose("Import playlists (M3U)", false, true).await?,
+            };
+            tokio::task::spawn_blocking(move || files.iter().map(|f| crate::core::m3u::import(&lib, std::path::Path::new(f))).collect::<Result<Vec<_>, _>>()).await?
+        },
+        playlists_imported,
+    );
+}
+
+/// The playlist opens (when it's one), with word of the songs that weren't found.
+fn playlists_imported(c: &mut Ctx, r: anyhow::Result<Vec<crate::core::m3u::Imported>>) {
+    let done = match r {
+        Ok(d) if d.is_empty() => return, // cancelled
+        Ok(d) => d,
+        Err(e) => {
+            pages::refresh_local_if_open(c);
+            return c.error(e);
+        }
+    };
+    let (songs, missing) = done.iter().fold((0, 0), |(s, m), d| (s + d.songs, m + d.missing));
+    let gone = if missing > 0 { format!("; {missing} not found on this device") } else { String::new() };
+    match &done[..] {
+        [one] => {
+            c.navigate(Page::LocalPlaylist(one.id), true);
+            c.toast(format!("“{}” imported: {}{gone}", one.name, crate::core::model::songs(songs)), false);
+        }
+        many => {
+            pages::refresh_local_if_open(c);
+            c.toast(format!("{} playlists imported: {}{gone}", many.len(), crate::core::model::songs(songs)), false);
+        }
     }
 }
 

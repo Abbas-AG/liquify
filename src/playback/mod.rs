@@ -11,6 +11,7 @@
 pub mod dsp;
 pub mod effects;
 pub mod elsewhere;
+pub mod level;
 pub mod local;
 pub mod queue;
 #[cfg(not(target_os = "linux"))]
@@ -404,6 +405,7 @@ pub struct Player {
     youtube_all: Arc<std::sync::atomic::AtomicBool>,
     pub effects: effects::Effects,
     local: LocalAudio,
+    level: level::Leveller,
     /// Counts what's asked to play: a song still on its way when something else was picked
     /// finds it moved on, and doesn't start.
     turn: Arc<std::sync::atomic::AtomicU64>,
@@ -451,7 +453,8 @@ impl Player {
         let tx = ev_tx.clone();
         // With effects on, local files play into the effects chain.
         let device = if settings.effects.enabled && !dsp::IN_APP_EFFECTS { effects::SINK.to_string() } else { settings.output_device.clone() };
-        let local = LocalAudio::new(Arc::new(move |e| drop(tx.send(Ev::Local(e)))), local_volume, device, settings.match_sample_rate);
+        let level = level::Leveller::new(library.clone(), settings.normalisation);
+        let local = LocalAudio::new(Arc::new(move |e| drop(tx.send(Ev::Local(e)))), local_volume, device, settings.match_sample_rate, level.clone());
         local.crossfade(settings.crossfade());
         let fx = effects::Effects::new();
         dsp::set_effects(&settings.effects);
@@ -482,6 +485,7 @@ impl Player {
             youtube_all: Arc::new(settings.youtube_all.into()),
             effects: fx,
             local,
+            level,
             inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, last_load: None })),
             turn: Default::default(),
             np_tx: Arc::new(np_tx),
@@ -620,6 +624,7 @@ impl Player {
             let mut g = self.inner.lock();
             g.loading = true;
             g.resuming = from > 0;
+            self.level.set_albums(g.queue.albums());
         }
         if t.is_local() {
             return self.local.load(PathBuf::from(&t.path), from, true);
@@ -1101,6 +1106,7 @@ impl Player {
                     show_own(inner, &t, duration_ms);
                     inner.np.restored = false;
                     let next = inner.queue.peek_next().cloned();
+                    self.level.set_albums(inner.queue.albums());
                     self.set_next_own(next.as_ref());
                     Self::show_stand_in(inner);
                     started = true;
@@ -2784,6 +2790,7 @@ impl Player {
                     g.queue.set_shuffle(on);
                     g.np.shuffle = on;
                     g.np.smart = g.queue.smart;
+                    self.level.set_albums(g.queue.albums());
                     g.queue.peek_next().cloned()
                 };
                 self.set_next_own(next.as_ref());
@@ -2959,6 +2966,16 @@ impl Player {
         self.notice(Notice::QueueChanged);
     }
 
+    pub fn local_move(&self, from: usize, to: usize) {
+        let next = {
+            let mut g = self.inner.lock();
+            g.queue.move_upcoming(from, to);
+            g.queue.peek_next().cloned()
+        };
+        self.set_next_own(next.as_ref());
+        self.notice(Notice::QueueChanged);
+    }
+
     pub fn local_clear(&self) {
         let mut g = self.inner.lock();
         g.queue.clear_upcoming();
@@ -3049,6 +3066,10 @@ impl Player {
     /// Search Spotify's own search page (Free route), see `Engine::web_search`.
     pub async fn web_search(&self, q: &str) -> Result<tokio::sync::mpsc::UnboundedReceiver<Value>> {
         self.engine.web_search(q).await
+    }
+    /// Every song Liquify plays itself at the same loudness (see level.rs).
+    pub fn set_even_loudness(&self, on: bool) {
+        self.level.set_on(on);
     }
     pub fn set_match_rate(&self, on: bool) {
         self.local.match_rate(on);

@@ -970,7 +970,15 @@ export component LocalPage inherits Rectangle {
                         height: 44px;
                         ToolbarButton { label: "Rescan"; icon: Icons.refresh; size: 38px; icon-size: 17px; clicked => { State.rescan(); } }
                         // A phone keeps the whole title: its buttons are their icons.
-                        ToolbarButton { text: State.phone ? "" : "Import"; label: "Import"; icon: Icons.import; size: 38px; icon-size: 16px; clicked => { State.import-files(false); } }
+                        // (On the Playlists tab: a playlist file. A phone can't pick files yet.)
+                        if State.local-tab != "playlists" || !State.phone: ToolbarButton {
+                            text: State.phone ? "" : "Import";
+                            label: State.local-tab == "playlists" ? "Import a playlist file (M3U)" : "Import";
+                            icon: Icons.import;
+                            size: 38px;
+                            icon-size: 16px;
+                            clicked => { if State.local-tab == "playlists" { State.import-playlist(); } else { State.import-files(false); } }
+                        }
                         if State.local-tab == "playlists": ToolbarButton { text: State.phone ? "" : "New"; label: "New playlist"; icon: Icons.plus; size: 38px; icon-size: 16px; clicked => { State.new-playlist(); } }
                     }
                 }
@@ -1059,8 +1067,14 @@ component DetailHeader inherits Rectangle {
     // The buttons with their words when they fit beside Play, else as icons (Download made
     // the row run out of a small window).
     property <length> words-w: 126px + 8px + (State.d-can-shuffle ? 104px : 0px) + (State.d-can-smart ? 150px : 0px) + (State.d-can-save ? 40px : 0px)
-        + (State.d-can-download ? 120px : 0px) + (State.d-can-rename ? 88px : 0px) + (State.d-can-delete ? 80px : 0px);
+        + (State.d-can-download ? 120px : 0px) + (State.d-can-rename ? 112px : 0px) + (State.d-can-export ? 40px : 0px) + (State.d-can-delete ? 104px : 0px);
     property <bool> words: col.width >= root.words-w;
+    // Delete waits for its second press. (Its question takes the other buttons' room where
+    // there's little.)
+    property <bool> sure;
+    property <bool> others: root.words || !root.sure;
+    property <string> of: State.d-title;
+    changed of => { root.sure = false; }
     col := VerticalLayout {
         x: narrow ? Page.side : art.x + art.width + 30px;
         y: narrow ? art.y + art.height + 18px : 40px;
@@ -1088,8 +1102,8 @@ component DetailHeader inherits Rectangle {
             GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.on-accent; elevated: true; spinning: State.d-starting == "play"; success: State.d-play-ok; clicked => { State.detail-play(); } }
             if State.d-can-shuffle || State.d-can-smart || State.d-can-save || State.d-can-rename || State.d-can-delete || State.d-can-download: GlassToolbar {
                 height: 44px;
-                if State.d-can-shuffle: ToolbarButton { text: root.words ? "Shuffle" : ""; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
-                if State.d-can-smart: ToolbarButton { text: root.words ? "Smart Shuffle" : ""; label: "Smart Shuffle: shuffle with recommended songs mixed in"; icon: Icons.shuffle-smart; size: 38px; icon-size: 17px; spinning: State.d-starting == "smart"; success: State.d-shuffle-ok; clicked => { State.detail-smart(); } }
+                if State.d-can-shuffle && root.others: ToolbarButton { text: root.words ? "Shuffle" : ""; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
+                if State.d-can-smart && root.others: ToolbarButton { text: root.words ? "Smart Shuffle" : ""; label: "Smart Shuffle: shuffle with recommended songs mixed in"; icon: Icons.shuffle-smart; size: 38px; icon-size: 17px; spinning: State.d-starting == "smart"; success: State.d-shuffle-ok; clicked => { State.detail-smart(); } }
                 if State.d-can-save: ToolbarButton {
                     label: State.d-saved ? "Remove from library" : "Save to library";
                     icon: State.d-saved ? Icons.heart-fill : Icons.heart;
@@ -1099,17 +1113,18 @@ component DetailHeader inherits Rectangle {
                     clicked => { State.detail-save(); }
                 }
                 if State.d-can-download: ToolbarButton { text: root.words ? "Download" : ""; label: "Download every song of this list"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.detail-download(); } }
-                if State.d-can-rename: ToolbarButton { text: "Rename"; size: 38px; clicked => { State.detail-rename(); } }
+                if State.d-can-rename && root.others: ToolbarButton { text: root.words ? "Rename" : ""; label: "Rename"; icon: Icons.edit; size: 38px; icon-size: 17px; clicked => { State.detail-rename(); } }
+                if State.d-can-export && root.others: ToolbarButton { label: "Save as a playlist file (M3U)"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.detail-export(); } }
                 if State.d-can-delete: ToolbarButton {
                     // There's no undo: it takes a second press.
-                    property <bool> sure;
-                    property <string> of: State.d-title;
-                    changed of => { self.sure = false; }
-                    text: self.sure ? "Really delete?" : "Delete";
+                    text: root.sure ? "Really delete?" : root.words ? "Delete" : "";
+                    label: root.sure ? "Really delete?" : "Delete";
+                    icon: Icons.trash;
                     size: 38px;
+                    icon-size: 17px;
                     tint: Theme.danger;
-                    clicked => { if self.sure { self.sure = false; State.detail-delete(); } else { self.sure = true; } }
-                    Timer { interval: 4s; running: parent.sure; triggered => { parent.sure = false; } }
+                    clicked => { if root.sure { root.sure = false; State.detail-delete(); } else { root.sure = true; } }
+                    Timer { interval: 4s; running: root.sure; triggered => { root.sure = false; } }
                 }
             }
         }
@@ -1729,7 +1744,7 @@ export component SettingsPage inherits Rectangle {
                             open(x, y) => { State.pick-bitrate(x, y); }
                         } }
                     }
-                    SettingRow { title: "Volume normalisation (Premium)"; detail: "Even out loudness between Spotify tracks."; GlassSwitch { label: "Volume normalisation (Premium)"; checked: State.s-normalisation; toggled(v) => { State.set-toggle("normalisation", v); } } }
+                    SettingRow { title: "Same loudness for every song"; detail: "Loud songs are turned down and quiet ones up, an album as a whole. For your own files, downloads, YouTube Music and Spotify Premium."; GlassSwitch { label: "Same loudness for every song"; checked: State.s-normalisation; toggled(v) => { State.set-toggle("normalisation", v); } } }
                     SettingRow { title: "Bit-perfect sample rate (local files)"; detail: "Reopen the output at each file's native rate instead of resampling."; GlassSwitch { label: "Bit-perfect sample rate (local files)"; checked: State.s-match-rate; toggled(v) => { State.set-toggle("match-rate", v); } } }
                     if !State.s-youtube-all: SettingRow {
                         title: "Songs Spotify doesn't have here";

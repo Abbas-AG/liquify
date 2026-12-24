@@ -202,6 +202,7 @@ export global State {
     in property <bool> d-can-shuffle: true;
     in property <bool> d-editable;          // own playlist: rows can be removed
     in property <bool> d-can-rename;
+    in property <bool> d-can-export;
     in property <bool> d-can-delete;
     // The open list's songs can be downloaded.
     in property <bool> d-can-download;
@@ -288,6 +289,9 @@ export global State {
     // The winter clock (seconds) the snowfall's timer moves on: the Christmas lights
     // twinkle with it (and stay still when it doesn't run).
     in-out property <float> winter-t;
+    // The bass visualizer's clock (src/ui/visualizer.rs): running, and its steps.
+    in property <bool> viz-running;
+    in-out property <int> viz-step;
     // The same clock in quarter seconds, for what may move in steps (the Christmas
     // lights): what follows it is drawn again 4 times a second, not 60.
     in-out property <float> winter-slow;
@@ -317,6 +321,7 @@ export global State {
     in-out property <string> np-panel;      // "" | queue | lyrics
     in property <[Row]> queue-rows;
     in property <string> queue-note;
+    in property <bool> queue-can-move;   // the queue is Liquify's own: its songs can be dragged
     in property <[LyricLine]> lyrics;
     in property <int> lyric-index: -1;
     in property <string> lyrics-status;
@@ -453,6 +458,7 @@ export global State {
     callback reco-refresh();
     callback detail-save();
     callback detail-rename();
+    callback detail-export();            // a local playlist as an M3U file
     callback detail-delete();
     callback detail-download();
     // ------------------------------------------------------------ Downloads (pages.rs downloads)
@@ -504,6 +510,7 @@ export global State {
     callback queue-play(int);
     callback queue-remove(int);
     callback queue-clear();
+    callback queue-move(int, int);       // from, to
     callback toggle-mini();
     // Liquify's own title bar (a computer): the window is maximized, and what its buttons
     // and its empty top edge do.
@@ -543,6 +550,7 @@ export global State {
     callback prompt-accept(string);
     callback prompt-cancel();
     callback new-playlist();
+    callback import-playlist();          // an M3U file as a local playlist
 
     callback set-device(int);
     callback set-bitrate(int);

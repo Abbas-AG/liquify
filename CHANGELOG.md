@@ -4,10 +4,18 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 ## Unreleased
 
+- **Same loudness for every song** (Settings → Playback, off at first): your own files, downloads and YouTube Music songs all play at one level, by their ReplayGain tags or measured once by Liquify; an album played in order keeps its quiet and loud songs as they are. Until now it was only for Spotify Premium.
+- **Drag songs around in the queue** by the grip at the end of each, with the mouse or a finger. (Spotify's own queue can't be changed from outside.)
+- **Playlist files (M3U)**: a local playlist saves as one (its page, the button beside Rename), and Local Music → Playlists → Import makes one into a local playlist. Songs from another computer's list are found by their folders and names.
 - **Playing music draws a third as often**: each step of the progress bar redrew the whole window three times. Once is enough, which more than halves the drawing work while a song plays and nothing else moves (snow, the bass light).
 - **A long list goes on after a restart**: from the 501st song of a list on (Liked Songs, say), nothing came after the song that was playing.
 - **The song playing stays marked in its list** when Spotify plays it under its other ID: the mark went away with the next heart or download.
 - **An unplugged music drive keeps its songs in Local Music and in your playlists**, also when it leaves an empty folder behind, and so does a folder that can't be read for a moment.
+- **Snow and the bass light move together**: on a screen faster than 60 Hz each redrew the whole window on its own, and the snow kept its clock running beneath the full player.
+- **A damaged library file no longer keeps Liquify from starting**: what can be read of your playlists, songs and history moves to a new file, and the old one is kept. Liquify looks for such damage once a week.
+- **A full drive no longer keeps Liquify from starting**: it opens with your library as it is, and says that changes can't be saved.
+- **A local playlist's buttons fit a phone**: Delete was outside the screen, beyond Rename.
+- **One odd value in the settings file costs that setting, not all of them.**
 - **A music folder you emptied is empty in Local Music too**: Liquify now tells it apart from an unplugged drive's empty folder, also for a drive inside a music folder.
 - **The sleep timer goes by the clock**: the time the computer was suspended didn't count.
 - **Taking a music folder off the list takes its songs along**: they stayed in Local Music for good. Songs in one of your local playlists stay.

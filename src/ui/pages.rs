@@ -1060,6 +1060,7 @@ fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     s.set_d_can_shuffle(true);
     s.set_d_editable(false);
     s.set_d_can_rename(false);
+    s.set_d_can_export(false);
     s.set_d_can_delete(false);
     s.set_d_rows_title(ss(""));
     s.set_d_cards_title(ss(""));
@@ -1726,6 +1727,7 @@ fn local_playlist(c: &mut Ctx, id: i64) {
             s.set_d_editable(true);
             s.set_d_can_rename(true);
             s.set_d_can_delete(true);
+            s.set_d_can_export(cfg!(not(target_os = "android")));
             c.detail.editable = true;
             let total: u64 = tracks.iter().map(|t| t.duration_ms).sum();
             s.set_d_meta(ss(format!("{} · {}", crate::core::model::songs(tracks.len()), model::fmt_total(total))));

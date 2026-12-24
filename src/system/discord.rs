@@ -149,16 +149,20 @@ fn run(rt: tokio::runtime::Handle, mut np: watch::Receiver<NowPlaying>) {
     loop {
         // Nothing playing and nothing shown: asleep until the song changes (no wake-ups);
         // else a look every second (a pause's minute, a seek), or at once on a change.
-        let woke = rt.block_on(async {
-            if idle {
+        // (A task of the runtime's: at quit it's cancelled. A timer used here, on this thread,
+        // panicked when the runtime was closing.)
+        let look = rt.spawn(async move {
+            let open = if idle {
                 np.changed().await.is_ok()
             } else {
                 !matches!(tokio::time::timeout(Duration::from_secs(1), np.changed()).await, Ok(Err(_)))
-            }
+            };
+            open.then_some(np)
         });
-        if !woke {
+        let Ok(Some(back)) = rt.block_on(look) else {
             return; // (Liquify is closing.)
-        }
+        };
+        np = back;
         let cur = np.borrow_and_update().clone();
         let on = ENABLED.load(Ordering::Relaxed);
         paused_at = if cur.playing { None } else { paused_at.or(Some(Instant::now())) };
@@ -225,6 +229,21 @@ mod tests {
         assert!(same(&s(false, 10_000), &s(false, 90_000)), "paused: no bar, nothing to move");
         assert!(!same(&s(true, 10_000), &s(false, 10_000)));
         assert!(!same(&s(true, 10_000), &None) && same(&None, &None));
+    }
+
+    #[test]
+    fn the_status_thread_ends_quietly_when_liquify_quits_mid_song() {
+        // (Not connected to a real Discord: turned off.)
+        ENABLED.store(false, Ordering::Relaxed);
+        let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+        let np = NowPlaying { source: Source::Local, title: "Song".into(), playing: true, ..Default::default() };
+        let (tx, rx) = watch::channel(NowPlaying::default());
+        tx.send(np).unwrap();
+        let h = rt.handle().clone();
+        let t = std::thread::spawn(move || run(h, rx));
+        std::thread::sleep(Duration::from_millis(300));
+        rt.shutdown_timeout(Duration::from_secs(2));
+        assert!(t.join().is_ok(), "it panicked");
     }
 
     #[test]

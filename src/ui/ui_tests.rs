@@ -39,6 +39,7 @@ fn app() -> (AppWindow, Log) {
     record!(on_like_row, |l, i| "like {l} {i}");
     record!(on_set_volume, |v| "volume {v}");
     record!(on_like_current, | | "like-current");
+    record!(on_queue_move, |a, b| "queue-move {a} {b}");
     {
         // Where the menu opens doesn't matter here.
         let log = log.clone();
@@ -101,6 +102,13 @@ slint::slint! {
         animate fill { duration: 0ms; }
         pure callback drawn(float) -> float;
         out property <float> out: root.drawn(root.fill);
+        // Worked out from something that changes, with the same result.
+        property <float> same: root.value > -1 ? 1 : 2;
+        animate same { duration: 300ms; easing: ease-out; }
+        pure callback drawn-same(float) -> float;
+        out property <float> out-same: root.drawn-same(root.same);
+        out property <float> clock;
+        Timer { interval: 16ms; running: root.value > 0; triggered => { root.clock = animation-tick() / 1ms; } }
     }
 }
 
@@ -128,6 +136,35 @@ fn an_animation_of_no_length_needs_no_frame_after_it() {
             c.get_out();
         }
         assert_eq!(n.get(), 1);
+    }
+}
+
+/// The bass light and the snow drew two frames a step: every glass surface's glow was worked
+/// out again (to the same value) and read the clock, and so did the snow's own timer.
+#[test]
+fn a_value_that_stays_and_a_clock_read_by_a_timer_need_no_frame_after_them() {
+    INIT.with(|_| {});
+    let c = StillLab::new().unwrap();
+    c.on_drawn(|v| v);
+    let n = Rc::new(std::cell::Cell::new(0));
+    let n2 = n.clone();
+    c.on_drawn_same(move |v| {
+        n2.set(n2.get() + 1);
+        v
+    });
+    c.get_out_same();
+    for (i, v) in [0.25, 0.5, 0.75].into_iter().enumerate() {
+        n.set(0);
+        let before = c.get_clock();
+        c.set_value(v);
+        c.get_out_same();
+        for _ in 0..40 {
+            mock_elapsed_time(Duration::from_millis(10));
+            c.get_out_same();
+        }
+        assert!(n.get() <= 1, "step {i}: worked out {} times", n.get());
+        assert!(c.get_clock() > before);
+        assert!(!c.window().has_active_animations());
     }
 }
 
@@ -401,6 +438,106 @@ fn queue_rows_play_on_double_click() {
     let (x, y) = center(&find(&ui, "Up Second"));
     double_click(&ui, x - 100.0, y);
     assert_eq!(taken(&log), ["play-row queue 1"]);
+}
+
+/// The snow and the bass visualizer each had a clock: together they drew the window up to
+/// 120 times a second on a fast screen.
+#[test]
+fn the_snow_moves_with_the_bass_lights_steps() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    let moves = |ms: u64| {
+        let (mut last, mut n) = (s.get_winter_t(), 0);
+        for _ in 0..ms {
+            mock_elapsed_time(Duration::from_millis(1));
+            if s.get_winter_t() != last {
+                (last, n) = (s.get_winter_t(), n + 1);
+            }
+        }
+        n
+    };
+    assert!(moves(160) >= 9, "on its own clock");
+    s.set_viz_running(true);
+    mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(moves(160), 0, "only with the visualizer's steps");
+    s.set_viz_step(1);
+    assert_eq!(moves(5), 1);
+    s.set_viz_running(false);
+    assert!(moves(160) >= 9);
+    s.set_np_expanded(true);
+    settle();
+    assert_eq!(moves(160), 0, "nothing falls beneath the full player");
+}
+
+/// On a phone the last buttons of a local playlist were outside the screen: no Delete there.
+#[test]
+fn a_local_playlists_buttons_fit_a_narrow_phone() {
+    let (ui, log) = app();
+    ui.window().set_size(slint::LogicalSize::new(360.0, 780.0));
+    let s = ui.global::<State>();
+    let deleted = log.clone();
+    s.on_detail_delete(move || deleted.borrow_mut().push("delete".into()));
+    s.set_touch(true);
+    s.set_page("detail".into());
+    s.set_d_kind("Local playlist".into());
+    s.set_d_title("Evening drive".into());
+    s.set_d_can_shuffle(true);
+    s.set_d_can_smart(true);
+    s.set_d_can_rename(true);
+    s.set_d_can_delete(true);
+    settle();
+    let button = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).find(visible);
+    let inside = |label: &str| {
+        let (x, _, w, _) = rect(&button(label).unwrap_or_else(|| panic!("no {label}")));
+        assert!(x >= 0.0 && x + w <= 360.0, "{label}: {x} + {w}");
+    };
+    for l in ["Rename", "Delete"] {
+        inside(l);
+    }
+    let (x, y) = center(&button("Delete").unwrap());
+    click(&ui, x, y, 60);
+    settle();
+    assert!(taken(&log).is_empty(), "it asks first");
+    inside("Really delete?");
+    let (x, y) = center(&button("Really delete?").unwrap());
+    click(&ui, x, y, 60);
+    assert_eq!(taken(&log), ["delete"]);
+    settle();
+    inside("Rename");
+}
+
+#[test]
+fn a_queued_song_is_dragged_to_another_place_by_its_grip() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    let titles = ["One", "Two", "Three", "Four"];
+    let rows = || ModelRc::new(VecModel::from(titles.iter().enumerate().map(|(i, t)| row("queue", i as i32, t)).collect::<Vec<_>>()));
+    s.set_queue_rows(rows());
+    s.set_np_panel("queue".into());
+    s.set_np_expanded(true);
+    settle();
+    assert!(ElementHandle::find_by_accessible_label(&ui, "Move One").next().is_none(), "Spotify's queue isn't Liquify's to change");
+    s.set_queue_can_move(true);
+    for touch in [false, true] {
+        s.set_touch(touch);
+        settle();
+        let grip = |t: &str| center(&ElementHandle::find_by_accessible_label(&ui, &format!("Move {t}")).next().expect("a grip"));
+        let (x, y) = grip("One");
+        drag(&ui, x, y, x, y + 2.0 * 56.0 + 10.0);
+        assert_eq!(taken(&log), ["queue-move 0 2"]);
+        let (x, y) = grip("Four");
+        drag(&ui, x, y, x - 90.0, y - 900.0);
+        assert_eq!(taken(&log), ["queue-move 3 0"], "past the list's end it's the first");
+        drag(&ui, x, y, x, y - 20.0);
+        assert!(taken(&log).is_empty(), "back where it was");
+        // The queue moved on in the meantime: nothing is moved.
+        pointer(&ui, x, y, |position| WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y - 112.0) });
+        s.set_queue_rows(rows());
+        mock_elapsed_time(Duration::from_millis(16));
+        pointer(&ui, x, y - 112.0, |position| WindowEvent::PointerReleased { position, button: PointerEventButton::Left });
+        assert!(taken(&log).is_empty());
+    }
 }
 
 #[test]

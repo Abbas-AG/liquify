@@ -168,12 +168,12 @@ fn kept_dir() -> PathBuf {
 /// The downloaded songs, in the order they came: (video ID, song). The song's video is kept with it,
 /// so a Spotify song still finds its audio when the cache (and its matches) is gone.
 static KEPT: std::sync::LazyLock<Mutex<Vec<(String, Track)>>> =
-    std::sync::LazyLock::new(|| Mutex::new(std::fs::read(kept_dir().join("downloads.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()));
+    std::sync::LazyLock::new(|| Mutex::new(super::config::read_json(&kept_dir().join("downloads.json"))));
 
 fn save_kept(kept: &[(String, Track)]) {
-    let (file, tmp) = (kept_dir().join("downloads.json"), kept_dir().join("downloads.tmp"));
-    if std::fs::write(&tmp, serde_json::to_vec(kept).unwrap_or_default()).is_ok() {
-        let _ = std::fs::rename(&tmp, &file);
+    let r = serde_json::to_vec(kept).map_err(Into::into).and_then(|b| super::config::write_private(&kept_dir().join("downloads.json"), &b, 0o644));
+    if let Err(e) = r {
+        log::warn!("the list of downloads wasn't saved: {e:#}");
     }
 }
 
@@ -1253,6 +1253,10 @@ impl YouTube {
         if st["status"] != "OK" {
             bail!("YouTube Music won't play this here ({})", st["reason"].as_str().unwrap_or(st["status"].as_str().unwrap_or("no answer")));
         }
+        // (Relative to -14 LUFS, the level it plays them at.)
+        if let Some(db) = v["playerConfig"]["audioConfig"]["loudnessDb"].as_f64() {
+            SAID.lock().insert(video_id.to_string(), -14.0 + db as f32);
+        }
         pick_audio(&v["streamingData"]["adaptiveFormats"]).ok_or_else(|| anyhow!("YouTube Music sent no audio it can be played from"))
     }
 }
@@ -1401,6 +1405,13 @@ pub struct Growing {
     file: std::fs::File,
     pos: u64,
     partial: Arc<Partial>,
+}
+
+/// How loud YouTube says its songs are (video ID → LUFS).
+static SAID: std::sync::LazyLock<Mutex<HashMap<String, f32>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn said_loudness(path: &std::path::Path) -> Option<f32> {
+    SAID.lock().get(path.file_stem()?.to_str()?).copied().filter(|_| is_audio_file(path))
 }
 
 /// The song `path` (an [`audio_path`]) is still downloading.

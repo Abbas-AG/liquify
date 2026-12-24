@@ -238,6 +238,7 @@ src/
 ├── playback/
 │   ├── mod.rs           one controller → NowPlaying snapshot (tokio watch) + notices
 │   ├── local.rs         audio thread: Symphonia → rodio, gapless queue hand-over, native rate
+│   ├── level.rs         the same loudness for every song: ReplayGain tags, or BS.1770 measured once
 │   ├── queue.rs         order, shuffle, repeat, up-next
 │   ├── spotify_engine.rs librespot Spirc (Premium) / web-player route (Free), reconnect, idle reaper
 │   ├── webplayer.rs     liquify-player process bridge (JSON over stdin/stdout)

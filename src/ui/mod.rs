@@ -1097,6 +1097,20 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         updates::start(&rt);
     }
     with(|c| {
+        if c.svc.library.lock().rescued {
+            c.toast("Your library's file was damaged. Liquify saved what it could read of your playlists and history, and kept the old file.", true);
+        }
+        if c.svc.library.lock().unsaved {
+            c.toast("Your library can't be saved: is the drive full? What you change now is gone when Liquify closes.", true);
+        }
+        c.svc.rt.spawn(async {
+            // (Out of the start's way.)
+            tokio::time::sleep(std::time::Duration::from_secs(90)).await;
+            let path = crate::core::config::data_dir().join("library.sqlite3");
+            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || crate::core::library::check_file(&path)).await {
+                log::warn!("the library's file couldn't be checked: {e:#}");
+            }
+        });
         pages::load_youtube_likes(c);
         // The song played last, paused, when it was from Liquify's own queue (YouTube
         // Music or local music; Spotify's player restores its own).
@@ -1338,6 +1352,12 @@ fn test_hooks(c: &mut Ctx) {
                             s.set_np_panel(ss(panel));
                             s.set_np_expanded(true);
                         }
+                        Some(("m3u", file)) => actions::import_playlists(c, Some(vec![file.to_string()])),
+                        Some(("queue-move", p)) => {
+                            if let Some((a, b)) = p.split_once(':') {
+                                s.invoke_queue_move(a.parse().unwrap_or(0), b.parse().unwrap_or(0));
+                            }
+                        }
                         Some(("seek", ms)) => actions::seek_to(c, ms.parse().unwrap_or(0)),
                         Some(("toggle-setting", t)) => {
                             if let Some((name, v)) = t.split_once(':') {
@@ -1436,6 +1456,7 @@ fn test_hooks(c: &mut Ctx) {
                                 s.set_np_active(true);
                                 s.set_np_buffering(true);
                             }
+                            "export" => s.invoke_detail_export(),
                             "quit" => actions::quit(),
                             _ => {}
                         },

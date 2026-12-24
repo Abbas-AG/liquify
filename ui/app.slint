@@ -90,15 +90,19 @@ component Snowfall inherits Rectangle {
     opacity: State.snow-awake ? 1 : 0;
     animate opacity { duration: 1400ms; easing: ease-in-out; }
     visible: on && self.opacity > 0;
-    tick := Timer {
-        interval: 16ms;
-        running: root.on && root.opacity > 0;
-        triggered => {
-            root.t = animation-tick() / 1ms / 1000;
-            State.winter-t = root.t;
-            if floor(root.t * 4) / 4 != State.winter-slow { State.winter-slow = floor(root.t * 4) / 4; }
-        }
+    // The full player lies over the page: nothing falls beneath it.
+    in property <bool> covered;
+    property <bool> falling: root.on && root.opacity > 0 && !root.covered;
+    function step() {
+        root.t = animation-tick() / 1ms / 1000;
+        State.winter-t = root.t;
+        if floor(root.t * 4) / 4 != State.winter-slow { State.winter-slow = floor(root.t * 4) / 4; }
     }
+    Timer { interval: 16ms; running: root.falling && !State.viz-running; triggered => { root.step(); } }
+    // While the bass visualizer pulses, the snow moves with its steps: two clocks side by side
+    // drew the whole window twice as often on a screen faster than 60 Hz.
+    property <int> viz-step: State.viz-step;
+    changed viz-step => { if root.falling && State.viz-running { root.step(); } }
     // (Every flake is a small ready-made picture the graphics chip scales: gradients with
     // more stops cost the renderer a texture each, every frame. Measured on the phone at
     // 60 fps: gradients 59.6 % of a core.)
@@ -1014,6 +1018,16 @@ component LyricsPanel inherits Rectangle {
 }
 
 component QueuePanel inherits Rectangle {
+    // Dragging a song to another place, by the grip at its end: the row follows the pointer
+    // (`ghost`), the ones it passes make room, and near an edge the list scrolls.
+    property <int> from: -1;
+    property <length> at;     // the pointer, in the list
+    property <length> held;   // where on the row it took hold
+    property <int> to: clamp(round((root.at - root.held) / 56px), 0, State.queue-rows.length - 1);
+    changed to => { if root.from >= 0 { State.haptic(0); } }
+    // Another song began, or the queue changed: what's held isn't where it was.
+    property <[Row]> rows: State.queue-rows;
+    changed rows => { root.from = -1; }
     VerticalLayout {
         spacing: 10px;
         HorizontalLayout {
@@ -1022,8 +1036,9 @@ component QueuePanel inherits Rectangle {
             if State.queue-rows.length > 0 && State.np-full-control: ActionButton { text: "Clear"; height: 34px; clicked => { State.queue-clear(); } }
         }
         if State.queue-note != "": Text { text: State.queue-note; color: Theme.text-3; font-size: 13px; wrap: word-wrap; }
-        Flickable {
+        list := Flickable {
             vertical-stretch: 1;
+            interactive: root.from < 0;
             content-height: ql.preferred-height + 20px;
             ql := VerticalLayout {
                 alignment: start;
@@ -1037,8 +1052,67 @@ component QueuePanel inherits Rectangle {
                     TrackRow {
                         x: parent.shown ? 0px : 16px;
                         animate x { duration: Motion.sheet; delay: min(i, 12) * Motion.stagger; easing: spring(0.15); }
+                        y: root.from < 0 || i == root.from ? 0px : i > root.from && i <= root.to ? -56px : i < root.from && i >= root.to ? 56px : 0px;
+                        // (Let go, the rows are in their new places at once.)
+                        animate y { duration: root.from >= 0 ? Motion.track : 0ms; easing: ease-out; }
+                        width: parent.width - (State.queue-can-move ? 34px : 0px);
+                        opacity: i == root.from ? 0 : 1;
                         data: r;
                         show-album: false;
+                    }
+                    if State.queue-can-move: TouchArea {
+                        x: parent.width - self.width;
+                        width: State.touch ? 44px : 34px;
+                        mouse-cursor: self.pressed ? grabbing : grab;
+                        accessible-role: button;
+                        accessible-label: "Move " + r.title;
+                        // (By keyboard or a screen reader: a step down or up.)
+                        accessible-action-increment => { if i < State.queue-rows.length - 1 { State.queue-move(i, i + 1); } }
+                        accessible-action-decrement => { if i > 0 { State.queue-move(i, i - 1); } }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                root.held = self.mouse-y;
+                                root.at = i * 56px + self.mouse-y;
+                                root.from = i;
+                                State.haptic(1);
+                            } else if e.kind == PointerEventKind.up && root.from == i {
+                                root.from = -1;
+                                if root.to != i { State.queue-move(i, root.to); }
+                            } else if e.kind == PointerEventKind.cancel {
+                                root.from = -1;
+                            }
+                        }
+                        moved => { root.at = i * 56px + self.mouse-y; }
+                        Icon {
+                            x: parent.width - self.width - 8px;
+                            y: (parent.height - self.height) / 2;
+                            width: 18px;
+                            height: 18px;
+                            source: Icons.grip;
+                            tint: parent.has-hover || State.touch ? Theme.text-2 : Theme.text-3;
+                        }
+                    }
+                }
+            }
+            if root.from >= 0 && root.from < State.queue-rows.length: ghost := Rectangle {
+                y: clamp(root.at - root.held, 0px, (State.queue-rows.length - 1) * 56px);
+                height: 56px;
+                border-radius: 12px;
+                background: Theme.dark ? #2b2e3a : #ffffff;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 5px;
+                drop-shadow-color: #00000059;
+                TrackRow { x: 0px; width: parent.width - 34px; data: State.queue-rows[root.from]; show-album: false; }
+                Icon { x: parent.width - self.width - 8px; y: (parent.height - self.height) / 2; width: 18px; height: 18px; source: Icons.grip; tint: Theme.text; }
+                Timer {
+                    property <length> top: root.at + list.content-y;
+                    property <length> step: self.top < 44px ? 9px : self.top > list.height - 44px ? -9px : 0px;
+                    interval: 16ms;
+                    running: self.step != 0px;
+                    triggered => {
+                        // (The pointer stays where it is while the list moves under it.)
+                        root.at -= clamp(list.content-y + self.step, min(0px, list.height - list.content-height), 0px) - list.content-y;
+                        list.content-y = clamp(list.content-y + self.step, min(0px, list.height - list.content-height), 0px);
                     }
                 }
             }
@@ -1993,7 +2067,7 @@ export component AppWindow inherits Window {
             // The bass visualizer: the light the glass picks up, and one by the player.
             BassLight { cx: parent.width * 0.2; cy: parent.height * 0.05; size: max(parent.width, parent.height) * 0.85; }
             BassLight { cx: parent.width * 0.75; cy: parent.height; size: max(parent.width, parent.height) * 0.7; strength: 0.7; }
-            Snowfall { }
+            Snowfall { covered: root.np-covers; }
 
             // The page's title row, where nothing else takes the press, moves the window too.
             if !root.phone: TouchArea {

@@ -87,6 +87,19 @@ impl Coefs {
         Self::norm((1.0 - c) / 2.0, 1.0 - c, (1.0 - c) / 2.0, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
     }
 
+    /// BS.1770's K-weighting (loudness as ears hear it), its two filters at any sample rate.
+    pub fn k_weighting(fs: f32) -> [Self; 2] {
+        let k = |f0: f64| (std::f64::consts::PI * f0 / fs as f64).tan();
+        let (k1, q, high) = (k(1681.974450955533), 0.7071752369554196, 10f64.powf(3.999843853973347 / 20.0));
+        let band = high.powf(0.4996667741545416);
+        let (k2, q2) = (k(38.13547087602444), 0.5003270373238773);
+        let a0 = 1.0 + k2 / q2 + k2 * k2;
+        [
+            Self::norm(high + band * k1 / q + k1 * k1, 2.0 * (k1 * k1 - high), high - band * k1 / q + k1 * k1, 1.0 + k1 / q + k1 * k1, 2.0 * (k1 * k1 - 1.0), 1.0 - k1 / q + k1 * k1),
+            Self::norm(a0, -2.0 * a0, a0, a0, 2.0 * (k2 * k2 - 1.0), 1.0 - k2 / q2 + k2 * k2),
+        ]
+    }
+
     /// Gain at `f` Hz (for tests).
     #[cfg(test)]
     fn gain_at(&self, fs: f32, f: f32) -> f32 {
@@ -102,14 +115,14 @@ impl Coefs {
 
 /// One biquad's memory (transposed direct form II).
 #[derive(Clone, Copy, Default)]
-struct State {
+pub struct State {
     z1: f32,
     z2: f32,
 }
 
 impl State {
     #[inline]
-    fn run(&mut self, k: &Coefs, x: f32) -> f32 {
+    pub fn run(&mut self, k: &Coefs, x: f32) -> f32 {
         let y = k.b0 * x + self.z1;
         self.z1 = k.b1 * x - k.a1 * y + self.z2;
         self.z2 = k.b2 * x - k.a2 * y;
@@ -467,11 +480,21 @@ pub struct SourceCtl {
     pos_ms: AtomicU64,
     /// A fade-out asked for, in ms (0: none): the source then ends.
     fade_out_ms: AtomicU32,
+    /// The song's gain in dB (f32 bits; 0 = as it is), see level.rs.
+    level: AtomicU32,
 }
 
 impl SourceCtl {
     pub fn pos_ms(&self) -> u64 {
         self.pos_ms.load(Ordering::Relaxed)
+    }
+
+    pub fn set_level_db(&self, db: f32) {
+        self.level.store(db.to_bits(), Ordering::Relaxed);
+    }
+
+    pub fn level_db(&self) -> f32 {
+        f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
     /// Fade out over `ms` from now, then end.
@@ -517,6 +540,9 @@ pub struct FxSource<S: Source> {
     /// Fades: (frames done, frames long).
     fade_in: Option<(u32, u32)>,
     fade_out: Option<(u32, u32)>,
+    /// The song's gain (see level.rs), and where it's going.
+    level: f32,
+    level_to: f32,
     /// The frame being handed out, and how far.
     frame: [f32; MAX_CH],
     len: usize,
@@ -550,6 +576,8 @@ impl<S: Source> FxSource<S> {
             primed: false,
             fade_in: None,
             fade_out: None,
+            level: 1.0,
+            level_to: 1.0,
             frame: [0.0; MAX_CH],
             len: 0,
             pos: 0,
@@ -600,6 +628,10 @@ impl<S: Source> FxSource<S> {
         let out = self.ctl.fade_out_ms.swap(0, Ordering::Relaxed);
         if out > 0 {
             self.fade_out = Some((0, self.ms_frames(out)));
+        }
+        self.level_to = 10f32.powf(self.ctl.level_db() / 20.0);
+        if self.frames == 0 {
+            self.level = self.level_to;
         }
         self.ctl.pos_ms.store(self.read * 1000 / self.rate.max(1) as u64, Ordering::Relaxed);
     }
@@ -686,6 +718,14 @@ impl<S: Source> Iterator for FxSource<S> {
         }
         if !self.next_frame(n) {
             return None;
+        }
+        if self.level != self.level_to {
+            // (Over about a second: heard as the song settling, not as a step.)
+            let d = self.level_to - self.level;
+            self.level = if d.abs() < 1e-4 { self.level_to } else { self.level + d * (3.0 / self.rate as f32) };
+        }
+        if self.level != 1.0 {
+            self.frame[..n].iter_mut().for_each(|x| *x *= self.level);
         }
         if let Some(k) = self.chain.as_mut() {
             for c in 0..n {

@@ -16,6 +16,7 @@
 //!   seconds before the end, fading in while the song ending fades out, each
 //!   inside its own stream, sample by sample (dsp::FxSource).
 
+use super::level::Leveller;
 use parking_lot::Mutex;
 use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
 use std::io::BufReader;
@@ -165,6 +166,11 @@ fn open_file(path: &Path) -> Result<Opened, String> {
     })
 }
 
+/// The whole song, decoded from its file (to measure it: see level.rs).
+pub(super) fn decoder(path: &Path) -> Result<impl Source, String> {
+    open_file(path).map(|o| o.dec)
+}
+
 /// Perceptual volume curve: cubic approximates loudness better than linear.
 pub fn gain(v: u8) -> f32 {
     let x = v.min(100) as f32 / 100.0;
@@ -172,13 +178,13 @@ pub fn gain(v: u8) -> f32 {
 }
 
 impl LocalAudio {
-    pub fn new(listener: Listener, volume: u8, device: String, match_rate: bool) -> Self {
+    pub fn new(listener: Listener, volume: u8, device: String, match_rate: bool, level: Leveller) -> Self {
         let (tx, rx) = mpsc::channel::<Cmd>();
         let state = Arc::new(Mutex::new(LocalState { volume, ..Default::default() }));
         let (st, lost) = (state.clone(), tx.clone());
         std::thread::Builder::new()
             .name("liquify-audio".into())
-            .spawn(move || Engine::new(listener, st, volume, device, match_rate, lost).run(rx))
+            .spawn(move || Engine::new(listener, st, volume, device, match_rate, lost, level).run(rx))
             .expect("spawn audio thread");
         Self { tx, state }
     }
@@ -256,6 +262,8 @@ struct Engine {
     revived: u32,
     /// For the output to say it's gone (see [`open_sink`]).
     lost: Sender<Cmd>,
+    /// Even loudness, when it's on.
+    level: Leveller,
     /// The output went while the song was paused: Play goes on with it.
     put_down: bool,
     /// The song waits for a sound output, and hasn't been announced (`Started`) yet.
@@ -275,7 +283,7 @@ fn cut_short(pos: u64, dur: u64) -> bool {
 }
 
 impl Engine {
-    fn new(listener: Listener, state: Arc<Mutex<LocalState>>, volume: u8, device: String, match_rate: bool, lost: Sender<Cmd>) -> Self {
+    fn new(listener: Listener, state: Arc<Mutex<LocalState>>, volume: u8, device: String, match_rate: bool, lost: Sender<Cmd>, level: Leveller) -> Self {
         set_pipewire_target(&device);
         Self {
             listener,
@@ -298,6 +306,7 @@ impl Engine {
             waiting: false,
             revived: 0,
             lost,
+            level,
             put_down: false,
             unannounced: false,
         }
@@ -365,7 +374,9 @@ impl Engine {
             // carry it out, for good when that has died, and no song played after that
             // until Liquify was restarted.)
             let start_ms = if start_ms > 0 && source.try_seek(Duration::from_millis(start_ms)).is_ok() { start_ms } else { 0 };
-            self.ctl = Some(source.ctl());
+            let ctl = source.ctl();
+            self.level.attach(&path, &ctl);
+            self.ctl = Some(ctl);
             p.append(source);
             if autoplay {
                 p.play();
@@ -446,7 +457,9 @@ impl Engine {
                     Some(ms) => self.blend_into(next, o, ms as u32),
                     None => {
                         let source = super::dsp::FxSource::new(o.dec);
-                        self.appended_ctl = Some(source.ctl());
+                        let ctl = source.ctl();
+                        self.level.attach(&next, &ctl);
+                        self.appended_ctl = Some(ctl);
                         p.append(source);
                         self.appended = Some((next, o.duration_ms));
                     }
@@ -467,6 +480,7 @@ impl Engine {
         incoming.set_volume(gain(self.volume));
         let source = super::dsp::FxSource::new(o.dec).fading_in(ms);
         let ctl = source.ctl();
+        self.level.attach(&next, &ctl);
         incoming.append(source);
         if self.playing {
             incoming.play();
@@ -608,6 +622,9 @@ impl Engine {
                 Some(Cmd::Load { path, start_ms, autoplay }) => self.start(path, start_ms, autoplay),
                 Some(Cmd::SetNext(n)) => {
                     if self.next != n {
+                        if let Some(p) = &n {
+                            self.level.prepare(p);
+                        }
                         self.next = n;
                         // (An empty path is the "don't retry" mark: see maybe_append_next.)
                         if self.appended.as_ref().is_some_and(|(p, _)| p.as_os_str().is_empty()) {
@@ -718,7 +735,7 @@ impl Engine {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     #[test]
@@ -766,11 +783,20 @@ mod tests {
         write_tone(path, rate, secs, 440.0)
     }
 
+    /// Two seconds at 1 kHz, `level` of full scale loud.
+    pub fn write_level(path: &Path, level: f32) {
+        write_sine(path, 48000, 2.0, 1000.0, level * 32767.0)
+    }
+
     pub fn write_tone(path: &Path, rate: u32, secs: f32, hz: f32) {
+        write_sine(path, rate, secs, hz, 8000.0)
+    }
+
+    fn write_sine(path: &Path, rate: u32, secs: f32, hz: f32, amp: f32) {
         let n = (rate as f32 * secs) as u32;
         let mut data = Vec::with_capacity(n as usize * 4);
         for i in 0..n {
-            let s = ((i as f32 / rate as f32 * hz * std::f32::consts::TAU).sin() * 8000.0) as i16;
+            let s = ((i as f32 / rate as f32 * hz * std::f32::consts::TAU).sin() * amp) as i16;
             data.extend_from_slice(&s.to_le_bytes());
             data.extend_from_slice(&s.to_le_bytes());
         }
@@ -809,7 +835,7 @@ mod live {
         tests::write_wav(&a, 48000, 1.5);
         tests::write_wav(&b, 48000, 1.0);
         let (tx, rx) = mpsc::channel();
-        let audio = LocalAudio::new(Arc::new(move |e| drop(tx.send((Instant::now(), e)))), 30, sink, true);
+        let audio = LocalAudio::new(Arc::new(move |e| drop(tx.send((Instant::now(), e)))), 30, sink, true, Leveller::new(Arc::new(Mutex::new(crate::core::library::Library::open_in_memory().unwrap())), false));
         let t0 = Instant::now();
         audio.load(a.clone(), 0, true);
         audio.set_next(Some(b.clone()));
@@ -850,7 +876,7 @@ mod live {
         tests::write_tone(&a, 48000, 3.0, 440.0);
         tests::write_tone(&b, 48000, 3.0, 880.0);
         let (tx, rx) = mpsc::channel();
-        let audio = LocalAudio::new(Arc::new(move |e| drop(tx.send((Instant::now(), e)))), 100, sink, true);
+        let audio = LocalAudio::new(Arc::new(move |e| drop(tx.send((Instant::now(), e)))), 100, sink, true, Leveller::new(Arc::new(Mutex::new(crate::core::library::Library::open_in_memory().unwrap())), false));
         audio.crossfade(Some(Duration::from_secs(1)));
         let t0 = Instant::now();
         audio.load(a.clone(), 0, true);

@@ -128,7 +128,7 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 
 |  |  |
 |---|---|
-| 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack: gapless and bit-perfect |
+| 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack: gapless and bit-perfect, or all at the same loudness (ReplayGain); playlists in and out as M3U |
 | 🟢 **Spotify Premium and Free** | Your library with full songs, no Spotify app needed |
 | 🟥 **YouTube Music** | Songs start in about a second, the next one is ready before you press Next, and played songs stay on your device for offline. Sign in for your own library, likes and Home, or don't |
 | ⬇️ **Downloads** | Any song or whole list kept on your device to play offline, and saved as MP3 if you like |

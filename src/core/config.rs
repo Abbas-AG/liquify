@@ -13,18 +13,29 @@ use std::io::Write;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
+/// Tests never see (or change) the settings, library and caches of who runs them.
+#[cfg(test)]
+fn test_dir(name: &str) -> PathBuf {
+    static DIR: std::sync::LazyLock<tempfile::TempDir> = std::sync::LazyLock::new(|| tempfile::tempdir().unwrap());
+    DIR.path().join(name)
+}
+
 // On Android, everything lives in the app's private storage (`dirs` knows no folders
 // there): files/config, files/data and the app's cache folder.
 pub fn config_dir() -> PathBuf {
     #[cfg(target_os = "android")]
     return crate::android::files_dir().join("config");
-    #[cfg(not(target_os = "android"))]
+    #[cfg(test)]
+    return test_dir("config");
+    #[cfg(not(any(test, target_os = "android")))]
     dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 pub fn data_dir() -> PathBuf {
     #[cfg(target_os = "android")]
     return crate::android::files_dir().join("data");
-    #[cfg(not(target_os = "android"))]
+    #[cfg(test)]
+    return test_dir("data");
+    #[cfg(not(any(test, target_os = "android")))]
     dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 /// librespot's stored reusable credentials (shared by playback and browsing).
@@ -62,7 +73,9 @@ pub fn credentials_refused(e: &impl std::fmt::Display) -> bool {
 pub fn cache_dir() -> PathBuf {
     #[cfg(target_os = "android")]
     return crate::android::cache_dir();
-    #[cfg(not(target_os = "android"))]
+    #[cfg(test)]
+    return test_dir("cache");
+    #[cfg(not(any(test, target_os = "android")))]
     dirs::cache_dir().unwrap_or_else(|| PathBuf::from(".")).join("liquify")
 }
 
@@ -73,7 +86,7 @@ pub struct Settings {
     pub device_name: String,
     /// Spotify stream bitrate in kbps: 96, 160 or 320 (Ogg Vorbis).
     pub bitrate: u16,
-    /// ReplayGain-style volume normalisation for Spotify tracks.
+    /// Every song at the same loudness (Spotify Premium's, and all Liquify plays itself).
     pub normalisation: bool,
     /// PipeWire node name for audio output ("" = system default).
     pub output_device: String,
@@ -253,14 +266,27 @@ pub struct Secrets {
     pub refresh_token: Option<String>,
 }
 
-fn read_json<T: for<'de> Deserialize<'de> + Default>(path: &Path) -> T {
-    match fs::read_to_string(path) {
-        Ok(s) => serde_json::from_str(&s).unwrap_or_else(|e| {
-            log::warn!("could not parse {}: {e}; using defaults", path.display());
-            T::default()
-        }),
-        Err(_) => T::default(),
+/// A file that doesn't read as it should is kept beside as `….damaged` (the next save writes
+/// over it), and everything in it that's fine stays: one odd value cost all the settings.
+pub(crate) fn read_json<T: for<'de> Deserialize<'de> + Serialize + Default>(path: &Path) -> T {
+    let Ok(bytes) = fs::read(path) else { return T::default() };
+    let e = match serde_json::from_slice(&bytes) {
+        Ok(t) => return t,
+        Err(e) => e,
+    };
+    log::warn!("could not read all of {}: {e}", path.display());
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(".damaged");
+    let _ = fs::copy(path, aside);
+    let (Ok(serde_json::Value::Object(found)), Ok(serde_json::Value::Object(mut good))) = (serde_json::from_slice(&bytes), serde_json::to_value(T::default())) else { return T::default() };
+    for (k, v) in found {
+        let mut with = good.clone();
+        with.insert(k, v);
+        if serde_json::from_value::<T>(serde_json::Value::Object(with.clone())).is_ok() {
+            good = with;
+        }
     }
+    serde_json::from_value(serde_json::Value::Object(good)).unwrap_or_default()
 }
 
 /// (On Windows the user's own folders are only theirs already.)
@@ -346,6 +372,27 @@ pub fn save_secrets_at(p: &Path, s: &Secrets) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn tests_have_folders_of_their_own() {
+        for d in [config_dir(), data_dir(), cache_dir()] {
+            assert!(d.starts_with(std::env::temp_dir()), "{}", d.display());
+        }
+    }
+
+    #[test]
+    fn one_odd_value_doesnt_cost_the_other_settings() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("settings.json");
+        let odd = r#"{"bitrate":"high","music_dirs":["/m"],"crossfade_on":true,"window_width":-4}"#;
+        fs::write(&p, odd).unwrap();
+        let s: Settings = read_json(&p);
+        assert_eq!((s.bitrate, s.music_dirs, s.crossfade_on, s.window_width), (320, vec!["/m".to_string()], true, Settings::default().window_width));
+        assert_eq!(fs::read_to_string(dir.path().join("settings.json.damaged")).unwrap(), odd);
+        // Cut off or empty: the defaults, and the file is kept too.
+        fs::write(&p, "{\"bitrate\":160,").unwrap();
+        assert_eq!(read_json::<Settings>(&p).bitrate, 320);
+        assert_eq!(read_json::<Settings>(&dir.path().join("none.json")).bitrate, 320);
+    }
     #[cfg(unix)]
     #[test]
     fn secrets_file_is_private() {
