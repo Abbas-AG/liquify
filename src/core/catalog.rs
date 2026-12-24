@@ -128,6 +128,12 @@ pub fn liked_cached(sp: &Spotify, max: usize) -> Option<(Vec<Track>, u64)> {
     Some((head.iter().filter_map(|u| model::track(&known[u], None)).collect(), uris.len() as u64))
 }
 
+/// The Liked Songs whose details are on disk (any order).
+pub fn liked_known(sp: &Spotify) -> Vec<Track> {
+    let uris = native::stored_liked(&sp.meta).unwrap_or_default();
+    sp.meta.entities(&uris).values().filter_map(|v| model::track(v, None)).collect()
+}
+
 /// One page of Liked Songs. Returns (tracks, total, has_more). Natively the
 /// pages are 200 songs, cut from one sorted list; otherwise Web API pages
 /// of 50.

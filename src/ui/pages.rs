@@ -48,7 +48,7 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
     let ahead = match &page {
         Page::Album(id) => Some(format!("spotify:album:{id}")),
         Page::Playlist(id) => Some(format!("spotify:playlist:{id}")),
-        Page::Liked => Some("spotify:user:me:collection".to_string()),
+        Page::Liked(_) => Some("spotify:user:me:collection".to_string()),
         _ => None,
     };
     if let Some(uri) = ahead.filter(|u| !u.contains(youtube::PREFIX)) {
@@ -68,6 +68,7 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
         Page::Library => library(c),
         Page::Local => local(c),
         Page::Wrapped => wrapped(c, None),
+        Page::Games => super::games::open(c),
         Page::Downloads => downloads(c),
         Page::Settings => {
             s.set_loading(false);
@@ -75,7 +76,7 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
         }
         Page::Album(id) => album(c, id),
         Page::Playlist(id) => playlist(c, id),
-        Page::Liked => liked(c),
+        Page::Liked(shelf) => super::liked::open(c, shelf),
         Page::Artist(id) => artist(c, id),
         Page::LocalAlbum(key) => local_album(c, key),
         Page::LocalPlaylist(id) => local_playlist(c, id),
@@ -366,11 +367,8 @@ fn home_youtube(c: &mut Ctx) {
 fn youtube_sections(c: &mut Ctx, shelves: Vec<youtube::Shelf>) -> Vec<UiSection> {
     let mut secs = vec![];
     let mut quick = vec![];
-    if c.svc.player.youtube.account().is_some() {
-        quick.push(Card { kind: CardKind::Playlist, id: youtube::LIKED_MUSIC.into(), uri: youtube::LIKED_MUSIC.into(), title: "Liked Music".into(), subtitle: "YouTube Music".into(), art: Art::None });
-    }
-    if !c.yt_saved.is_empty() {
-        quick.push(youtube_likes_card(c.yt_saved.len()));
+    if c.svc.player.youtube.account().is_some() || c.likes.any_on_device() {
+        quick.push(super::liked::card());
     }
     if !quick.is_empty() {
         let m = c.set_cards("home:yt-quick", quick);
@@ -422,7 +420,7 @@ fn home_spotify(c: &mut Ctx) {
     c.spawn_page(async move { catalog::my_playlists(&sp1, 50).await }, move |c, r| match r {
         Ok(pl) => {
             c.my_playlists = pl.clone();
-            let mut quick = vec![Card { kind: CardKind::Liked, id: "liked".into(), title: "Liked Songs".into(), subtitle: "Playlist".into(), ..Default::default() }];
+            let mut quick = vec![super::liked::card()];
             quick.extend(pl.iter().take(5).map(|(c, _)| c.clone()));
             let m = c.set_cards("home:quick", quick);
             // Shelves from the same list (no extra requests): Spotify's own
@@ -699,7 +697,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
     // At once, from disk: matches in your library (no network, no waiting).
     let saved = if yt { Default::default() } else { catalog::search_saved(&c.svc.spotify, &q) };
     for t in &saved.library.tracks {
-        c.liked_cache.insert(t.uri.clone(), true);
+        c.likes.heard(&t.uri, true);
     }
     let m = c.set_rows("search:library-tracks", saved.library.tracks.clone(), None);
     s.set_search_library_tracks(m);
@@ -925,18 +923,17 @@ pub(crate) fn library(c: &mut Ctx) {
     s.set_grid_empty(ss(""));
     let signed_out = not_logged_in(c);
     let sp = c.svc.spotify.clone();
-    let lib = c.svc.library.clone();
     let t2 = tab.clone();
     let from_youtube = youtube_source(c);
     let ytm = c.svc.player.youtube.clone();
     c.spawn_page(
         async move {
-            // Saved YouTube Music songs: a list beside Spotify's (no account needed).
-            let saved = if t2 == "playlists" { tokio::task::spawn_blocking(move || lib.lock().saved_tracks().map(|v| v.len()).unwrap_or(0)).await.unwrap_or(0) } else { 0 };
-            let mut yt: Vec<Card> = (saved > 0).then(|| youtube_likes_card(saved)).into_iter().collect();
+            // What's liked, wherever it's kept (no account needed).
+            let mut yt: Vec<Card> = (t2 == "playlists").then(super::liked::card).into_iter().collect();
             if from_youtube {
                 if ytm.account().is_some() {
-                    yt.extend(ytm.library(&t2).await?);
+                    // (Its Liked Music is a tab of Liked Songs.)
+                    yt.extend(ytm.library(&t2).await?.into_iter().filter(|c| c.uri != youtube::LIKED_MUSIC));
                 }
                 return Ok((yt, vec![]));
             }
@@ -947,8 +944,7 @@ pub(crate) fn library(c: &mut Ctx) {
                 "albums" => catalog::saved_albums(&sp, 500).await.map(|v| (v, vec![])),
                 "artists" => catalog::followed_artists(&sp).await.map(|v| (v, vec![])),
                 _ => catalog::my_playlists(&sp, 500).await.map(|v| {
-                    let mut cards = vec![Card { kind: CardKind::Liked, id: "liked".into(), title: "Liked Songs".into(), subtitle: "Your saved songs".into(), ..Default::default() }];
-                    cards.extend(yt);
+                    let mut cards = yt;
                     cards.extend(v.iter().map(|(c, _)| c.clone()));
                     (cards, v)
                 }),
@@ -1045,12 +1041,13 @@ pub(crate) fn local(c: &mut Ctx) {
 
 // ------------------------------------------------------------------ detail pages
 
-fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
+pub(crate) fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     s.set_d_gen(s.get_d_gen().wrapping_add(1));
     s.set_d_kind(ss(kind));
     s.set_d_title(ss(title));
+    s.set_d_liked(ss(""));
     s.set_d_subtitle(ss(""));
     s.set_d_meta(ss(""));
     s.set_d_has_image(false);
@@ -1077,6 +1074,7 @@ fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     let m = c.set_rows("reco", vec![], None);
     s.set_d_reco(m);
     c.detail = Default::default();
+    c.hearts.merged.clear();
 }
 
 // ------------------------------------------------------------------ recommended songs
@@ -1264,9 +1262,6 @@ fn header_art(c: &mut Ctx, art: Art) {
 /// A YouTube Music album, playlist or artist (`uri`: ytmusic:<kind>:<id>). Its songs play
 /// on Liquify's own queue.
 fn youtube_page(c: &mut Ctx, uri: String) {
-    if uri == youtube::LIKED {
-        return youtube_likes_page(c);
-    }
     let kind = uri.split(':').nth(1).unwrap_or("").to_string();
     clear_detail(c, match kind.as_str() {
         "artist" => "Artist",
@@ -1302,7 +1297,7 @@ fn youtube_page(c: &mut Ctx, uri: String) {
                     c.detail.uri = h.uri.clone();
                     if h.uri == youtube::LIKED_MUSIC {
                         for t in &tracks {
-                            c.liked_cache.insert(t.uri.clone(), true);
+                            c.likes.heard(&t.uri, true);
                         }
                         s.set_d_image(super::liked_cover());
                         s.set_d_has_image(true);
@@ -1321,32 +1316,6 @@ fn youtube_page(c: &mut Ctx, uri: String) {
             }
         },
     );
-}
-
-/// The YouTube Music songs saved in Liquify, newest first.
-fn youtube_likes_page(c: &mut Ctx) {
-    clear_detail(c, "Playlist", "Liked songs");
-    c.detail.uri = youtube::LIKED.to_string();
-    if let Some(ui) = c.ui() {
-        let s = ui.global::<State>();
-        s.set_d_image(super::liked_cover());
-        s.set_d_has_image(true);
-        s.set_d_tint(slint::Color::from_rgb_u8(150, 40, 60));
-        s.set_d_subtitle(ss("YouTube Music · saved in Liquify"));
-    }
-    let lib = c.svc.library.clone();
-    c.spawn_page(async move { tokio::task::spawn_blocking(move || lib.lock().saved_tracks().unwrap_or_default()).await.unwrap_or_default() }, |c, tracks| {
-        let Some(ui) = c.ui() else { return };
-        let s = ui.global::<State>();
-        s.set_loading(false);
-        for t in &tracks {
-            c.liked_cache.insert(t.uri.clone(), true);
-        }
-        let ms: u64 = tracks.iter().map(|t| t.duration_ms).sum();
-        s.set_d_meta(ss(if tracks.is_empty() { "Tap ♥ on a YouTube Music song to save it here".to_string() } else { format!("{} · {}", model::songs(tracks.len()), model::fmt_total(ms)) }));
-        let m = c.set_rows("detail", tracks, None);
-        s.set_d_rows(m);
-    });
 }
 
 /// Downloads, a page of its own (as Wrapped): how much is here, the songs (in the order they
@@ -1383,52 +1352,6 @@ pub(crate) fn downloads(c: &mut Ctx) {
             ui.global::<State>().set_dl_facts(ModelRc::new(VecModel::from(facts)));
         },
     );
-}
-
-/// The hearts known from the start, before the first page shows: the YouTube Music songs
-/// saved in Liquify (one small read of the library) and Spotify's Liked Songs as last read
-/// (kept up to date by Liquify's own likes). Asking Spotify about each list's songs is then
-/// only for the rest, and its rate limits no longer make liked songs look unliked.
-pub(crate) fn load_youtube_likes(c: &mut Ctx) {
-    let saved = c.svc.library.lock().saved_tracks().unwrap_or_default();
-    for t in saved {
-        c.yt_saved.insert(t.uri.clone());
-        c.liked_cache.insert(t.uri, true);
-    }
-    if c.svc.spotify.has_refresh_token() {
-        // (Off the UI thread: the stored list is a few thousand songs' JSON.)
-        let meta = c.svc.spotify.meta.clone();
-        c.spawn(async move { tokio::task::spawn_blocking(move || crate::core::native::stored_liked(&meta).unwrap_or_default()).await.unwrap_or_default() }, |c, uris| {
-            for uri in uris {
-                c.liked_cache.entry(uri).or_insert(true);
-            }
-            c.refresh_rows();
-        });
-    }
-    load_account_likes(c);
-}
-
-/// The likes of the YouTube Music account, when one is signed in: their hearts.
-pub(crate) fn load_account_likes(c: &mut Ctx) {
-    let yt = c.svc.player.youtube.clone();
-    if yt.account().is_none() {
-        return;
-    }
-    c.spawn(async move { yt.liked().await }, |c, r| match r {
-        Ok(tracks) => {
-            for t in tracks {
-                // (One changed here meanwhile stays as it is.)
-                c.liked_cache.entry(t.uri).or_insert(true);
-            }
-            c.refresh_rows();
-        }
-        Err(e) => log::info!("YouTube Music likes: {e:#}"),
-    });
-}
-
-/// The card that opens the saved YouTube Music songs.
-fn youtube_likes_card(n: usize) -> Card {
-    Card { kind: CardKind::Playlist, id: youtube::LIKED.into(), uri: youtube::LIKED.into(), title: "Liked songs".into(), subtitle: format!("{} · YouTube Music", model::songs(n)), art: Art::None }
 }
 
 fn album(c: &mut Ctx, id: String) {
@@ -1571,7 +1494,8 @@ fn playlist_rest(c: &mut Ctx, id: String, revision: String, offset: usize, total
     });
 }
 
-fn liked(c: &mut Ctx) {
+/// Spotify's Liked Songs as Spotify has them, with its own playback and picks.
+pub(crate) fn liked(c: &mut Ctx) {
     clear_detail(c, "Playlist", "Liked Songs");
     if let Some(ui) = c.ui() {
         let s = ui.global::<State>();
@@ -1590,7 +1514,7 @@ fn liked(c: &mut Ctx) {
     let cached = catalog::liked_cached(&c.svc.spotify, 5000);
     let (tracks, total) = cached.clone().unwrap_or_default();
     for t in &tracks {
-        c.liked_cache.insert(t.uri.clone(), true);
+        c.likes.heard(&t.uri, true);
     }
     let m = c.set_rows("detail", tracks, ctx);
     if let Some(ui) = c.ui() {
@@ -1614,7 +1538,7 @@ fn liked_page(c: &mut Ctx, offset: usize) {
         match r {
             Ok((tracks, total, more)) => {
                 for t in &tracks {
-                    c.liked_cache.insert(t.uri.clone(), true);
+                    c.likes.heard(&t.uri, true);
                 }
                 let n = tracks.len();
                 let last = !(more && offset + n < 5000 && n > 0);
@@ -1752,14 +1676,14 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
             Ok(n) => Page::LocalPlaylist(n),
             Err(_) => return,
         },
-        Some(CardKind::Liked) => Page::Liked,
+        Some(CardKind::Liked) => Page::Liked(super::liked::Shelf::All),
         // A YouTube Music song on a shelf: it plays, with its radio after it.
         Some(CardKind::Track) if youtube::is_youtube(id) => {
             return play_card(c, Card { kind: CardKind::Track, id: id.into(), uri: id.into(), ..Default::default() });
         }
         _ => return,
     };
-    if matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_) | Page::Liked) && !youtube::is_youtube(id) && not_logged_in(c) {
+    if matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_)) && !youtube::is_youtube(id) && not_logged_in(c) {
         c.toast_link("Sign in with Spotify to open this.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
         return;
     }
@@ -1770,14 +1694,9 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
 pub(crate) fn play_card(c: &mut Ctx, card: Card) {
     if youtube::is_youtube(&card.uri) {
         let (yt, p, uri) = (c.svc.player.youtube.clone(), c.svc.player.clone(), card.uri.clone());
-        let lib = c.svc.library.clone();
         c.spawn(
             async move {
-                let tracks = if uri == youtube::LIKED {
-                    tokio::task::spawn_blocking(move || lib.lock().saved_tracks()).await??
-                } else {
-                    yt.tracks_of(&uri).await?
-                };
+                let tracks = yt.tracks_of(&uri).await?;
                 if tracks.is_empty() {
                     anyhow::bail!("Nothing to play");
                 }
@@ -1802,9 +1721,22 @@ pub(crate) fn play_card(c: &mut Ctx, card: Card) {
             });
         }
         CardKind::Liked => {
-            let uri = c.me.as_ref().map(|m| format!("spotify:user:{}:collection", m.id));
-            if let Some(uri) = uri {
-                let p = c.svc.player.clone();
+            let p = c.svc.player.clone();
+            if !super::liked::only_spotify(c) {
+                let all = super::liked::tracks(c);
+                c.spawn(
+                    async move {
+                        let all = all.await;
+                        anyhow::ensure!(!all.is_empty(), "Nothing liked yet");
+                        p.play_list(all, 0, None).await
+                    },
+                    |c, r| {
+                        if let Err(e) = r {
+                            c.player_error(e);
+                        }
+                    },
+                );
+            } else if let Some(uri) = c.me.as_ref().map(|m| format!("spotify:user:{}:collection", m.id)) {
                 c.spawn(async move { p.play_context(&uri, false).await }, |c, r| {
                     if let Err(e) = r {
                         c.player_error(e);
@@ -1857,7 +1789,7 @@ pub(crate) fn refresh_local_if_open(c: &mut Ctx) {
 
 #[allow(dead_code)]
 pub(crate) fn current_page_is_detail(c: &Ctx) -> bool {
-    !matches!(c.page, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads)
+    !matches!(c.page, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads | Page::Games)
 }
 
 #[allow(dead_code)]

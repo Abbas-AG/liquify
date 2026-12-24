@@ -161,6 +161,15 @@ pub(crate) fn menu_rect_in(x: f32, y: f32, entries: usize, win_w: f32, top: f32,
     Rect { x: mx, y: my, w, h }
 }
 
+/// A card of `size` under the point (`x`, `y`): inside the window, over the point when it
+/// would run past the bottom (`over`: how far up that is, past what it belongs to).
+pub(crate) fn card_rect(x: f32, y: f32, over: f32, size: (f32, f32), win_w: f32, top: f32, bottom: f32) -> Rect {
+    let (w, h) = size;
+    let x = x.min(win_w - w - MENU_MARGIN).max(MENU_MARGIN);
+    let y = if y + h > bottom - MENU_MARGIN { y - over - h } else { y };
+    Rect { x, y: y.min(bottom - MENU_MARGIN - h).max(top + MENU_MARGIN), w, h }
+}
+
 /// Every word of `find` (lowercase) is somewhere in the row's words.
 pub(crate) fn finds(find: &str, row: &[&str]) -> bool {
     let row: Vec<String> = row.iter().map(|w| w.to_lowercase()).collect();
@@ -308,6 +317,18 @@ mod tests {
         assert!(!press_dismisses_menu(r, 120.0, 120.0));
         assert!(press_dismisses_menu(r, 90.0, 120.0));
         assert!(press_dismisses_menu(r, 120.0, 100.0 + r.h + 1.0));
+    }
+
+    #[test]
+    fn a_hearts_card_stays_in_the_window_and_clear_of_its_heart() {
+        let at = |x, y| card_rect(x, y, 50.0, (312.0, 284.0), 400.0, 30.0, 840.0);
+        assert_eq!((at(20.0, 100.0).x, at(20.0, 100.0).y), (20.0, 100.0));
+        // At the right edge and the bottom (the player bar's heart): in from the edge, over it.
+        let r = at(380.0, 800.0);
+        assert_eq!((r.x, r.y), (78.0, 466.0));
+        assert!(r.y + r.h <= 800.0 - 50.0);
+        // A low window: never past its top.
+        assert_eq!(card_rect(0.0, 200.0, 50.0, (312.0, 284.0), 400.0, 0.0, 250.0).y, 10.0);
     }
 
     #[test]

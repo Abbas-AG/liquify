@@ -24,8 +24,6 @@ use std::time::Duration;
 const API: &str = "https://music.youtube.com/youtubei/v1/";
 const ORIGIN: &str = "https://music.youtube.com";
 pub const PREFIX: &str = "ytmusic:";
-/// The YouTube Music songs saved in Liquify (its heart, without an account): a list of its own.
-pub const LIKED: &str = "ytmusic:playlist:liked";
 /// The account's own "Liked Music".
 pub const LIKED_MUSIC: &str = "ytmusic:playlist:VLLM";
 
@@ -625,9 +623,27 @@ impl YouTube {
         Ok(out)
     }
 
-    /// The account's liked songs, newest first (up to about 500), for their hearts.
+    /// The account's liked songs, newest first: all of them (up to ~5000), or an error. A
+    /// list cut short would read as songs no longer liked.
     pub async fn liked(&self) -> Result<Vec<Track>> {
-        self.playlist_now(LIKED_MUSIC, 4).await.map(|(_, t)| t)
+        let v = self.browse(browse_id(LIKED_MUSIC)).await?;
+        if !logged_in(&v) {
+            bail!(SESSION_ENDED);
+        }
+        let shelf = &v["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"];
+        let mut out: Vec<Track> = rows_in(shelf).into_iter().filter_map(Item::track).collect();
+        let mut token = continuation(shelf);
+        for _ in 0..50 {
+            let Some(t) = token.take() else { break };
+            let more = self.call(&WEB_REMIX, "browse", json!({"continuation": t})).await?;
+            let got: Vec<Track> = rows_in(&more).into_iter().filter_map(Item::track).collect();
+            if got.is_empty() {
+                break;
+            }
+            out.extend(got);
+            token = continuation(&more);
+        }
+        Ok(out)
     }
 
     /// Likes a song on the account, or takes the like back.

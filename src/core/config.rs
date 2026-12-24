@@ -153,6 +153,11 @@ pub struct Settings {
     pub theme: String,
     /// Snow falling behind the glass (with the Frozen look).
     pub snowfall: bool,
+    /// Where new hearts go (core/likes.rs): "" the song's own account, "both" that and this
+    /// device, "device" this device only.
+    pub hearts_to: String,
+    /// First Notes: the best score so far.
+    pub tune_best: u32,
     /// Appearance: 0 dark (the default), 1 light, 2 follow the system.
     pub appearance: u8,
     /// Last window size (logical px).
@@ -250,6 +255,8 @@ impl Default for Settings {
             frozen_theme: true,
             theme: String::new(),
             snowfall: true,
+            hearts_to: String::new(),
+            tune_best: 0,
             appearance: 0,
             window_width: 1280,
             window_height: 820,

@@ -222,6 +222,9 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_has_artist(!np.artist.trim().is_empty());
     s.set_np_youtube(crate::core::youtube::is_youtube(&np.target));
     let was_target = c.np.target.clone();
+    if np.playing && !c.np.playing {
+        super::games::music_started(c);
+    }
     c.np = np.clone();
     c.sync_np_liked();
 
@@ -232,17 +235,12 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     }
     if track_changed {
         c.refresh_rows();
-        if spotify_track && !c.liked_cache.contains_key(&np.target) && c.svc.spotify.has_refresh_token() {
+        if spotify_track && !c.likes.known(&np.target) && c.svc.spotify.has_refresh_token() {
             let sp = c.svc.spotify.clone();
             let uri = np.target.clone();
             c.spawn(async move { (catalog::library_contains(&sp, std::slice::from_ref(&uri)).await, uri) }, |c, (r, uri)| {
                 if let Ok(v) = r {
-                    // The user's own like/unlike since this check started wins.
-                    if c.liked_touched.contains(&uri) {
-                        return;
-                    }
-                    let liked = v.first().copied().unwrap_or(false);
-                    c.liked_cache.insert(uri.clone(), liked);
+                    c.likes.heard(&uri, v.first().copied().unwrap_or(false));
                     c.refresh_rows();
                 }
             });

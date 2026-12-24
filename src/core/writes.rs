@@ -131,6 +131,15 @@ impl Writes {
         })
     }
 
+    /// Every song, album or artist whose library change Spotify hasn't confirmed, and what it
+    /// asks for.
+    pub fn waiting(&self) -> Vec<(String, bool)> {
+        queued(&self.store).into_iter().filter_map(|(_, e)| match e {
+            Edit::Library { uri, saved } => Some((uri, saved)),
+            _ => None,
+        }).collect()
+    }
+
     pub fn pending(&self) -> tokio::sync::watch::Receiver<usize> {
         self.pending.subscribe()
     }
@@ -239,6 +248,7 @@ mod tests {
         *q.sending.lock() = Some(queued(&store)[0].0);
         q.enqueue(like("spotify:track:a", false));
         assert_eq!(q.pending_saved("spotify:track:a"), Some(false));
+        assert_eq!(q.waiting().last(), Some(&("spotify:track:a".to_string(), false)));
         assert_eq!(queued(&store).len(), 2);
     }
 
