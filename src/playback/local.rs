@@ -83,11 +83,16 @@ pub struct LocalAudio {
     state: Arc<Mutex<LocalState>>,
 }
 
+/// Held while PIPEWIRE_NODE is set and while an output opens (which reads it): the queue's
+/// thread and First Notes' ([`super::Player::clip`]) both do.
+static OPENING: Mutex<()> = Mutex::new(());
+
 fn set_pipewire_target(node: &str) {
     // pipewire-alsa (the ALSA "default" device on PipeWire systems) routes
     // new streams to PIPEWIRE_NODE when set.
-    // SAFETY: only this audio thread reads/writes this variable, and
-    // libpipewire reads it when a stream opens on this same thread.
+    // SAFETY: only the audio threads read/write this variable (libpipewire reads it when a
+    // stream opens on them), one at a time: OPENING.
+    let _one = OPENING.lock();
     unsafe {
         if node.trim().is_empty() {
             std::env::remove_var("PIPEWIRE_NODE");
@@ -99,6 +104,7 @@ fn set_pipewire_target(node: &str) {
 
 /// `lost` hears (once) when the output reports that it's gone.
 fn open_sink(rate: Option<u32>, lost: &Sender<Cmd>) -> Result<MixerDeviceSink, String> {
+    let _one = OPENING.lock();
     let (lost, told) = (lost.clone(), Arc::new(AtomicBool::new(false)));
     let builder = DeviceSinkBuilder::from_default_device().map_err(|e| e.to_string())?.with_error_callback(move |e| {
         use rodio::cpal::ErrorKind;

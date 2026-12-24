@@ -184,6 +184,9 @@ pub(crate) fn account_read(c: &mut Ctx) {
 
 /// ... or couldn't be: what was read before stays, and with nothing to show, that's said.
 pub(crate) fn account_failed(c: &mut Ctx, why: &str) {
+    if c.page == Page::Liked(Shelf::All) && !signed(c).has(Place::Spotify) {
+        return show(c, Shelf::All, false);
+    }
     if c.page == Page::Liked(Shelf::Only(Place::YouTube)) && c.rows("detail").is_none_or(|(r, _)| r.is_empty()) {
         if let Some(ui) = c.ui() {
             ui.global::<State>().set_loading(false);
@@ -209,7 +212,8 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
         let ms: u64 = rows.iter().map(|r| r.track.duration_ms).sum();
         let mut meta = if rows.is_empty() && !wait { empty_text(shelf, signed.has(Place::Spotify), signed.has(Place::YouTube)).to_string() } else { format!("{} · {}", model::songs(rows.len()), model::fmt_total(ms)) };
         if !counts.is_empty() && !rows.is_empty() {
-            meta = format!("{} · {counts}", model::songs(rows.len()));
+            // (A phone has room for the counts alone.)
+            meta = if s.get_width_class() == 0 { counts.split(" · ").filter(|x| !x.contains("more than")).map(|x| x.replacen(" on ", " ", 1)).collect::<Vec<_>>().join(" · ") } else { format!("{} · {counts}", model::songs(rows.len())) };
         }
         if unread > 0 && !wait {
             meta.push_str(&format!(" · {unread} more when Spotify answers"));

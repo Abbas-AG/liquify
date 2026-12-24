@@ -9,6 +9,7 @@ use std::time::Instant;
 use crate::core::catalog;
 use crate::core::config;
 use crate::core::likes::Place;
+use crate::core::sorting;
 use crate::core::model::{Card, CardKind};
 use crate::playback::Source;
 use crate::system::SysCmd;
@@ -80,6 +81,7 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "local" => Page::Local,
                 "settings" => Page::Settings,
                 "wrapped" => Page::Wrapped,
+                "games" => Page::Games,
                 "downloads" => Page::Downloads,
                 _ => Page::Home,
             };
@@ -149,6 +151,23 @@ pub(crate) fn wire(ui: &AppWindow) {
                 super::hearts::press(c, &list, t);
             }
         });
+    });
+    s.on_sort_menu(|x, y| {
+        on(move |c| {
+            let Some(ui) = c.ui() else { return };
+            let ic = icons(&ui);
+            let icon = |by| match by {
+                sorting::By::List => ic.get_playlist(),
+                sorting::By::Last => ic.get_refresh(),
+                sorting::By::Title => ic.get_note(),
+                sorting::By::Artist => ic.get_artist(),
+                sorting::By::Album => ic.get_album(),
+                sorting::By::Shortest => ic.get_clock(),
+            };
+            let entries = sorting::By::ALL.iter().map(|(by, id, label)| menu_choice(&format!("sort:{id}"), label, icon(*by), *by == c.sort)).collect();
+            c.menu_mode = "sort".into();
+            show_menu(c, entries, x, y);
+        })
     });
     s.on_set_liked_tab(|tab| {
         on(move |c| {
@@ -787,9 +806,7 @@ pub(crate) fn play_row(c: &mut Ctx, list: &str, idx: usize) {
         }
         return;
     }
-    let Some((items, ctx)) = c.rows(list) else { return };
-    let items = items.to_vec();
-    let ctx = ctx.cloned();
+    let Some((items, idx, ctx)) = c.in_order(list, idx) else { return };
     // (A song Spotify keeps from this country plays from elsewhere: Player::play_index.)
     player_cmd!(c, |p| p.play_index(items, idx, ctx));
 }
@@ -835,9 +852,10 @@ fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
     {
         return;
     }
-    let rows = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
+    let rows = c.in_order("detail", 0).map(|(r, ..)| r).unwrap_or_default();
     let playing = if c.np.active() { c.np.target.clone() } else { String::new() };
-    let uri = c.detail.uri.clone();
+    // (In an order of its own, no longer Spotify's list.)
+    let uri = if c.sort == Default::default() { c.detail.uri.clone() } else { String::new() };
     // Local files and YouTube Music (Spotify's lists too, when it plays everything):
     // Liquify's own queue.
     let all_local = !rows.is_empty() && (c.svc.player.youtube_all() || rows.iter().all(|t| t.is_local() || crate::core::youtube::is_youtube(&t.uri)));
@@ -1541,6 +1559,9 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             ui.global::<State>().invoke_set_bitrate(i);
         }
         return;
+    }
+    if let Some(by) = id.strip_prefix("sort:") {
+        return c.set_sort(sorting::By::parse(by));
     }
     let Some((list, idx)) = c.menu_target.clone() else { return };
     let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
@@ -2421,6 +2442,8 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     if t == k(Key::Back) {
         if s.get_menu_open() {
             s.set_menu_open(false);
+        } else if ui.global::<super::slint_ui::Games>().get_keys_open() {
+            ui.global::<super::slint_ui::Games>().set_keys_open(false);
         } else if ui.global::<super::UiHearts>().get_card_open() {
             ui.global::<super::UiHearts>().set_card_open(false);
         } else if s.get_prompt_open() {
@@ -2441,6 +2464,8 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     if t == k(Key::Escape) {
         if s.get_menu_open() {
             s.set_menu_open(false);
+        } else if ui.global::<super::slint_ui::Games>().get_keys_open() {
+            ui.global::<super::slint_ui::Games>().set_keys_open(false);
         } else if ui.global::<super::UiHearts>().get_card_open() {
             ui.global::<super::UiHearts>().set_card_open(false);
         } else if s.get_prompt_open() {
@@ -2459,7 +2484,18 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
         }
         return true;
     }
+    if !ctrl && !alt && super::games::key(c, &t) {
+        return true;
+    }
     match (t.as_str(), ctrl, shift, alt) {
+        ("?", false, _, false) => {
+            ui.global::<super::slint_ui::Games>().set_keys_open(true);
+            true
+        }
+        ("l", true, false, false) => {
+            super::hearts::press_current(c);
+            true
+        }
         (" ", false, _, false) => {
             toggle_play(c);
             true
@@ -2487,6 +2523,13 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
             true
         }
         (x, true, _, false) if x == k(Key::UpArrow) => {
+            // (At the top already, and still pressing.)
+            thread_local!(static PAST: std::cell::Cell<u8> = const { std::cell::Cell::new(0) });
+            PAST.set(if s.get_volume() >= 100 { PAST.get() + 1 } else { 0 });
+            if PAST.get() == 4 {
+                PAST.set(0);
+                c.toast("This one doesn't go to 11.", false);
+            }
             let v = (s.get_volume().clamp(0, 100) as u8 + 5).min(100);
             set_volume(c, v);
             true
@@ -2552,6 +2595,10 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
         ("q", true, _, _) => {
             quit();
             true
+        }
+        (_, false, _, false) => {
+            super::games::listen(c, &t);
+            false
         }
         _ => false,
     }

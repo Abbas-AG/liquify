@@ -439,6 +439,9 @@ export global State {
         || (page == "downloads" && dl-songs.length >= 10)
         || (page == "local" && local-tab == "tracks" && grid-rows.length >= 10);
     callback find-in-list(string);
+    // The songs in another order than the list's own.
+    in property <bool> sorted;
+    callback sort-menu(length, length);
     // The sleep timer: when the music pauses ("23:45"), "" while it's off.
     in property <string> sleep-at;
     callback pick-sleep(length, length);

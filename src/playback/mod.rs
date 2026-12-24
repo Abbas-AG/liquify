@@ -2984,6 +2984,14 @@ impl Player {
         self.notice(Notice::QueueChanged);
     }
 
+    /// A sound of its own beside the queue (First Notes): it's no play, and nothing shows it.
+    /// Made once: its thread stays.
+    pub fn clip(&self) -> LocalAudio {
+        let s = config::load_settings();
+        let device = if s.effects.enabled && !dsp::IN_APP_EFFECTS { effects::SINK.to_string() } else { s.output_device };
+        LocalAudio::new(Arc::new(|_| {}), 0, device, false, self.level.clone())
+    }
+
     pub fn set_output_device(&self, node: String) {
         let fx = config::load_settings().effects;
         if fx.enabled && !dsp::IN_APP_EFFECTS {

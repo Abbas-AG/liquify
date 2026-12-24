@@ -2,7 +2,7 @@
 //! pointer events. The backend hit-tests through transforms, as the GPU
 //! renderer does, so the double-click bugs reproduce here.
 
-use super::slint_ui::{AppWindow, HeartPlace, Hearts, MenuEntry, Row as UiRow, State};
+use super::slint_ui::{AppWindow, GameOption, Games, HeartPlace, Hearts, MenuEntry, Row as UiRow, State};
 use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
@@ -860,6 +860,80 @@ fn a_hearts_card_switches_each_place_by_itself() {
     }
 }
 
+/// The games fit a phone and a wide window, and each answer is one press.
+#[test]
+fn first_notes_and_the_cover_puzzle_take_presses_at_every_width() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    let g = ui.global::<Games>();
+    let seen: Log = Rc::default();
+    let (a, b) = (seen.clone(), seen.clone());
+    g.on_tune_pick(move |i| a.borrow_mut().push(format!("pick {i}")));
+    g.on_puzzle_slide(move |i| b.borrow_mut().push(format!("slide {i}")));
+    g.set_rounds(8);
+    let option = |n: i32, state| GameOption { title: format!("Song {n}").into(), artist: "Band".into(), state };
+    s.set_page("games".into());
+    for w in [1280.0, 400.0, 360.0] {
+        ui.window().set_size(slint::LogicalSize::new(w, 820.0));
+        g.set_stage("listen".into());
+        g.set_options(ModelRc::new(VecModel::from((0..4).map(|n| option(n, 0)).collect::<Vec<_>>())));
+        settle();
+        // (The sidebar has slid away.)
+        settle();
+        for i in 0..2 {
+            let e = find(&ui, &format!("Song {i}, Band"));
+            let (x, _, bw, _) = rect(&e);
+            assert!(x >= 0.0 && x + bw <= w);
+            let (x, y) = center(&e);
+            click(&ui, x, y, 60);
+            assert_eq!(taken(&seen), [format!("pick {i}")], "window {w}");
+        }
+        // Answered: they're no longer to press.
+        g.set_options(ModelRc::new(VecModel::from((0..4).map(|n| option(n, if n == 2 { 1 } else { 3 })).collect::<Vec<_>>())));
+        g.set_stage("answer".into());
+        settle();
+        let (x, y) = center(&find(&ui, "Song 0, Band"));
+        click(&ui, x, y, 60);
+        assert!(taken(&seen).is_empty());
+        // The puzzle: the square that is at place 1 says so, wherever it belongs.
+        g.set_tiles(ModelRc::new(VecModel::from(vec![1, 0, 2, 3, 4, 5, 6, 7, 8])));
+        g.set_stage("puzzle".into());
+        settle();
+        let (x, y) = center(&find(&ui, "Square 1"));
+        click(&ui, x, y, 60);
+        assert_eq!(taken(&seen), ["slide 1"], "window {w}");
+        g.set_stage("".into());
+        settle();
+    }
+}
+
+/// The sort button is beside the filter at every width, and says when a list isn't in its order.
+#[test]
+fn lists_offer_their_order_beside_the_filter() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    let seen: Log = Rc::default();
+    let p = seen.clone();
+    s.on_sort_menu(move |_, _| p.borrow_mut().push("sort".into()));
+    s.set_d_rows(ModelRc::new(VecModel::from((0..12).map(|i| row("detail", i, "A")).collect::<Vec<_>>())));
+    s.set_page("detail".into());
+    for w in [1280.0, 400.0, 360.0] {
+        ui.window().set_size(slint::LogicalSize::new(w, 820.0));
+        settle();
+        settle();
+        for (sorted, label) in [(false, "Sort"), (true, "Sort (not in list order)")] {
+            s.set_sorted(sorted);
+            settle();
+            let e = find(&ui, label);
+            let (x, _, bw, _) = rect(&e);
+            assert!(x >= 0.0 && x + bw <= w, "at {w}");
+            let (x, y) = center(&e);
+            click(&ui, x, y, 60);
+            assert_eq!(taken(&seen), ["sort"], "window {w}");
+        }
+    }
+}
+
 /// Liked Songs' tabs, at a phone's width too: each inside the window, one press each.
 #[test]
 fn liked_songs_tabs_fit_every_width() {
@@ -878,7 +952,7 @@ fn liked_songs_tabs_fit_every_width() {
     for w in [1280.0, 700.0, 400.0, 360.0] {
         ui.window().set_size(slint::LogicalSize::new(w, 820.0));
         settle();
-        for (label, name) in [("Spotify", "spotify"), (if s.get_width_class() == 0 { "YouTube" } else { "YouTube Music" }, "youtube"), ("This device", "device")] {
+        for (label, name) in [("Spotify", "spotify"), (if s.get_width_class() == 0 { "YouTube" } else { "YouTube Music" }, "youtube"), (if s.get_width_class() == 0 { "Device" } else { "This device" }, "device")] {
             let e = find(&ui, label);
             let (x, _, tw, _) = rect(&e);
             assert!(x >= 0.0 && x + tw <= w, "{label} at {w}");

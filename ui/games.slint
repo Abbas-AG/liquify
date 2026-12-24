@@ -1,0 +1,428 @@
+// First Notes and the cover puzzle (core/tune.rs, core/puzzle.rs, src/ui/games.rs), and the
+// sheet of keyboard shortcuts.
+
+import { State, Row } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { GlassSurface, GlassButton, GlassTabs, Tap, BusyRing } from "glass.slint";
+import { TrackRow, ActionButton } from "components.slint";
+
+export struct GameOption {
+    title: string,
+    artist: string,
+    // 0 to choose · 1 the right one · 2 the wrong one picked · 3 neither
+    state: int,
+}
+
+export global Games {
+    // "" both games · "few" · "getting" · "listen" · "answer" · "result" · "puzzle"
+    in property <string> stage;
+    in property <int> best;
+    in property <int> most;                 // the best possible score
+    callback tune-start();
+    callback tune-play();                   // the opening again
+    callback tune-more();                   // more of it, for a point
+    callback tune-pick(int);
+    callback tune-next();
+    callback leave();                       // back to both games
+    in property <int> round;
+    in property <int> rounds;
+    in property <int> score;
+    in property <int> hint;                 // 0..2
+    in property <bool> sounding;
+    in property <duration> sound-for;
+    in property <[GameOption]> options;
+    in property <string> verdict;
+    in property <[Row]> songs;              // the answer; at the end, all of them
+
+    callback puzzle-start(int);             // squares a side
+    callback puzzle-slide(int);
+    in property <[int]> tiles;
+    in property <int> side: 3;
+    in property <int> moves;
+    in property <bool> solved;
+    in property <image> cover;
+    in property <string> cover-name;
+
+    // Each square says its place (a plain cover has squares that look the same).
+    in-out property <bool> numbers;
+
+    in-out property <bool> keys-open;
+}
+
+component Card inherits Rectangle {
+    border-radius: Theme.r-lg;
+    background: Theme.dark ? #ffffff0d : #ffffffa6;
+    border-width: 1px;
+    border-color: Theme.separator;
+}
+
+component Title inherits Text {
+    color: Theme.text;
+    font-family: Theme.display-font;
+    font-size: State.width-class == 0 ? 30px : 38px;
+    font-weight: 800;
+    letter-spacing: -0.8px;
+    wrap: word-wrap;
+}
+
+component Words inherits Text {
+    color: Theme.text-2;
+    font-size: 14.5px;
+    wrap: word-wrap;
+}
+
+// Five bars that stand still, and move while the song sounds.
+component Bars inherits Rectangle {
+    in property <bool> on;
+    property <float> t: root.on && Motion.full ? animation-tick() / 1ms : 0;
+    for h[i] in [0.38, 0.72, 1.0, 0.6, 0.44]: Rectangle {
+        property <float> move: root.on && Motion.full ? 0.62 + 0.38 * sin((root.t * 0.36 + i * 71) * 1deg) : root.on ? 1 : 0.34;
+        animate move { duration: root.on ? 0ms : Motion.fade; }
+        width: root.width / 9;
+        x: i * root.width / 4.5;
+        height: max(self.width, root.height * h * self.move);
+        y: (root.height - self.height) / 2;
+        border-radius: self.width / 2;
+        background: Theme.text;
+    }
+}
+
+component Choice inherits Rectangle {
+    in property <GameOption> data;
+    in property <int> number;
+    callback clicked();
+    height: 64px;
+    tap := Tap {
+        active: root.data.state == 0;
+        accessible-label: root.data.title + ", " + root.data.artist;
+        clicked => { root.clicked(); }
+        Rectangle {
+            transform-scale: tap.pressed ? 0.975 : 1;
+            animate transform-scale { duration: tap.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
+            border-radius: 18px;
+            border-width: root.data.state == 1 ? 2px : 1px;
+            border-color: root.data.state == 1 ? Theme.accent : Theme.separator;
+            background: root.data.state == 1 ? Theme.accent.with-alpha(0.22) : tap.pressed ? Theme.fill-3 : tap.has-hover && root.data.state == 0 ? Theme.fill-2 : Theme.fill-1;
+            animate background { duration: Motion.fade; }
+            opacity: root.data.state >= 2 ? 0.62 : 1;
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 14px;
+                Rectangle {
+                    width: 20px;
+                    if root.data.state == 0: Text { text: root.number; color: Theme.text-2; font-size: 14px; font-weight: 650; }
+                    if root.data.state == 1 || root.data.state == 2: Image { source: root.data.state == 1 ? Icons.check : Icons.close; width: 17px; height: 17px; colorize: root.data.state == 1 ? Theme.text : Theme.danger; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text { text: root.data.title; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; }
+                    Text { text: root.data.artist; color: Theme.text-2; font-size: 12.5px; overflow: elide; }
+                }
+            }
+        }
+    }
+}
+
+component TuneGame inherits VerticalLayout {
+    property <bool> answered: Games.stage == "answer";
+    spacing: 18px;
+    alignment: start;
+    HorizontalLayout {
+        spacing: 12px;
+        Text { text: "Song " + Games.round + " of " + Games.rounds; color: Theme.text-2; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+        Text { text: Games.score + (Games.score == 1 ? " point" : " points"); color: Theme.text; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+    }
+    Card {
+        height: State.width-class == 0 ? 136px : 168px;
+        clip: true;
+        if Games.stage == "getting": VerticalLayout {
+            alignment: center;
+            spacing: 12px;
+            HorizontalLayout { alignment: center; BusyRing { ink: Theme.text-2; } }
+            Words { text: "Finding a song"; horizontal-alignment: center; }
+        }
+        if Games.stage != "getting": VerticalLayout {
+            alignment: center;
+            spacing: 18px;
+            HorizontalLayout { alignment: center; Bars { width: 84px; height: 54px; on: Games.sounding; } }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 10px;
+                if !root.answered: ActionButton { text: Games.sounding ? "Listening" : "Play it again"; icon: Icons.play; has-icon: true; enabled: !Games.sounding; clicked => { Games.tune-play(); } }
+                if !root.answered && Games.hint < 2: ActionButton { text: "Hear more, −1 point"; clicked => { Games.tune-more(); } }
+                if root.answered: Text { text: Games.verdict; color: Theme.text; font-size: 17px; font-weight: 700; }
+            }
+        }
+        // How much of the opening has played.
+        if Games.stage == "listen": Rectangle {
+            property <bool> on: Games.sounding;
+            x: 0;
+            y: parent.height - 3px;
+            height: 3px;
+            width: self.on ? parent.width : 0px;
+            animate width { duration: self.on ? Games.sound-for : 0ms; }
+            background: Theme.accent;
+        }
+    }
+    choices := Rectangle {
+        property <int> cols: self.width > 560px ? 2 : 1;
+        height: Games.options.length == 0 ? 0px : ceil(Games.options.length / self.cols) * 74px - 10px;
+        for o[i] in Games.options: Choice {
+            x: mod(i, choices.cols) * (choices.width + 10px) / choices.cols;
+            y: floor(i / choices.cols) * 74px;
+            width: (choices.width + 10px) / choices.cols - 10px;
+            data: o;
+            number: i + 1;
+            clicked => { Games.tune-pick(i); }
+        }
+    }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 10px;
+        if root.answered: GlassButton { height: 44px; text: Games.round >= Games.rounds ? "See the result" : "Next song"; tint: Theme.accent; foreground: Theme.on-accent; clicked => { Games.tune-next(); } }
+        ActionButton { height: 44px; text: "Stop"; clicked => { Games.leave(); } }
+    }
+    if root.answered: VerticalLayout {
+        for r in Games.songs: Rectangle { height: 56px; TrackRow { data: r; } }
+    }
+}
+
+component PuzzleGame inherits VerticalLayout {
+    in property <length> page-h;
+    property <length> board-w: min(root.width, State.width-class == 0 ? 420px : max(280px, min(480px, root.page-h - 390px)));
+    spacing: 18px;
+    alignment: start;
+    HorizontalLayout {
+        alignment: start;
+        spacing: 14px;
+        GlassTabs {
+            width: 170px;
+            labels: ["3 × 3", "4 × 4"];
+            values: ["3", "4"];
+            current: Games.side == 3 ? "3" : "4";
+            picked(v) => { Games.puzzle-start(v == "3" ? 3 : 4); }
+        }
+        Text { text: Games.moves + (Games.moves == 1 ? " move" : " moves"); color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; }
+    }
+    HorizontalLayout {
+        alignment: start;
+        board := Card {
+            property <length> cell: (root.board-w - 12px) / Games.side;
+            width: root.board-w;
+            height: root.board-w;
+            // Each square of the cover, wherever it is now: it slides there.
+            for at[t] in Games.tiles: square := Tap {
+                property <int> across: mod(at, Games.side);
+                property <int> down: floor(at / Games.side);
+                property <bool> gap: t == Games.side * Games.side - 1;
+                x: 6px + self.across * board.cell;
+                y: 6px + self.down * board.cell;
+                width: board.cell;
+                height: board.cell;
+                animate x, y { duration: Motion.full ? 170ms : 0ms; easing: ease-out; }
+                active: !Games.solved && !self.gap;
+                accessible-label: "Square " + (t + 1);
+                clicked => { State.haptic(0); Games.puzzle-slide(at); }
+                Image {
+                    x: Games.solved ? 0px : 1.5px;
+                    y: self.x;
+                    width: parent.width - 2 * self.x;
+                    height: parent.height - 2 * self.x;
+                    animate x { duration: Motion.fade; }
+                    source: Games.cover;
+                    source-clip-x: mod(t, Games.side) * self.source.width / Games.side;
+                    source-clip-y: floor(t / Games.side) * self.source.height / Games.side;
+                    source-clip-width: self.source.width / Games.side;
+                    source-clip-height: self.source.height / Games.side;
+                    image-fit: fill;
+                    // The last one drops in when the rest are in place.
+                    opacity: square.gap && !Games.solved ? 0 : square.pressed ? 0.82 : 1;
+                    animate opacity { duration: Motion.slow-fade; }
+                }
+                if Games.numbers && !Games.solved && !square.gap: Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: 22px;
+                    height: 22px;
+                    border-radius: 11px;
+                    background: #000000b3;
+                    Text { text: t + 1; color: white; font-size: 12px; font-weight: 700; }
+                }
+            }
+        }
+    }
+    Words { text: Games.solved ? "Done in " + Games.moves + (Games.moves == 1 ? " move." : " moves.") : State.touch ? "Slide the squares until the cover is whole." : "Slide the squares until the cover is whole. The arrow keys work too."; }
+    HorizontalLayout {
+        alignment: start;
+        spacing: 10px;
+        GlassButton { height: 44px; text: Games.solved ? "Another one" : "Mix it again"; clicked => { Games.puzzle-start(Games.side); } }
+        if !Games.solved: ActionButton { height: 44px; text: Games.numbers ? "Hide numbers" : "Numbers"; clicked => { Games.numbers = !Games.numbers; } }
+        ActionButton { height: 44px; text: "Stop"; clicked => { Games.leave(); } }
+    }
+}
+
+component GameCard inherits Card {
+    in property <string> title;
+    in property <string> text;
+    in property <string> note;
+    in property <string> go;
+    in property <image> icon;
+    callback clicked();
+    height: lay.preferred-height;
+    lay := VerticalLayout {
+        padding: 22px;
+        spacing: 10px;
+        HorizontalLayout { alignment: start; Image { source: root.icon; width: 26px; height: 26px; colorize: Theme.text; } }
+        Text { text: root.title; color: Theme.text; font-size: 20px; font-weight: 750; }
+        Words { text: root.text; vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 14px;
+            ActionButton { text: root.go; primary: true; clicked => { root.clicked(); } }
+            Text { text: root.note; color: Theme.text-2; font-size: 13px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+        }
+    }
+}
+
+export component GamesPage inherits Rectangle {
+    property <length> side: State.width-class == 0 ? 22px : 34px;
+    property <string> stage: Games.stage;
+    changed stage => { fl.content-y = 0; }
+    fl := Flickable {
+        content-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: fl.width;
+            padding-left: root.side;
+            padding-right: root.side;
+            padding-top: State.phone ? State.safe-top + 14px : 34px;
+            padding-bottom: State.phone ? State.safe-bottom + 190px : 120px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: start;
+                VerticalLayout {
+                    width: min(fl.width - 2 * root.side, 720px);
+                    spacing: 22px;
+                    Title { text: Games.stage == "" || Games.stage == "few" ? "Games" : Games.stage == "puzzle" ? "Cover puzzle" : "First Notes"; }
+                    if Games.stage == "" || Games.stage == "few": VerticalLayout {
+                        spacing: 14px;
+                        if Games.stage == "few": Words { text: "First Notes needs at least 12 different songs to ask about. Like a few, or add your music folder in Settings, Library."; color: Theme.text; }
+                        cards := Rectangle {
+                            property <bool> two: self.width > 560px;
+                            property <length> w: self.two ? (self.width - 14px) / 2 : self.width;
+                            property <length> h: max(a.preferred-height, b.preferred-height);
+                            height: self.two ? self.h : a.height + 14px + b.height;
+                            a := GameCard {
+                                x: 0;
+                                y: 0;
+                                width: cards.w;
+                                height: cards.two ? cards.h : self.preferred-height;
+                                icon: Icons.note;
+                                title: "First Notes";
+                                text: "A song you know starts to play. Name it from its first two seconds, out of four.";
+                                note: Games.best > 0 ? "Best: " + Games.best + " of " + Games.most : "8 songs";
+                                go: "Play";
+                                clicked => { Games.tune-start(); }
+                            }
+                            b := GameCard {
+                                x: cards.two ? cards.w + 14px : 0px;
+                                y: cards.two ? 0px : a.height + 14px;
+                                width: cards.w;
+                                height: cards.two ? cards.h : self.preferred-height;
+                                icon: Icons.album;
+                                title: "Cover puzzle";
+                                text: "The cover of the song playing, cut into squares and mixed up. Slide it back together.";
+                                note: Games.cover-name;
+                                go: "Play";
+                                clicked => { Games.puzzle-start(3); }
+                            }
+                        }
+                    }
+                    if Games.stage == "getting" || Games.stage == "listen" || Games.stage == "answer": TuneGame { }
+                    if Games.stage == "puzzle": PuzzleGame { page-h: root.height; }
+                    if Games.stage == "result": VerticalLayout {
+                        spacing: 18px;
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 12px;
+                            Text { text: Games.score; color: Theme.text; font-family: Theme.display-font; font-size: 84px; font-weight: 850; letter-spacing: -2px; }
+                            Text { text: "of " + Games.most + " points"; color: Theme.text-2; font-size: 18px; font-weight: 600; vertical-alignment: bottom; }
+                        }
+                        Words { text: Games.verdict; color: Theme.text; font-size: 16px; }
+                        HorizontalLayout {
+                            alignment: start;
+                            spacing: 10px;
+                            GlassButton { height: 44px; text: "Play again"; tint: Theme.accent; foreground: Theme.on-accent; clicked => { Games.tune-start(); } }
+                            ActionButton { height: 44px; text: "Done"; clicked => { Games.leave(); } }
+                        }
+                        VerticalLayout {
+                            for r in Games.songs: Rectangle { height: 56px; TrackRow { data: r; } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Key inherits Rectangle {
+    in property <string> text;
+    width: max(28px, t.preferred-width + 16px);
+    height: 26px;
+    border-radius: 8px;
+    background: Theme.fill-2;
+    border-width: 1px;
+    border-color: Theme.separator;
+    t := Text { text: root.text; color: Theme.text; font-size: 12.5px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+}
+
+export component KeysSheet inherits Rectangle {
+    property <bool> shown;
+    init => { self.shown = true; }
+    background: self.shown ? Theme.scrim : transparent;
+    animate background { duration: Motion.fade; }
+    TouchArea { clicked => { Games.keys-open = false; } }
+    GlassSurface {
+        width: min(parent.width - 40px, 460px);
+        height: min(parent.height - 40px, col.preferred-height);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        radius: 30px;
+        material: 2;
+        elevated: true;
+        transform-scale: root.shown || !Motion.full ? 1 : 0.94;
+        animate transform-scale { duration: Motion.release; easing: spring(0.28); }
+        TouchArea { }
+        Flickable {
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                width: parent.width;
+                padding: 24px;
+                spacing: 9px;
+                Text { text: "Keyboard shortcuts"; color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; }
+                Rectangle { height: 4px; }
+                for k in [
+                    { does: "Play or pause", keys: ["Space"] },
+                    { does: "Previous, next", keys: ["Ctrl", "←", "→"] },
+                    { does: "Back or forward 10 seconds", keys: ["Shift", "←", "→"] },
+                    { does: "Volume", keys: ["Ctrl", "↑", "↓"] },
+                    { does: "Mute", keys: ["M"] },
+                    { does: "Shuffle, repeat", keys: ["S", "R"] },
+                    { does: "Search", keys: ["Ctrl", "K"] },
+                    { does: "Find in the open list", keys: ["Ctrl", "F"] },
+                    { does: "Queue, lyrics, full player", keys: ["Q", "L", "F"] },
+                    { does: "Like the song playing", keys: ["Ctrl", "L"] },
+                    { does: "Mini player", keys: ["Ctrl", "M"] },
+                    { does: "Settings", keys: ["Ctrl", ","] },
+                    { does: "This sheet", keys: ["?"] },
+                ]: HorizontalLayout {
+                    spacing: 6px;
+                    Text { text: k.does; color: Theme.text; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
+                    for key in k.keys: Key { text: key; }
+                }
+                Rectangle { height: 2px; }
+                Text { text: "One or two more aren't on the list."; color: Theme.text-2; font-size: 12.5px; }
+            }
+        }
+    }
+}

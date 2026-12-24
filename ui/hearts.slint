@@ -98,7 +98,7 @@ export component HeartButton inherits Rectangle {
     callback clicked();
     property <string> says: Hearts.describe(root.places, root.liked, root.waiting);
     property <int> count: (Hearts.in(root.places, 1) ? 1 : 0) + (Hearts.in(root.places, 2) ? 1 : 0) + (Hearts.in(root.places, 4) ? 1 : 0);
-    property <length> mark: root.icon-size < 18px ? 12px : 13px;
+    property <length> mark: root.icon-size < 18px ? 11px : 12px;
     property <bool> held;
     width: root.size;
     height: root.size;
@@ -149,6 +149,8 @@ export component HeartButton inherits Rectangle {
         }
     }
     button := ToolbarButton {
+        // (Up a little, for the marks at its foot.)
+        y: -3px;
         size: root.size;
         icon-size: root.icon-size;
         label: root.title == "" ? root.says : root.title + ". " + root.says;
@@ -168,7 +170,7 @@ export component HeartButton inherits Rectangle {
         width: root.mark + (max(1, root.waiting ? 1 : root.count) - 1) * (root.mark + 1px);
         height: root.mark;
         x: min(root.width - self.width, root.width / 2 + root.icon-size / 2 + root.mark * 0.5 - self.width);
-        y: root.height / 2 + root.icon-size / 2 - root.mark * 0.42;
+        y: root.height / 2 + root.icon-size / 2 - 5px;
         opacity: root.liked || root.waiting || !root.quiet || root.hovered ? 1 : 0;
         animate opacity { duration: Motion.fade; }
         visible: self.opacity > 0;

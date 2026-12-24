@@ -1,5 +1,6 @@
 import { ListView, AboutSlint } from "std-widgets.slint";
 import { Hearts } from "hearts.slint";
+import { Games } from "games.slint";
 import { State, Card, Row, Section, WrappedFact } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassSwitch, GlassField, GlassScrollEdges, GlassProgressiveBlur, GlassSlider, Tap, GlassMath } from "glass.slint";
@@ -498,6 +499,23 @@ export component WrappedPage inherits Rectangle {
                     height: i < 10 || root.all-songs ? 56px : 0px;
                 } }
             }
+            ContentCard {
+                height: 72px;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 16px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        Text { text: "Games"; color: Theme.text; font-size: 16px; font-weight: 700; }
+                        Text { text: State.width-class == 0 ? "First Notes, and a cover puzzle" : "Name a song you know from its first notes, or put its cover back together."; color: Theme.text-2; font-size: 13px; overflow: elide; }
+                    }
+                    ActionButton { y: (parent.height - self.height) / 2; text: "Open"; clicked => { State.navigate("games"); } }
+                }
+            }
             if !State.w-empty && State.w-artists.length > 0: VerticalLayout {
                 spacing: 14px;
                 SectionTitle { text: "Your top artists"; }
@@ -527,7 +545,7 @@ component FindRow inherits Rectangle {
     field := GlassField {
         x: 0px;
         y: 0px;
-        width: min(root.width, 340px);
+        width: min(root.width - 48px, 340px);
         height: 42px;
         icon: Icons.search;
         placeholder: "Find in this list";
@@ -537,11 +555,23 @@ component FindRow inherits Rectangle {
         accepted(t) => { if t != "" && root.found > 0 { State.play-row(root.first[0].list, root.first[0].index); } }
         init => { if State.find-wanted { State.find-wanted = false; self.focus-input(); } }
     }
+    ToolbarButton {
+        x: field.width + 10px;
+        y: 2px;
+        size: 38px;
+        icon-size: 18px;
+        label: State.sorted ? "Sort (not in list order)" : "Sort";
+        icon: @image-url("icons/sort.svg");
+        active: State.sorted;
+        dot: State.sorted;
+        tint: State.sorted ? Theme.accent : Theme.text-2;
+        clicked => { State.haptic(0); State.sort-menu(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+    }
     // Ctrl+F while it's on screen (just made, `init` has it).
     property <bool> wanted: State.find-wanted;
     changed wanted => { if self.wanted { State.find-wanted = false; field.focus-input(); field.select-all(); } }
     if State.find != "" && root.found > 0 && root.width > 460px: Text {
-        x: field.width + 16px;
+        x: field.width + 62px;
         height: 42px;
         text: root.found == 1 ? "1 song" : root.found + " songs";
         color: Theme.text-3;
@@ -1095,7 +1125,7 @@ component DetailHeader inherits Rectangle {
             overflow: elide;
         }
         if State.d-subtitle != "": Text { text: State.d-subtitle; color: Theme.text-2; font-size: 14px; overflow: elide; }
-        if State.d-meta != "": Text { text: State.d-meta; color: Theme.text-3; font-size: 13px; }
+        if State.d-meta != "": Text { text: State.d-meta; color: Theme.text-3; font-size: 13px; overflow: elide; }
         Rectangle { height: 10px; }
         HorizontalLayout {
             spacing: 12px;
@@ -1207,7 +1237,7 @@ export component DetailPage inherits Rectangle {
                 y: 6px;
                 width: min(parent.width - 2 * Page.side, 470px);
                 item-min: 60px;
-                labels: ["All", "Spotify", State.width-class == 0 ? "YouTube" : "YouTube Music", "This device"];
+                labels: ["All", "Spotify", State.width-class == 0 ? "YouTube" : "YouTube Music", State.width-class == 0 ? "Device" : "This device"];
                 values: ["all", "spotify", "youtube", "device"];
                 current: State.d-liked;
                 picked(v) => { State.set-liked-tab(v); }
@@ -1955,7 +1985,7 @@ export component SettingsPage inherits Rectangle {
                         last: true;
                         GlassTabs {
                             width: State.phone ? min(330px, root.width - 2 * Page.side - 36px) : 330px;
-                            labels: ["Their account", "Both", "This device"];
+                            labels: [State.width-class == 0 ? "Account" : "Own account", "Both", "This device"];
                             values: ["match", "both", "device"];
                             current: Hearts.rule;
                             picked(v) => { Hearts.set-rule(v); }
@@ -2054,6 +2084,7 @@ export component SettingsPage inherits Rectangle {
             if root.section == "about": SettingsSection {
                 Group {
                     SettingRow { title: "Liquify Frozen " + State.version; detail: "A new line of Liquify, still in beta. Native Rust music player. Memory in use: " + State.memory-usage; }
+                    if !State.touch: SettingRow { title: "Keyboard shortcuts"; detail: "Or press ? anywhere."; ActionButton { text: "Show"; clicked => { Games.keys-open = true; } } }
                     SettingRow { title: "Made by AG"; ActionButton { text: "Instagram"; icon: Icons.instagram; has-icon: true; clicked => { State.open-instagram(); } } }
                     SettingRow {
                         property <bool> offer: State.update-state == "available" || State.update-state == "downloading" || State.update-state == "installing" || State.update-state == "installed";

@@ -6,6 +6,7 @@ mod slint_ui {
     slint::include_modules!();
 }
 mod actions;
+mod games;
 mod hearts;
 mod jobs;
 mod liked;
@@ -52,6 +53,7 @@ use slint_ui::{Card as UiCard, Hearts as UiHearts, Icons, LyricLine, MenuEntry, 
 use crate::core::art::{ArtCache, Pixels};
 use crate::core::catalog::{self, Me};
 use crate::core::library::Library;
+use crate::core::sorting;
 use crate::core::model::{self, Art, Card, CardKind, Track};
 use crate::core::spotify_api::Spotify;
 use crate::playback::{NowPlaying, Player};
@@ -116,6 +118,8 @@ pub enum Page {
     Wrapped,
     /// The songs downloaded to play offline, and the downloads under way (ui/jobs.rs).
     Downloads,
+    /// First Notes and the cover puzzle (games.rs).
+    Games,
 }
 
 impl Page {
@@ -127,6 +131,7 @@ impl Page {
             Page::Local => "local",
             Page::Settings => "settings",
             Page::Wrapped => "wrapped",
+            Page::Games => "games",
             Page::Downloads => "downloads",
             _ => "detail",
         }
@@ -250,6 +255,9 @@ pub(crate) struct Ctx {
     /// Which songs are liked, and where (core/likes.rs).
     pub likes: crate::core::likes::Likes,
     pub hearts: hearts::Hearts,
+    pub games: games::Games,
+    /// The order the open page's songs are shown and played in.
+    pub sort: crate::core::sorting::By,
     /// A Play/Shuffle start under way: (list, "play"|"shuffle", when).
     pub starting: Option<(String, &'static str, std::time::Instant)>,
     /// A newer Liquify found on GitHub.
@@ -504,15 +512,51 @@ impl Ctx {
     /// A list's rows as shown: all, or those "Find in this list" matches. A live view of the
     /// same rows, each with its own place in the list, so playing one plays the list from it.
     fn found(&self, list: &str, model: Rc<VecModel<UiRow>>) -> ModelRc<UiRow> {
-        if self.find.is_empty() || !FIND_LISTS.contains(&list) {
+        if !FIND_LISTS.contains(&list) || (self.find.is_empty() && self.sort == Default::default()) {
             return ModelRc::from(model);
         }
+        let sorted: ModelRc<UiRow> = match self.rows(list).filter(|_| self.sort != Default::default()) {
+            None => ModelRc::from(model),
+            Some((items, _)) => {
+                let mut place = vec![0usize; items.len()];
+                sorting::order(items, self.sort).into_iter().enumerate().for_each(|(at, i)| place[i] = at);
+                let at = move |r: &UiRow| place.get(r.index as usize).copied().unwrap_or(usize::MAX);
+                ModelRc::new(slint::SortModel::new(model, move |a: &UiRow, b: &UiRow| at(a).cmp(&at(b))))
+            }
+        };
+        if self.find.is_empty() {
+            return sorted;
+        }
         let find = self.find.clone();
-        ModelRc::new(slint::FilterModel::new(model, move |r: &UiRow| interaction::finds(&find, &[&r.title, &r.subtitle, &r.album])))
+        ModelRc::new(slint::FilterModel::new(sorted, move |r: &UiRow| interaction::finds(&find, &[&r.title, &r.subtitle, &r.album])))
+    }
+
+    /// The open page's songs shown, and played, in another order.
+    pub fn set_sort(&mut self, by: sorting::By) {
+        self.sort = by;
+        if let Some(ui) = self.ui() {
+            ui.global::<State>().set_sorted(by != Default::default());
+        }
+        self.show_lists();
+    }
+
+    /// A list's songs in the order shown, with where row `idx` is in it. Another order than
+    /// its own is no longer its playlist or album: it plays by itself.
+    pub fn in_order(&self, list: &str, idx: usize) -> Option<(Vec<Track>, usize, Option<String>)> {
+        let (items, ctx) = self.rows(list)?;
+        if self.sort == Default::default() || !FIND_LISTS.contains(&list) {
+            return Some((items.to_vec(), idx, ctx.cloned()));
+        }
+        let order = sorting::order(items, self.sort);
+        Some((order.iter().map(|&i| items[i].clone()).collect(), order.iter().position(|&i| i == idx).unwrap_or(0), None))
     }
 
     pub fn set_find(&mut self, text: &str) {
         self.find = text.trim().to_lowercase();
+        self.show_lists();
+    }
+
+    fn show_lists(&mut self) {
         let Some(ui) = self.ui() else { return };
         let s = ui.global::<State>();
         for list in FIND_LISTS {
@@ -569,6 +613,10 @@ impl Ctx {
             }
         }
         self.art_inflight.retain(|(l, i)| l != list || *i < start);
+        // (Songs came in: their places among the rest are worked out again.)
+        if self.sort != Default::default() && FIND_LISTS.contains(&list) {
+            self.show_lists();
+        }
         true
     }
 
@@ -898,7 +946,13 @@ impl Ctx {
             ui.global::<UiHearts>().set_card_open(false);
             ui.global::<UiHearts>().set_tip_shown(false);
         }
-        // Another page starts with its whole list.
+        if self.page == Page::Games && page != Page::Games {
+            games::leave(self);
+        }
+        // Another page starts with its whole list, in its own order.
+        if self.page != page && self.sort != Default::default() {
+            self.set_sort(Default::default());
+        }
         if self.page != page && !self.find.is_empty() {
             if let Some(ui) = self.ui() {
                 ui.global::<State>().set_find(ss(""));
@@ -906,7 +960,7 @@ impl Ctx {
             self.set_find("");
         }
         // A list (album, playlist, artist…) opening or closing slides in; tabs swap at once.
-        let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads);
+        let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads | Page::Games);
         let slide = !(tab(&page) && tab(&self.page)) && !matches!((&page, &self.page), (Page::Liked(_), Page::Liked(_)));
         if push && self.page != page {
             let prev = std::mem::replace(&mut self.page, page.clone());
@@ -1091,6 +1145,8 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         my_playlists: vec![],
         likes: Default::default(),
         hearts: Default::default(),
+        games: Default::default(),
+        sort: Default::default(),
         starting: None,
         update: None,
         downloaded: crate::core::youtube::downloaded_uris(),
@@ -1107,6 +1163,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
     CTX.with(|c| *c.borrow_mut() = Some(ctx));
     actions::wire(&ui);
     hearts::wire(&ui);
+    games::wire(&ui);
     install_input_hook(&ui);
     wake_snow(&ui.global::<State>());
     watch_system_preferences();
@@ -1279,6 +1336,7 @@ fn test_hooks(c: &mut Ctx) {
             "settings" => Page::Settings,
             "liked" => Page::Liked(liked::Shelf::parse(section)),
             "wrapped" => Page::Wrapped,
+            "games" => Page::Games,
             "downloads" => Page::Downloads,
             _ => Page::Home,
         };
@@ -1341,7 +1399,8 @@ fn test_hooks(c: &mut Ctx) {
     // buttons), next, login and logout (the Sign in / Sign out buttons),
     // hover:<x>:<y> (the pointer moves there), page:<page>[:<tab>],
     // find:<words> (in the open list), expand:[<panel>] (the full player),
-    // localalbum:<artist>/<album>, toast:<text> (a message), snap:<png> (a snapshot).
+    // localalbum:<artist>/<album>, toast:<text> (a message), key:<up|esc|ctrl|a…>
+    // (ctrl stays down), snap:<png> (a snapshot).
     if let Some(plan) = var("LIQUIFY_TEST_UI") {
         for item in plan.split(',') {
             let Some((what, ms)) = item.rsplit_once('@') else { continue };
@@ -1402,6 +1461,7 @@ fn test_hooks(c: &mut Ctx) {
                                 "settings" => Page::Settings,
                                 "liked" => Page::Liked(liked::Shelf::parse(section)),
                                 "wrapped" => Page::Wrapped,
+                                "games" => Page::Games,
                                 "downloads" => Page::Downloads,
                                 _ => Page::Home,
                             };
@@ -1446,6 +1506,22 @@ fn test_hooks(c: &mut Ctx) {
                             }
                         }
                         Some(("toast", text)) => c.toast(text, false),
+                        Some(("key", name)) => {
+                            use slint::platform::{Key, WindowEvent};
+                            let text: slint::SharedString = match name {
+                                "up" => Key::UpArrow.into(),
+                                "down" => Key::DownArrow.into(),
+                                "left" => Key::LeftArrow.into(),
+                                "right" => Key::RightArrow.into(),
+                                "ctrl" => Key::Control.into(),
+                                "esc" => Key::Escape.into(),
+                                t => t.into(),
+                            };
+                            ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                            if name != "ctrl" {
+                                ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+                            }
+                        }
                         Some(("snap", path)) => {
                             if let Ok(shot) = ui.window().take_snapshot() {
                                 let r = image::RgbaImage::from_raw(shot.width(), shot.height(), shot.as_bytes().to_vec()).map(|img| img.save(path));

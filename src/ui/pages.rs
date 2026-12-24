@@ -68,6 +68,7 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
         Page::Library => library(c),
         Page::Local => local(c),
         Page::Wrapped => wrapped(c, None),
+        Page::Games => super::games::open(c),
         Page::Downloads => downloads(c),
         Page::Settings => {
             s.set_loading(false);
@@ -1788,7 +1789,7 @@ pub(crate) fn refresh_local_if_open(c: &mut Ctx) {
 
 #[allow(dead_code)]
 pub(crate) fn current_page_is_detail(c: &Ctx) -> bool {
-    !matches!(c.page, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads)
+    !matches!(c.page, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads | Page::Games)
 }
 
 #[allow(dead_code)]

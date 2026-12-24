@@ -6,7 +6,9 @@ import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage,
 
 import { Hearts, HeartButton, HeartTip, HeartCard } from "hearts.slint";
 
-export { State, Theme, Icons, Hearts }
+import { Games, GamesPage, KeysSheet } from "games.slint";
+
+export { State, Theme, Icons, Hearts, Games }
 
 global Fmt {
     public pure function time(ms: int) -> string {
@@ -1537,6 +1539,7 @@ component NowPlaying inherits Rectangle {
                 HorizontalLayout {
                     spacing: State.phone ? 4px : 10px;
                     VerticalLayout {
+                        horizontal-stretch: 1;
                         spacing: 3px;
                         alignment: end;
                         TickerText { lines: State.phone ? 2 : 1; text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: root.art-dir; fg: Theme.text; font-family: Theme.display-font; font-size: State.phone ? 22px : 24px; font-weight: 800; letter-spacing: -0.3px; }
@@ -1549,6 +1552,8 @@ component NowPlaying inherits Rectangle {
                     }
                     if State.np-can-like: HorizontalLayout {
                         alignment: end;
+                        // (Else it takes half the line from the title.)
+                        horizontal-stretch: 0;
                         spacing: 0px;
                         if !State.np-youtube: ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
                         NowHeart { y: parent.height - self.height; idle: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; }
@@ -2108,6 +2113,7 @@ export component AppWindow inherits Window {
                     if State.page == "detail" || root.kept-detail: DetailPage { visible: State.page == "detail"; }
                     if State.page == "settings" || root.kept-settings: SettingsPage { visible: State.page == "settings"; }
                     if State.page == "wrapped" || root.kept-wrapped: WrappedPage { visible: State.page == "wrapped"; }
+                    if State.page == "games": GamesPage { }
                     if State.page == "downloads" || root.kept-downloads: DownloadsPage { visible: State.page == "downloads"; }
                 }
             }
@@ -2311,6 +2317,7 @@ export component AppWindow inherits Window {
             if State.menu-open: ContextMenu { }
             HeartTip { win-w: parent.width; }
             if Hearts.card-open: HeartCard { }
+            if Games.keys-open: KeysSheet { }
 
             // ----- "Set up your phone": the code the phone's camera opens
             if State.pair-open: Rectangle {

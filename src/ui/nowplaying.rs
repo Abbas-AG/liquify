@@ -222,6 +222,9 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_has_artist(!np.artist.trim().is_empty());
     s.set_np_youtube(crate::core::youtube::is_youtube(&np.target));
     let was_target = c.np.target.clone();
+    if np.playing && !c.np.playing {
+        super::games::music_started(c);
+    }
     c.np = np.clone();
     c.sync_np_liked();
 
