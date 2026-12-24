@@ -742,8 +742,10 @@ impl Player {
     /// skipped.
     async fn play_own_elsewhere(&self, t: Track, video: Option<String>, turn: u64) {
         if webplayer::AVAILABLE {
-            let tracks = self.inner.lock().queue.list().to_vec();
-            let index = tracks.iter().position(|x| x.uri == t.uri);
+            let (tracks, index) = {
+                let g = self.inner.lock();
+                (g.queue.list().to_vec(), g.queue.place_of(&t.uri))
+            };
             if let Some(id) = youtube::id_of(&t).filter(|id| Some(id) != video.as_ref()) {
                 self.ytm.know(&t.uri, &id);
             }

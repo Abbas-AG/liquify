@@ -77,6 +77,10 @@ impl Queue {
             order.extend(picks);
             self.order = order;
             self.pos = 0;
+        } else if (base..n).contains(&current_item) {
+            // (One of Smart Shuffle's picks plays as it's turned off: it stays, then the list.)
+            self.order.insert(0, current_item);
+            self.pos = 0;
         } else {
             self.pos = current_item.min(base.saturating_sub(1));
         }
@@ -124,6 +128,12 @@ impl Queue {
     /// The list's own songs (without Smart Shuffle's picks).
     pub fn list(&self) -> &[Track] {
         &self.items[..self.items.len() - self.picks]
+    }
+
+    /// Where `uri` is in the list: the copy playing, when the list has it twice.
+    pub fn place_of(&self, uri: &str) -> Option<usize> {
+        let now = self.order.get(self.pos).copied();
+        now.filter(|&i| self.list().get(i).is_some_and(|t| t.uri == uri)).or_else(|| self.list().iter().position(|t| t.uri == uri))
     }
 
     /// The queued songs (the one playing first), and where in the list they play.
@@ -373,21 +383,16 @@ impl Queue {
 
     pub fn clear_upcoming(&mut self) {
         self.up_next.clear();
-        let keep = self.pos + 1;
-        let removed: Vec<usize> = self.order.drain(keep.min(self.order.len())..).collect();
-        let mut sorted = removed;
-        sorted.sort_unstable_by(|a, b| b.cmp(a));
-        for item in sorted {
-            if item >= self.items.len() - self.picks {
-                self.picks -= 1;
-            }
-            self.items.remove(item);
-            for o in &mut self.order {
-                if *o > item {
-                    *o -= 1;
-                }
-            }
-        }
+        let mut gone = vec![false; self.items.len()];
+        self.order.drain((self.pos + 1).min(self.order.len())..).for_each(|i| gone[i] = true);
+        let base = self.items.len() - self.picks;
+        self.picks -= gone[base..].iter().filter(|g| **g).count();
+        // Where each song that stays is, once the others are out.
+        let mut left = 0;
+        let place: Vec<usize> = gone.iter().map(|g| { left += !g as usize; left.saturating_sub(1) }).collect();
+        self.order.iter_mut().for_each(|o| *o = place[*o]);
+        let mut gone = gone.into_iter();
+        self.items.retain(|_| !gone.next().unwrap_or(false));
     }
 
     /// What plays after the current track, in order (up to `max`).
@@ -408,6 +413,15 @@ mod tests {
     }
     fn title(t: Option<&Track>) -> String {
         t.map(|t| t.title.clone()).unwrap_or_else(|| "-".into())
+    }
+
+    #[test]
+    fn a_song_twice_in_the_list_is_the_copy_playing() {
+        let mut list = tracks(4);
+        list.iter_mut().zip(["a", "b", "a", "c"]).for_each(|(t, u)| t.uri = u.into());
+        let mut q = Queue::default();
+        q.set(list, 2);
+        assert_eq!([q.place_of("a"), q.place_of("b"), q.place_of("x")], [Some(2), Some(1), None]);
     }
 
     #[test]
@@ -676,5 +690,78 @@ mod tests {
         q.clear_upcoming();
         assert!(q.upcoming(10).is_empty());
         assert_eq!(title(q.current()), "t3");
+    }
+
+    /// Any presses in any order: the queue stays whole, nothing panics, and the song playing
+    /// changes only when it should.
+    #[test]
+    fn it_stays_whole_whatever_is_pressed() {
+        use rand::{Rng, SeedableRng};
+        for seed in 0..400 {
+            let mut r = rand::rngs::StdRng::seed_from_u64(seed);
+            let mut q = Queue::default();
+            let mut n = 0usize;
+            let mut new = |k: usize| -> Vec<Track> { (0..k).map(|_| { n += 1; Track { title: format!("t{n}"), path: format!("/m/{}.flac", n % 23), ..Default::default() } }).collect() };
+            q.set(new(3), 0); // (a song always plays: with none, nothing here is asked)
+            for step in 0..120 {
+                let playing = title(q.current());
+                let up = q.upcoming(usize::MAX).len();
+                let op = r.random_range(0..17);
+                let stays = !matches!(op, 0..=4);
+                match op {
+                    0 => { let k = r.random_range(1..12); q.set(new(k), r.random_range(0..12)) }
+                    1 => { q.next(true); }
+                    2 => { q.next(false); }
+                    3 => { q.prev(); }
+                    4 => { if up > 0 { let want = title(q.upcoming(usize::MAX).get(r.random_range(0..up)).copied()); let i = q.upcoming(usize::MAX).iter().position(|t| t.title == want).unwrap(); assert_eq!(title(q.jump(i)), want, "seed {seed} step {step}"); } }
+                    5 => q.set_shuffle(r.random()),
+                    6 => { let k = r.random_range(0..6); q.set_smart(r.random(), new(k)) }
+                    7 => q.extend(new(2)),
+                    8 => q.go_on_with(new(2)),
+                    9 => q.add_next(new(1).remove(0)),
+                    10 => { let from = (up > 0).then(|| r.random_range(0..up)); q.play_next(new(1).remove(0), from) }
+                    11 => q.remove_upcoming(r.random_range(0..up + 2)),
+                    12 | 13 => q.move_upcoming(r.random_range(0..up + 2), r.random_range(0..up + 2)),
+                    14 => if r.random_range(0..4) == 0 { q.clear_upcoming(); assert!(q.upcoming(9).is_empty()) },
+                    15 => q.repeat = q.repeat.cycle(),
+                    _ => {
+                        // As saved and shown again at the next start.
+                        let (at, queued) = q.queued();
+                        if let Some((order, pos)) = q.shuffled() {
+                            let mut list = q.list().to_vec();
+                            list.splice(at..at, queued);
+                            let mut again = Queue { shuffle: true, ..Default::default() };
+                            again.set(list, order.get(pos).copied().unwrap_or(0));
+                            again.set_shuffled(order, pos);
+                            assert_eq!(title(again.current()), playing, "seed {seed} step {step}");
+                            let left = |q: &Queue| q.upcoming(usize::MAX).iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+                            assert_eq!(left(&again), left(&q), "seed {seed} step {step}");
+                        }
+                    }
+                }
+                if stays && op != 7 && op != 8 {
+                    assert_eq!(title(q.current()), playing, "seed {seed} step {step} op {op}");
+                }
+                let mut o = q.order.clone();
+                o.sort_unstable();
+                o.dedup();
+                assert_eq!(o.len(), q.order.len(), "a song twice in the order: seed {seed} step {step} op {op}");
+                assert!(o.last().is_none_or(|i| *i < q.items.len()) && q.picks <= q.items.len(), "seed {seed} step {step} op {op}");
+                assert!(q.order.is_empty() || q.pos < q.order.len(), "seed {seed} step {step} op {op}");
+                assert_eq!(q.peek_next().map(|t| t.title.clone()), q.clone().next(true).map(|t| t.title.clone()), "what's prepared is what plays: seed {seed} step {step} op {op}");
+                q.albums();
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_list_is_cleared_at_once() {
+        let mut q = Queue { shuffle: true, ..Default::default() };
+        q.set(tracks(20_000), 7);
+        q.next(false);
+        let t = std::time::Instant::now();
+        q.clear_upcoming();
+        assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
+        assert_eq!((q.items.len(), q.order.len()), (2, 2));
     }
 }
