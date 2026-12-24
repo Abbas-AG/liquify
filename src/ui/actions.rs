@@ -8,6 +8,7 @@ use crate::playback::Repeat;
 use std::time::Instant;
 use crate::core::catalog;
 use crate::core::config;
+use crate::core::likes::Place;
 use crate::core::model::{Card, CardKind};
 use crate::playback::Source;
 use crate::system::SysCmd;
@@ -120,11 +121,8 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_add_row_to_playlist(|list, i, x, y| on(move |c| add_to_playlist_picker(c, &list, i.max(0) as usize, x, y)));
     s.on_add_current_to_playlist(|x, y| {
         on(move |c| {
-            if !c.np.active() || !c.np.target.starts_with("spotify:track:") {
-                return;
-            }
             // The song playing, as a one-row list for the picker (see `menu_pick`).
-            let t = crate::core::model::Track { uri: c.np.target.clone(), title: c.np.title.clone(), ..Default::default() };
+            let Some(t) = super::hearts::playing(c).filter(|t| t.is_local() || t.uri.starts_with("spotify:track:")) else { return };
             let _ = c.set_rows("np-current", vec![t], None);
             add_to_playlist_picker(c, "np-current", 0, x, y);
         });
@@ -148,9 +146,15 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_like_row(|list, i| {
         on(move |c| {
             if let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(i as usize)).cloned() {
-                toggle_like(c, t.uri);
+                super::hearts::press(c, &list, t);
             }
         });
+    });
+    s.on_set_liked_tab(|tab| {
+        on(move |c| {
+            // (In place: Back leaves Liked Songs, not its tabs one by one.)
+            c.navigate(Page::Liked(super::liked::Shelf::parse(&tab)), false);
+        })
     });
     s.on_menu_pick(|id| on(move |c| menu_pick(c, &id)));
     s.on_find_in_list(|q| on(move |c| c.set_find(&q)));
@@ -306,7 +310,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_toggle_mute(|| on(toggle_mute));
     s.on_toggle_shuffle(|| on(toggle_shuffle));
     s.on_cycle_repeat(|| on(cycle_repeat));
-    s.on_like_current(|| on(like_current));
+    s.on_like_current(|| on(super::hearts::press_current));
     s.on_open_np_album(|| {
         on(move |c| {
             let np = c.np.clone();
@@ -716,7 +720,10 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_toast_act(|| {
         on(move |c| {
             if let Some(link) = c.toast_link_shown.take() {
-                if link == super::SPOTIFY_SIGNIN {
+                if link == super::hearts::UNDO {
+                    super::hearts::undo(c);
+                    return; // (Its own message follows.)
+                } else if link == super::SPOTIFY_SIGNIN {
                     login(c);
                 } else if link == super::SPOTIFY_PLAYER_SIGNIN {
                     sign_in(c, SignInVia::Window);
@@ -889,13 +896,11 @@ fn detail_jobs(c: &mut Ctx, job: super::jobs::Job) {
         return super::jobs::add(c, job, rows);
     }
     c.toast("Getting the list's songs…", false);
-    let (sp, yt, lib, list) = (c.svc.spotify.clone(), c.svc.player.youtube.clone(), c.svc.library.clone(), uri.clone());
+    let (sp, yt, list) = (c.svc.spotify.clone(), c.svc.player.youtube.clone(), uri.clone());
     c.spawn(
         async move {
             let uri = list;
-            if uri == youtube::LIKED {
-                tokio::task::spawn_blocking(move || lib.lock().saved_tracks()).await?
-            } else if youtube::is_youtube(&uri) {
+            if youtube::is_youtube(&uri) {
                 yt.tracks_of(&uri).await
             } else {
                 catalog::tracks_of(&sp, &uri).await
@@ -940,7 +945,7 @@ pub(crate) fn detail_key(c: &Ctx) -> String {
     match &c.page {
         Page::Album(id) => format!("album:{id}"),
         Page::Playlist(id) => format!("playlist:{id}"),
-        Page::Liked => "liked".into(),
+        Page::Liked(shelf) => if *shelf == super::liked::Shelf::All { "liked".into() } else { format!("liked:{}", shelf.name()) },
         Page::Artist(id) => format!("artist:{id}"),
         Page::LocalAlbum(k) => format!("local-album:{k}"),
         Page::LocalPlaylist(n) => format!("local-playlist:{n}"),
@@ -983,7 +988,7 @@ fn detail_save(c: &mut Ctx) {
     ui.global::<State>().set_d_saved(saved);
     let sp = c.svc.spotify.clone();
     c.spawn(async move { catalog::library_set(&sp, &uri, saved).await }, move |c, r| match r {
-        Ok(()) => c.toast(if saved { "Saved to your library" } else { "Removed from your library" }, false),
+        Ok(()) => c.toast(if saved { "Saved to your Spotify library" } else { "Removed from your Spotify library" }, false),
         Err(e) => {
             if let Some(ui) = c.ui() {
                 ui.global::<State>().set_d_saved(!saved);
@@ -1293,81 +1298,6 @@ fn open_bitrate_picker(c: &mut Ctx, x: f32, y: f32) {
     show_menu(c, entries, x, y);
 }
 
-/// The song playing in or out of Liked Songs (Now Playing's heart, the media notification's).
-fn like_current(c: &mut Ctx) {
-    if c.np.active() && (c.np.target.starts_with("spotify:track:") || crate::core::youtube::is_youtube(&c.np.target)) {
-        let u = c.np.target.clone();
-        toggle_like(c, u);
-    }
-}
-
-fn toggle_like(c: &mut Ctx, uri: String) {
-    if crate::core::youtube::is_youtube(&uri) {
-        return save_youtube(c, uri);
-    }
-    if !uri.starts_with("spotify:") {
-        return;
-    }
-    c.liked_touched.insert(uri.clone());
-    let now = !c.liked_cache.get(&uri).copied().unwrap_or(false);
-    c.liked_cache.insert(uri.clone(), now);
-    // (Rows and Now Playing's hearts, the notification's too: see `sync_np_liked`.)
-    c.refresh_rows();
-    let sp = c.svc.spotify.clone();
-    // Queued (see writes.rs): a rejected edit is undone by `edit_rejected`.
-    c.spawn(async move { (catalog::library_set(&sp, &uri, now).await, uri) }, move |c, (r, uri)| match r {
-        Ok(()) => c.toast(if now { "Added to Liked Songs" } else { "Removed from Liked Songs" }, false),
-        Err(e) => {
-            c.liked_cache.insert(uri, !now);
-            c.refresh_rows();
-            c.error(e);
-        }
-    });
-}
-
-/// A YouTube Music song saved in Liquify's own library (or taken out): its "Liked songs".
-fn save_youtube(c: &mut Ctx, uri: String) {
-    // The song as a row shows it, else as it plays.
-    let t = c.track_by_uri(&uri).or_else(|| {
-        (c.np.target == uri).then(|| crate::core::model::Track {
-            id: crate::core::youtube::video_id(&uri).unwrap_or("").to_string(),
-            uri: uri.clone(),
-            title: c.np.title.clone(),
-            artists: vec![(c.np.artist.clone(), c.np.artist_uri.clone())],
-            album: c.np.album.clone(),
-            album_id: c.np.album_uri.clone(),
-            album_uri: c.np.album_uri.clone(),
-            duration_ms: c.np.duration_ms,
-            playable: true,
-            art: c.np.art.clone(),
-            quality: "YouTube Music".into(),
-            ..Default::default()
-        })
-    });
-    let Some(t) = t else { return };
-    let now = !c.liked_cache.get(&uri).copied().unwrap_or(false);
-    c.liked_cache.insert(uri, now);
-    c.refresh_rows();
-    if now {
-        c.yt_saved.insert(t.uri.clone());
-    } else {
-        c.yt_saved.remove(&t.uri);
-    }
-    let (lib, yt) = (c.svc.library.clone(), c.svc.player.youtube.clone());
-    let id = crate::core::youtube::video_id(&t.uri).unwrap_or("").to_string();
-    c.spawn(
-        async move {
-            tokio::task::spawn_blocking(move || lib.lock().save_track(&t, now)).await??;
-            // On the account too, when one is signed in (saved here either way).
-            if yt.account().is_some() { yt.like(&id, now).await } else { Ok(()) }
-        },
-        move |c, r| match r {
-            Ok(()) => c.toast(if now { "Saved to your YouTube Music likes" } else { "Removed from your YouTube Music likes" }, false),
-            Err(e) => c.toast(format!("Kept in Liquify only: {e:#}"), true),
-        },
-    );
-}
-
 /// Signs in to the person's own YouTube Music, on Google's page (playback/ytlogin.rs).
 fn youtube_sign_in(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
@@ -1390,7 +1320,9 @@ fn youtube_sign_in(c: &mut Ctx) {
             match r {
                 Ok(name) => {
                     c.toast(if name.is_empty() { "Signed in to YouTube Music".to_string() } else { format!("Signed in to YouTube Music as {name}") }, false);
-                    pages::load_account_likes(c);
+                    super::hearts::load_account(c);
+                    super::hearts::send_youtube(c);
+                    c.refresh_rows();
                     // Its pages are the account's from here on.
                     (c.home_youtube_at, c.home_youtube_shelves) = (None, vec![]);
                     c.home_youtube.clear();
@@ -1407,14 +1339,11 @@ fn youtube_sign_in(c: &mut Ctx) {
 
 fn youtube_sign_out(c: &mut Ctx) {
     c.svc.player.youtube.sign_out();
-    let saved = std::mem::take(&mut c.yt_saved);
-    c.liked_cache.retain(|u, _| !crate::core::youtube::is_youtube(u) || saved.contains(u));
-    c.yt_saved = saved;
     (c.home_youtube_at, c.home_youtube_shelves) = (None, vec![]);
     c.home_youtube.clear();
     show_youtube_account(c);
-    c.refresh_rows();
-    c.toast("Signed out of YouTube Music", false);
+    let lost = super::hearts::signed_out(c, Place::YouTube);
+    c.toast(super::hearts::signed_out_text("Signed out of YouTube Music", lost), false);
 }
 
 fn show_youtube_account(c: &mut Ctx) {
@@ -1511,8 +1440,6 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         if t.artists.first().is_some_and(|(_, id)| !id.is_empty()) {
             e.push(menu_entry("artist", "Go to artist", ic.get_artist(), false));
         }
-        let liked = c.liked_cache.get(&t.uri).copied().unwrap_or(false);
-        e.push(menu_entry("like", if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" }, if liked { ic.get_heart_fill() } else { ic.get_heart() }, false));
         e.push(menu_entry("add-spotify", "Add to playlist…", ic.get_playlist(), false));
         if list == "detail" && c.detail.editable && !c.detail.playlist_id.is_empty() {
             e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
@@ -1523,6 +1450,10 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
             e.push(menu_entry("youtube-music", "Find on YouTube Music", ic.get_globe(), false));
         }
     }
+    // (A finger has no right click on the heart: here is the way to its card, too.)
+    let (liked, _, _) = c.heart_of(list, t.target(), super::hearts::signed(c));
+    e.push(menu_entry("like", if liked { "Remove like" } else { "Like" }, if liked { ic.get_heart_fill() } else { ic.get_heart() }, false));
+    e.push(menu_entry("heart", "Where it's liked…", ic.get_library(), false));
     // Any song but a file already here (a Spotify one through its match on YouTube Music).
     if crate::core::youtube::can_download(&t) {
         let kept = crate::core::youtube::is_downloaded(&t.uri);
@@ -1660,7 +1591,11 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             let (name, id) = t.artists.first().cloned().unwrap_or_else(|| (t.artist_names(), String::new()));
             open_artist(c, &name, &id);
         }
-        "like" => toggle_like(c, t.uri.clone()),
+        "like" => super::hearts::press(c, &list, t),
+        "heart" => {
+            let at = c.ui().map(|ui| (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y())).unwrap_or_default();
+            super::hearts::open_card(c, &list, idx, at.0, at.1);
+        }
         "download" if crate::core::youtube::is_downloaded(&t.uri) => {
             crate::core::youtube::remove_download(&t.uri);
             c.sync_downloads();
@@ -2281,6 +2216,7 @@ pub(crate) fn pair_from_link(c: &mut Ctx, link: String) {
 
 fn logout(c: &mut Ctx) {
     set_signed_out(true);
+    let lost = c.likes.waiting_for(Place::Spotify);
     let engine = c.svc.player.engine.clone();
     let sp = c.svc.spotify.clone();
     show_signed_out(c);
@@ -2289,14 +2225,14 @@ fn logout(c: &mut Ctx) {
             engine.logout().await;
             sp.logout().await
         },
-        |c, r| {
+        move |c, r| {
             if let Err(e) = r {
                 c.error(e);
             }
             // Again: the player's last reports while it was signed out still had the plan,
             // and said so (the Sign in button then only came back after a restart).
             show_signed_out(c);
-            c.toast("Signed out", false);
+            c.toast(super::hearts::signed_out_text("Signed out", lost), false);
             load_settings_into_ui_ctx(c);
             c.reload();
         },
@@ -2306,8 +2242,6 @@ fn logout(c: &mut Ctx) {
 /// The account's name, picture, plan, likes and playlists go from everywhere.
 fn show_signed_out(c: &mut Ctx) {
     c.me = None;
-    // (YouTube Music's are Liquify's own: they stay.)
-    c.liked_cache.retain(|u, _| crate::core::youtube::is_youtube(u));
     c.my_playlists.clear();
     c.home_spotify = Default::default();
     if let Some(ui) = c.ui() {
@@ -2322,12 +2256,12 @@ fn show_signed_out(c: &mut Ctx) {
         s.set_engine_state(ss(""));
     }
     // (Their hearts too, the playing song's with them: it stayed filled until the next song.)
-    c.refresh_rows();
+    super::hearts::signed_out(c, Place::Spotify);
 }
 
 // ------------------------------------------------------------------ settings
 
-fn update_settings(_c: &mut Ctx, f: impl FnOnce(&mut config::Settings)) {
+pub(crate) fn update_settings(_c: &mut Ctx, f: impl FnOnce(&mut config::Settings)) {
     if let Err(e) = config::change_settings(f) {
         log::warn!("saving settings failed: {e}");
     }
@@ -2487,6 +2421,8 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     if t == k(Key::Back) {
         if s.get_menu_open() {
             s.set_menu_open(false);
+        } else if ui.global::<super::UiHearts>().get_card_open() {
+            ui.global::<super::UiHearts>().set_card_open(false);
         } else if s.get_prompt_open() {
             s.invoke_prompt_cancel();
         } else if s.get_np_panel() != "" && s.get_np_expanded() {
@@ -2505,6 +2441,8 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     if t == k(Key::Escape) {
         if s.get_menu_open() {
             s.set_menu_open(false);
+        } else if ui.global::<super::UiHearts>().get_card_open() {
+            ui.global::<super::UiHearts>().set_card_open(false);
         } else if s.get_prompt_open() {
             s.invoke_prompt_cancel();
         } else if s.get_np_panel() != "" && s.get_np_expanded() {
@@ -2626,7 +2564,7 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
 /// without starting playback; a track or episode link plays.
 fn open_link(c: &mut Ctx, uri: String) {
     if uri == "spotify:collection" {
-        c.navigate(Page::Liked, true);
+        c.navigate(Page::Liked(super::liked::Shelf::All), true);
         return;
     }
     match crate::core::model::split_uri(&uri) {
@@ -2984,7 +2922,7 @@ pub(crate) fn sys(c: &mut Ctx, cmd: SysCmd) {
                 Ok(())
             });
         }
-        SysCmd::Like => like_current(c),
+        SysCmd::Like => super::hearts::press_current(c),
         SysCmd::Raise => raise(c),
         SysCmd::ShowHide => show_hide(c),
         SysCmd::OpenSpotifyWindow => login(c),

@@ -1,4 +1,5 @@
 import { ListView, AboutSlint } from "std-widgets.slint";
+import { Hearts } from "hearts.slint";
 import { State, Card, Row, Section, WrappedFact } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassSwitch, GlassField, GlassScrollEdges, GlassProgressiveBlur, GlassSlider, Tap, GlassMath } from "glass.slint";
@@ -1105,7 +1106,7 @@ component DetailHeader inherits Rectangle {
                 if State.d-can-shuffle && root.others: ToolbarButton { text: root.words ? "Shuffle" : ""; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
                 if State.d-can-smart && root.others: ToolbarButton { text: root.words ? "Smart Shuffle" : ""; label: "Smart Shuffle: shuffle with recommended songs mixed in"; icon: Icons.shuffle-smart; size: 38px; icon-size: 17px; spinning: State.d-starting == "smart"; success: State.d-shuffle-ok; clicked => { State.detail-smart(); } }
                 if State.d-can-save: ToolbarButton {
-                    label: State.d-saved ? "Remove from library" : "Save to library";
+                    label: State.d-saved ? "Remove from your Spotify library" : "Save to your Spotify library";
                     icon: State.d-saved ? Icons.heart-fill : Icons.heart;
                     tint: State.d-saved ? Theme.accent : Theme.text;
                     size: 38px;
@@ -1175,6 +1176,8 @@ export component DetailPage inherits Rectangle {
     property <length> art: (self.width - 2 * Page.side + 22px) / cols - 22px;
     property <int> card-rows: State.d-cards.length > 0 ? ceil(State.d-cards.length / cols) : 0;
     property <bool> skeleton: State.loading && nrows == 0 && State.find == "";
+    // Liked Songs: which likes, over the list.
+    property <length> tabs: State.d-liked != "" ? 62px : 0px;
     // The list's own search, in the row above the songs.
     property <bool> find: State.page == "detail" && State.find-can;
     property <bool> find-wanted: root.find && State.find-wanted;
@@ -1191,7 +1194,7 @@ export component DetailPage inherits Rectangle {
             property <int> ci: i - 1 - root.after;   // card row index
             property <int> ri: i - 1 - root.rt;      // recommended row index
             height: i == 0 ? root.header-h
-                : i == 1 ? (root.skeleton ? 360px : root.find ? (nrows == 0 ? 150px : 62px) : State.d-rows-title != "" ? 52px : 14px)
+                : i == 1 ? root.tabs + (root.skeleton ? 360px : root.find ? (nrows == 0 ? 150px : 62px) : State.d-rows-title != "" ? 52px : 14px)
                 : i < 2 + root.nrows ? 56px
                 : root.reco && i == root.rt ? 92px
                 : root.reco && ri >= 0 && ri < root.nreco ? 56px
@@ -1199,9 +1202,19 @@ export component DetailPage inherits Rectangle {
                 : ci >= 0 && ci < root.card-rows ? root.art + 84px
                 : Page.bottom + 20px;
             if i == 0: DetailHeader { }
-            if i == 1 && root.find: FindRow { x: Page.side; width: parent.width - 2 * Page.side; found: root.nrows; first: State.d-rows; }
+            if i == 1 && root.tabs > 0: GlassTabs {
+                x: Page.side;
+                y: 6px;
+                width: min(parent.width - 2 * Page.side, 470px);
+                item-min: 60px;
+                labels: ["All", "Spotify", State.width-class == 0 ? "YouTube" : "YouTube Music", "This device"];
+                values: ["all", "spotify", "youtube", "device"];
+                current: State.d-liked;
+                picked(v) => { State.set-liked-tab(v); }
+            }
+            if i == 1 && root.find: FindRow { x: Page.side; y: root.tabs; height: parent.height - root.tabs; width: parent.width - 2 * Page.side; found: root.nrows; first: State.d-rows; }
             if i == 1 && !root.find && State.d-rows-title != "": SectionTitle { x: Page.side; text: State.d-rows-title; }
-            if i == 1 && root.skeleton: SkeletonRows { x: Page.side - 8px; width: parent.width - 2 * Page.side + 16px; count: 6; }
+            if i == 1 && root.skeleton: SkeletonRows { x: Page.side - 8px; y: root.tabs; width: parent.width - 2 * Page.side + 16px; count: 6; }
             if i >= 2 && i < 2 + root.nrows: TrackRow {
                 x: Page.side - 8px;
                 width: parent.width - 2 * Page.side + 16px;
@@ -1933,6 +1946,22 @@ export component SettingsPage inherits Rectangle {
             }
 
             if root.section == "library": SettingsSection {
+                Group {
+                    SettingRow {
+                        title: "New hearts go to";
+                        detail: Hearts.rule == "device" ? "Every like stays on this device. Your Spotify and YouTube Music accounts don't change."
+                            : Hearts.rule == "both" ? "Spotify songs go to Spotify Liked Songs, YouTube Music songs to YouTube Music likes, and a copy of each stays on this device."
+                            : "Spotify songs go to Spotify Liked Songs, YouTube Music songs to YouTube Music likes, your own files to this device. Signed out, this device keeps them.";
+                        last: true;
+                        GlassTabs {
+                            width: State.phone ? min(330px, root.width - 2 * Page.side - 36px) : 330px;
+                            labels: ["Their account", "Both", "This device"];
+                            values: ["match", "both", "device"];
+                            current: Hearts.rule;
+                            picked(v) => { Hearts.set-rule(v); }
+                        }
+                    }
+                }
                 Group {
                     // A phone names its folders (Music, Download) rather than their paths,
                     // and keeps them: there's no folder picker to add one back yet.

@@ -2,7 +2,7 @@
 //! pointer events. The backend hit-tests through transforms, as the GPU
 //! renderer does, so the double-click bugs reproduce here.
 
-use super::slint_ui::{AppWindow, MenuEntry, Row as UiRow, State};
+use super::slint_ui::{AppWindow, HeartPlace, Hearts, MenuEntry, Row as UiRow, State};
 use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
@@ -44,6 +44,16 @@ fn app() -> (AppWindow, Log) {
         // Where the menu opens doesn't matter here.
         let log = log.clone();
         s.on_row_menu(move |l, i, _x, _y| log.borrow_mut().push(format!("row-menu {l} {i}")));
+    }
+    let h = ui.global::<Hearts>();
+    super::hearts::wire_words(&h);
+    {
+        let log = log.clone();
+        h.on_open_card(move |l, i, _x, _y| log.borrow_mut().push(format!("heart-card {l} {i}")));
+    }
+    {
+        let log = log.clone();
+        h.on_card_toggle(move |p| log.borrow_mut().push(format!("heart-place {p}")));
     }
     settle();
     (ui, log)
@@ -757,17 +767,126 @@ fn player_bar_has_the_heart_at_every_width() {
     s.set_np_active(true);
     s.set_np_title("Song".into());
     s.set_np_can_like(true);
+    s.set_np_places(1);
     for w in [1280.0, 900.0, 600.0] {
         ui.window().set_size(slint::LogicalSize::new(w, 820.0));
         settle();
-        let (x, y) = center(&find(&ui, "Add to Liked Songs"));
+        let (x, y) = center(&find(&ui, "Like: goes to Spotify Liked Songs"));
         click(&ui, x, y, 60);
         assert_eq!(taken(&log), ["like-current"], "window {w} px wide");
     }
     // Liked: it says so, and the other way.
     s.set_np_liked(true);
     settle();
-    find(&ui, "Remove from Liked Songs");
+    find(&ui, "In Spotify Liked Songs. Press to remove");
+}
+
+/// Every heart says where a like goes before the press and where it is after, a file's too,
+/// and one still on its way never says it has arrived.
+#[test]
+fn a_rows_heart_says_where_its_like_goes_and_a_press_only_likes() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    let rows = [
+        UiRow { local: false, places: 1, ..row("detail", 0, "Spot") },
+        UiRow { local: false, youtube: true, places: 2, ..row("detail", 1, "Tube") },
+        UiRow { places: 4, ..row("detail", 2, "File") },
+        UiRow { local: false, places: 5, liked: true, ..row("detail", 3, "Both") },
+        UiRow { local: false, places: 1, liked: true, waiting: true, ..row("detail", 4, "Sent") },
+    ];
+    s.set_d_rows(ModelRc::new(VecModel::from(rows.to_vec())));
+    s.set_page("detail".into());
+    settle();
+    let names = [
+        "Spot. Like: goes to Spotify Liked Songs",
+        "Tube. Like: goes to YouTube Music likes",
+        "File. Like: stays on this device",
+        "Both. In Spotify Liked Songs and this device's likes. Press to remove",
+        "Sent. On its way to Spotify Liked Songs",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        let (x, y) = center(&find(&ui, name));
+        click(&ui, x, y, 60);
+        assert_eq!(taken(&log), [format!("like detail {i}")], "{name}");
+    }
+}
+
+/// Resting on a heart shows its tooltip; holding it opens its card and is no press.
+#[test]
+fn a_heart_held_opens_its_card_and_one_rested_on_shows_where_it_goes() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_np_active(true);
+    s.set_np_title("Song".into());
+    s.set_np_can_like(true);
+    s.set_np_places(1);
+    settle();
+    let h = ui.global::<Hearts>();
+    let (x, y) = center(&find(&ui, "Like: goes to Spotify Liked Songs"));
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
+    mock_elapsed_time(Duration::from_millis(100));
+    assert!(h.get_hot() && !h.get_tip_shown());
+    mock_elapsed_time(Duration::from_millis(400));
+    assert!(h.get_tip_shown());
+    assert_eq!(h.get_tip(), "Like: goes to Spotify Liked Songs");
+    // Liked meanwhile: it says so at once.
+    s.set_np_liked(true);
+    mock_elapsed_time(Duration::from_millis(32));
+    assert_eq!(h.get_tip(), "In Spotify Liked Songs. Press to remove");
+    click(&ui, x, y, 700);
+    assert_eq!(taken(&log), ["heart-card  0"]);
+    click(&ui, x, y, 60);
+    assert_eq!(taken(&log), ["like-current"], "the press after it is one again");
+    ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(600.0, 300.0) });
+    mock_elapsed_time(Duration::from_millis(32));
+    assert!(!h.get_hot() && !h.get_tip_shown());
+}
+
+/// The card's switches: one for each place, and none that does nothing.
+#[test]
+fn a_hearts_card_switches_each_place_by_itself() {
+    let (ui, log) = app();
+    let h = ui.global::<Hearts>();
+    let place = |place, name: &str, on, can| HeartPlace { place, name: name.into(), note: "".into(), on, can, busy: false };
+    h.set_card_places(ModelRc::new(VecModel::from(vec![place(1, "Spotify Liked Songs", true, true), place(2, "YouTube Music likes", false, false), place(4, "This device", false, true)])));
+    h.set_card_x(300.0);
+    h.set_card_y(200.0);
+    h.set_card_open(true);
+    settle();
+    for (name, wants) in [("Spotify Liked Songs", vec!["heart-place 1"]), ("YouTube Music likes", vec![]), ("This device", vec!["heart-place 4"])] {
+        let (x, y) = center(&find(&ui, name));
+        click(&ui, x, y, 60);
+        assert_eq!(taken(&log), wants, "{name}");
+    }
+}
+
+/// Liked Songs' tabs, at a phone's width too: each inside the window, one press each.
+#[test]
+fn liked_songs_tabs_fit_every_width() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    let picked: Log = Rc::default();
+    let p = picked.clone();
+    let weak = ui.as_weak();
+    s.on_set_liked_tab(move |t| {
+        p.borrow_mut().push(t.to_string());
+        weak.unwrap().global::<State>().set_d_liked(t);
+    });
+    s.set_d_liked("all".into());
+    s.set_d_rows(ModelRc::new(VecModel::from(vec![row("detail", 0, "A")])));
+    s.set_page("detail".into());
+    for w in [1280.0, 700.0, 400.0, 360.0] {
+        ui.window().set_size(slint::LogicalSize::new(w, 820.0));
+        settle();
+        for (label, name) in [("Spotify", "spotify"), (if s.get_width_class() == 0 { "YouTube" } else { "YouTube Music" }, "youtube"), ("This device", "device")] {
+            let e = find(&ui, label);
+            let (x, _, tw, _) = rect(&e);
+            assert!(x >= 0.0 && x + tw <= w, "{label} at {w}");
+            let (x, y) = center(&e);
+            click(&ui, x, y, 60);
+            assert_eq!(taken(&picked), [name], "window {w}");
+        }
+    }
 }
 
 #[test]
@@ -778,6 +897,7 @@ fn the_player_bar_keeps_its_buttons_inside_at_every_width() {
     s.set_np_active(true);
     s.set_np_title("Song".into());
     s.set_np_can_like(true);
+    s.set_np_places(1);
     for w in (780..=1400).step_by(20) {
         let w = w as f32;
         ui.window().set_size(slint::LogicalSize::new(w, 820.0));
@@ -787,7 +907,7 @@ fn the_player_bar_keeps_its_buttons_inside_at_every_width() {
             let (x, _, bw, _) = rect(&e);
             assert!(x + bw <= w - 20.0, "window {w}: the mini player button ends at {}", x + bw);
         }
-        let (hx, _, hw, _) = rect(&find(&ui, "Add to Liked Songs"));
+        let (hx, _, hw, _) = rect(&find(&ui, "Like: goes to Spotify Liked Songs"));
         let (nx, _, nw, _) = rect(&find(&ui, "Next"));
         assert!(nx + nw < hx, "window {w}: the transport ({}) reaches the heart ({hx})", nx + nw);
         let _ = hw;
@@ -826,9 +946,10 @@ fn hover_controls_take_no_clicks_while_hidden() {
     s.set_local_tab("tracks".into());
     let mut r = row("grid-rows", 0, "Only");
     r.local = false;
+    r.places = 1;
     s.set_grid_rows(ModelRc::new(VecModel::from(vec![r])));
     settle();
-    let (hx, hy) = center(&find(&ui, "Add Only to Liked Songs"));
+    let (hx, hy) = center(&find(&ui, "Only. Like: goes to Spotify Liked Songs"));
     click(&ui, hx, hy, 60);
     assert_eq!(taken(&log), ["like grid-rows 0"]);
     let (x, y) = center(&find(&ui, "Only"));

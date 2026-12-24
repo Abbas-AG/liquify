@@ -3,6 +3,7 @@
 //! "import & organize" step that copies files into Artist/Album folders.
 
 use anyhow::{Context, Result, bail};
+use super::model::Track;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::{Accessor, ItemKey};
 use parking_lot::Mutex;
@@ -270,7 +271,7 @@ impl Library {
         // (No other connection: its index of the newest changes needs no file of its own then.)
         let _ = old.execute_batch("PRAGMA locking_mode=EXCLUSIVE");
         let tx = self.conn.unchecked_transaction()?;
-        for table in ["tracks", "playlists", "playlist_tracks", "saved_tracks", "history", "kv", "loudness", "lyrics_cache"] {
+        for table in ["tracks", "playlists", "playlist_tracks", "saved_tracks", "account_likes", "like_queue", "like_twins", "history", "kv", "loudness", "lyrics_cache"] {
             // From both ends, up to the damage.
             for order in ["ASC", "DESC"] {
                 if let Err(e) = copy_rows(&old, &self.conn, table, order) {
@@ -313,7 +314,10 @@ impl Library {
                source TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL, album TEXT NOT NULL, target TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS history_time ON history(played_at);
              CREATE TABLE IF NOT EXISTS saved_tracks(uri TEXT PRIMARY KEY, json TEXT NOT NULL,
-               added_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));",
+               added_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
+             CREATE TABLE IF NOT EXISTS account_likes(uri TEXT PRIMARY KEY, json TEXT NOT NULL, added_at INTEGER NOT NULL, pos INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS like_queue(uri TEXT PRIMARY KEY, json TEXT NOT NULL, liked INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS like_twins(a TEXT NOT NULL, b TEXT NOT NULL, PRIMARY KEY(a, b));",
         )?;
         // 0.3: what Wrapped counts (see core/wrapped.rs). Plays from before have no time
         // listened: the time to the next play stands for it, 4 minutes at most.
@@ -464,23 +468,124 @@ impl Library {
         self.conn.execute("INSERT OR REPLACE INTO lyrics_cache(key,json) VALUES(?1,?2)", params![key, json])?;
         Ok(())
     }
-    /// Record a play (local file path or Spotify URI). Keeps the newest 2000.
-    /// Songs saved in Liquify itself (YouTube Music's, without an account), newest first.
-    pub fn saved_tracks(&self) -> Result<Vec<crate::core::model::Track>> {
-        let mut st = self.conn.prepare("SELECT json FROM saved_tracks ORDER BY added_at DESC, rowid DESC")?;
-        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
-        Ok(rows.flatten().filter_map(|j| serde_json::from_str(&j).ok()).collect())
+    /// Songs liked on this device (Liquify's own list: files, YouTube Music's and Spotify's
+    /// songs, no account needed) and when, newest first. A file is as the library has it now,
+    /// and one that's gone stays, marked as not playable.
+    pub fn device_likes(&self) -> Result<Vec<(Track, i64)>> {
+        let mut st = self.conn.prepare("SELECT json, added_at FROM saved_tracks ORDER BY added_at DESC, rowid DESC")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        let mut out = vec![];
+        for (j, at) in rows.flatten() {
+            let Ok(mut t) = serde_json::from_str::<Track>(&j) else { continue };
+            if t.is_local() {
+                match self.track_by_path(&t.path)? {
+                    Some(l) => t = l.to_track(),
+                    None => t.playable = Path::new(&t.path).exists(),
+                }
+            }
+            out.push((t, at));
+        }
+        Ok(out)
     }
 
-    pub fn save_track(&self, t: &crate::core::model::Track, on: bool) -> Result<()> {
+    /// Their keys only (see `core/likes.rs`): what the hearts need at the start.
+    pub fn device_like_keys(&self) -> Result<Vec<String>> {
+        self.strings("SELECT uri FROM saved_tracks")
+    }
+
+    /// Likes `t` on this device (again: it keeps its date).
+    pub fn like_on_device(&self, t: &Track) -> Result<()> {
+        self.conn.execute("INSERT INTO saved_tracks(uri, json) VALUES(?1, ?2) ON CONFLICT(uri) DO UPDATE SET json = excluded.json", params![t.target(), serde_json::to_string(t)?])?;
+        Ok(())
+    }
+
+    /// Takes a like off this device; what it was, so that Undo puts it back in its place.
+    pub fn take_device_like(&self, key: &str) -> Result<Option<(String, i64)>> {
+        let was = self.conn.query_row("SELECT json, added_at FROM saved_tracks WHERE uri = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+        self.conn.execute("DELETE FROM saved_tracks WHERE uri = ?1", [key])?;
+        Ok(was)
+    }
+    pub fn put_device_like(&self, key: &str, json: &str, at: i64) -> Result<()> {
+        self.conn.execute("INSERT OR IGNORE INTO saved_tracks(uri, json, added_at) VALUES(?1, ?2, ?3)", params![key, json, at])?;
+        Ok(())
+    }
+
+    fn strings(&self, sql: &str) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare(sql)?;
+        Ok(st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// The YouTube Music account's likes as last read, in its order. When each was liked isn't
+    /// said: a song new since the last read has that time, the first read's have none (0).
+    pub fn account_likes(&self) -> Result<Vec<(Track, i64)>> {
+        let mut st = self.conn.prepare("SELECT json, added_at FROM account_likes ORDER BY pos")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        Ok(rows.flatten().filter_map(|(j, at)| Some((serde_json::from_str(&j).ok()?, at))).collect())
+    }
+    pub fn account_like_keys(&self) -> Result<Vec<String>> {
+        self.strings("SELECT uri FROM account_likes")
+    }
+    /// The account's likes as just read (newest first); empty at its sign-out.
+    pub fn put_account_likes(&self, likes: &[Track]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let old: std::collections::HashMap<String, i64> = {
+            let mut st = tx.prepare("SELECT uri, added_at FROM account_likes")?;
+            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+        };
+        let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+        tx.execute("DELETE FROM account_likes", [])?;
+        {
+            let mut st = tx.prepare("INSERT OR IGNORE INTO account_likes(uri, json, added_at, pos) VALUES(?1, ?2, ?3, ?4)")?;
+            for (i, t) in likes.iter().enumerate() {
+                let at = old.get(&t.uri).copied().unwrap_or(if old.is_empty() { 0 } else { now });
+                st.execute(params![t.uri, serde_json::to_string(t)?, at, i as i64])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+    /// One like that just reached the account, or left it.
+    pub fn account_like(&self, t: &Track, on: bool) -> Result<()> {
+        self.conn.execute("DELETE FROM account_likes WHERE uri = ?1", [&t.uri])?;
         if on {
-            self.conn.execute("INSERT OR REPLACE INTO saved_tracks(uri, json) VALUES(?1, ?2)", rusqlite::params![t.uri, serde_json::to_string(t)?])?;
-        } else {
-            self.conn.execute("DELETE FROM saved_tracks WHERE uri = ?1", [&t.uri])?;
+            self.conn.execute(
+                "INSERT INTO account_likes(uri, json, added_at, pos) VALUES(?1, ?2, strftime('%s','now'), (SELECT COALESCE(MIN(pos), 0) - 1 FROM account_likes))",
+                params![t.uri, serde_json::to_string(t)?],
+            )?;
         }
         Ok(())
     }
 
+    /// Likes on their way to the YouTube Music account, oldest first (Spotify's are in
+    /// `core/writes.rs`).
+    pub fn like_queue(&self) -> Result<Vec<(Track, bool)>> {
+        let mut st = self.conn.prepare("SELECT json, liked FROM like_queue ORDER BY rowid")?;
+        let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
+        Ok(rows.flatten().filter_map(|(j, on)| Some((serde_json::from_str(&j).ok()?, on))).collect())
+    }
+    /// Queues one (`None`: it arrived, or was taken back).
+    pub fn queue_like(&self, t: &Track, liked: Option<bool>) -> Result<()> {
+        match liked {
+            Some(on) => self.conn.execute("INSERT OR REPLACE INTO like_queue(uri, json, liked) VALUES(?1, ?2, ?3)", params![t.uri, serde_json::to_string(t)?, on])?,
+            None => self.conn.execute("DELETE FROM like_queue WHERE uri = ?1", [&t.uri])?,
+        };
+        Ok(())
+    }
+    /// The YouTube Music account signed out: its likes and what was on its way there go.
+    pub fn forget_account_likes(&self) -> Result<()> {
+        Ok(self.conn.execute_batch("DELETE FROM account_likes; DELETE FROM like_queue;")?)
+    }
+
+    /// Songs liked in the other service too, from their card: (Spotify's, YouTube Music's).
+    pub fn like_twins(&self) -> Result<Vec<(String, String)>> {
+        let mut st = self.conn.prepare("SELECT a, b FROM like_twins")?;
+        Ok(st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn add_like_twin(&self, a: &str, b: &str) -> Result<()> {
+        self.conn.execute("INSERT OR REPLACE INTO like_twins(a, b) VALUES(?1, ?2)", [a, b])?;
+        Ok(())
+    }
+
+    /// Record a play (local file path or Spotify URI). Keeps the newest 200,000.
     pub fn history_add(&self, p: &Play) -> Result<()> {
         self.conn.execute(
             "INSERT INTO history(source,title,artist,album,target,main_artist,artist_uri,album_uri,art,duration_ms) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -765,6 +870,50 @@ mod tests {
 
     fn t(title: &str) -> LocalTrack {
         LocalTrack { path: format!("/m/{title}.flac"), title: title.into(), artist: "A".into(), album: "B".into(), album_artist: "A".into(), codec: "FLAC".into(), duration_ms: 1000, ..Default::default() }
+    }
+
+    /// Likes from before 0.6 (YouTube Music's songs only, in `saved_tracks`) stay as they are.
+    #[test]
+    fn likes_on_this_device_hold_any_song_and_undo_keeps_their_place() {
+        let l = Library::open_in_memory().unwrap();
+        let old = Track { uri: "ytmusic:track:v".into(), title: "Old".into(), playable: true, ..Default::default() };
+        l.conn.execute("INSERT INTO saved_tracks(uri, json, added_at) VALUES(?1, ?2, 100)", params![old.uri, serde_json::to_string(&old).unwrap()]).unwrap();
+        l.upsert(&t("File"), 1).unwrap();
+        let file = l.tracks(None).unwrap()[0].to_track();
+        l.like_on_device(&file).unwrap();
+        l.like_on_device(&Track { uri: "spotify:track:a".into(), title: "Spot".into(), ..Default::default() }).unwrap();
+        assert_eq!(l.device_like_keys().unwrap().len(), 3);
+        let likes = l.device_likes().unwrap();
+        assert_eq!((likes.len(), &likes[2]), (3, &(old.clone(), 100)));
+        // Taken off and put back: where it was.
+        let was = l.take_device_like(&old.uri).unwrap().unwrap();
+        assert_eq!(l.device_likes().unwrap().len(), 2);
+        l.put_device_like(&old.uri, &was.0, was.1).unwrap();
+        assert_eq!(l.device_likes().unwrap()[2], (old, 100));
+        // Its file went: the like stays, and says it doesn't play.
+        l.conn.execute("DELETE FROM tracks", []).unwrap();
+        let gone = l.device_likes().unwrap().into_iter().find(|(t, _)| t.is_local()).unwrap().0;
+        assert_eq!((gone.title.as_str(), gone.playable), ("File", false));
+    }
+
+    #[test]
+    fn the_accounts_likes_keep_their_order_and_new_ones_get_a_date() {
+        let l = Library::open_in_memory().unwrap();
+        let y = |id: &str| Track { uri: format!("ytmusic:track:{id}"), title: id.into(), ..Default::default() };
+        l.put_account_likes(&[y("a"), y("b")]).unwrap();
+        assert!(l.account_likes().unwrap().iter().all(|(_, at)| *at == 0), "when isn't known");
+        l.put_account_likes(&[y("new"), y("a"), y("b")]).unwrap();
+        l.account_like(&y("here"), true).unwrap();
+        l.account_like(&y("b"), false).unwrap();
+        let got = l.account_likes().unwrap();
+        assert_eq!(got.iter().map(|(t, _)| t.title.as_str()).collect::<Vec<_>>(), ["here", "new", "a"]);
+        assert!(got[0].1 > 0 && got[1].1 > 0 && got[2].1 == 0);
+        // The queue holds the last word for each song, and goes with the account.
+        l.queue_like(&y("q"), Some(true)).unwrap();
+        l.queue_like(&y("q"), Some(false)).unwrap();
+        assert_eq!(l.like_queue().unwrap(), [(y("q"), false)]);
+        l.forget_account_likes().unwrap();
+        assert!(l.like_queue().unwrap().is_empty() && l.account_likes().unwrap().is_empty());
     }
 
     #[cfg(unix)]

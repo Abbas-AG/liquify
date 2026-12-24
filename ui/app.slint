@@ -4,7 +4,9 @@ import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, Gla
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
 import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage, DownloadsPage } from "pages.slint";
 
-export { State, Theme, Icons }
+import { Hearts, HeartButton, HeartTip, HeartCard } from "hearts.slint";
+
+export { State, Theme, Icons, Hearts }
 
 global Fmt {
     public pure function time(ms: int) -> string {
@@ -671,6 +673,14 @@ component VolumeHover inherits Rectangle {
     }
 }
 
+// The song playing: its heart.
+component NowHeart inherits HeartButton {
+    liked: State.np-liked;
+    places: State.np-places;
+    waiting: State.np-like-waiting;
+    clicked => { State.like-current(); }
+}
+
 component PlayerBar inherits Rectangle {
     in property <int> size-class;   // 0 compact, 1 medium, 2 wide
     // Glass that comes out of the bar (a message, the network pill on a phone): drawn as one
@@ -882,16 +892,10 @@ component PlayerBar inherits Rectangle {
                 if root.size-class > 0: ToolbarButton { y: 5px; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
                 if root.size-class > 0: ToolbarButton { y: 2px; label: "Previous"; icon: Icons.prev; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-prev; clicked => { State.prev(); } }
                 // Compact (the phone's mini player too): Liked Songs before play.
-                if root.size-class == 0 && State.np-can-like: ToolbarButton {
+                if root.size-class == 0 && State.np-can-like: NowHeart {
                     y: State.touch ? 0px : 2px;
-                    label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs";
-                    icon: State.np-liked ? Icons.heart-fill : Icons.heart;
-                    active: State.np-liked;
-                    burst: true;
-                    tint: State.np-liked ? Theme.accent : Theme.text-2;
                     size: State.touch ? 44px : 40px;
                     icon-size: 19px;
-                    clicked => { State.haptic(0); State.like-current(); }
                 }
                 // On a touch screen a tap just beside the button still plays or pauses
                 // (it stays the same size), and Next has a finger's width around its icon.
@@ -926,7 +930,7 @@ component PlayerBar inherits Rectangle {
             spacing: 2px;
             alignment: end;
             width: root.extras-room ? max(280px, min(310px, root.width * 0.27)) : min(310px, root.width * 0.27);
-            if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.like-current(); } }
+            if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 34px; icon-size: 17px; }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Lyrics"; icon: Icons.lyrics; size: 34px; icon-size: 17px; active: State.np-expanded && State.np-panel == "lyrics"; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Queue"; icon: Icons.queue; size: 34px; icon-size: 17px; active: State.np-expanded && State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
             if !root.extras-room: VolumeHover { y: (parent.height - self.height) / 2; }
@@ -946,7 +950,7 @@ component PlayerBar inherits Rectangle {
         if root.size-class == 1: HorizontalLayout {
             spacing: 2px;
             alignment: end;
-            if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 34px; icon-size: 17px; clicked => { State.haptic(0); State.like-current(); } }
+            if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 34px; icon-size: 17px; }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Lyrics"; icon: Icons.lyrics; size: 34px; icon-size: 17px; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
             ToolbarButton { y: (parent.height - self.height) / 2; label: "Queue"; icon: Icons.queue; size: 34px; icon-size: 17px; clicked => { State.set-panel("queue"); } }
             VolumeHover { y: (parent.height - self.height) / 2; }
@@ -1547,7 +1551,7 @@ component NowPlaying inherits Rectangle {
                         alignment: end;
                         spacing: 0px;
                         if !State.np-youtube: ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
-                        ToolbarButton { y: parent.height - self.height; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.like-current(); } }
+                        NowHeart { y: parent.height - self.height; idle: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; }
                     }
                 }
                 VerticalLayout {
@@ -1843,7 +1847,7 @@ component MiniPlayer inherits Rectangle {
                     HorizontalLayout {
                         width: 100px;
                         alignment: end;
-                        if State.np-can-like: ToolbarButton { y: (parent.height - self.height) / 2; label: State.np-liked ? "Remove from Liked Songs" : "Add to Liked Songs"; icon: State.np-liked ? Icons.heart-fill : Icons.heart; active: State.np-liked; burst: true; tint: State.np-liked ? Theme.accent : Theme.text-2; size: 32px; icon-size: 16px; clicked => { State.like-current(); } }
+                        if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 32px; icon-size: 16px; }
                     }
                 }
             }
@@ -2305,6 +2309,8 @@ export component AppWindow inherits Window {
 
             // ----- context menu (no overlay: see ContextMenu)
             if State.menu-open: ContextMenu { }
+            HeartTip { win-w: parent.width; }
+            if Hearts.card-open: HeartCard { }
 
             // ----- "Set up your phone": the code the phone's camera opens
             if State.pair-open: Rectangle {

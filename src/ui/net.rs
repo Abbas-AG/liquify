@@ -55,14 +55,14 @@ fn outcome(c: &mut Ctx, o: Outcome) {
         Outcome::Rejected(edit, msg) => {
             log::warn!("edit rejected: {edit:?}: {msg}");
             if let Edit::Library { uri, saved } = &edit {
-                c.liked_cache.insert(uri.clone(), !saved);
-                c.refresh_rows();
+                super::hearts::refused(c, uri, *saved);
             } else {
                 c.reload();
             }
             c.toast(format!("Spotify didn't accept that change ({}).", msg.chars().take(120).collect::<String>()), true);
         }
         Outcome::Done(Edit::PlaylistAdd { playlist, .. }) if c.detail.playlist_id == playlist => c.reload(),
+        Outcome::Done(Edit::Library { .. }) => super::hearts::spotify_answered(c),
         Outcome::Done(_) => {}
     }
 }
@@ -85,6 +85,9 @@ fn apply(c: &mut Ctx, st: NetState) {
         });
     } else {
         COUNTDOWN.with(|t| t.stop());
+    }
+    if recovered {
+        super::hearts::send_youtube(c); // (its likes waited for the network too)
     }
     if recovered && c.page_failed {
         log::info!("Spotify answers again; reloading the page");

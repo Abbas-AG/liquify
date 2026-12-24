@@ -28,6 +28,8 @@ export struct Row {
     playable: bool,
     active: bool,      // this row is the playing track
     liked: bool,
+    places: int,       // where it's liked, or where a like goes (hearts.slint)
+    waiting: bool,     // ... which its account hasn't heard yet
     downloaded: bool,  // on this device: plays without a connection
     local: bool,
     youtube: bool,     // a YouTube Music song (saved in Liquify; no playlists)
@@ -192,6 +194,8 @@ export global State {
     in property <string> d-kind;            // Album | Playlist | Artist | Liked Songs | …
     in property <int> d-gen;                // bumped for each list opened (back to its top)
     in property <string> d-title;
+    in property <string> d-liked;           // Liked Songs' tab: all | spotify | youtube | device
+    callback set-liked-tab(string);
     in property <string> d-subtitle;
     in property <string> d-meta;
     in property <image> d-image;
@@ -256,6 +260,8 @@ export global State {
     in-out property <int> np-position-s;
     in property <bool> np-liked;
     in property <bool> np-can-like;
+    in property <int> np-places;            // as Row's
+    in property <bool> np-like-waiting;
     in property <bool> np-full-control: true;
     // Spotify Free: an ad is playing; and the controls Spotify allows now.
     in property <bool> np-ad;

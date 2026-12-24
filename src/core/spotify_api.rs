@@ -398,6 +398,15 @@ impl Spotify {
         me
     }
 
+    /// Nothing on disk and nowhere to ask.
+    #[cfg(test)]
+    pub(crate) fn in_memory() -> Self {
+        let mut me = Self::with_all(WebCache::in_memory(), "http://127.0.0.1:9/v1".into(), "http://127.0.0.1:9/token".into(), Default::default());
+        let inner = Arc::get_mut(&mut me.0).unwrap();
+        inner.writes = Writes::new(inner.meta.clone());
+        me
+    }
+
     #[cfg(test)]
     fn with_parts(cache: WebCache, base: String) -> Self {
         Self::with_all(cache, base, TOKEN_URL.to_string(), config::secrets_path())

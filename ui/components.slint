@@ -1,3 +1,4 @@
+import { HeartButton } from "hearts.slint";
 import { State, Card, Row } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, Tap, GlassMath, BusyRing } from "glass.slint";
@@ -697,21 +698,24 @@ export component TrackRow inherits Rectangle {
                     State.add-row-to-playlist(root.data.list, root.data.index, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
-            // Liked Songs: always there on a Spotify song (no hunting for it under the
-            // pointer, and a finger has nothing to hover), quiet until the song is liked.
-            if !root.data.local: ToolbarButton {
-                label: root.data.liked ? "Remove " + root.data.title + " from Liked Songs" : "Add " + root.data.title + " to Liked Songs";
+            // (Everything liked is a mixed list: its columns stay in line.)
+            if !root.add-button && root.data.youtube && root.data.list == "detail" && State.d-liked != "": Rectangle { width: Motion.touch ? 40px : 32px; }
+            // Always there (no hunting for it under the pointer, and a finger has nothing to
+            // hover), quiet until the song is liked.
+            HeartButton {
                 y: (parent.height - self.height) / 2;
                 size: Motion.touch ? 40px : 32px;
                 icon-size: Motion.touch ? 18px : 16px;
-                icon: root.data.liked ? Icons.heart-fill : Icons.heart;
-                active: root.data.liked;
-                burst: true;
-                tint: root.data.liked ? Theme.accent : root.hot ? Theme.text-2 : Theme.text-3;
-                clicked => { State.haptic(0); State.like-row(root.data.list, root.data.index); }
+                liked: root.data.liked;
+                places: root.data.places;
+                waiting: root.data.waiting;
+                list: root.data.list;
+                index: root.data.index;
+                title: root.data.title;
+                quiet: !root.hot && !Motion.touch;
+                idle: root.hot ? Theme.text-2 : Theme.text-3;
+                clicked => { State.like-row(root.data.list, root.data.index); }
             }
-            // (A song on this device has no heart: its place stays, so a mixed list lines up.)
-            if root.data.local && !Motion.touch && !root.add-button && root.show-album && State.width-class > 0: Rectangle { width: 32px; }
             if root.add-button: ToolbarButton {
                 y: (parent.height - self.height) / 2;
                 label: "Add " + root.data.title + " to this list";

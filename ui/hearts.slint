@@ -1,0 +1,298 @@
+// The heart and what it says: where a song's like goes, where it is, and its card to
+// change that (core/likes.rs, src/ui/hearts.rs).
+//
+// Places are bits, as in Rust: 1 Spotify Liked Songs, 2 YouTube Music likes, 4 this device.
+
+import { State } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { GlassSurface, GlassSwitch, ToolbarButton, Tap, BusyRing } from "glass.slint";
+
+// One of the three places on a heart's card.
+export struct HeartPlace {
+    place: int,
+    name: string,
+    note: string,
+    on: bool,
+    can: bool,
+    busy: bool,
+}
+
+export global Hearts {
+    // "Like: goes to Spotify Liked Songs", for a heart's tooltip and its accessible name.
+    pure callback describe(int, bool, bool) -> string;
+    pure function has(places: int, place: int) -> bool { return mod(floor(places / place), 2) == 1; }
+    public pure function in(places: int, place: int) -> bool { return self.has(places, place); }
+
+    // The tooltip: what it says and the heart it points at.
+    in-out property <bool> tip-shown;
+    in-out property <string> tip;
+    in-out property <length> tip-x;     // the heart's middle
+    in-out property <length> tip-y;     // its top
+    in-out property <length> tip-h;     // its height
+
+    // The heart under the pointer (a right click there opens its card: src/ui/mod.rs).
+    in-out property <bool> hot;
+    in-out property <string> hot-list;  // "" = the song playing
+    in-out property <int> hot-index;
+    in-out property <length> hot-x;
+    in-out property <length> hot-y;
+
+    // The card. Rust keeps it inside the window and closes it on a press outside.
+    callback open-card(string, int, length, length);
+    in-out property <bool> card-open;
+    in property <length> card-x;
+    in property <length> card-y;
+    in property <string> card-title;
+    in property <string> card-artist;
+    in property <[HeartPlace]> card-places;
+    in property <string> card-rule;
+    out property <length> card-w: 312px;
+    out property <length> card-row: 54px;
+    out property <length> card-h: 64px + 3 * card-row + 58px;
+    callback card-toggle(int);
+    callback card-settings();
+
+    // Settings → Library: "match" | "both" | "device".
+    in property <string> rule: "match";
+    callback set-rule(string);
+}
+
+// A place's small mark: a letter for an account, a computer for this device. The heart it
+// sits by says liked or not (filled, outlined); the mark only says where, in a colour that
+// stands off the heart's.
+export component PlaceMark inherits Rectangle {
+    in property <int> place;
+    in property <length> size: 13px;
+    width: root.size;
+    height: root.size;
+    border-radius: root.size / 2;
+    background: Theme.text;
+    if root.place != 4: Text {
+        text: root.place == 1 ? "S" : "Y";
+        font-size: root.size * 0.74;
+        font-weight: 800;
+        color: Theme.solid-2;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    if root.place == 4: Image {
+        source: @image-url("icons/device.svg");
+        width: root.size * 0.74;
+        height: self.width;
+        colorize: Theme.solid-2;
+    }
+}
+
+export component HeartButton inherits Rectangle {
+    in property <bool> liked;
+    in property <int> places;           // where it is, or, not liked, where a press puts it
+    in property <bool> waiting;         // its account hasn't answered yet
+    in property <string> list;          // "" = the song playing
+    in property <int> index;
+    in property <string> title;         // in a list: whose heart this is
+    in property <length> size: 34px;
+    in property <length> icon-size: 17px;
+    in property <color> idle: Theme.text-2;
+    // Marks of a heart that isn't liked show only when it's pointed at (a long list).
+    in property <bool> quiet;
+    callback clicked();
+    property <string> says: Hearts.describe(root.places, root.liked, root.waiting);
+    property <int> count: (Hearts.in(root.places, 1) ? 1 : 0) + (Hearts.in(root.places, 2) ? 1 : 0) + (Hearts.in(root.places, 4) ? 1 : 0);
+    property <length> mark: root.icon-size < 18px ? 12px : 13px;
+    property <bool> held;
+    width: root.size;
+    height: root.size;
+
+    function point() {
+        Hearts.hot-list = root.list;
+        Hearts.hot-index = root.index;
+        Hearts.hot-x = button.absolute-position.x;
+        Hearts.hot-y = button.absolute-position.y + root.size + 6px;
+    }
+    property <bool> hovered: button.hovered;
+    changed hovered => {
+        if Motion.touch { return; }
+        Hearts.hot = root.hovered;
+        rest.running = root.hovered;
+        if root.hovered { root.point(); } else { Hearts.tip-shown = false; }
+    }
+    // What it says changes with a press: the tooltip shown follows.
+    changed says => { if Hearts.tip-shown && root.hovered { Hearts.tip = root.says; } }
+    rest := Timer {
+        interval: 350ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            Hearts.tip = root.says;
+            Hearts.tip-x = button.absolute-position.x + root.size / 2;
+            Hearts.tip-y = button.absolute-position.y;
+            Hearts.tip-h = root.size;
+            Hearts.tip-shown = true;
+        }
+    }
+    // Held (a finger, or the mouse): the card, and the release is no press.
+    property <bool> pressed: button.pressed;
+    changed pressed => {
+        if root.pressed { root.held = false; }
+        hold.running = root.pressed;
+    }
+    hold := Timer {
+        interval: 480ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.held = true;
+            State.haptic(2);
+            Hearts.tip-shown = false;
+            root.point();
+            Hearts.open-card(root.list, root.index, Hearts.hot-x, Hearts.hot-y);
+        }
+    }
+    button := ToolbarButton {
+        size: root.size;
+        icon-size: root.icon-size;
+        label: root.title == "" ? root.says : root.title + ". " + root.says;
+        icon: root.liked ? Icons.heart-fill : Icons.heart;
+        active: root.liked;
+        burst: true;
+        tint: root.liked ? Theme.accent : root.idle;
+        clicked => {
+            if root.held { root.held = false; return; }
+            State.haptic(0);
+            root.clicked();
+        }
+    }
+    marks := Rectangle {
+        // At the heart's lower right, on a rim of the page's own colour; two or three spread
+        // along its foot.
+        width: root.mark + (max(1, root.waiting ? 1 : root.count) - 1) * (root.mark + 1px);
+        height: root.mark;
+        x: min(root.width - self.width, root.width / 2 + root.icon-size / 2 + root.mark * 0.5 - self.width);
+        y: root.height / 2 + root.icon-size / 2 - root.mark * 0.42;
+        opacity: root.liked || root.waiting || !root.quiet || root.hovered ? 1 : 0;
+        animate opacity { duration: Motion.fade; }
+        visible: self.opacity > 0;
+        if root.waiting: Rectangle {
+            border-radius: self.height / 2;
+            background: Theme.text;
+            Image { source: Icons.clock; width: parent.width - 1px; height: self.width; colorize: Theme.solid-2; }
+        }
+        for p[i] in [1, 2, 4]: Rectangle {
+            property <int> before: (i > 0 && Hearts.in(root.places, 1) ? 1 : 0) + (i > 1 && Hearts.in(root.places, 2) ? 1 : 0);
+            x: self.before * (root.mark + 1px);
+            width: root.mark;
+            visible: !root.waiting && Hearts.in(root.places, p);
+            Rectangle { x: -1.5px; y: -1.5px; width: root.mark + 3px; height: root.mark + 3px; border-radius: self.width / 2; background: Theme.solid-2; }
+            PlaceMark { place: p; size: root.mark; opacity: root.liked ? 1 : 0.72; }
+        }
+    }
+}
+
+// The tooltip, over everything (app.slint).
+export component HeartTip inherits Rectangle {
+    in property <length> win-w;
+    property <bool> show: Hearts.tip-shown && !Hearts.card-open && !State.menu-open;
+    property <bool> below: Hearts.tip-y < 60px;
+    width: words.preferred-width;
+    height: words.preferred-height;
+    x: clamp(Hearts.tip-x - self.width / 2, 8px, max(8px, root.win-w - self.width - 8px));
+    y: root.below ? Hearts.tip-y + Hearts.tip-h + 8px : Hearts.tip-y - self.height - 8px;
+    opacity: root.show ? 1 : 0;
+    animate opacity { duration: Motion.fade; }
+    visible: self.opacity > 0;
+    border-radius: 11px;
+    background: Theme.solid-2;
+    border-width: 1px;
+    border-color: Theme.separator;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 6px;
+    drop-shadow-color: Theme.shadow;
+    words := VerticalLayout {
+        padding: 8px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 2px;
+        Text { text: Hearts.tip; color: Theme.text; font-size: 13px; font-weight: 560; }
+        Text { text: "Right-click to choose where"; color: Theme.text-2; font-size: 12px; }
+    }
+}
+
+// Where this song is kept, each place with its own switch.
+export component HeartCard inherits Rectangle {
+    property <bool> shown;
+    init => { self.shown = true; }
+    x: Hearts.card-x;
+    y: Hearts.card-y;
+    width: Hearts.card-w;
+    height: Hearts.card-h;
+    GlassSurface {
+        width: root.width;
+        height: root.height;
+        material: 2;
+        radius: 22px;
+        elevated: true;
+        transform-scale: root.shown || !Motion.full ? 1 : 0.94;
+        animate transform-scale { duration: Motion.release; easing: spring(0.28); }
+        fade: root.shown ? 1 : 0;
+        animate fade { duration: Motion.fade; }
+        VerticalLayout {
+            VerticalLayout {
+                height: 64px;
+                padding-left: 18px;
+                padding-right: 18px;
+                padding-top: 14px;
+                spacing: 2px;
+                alignment: start;
+                Text { text: Hearts.card-title; color: Theme.text; font-size: 15px; font-weight: 700; overflow: elide; }
+                Text { text: Hearts.card-artist; color: Theme.text-2; font-size: 12.5px; overflow: elide; }
+            }
+            for p in Hearts.card-places: Rectangle {
+                height: Hearts.card-row;
+                PlaceMark { x: 18px; place: p.place; size: 24px; opacity: p.can ? 1 : 0.45; }
+                VerticalLayout {
+                    x: 54px;
+                    width: parent.width - self.x - 80px;
+                    alignment: center;
+                    spacing: 1px;
+                    Text { text: p.name; color: p.can ? Theme.text : Theme.text-2; font-size: 14px; font-weight: 560; overflow: elide; }
+                    Text { text: p.note; color: Theme.text-2; font-size: 12px; overflow: elide; }
+                }
+                if !p.busy: GlassSwitch {
+                    x: parent.width - self.width - 14px;
+                    label: p.name;
+                    enabled: p.can;
+                    checked: p.on;
+                    toggled(v) => { State.haptic(0); Hearts.card-toggle(p.place); }
+                }
+                if p.busy: BusyRing { x: parent.width - self.width - 32px; ink: Theme.text-2; }
+            }
+            Rectangle {
+                height: 58px;
+                Rectangle { x: 18px; y: 0; width: parent.width - 36px; height: 1px; background: Theme.separator; }
+                more := Tap {
+                    accessible-label: "Change where new hearts go";
+                    clicked => { Hearts.card-open = false; Hearts.card-settings(); }
+                    Rectangle {
+                        x: 8px;
+                        y: 6px;
+                        width: parent.width - 16px;
+                        height: parent.height - 14px;
+                        border-radius: 14px;
+                        background: more.pressed ? Theme.fill-3 : Theme.fill-2;
+                        opacity: more.pressed || more.has-hover ? 1 : 0;
+                        animate opacity { duration: Motion.fade; }
+                    }
+                    VerticalLayout {
+                        x: 18px;
+                        width: parent.width - 60px;
+                        alignment: center;
+                        spacing: 1px;
+                        Text { text: "New hearts go to"; color: Theme.text-2; font-size: 12px; }
+                        Text { text: Hearts.card-rule; color: Theme.text; font-size: 13px; font-weight: 560; overflow: elide; }
+                    }
+                    Image { x: parent.width - 32px; source: Icons.chevron-right; width: 15px; height: 15px; colorize: Theme.text-2; }
+                }
+            }
+        }
+    }
+}

@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod config;
 pub mod devices;
 pub mod library;
+pub mod likes;
 pub mod lyrics;
 pub mod metastore;
 #[cfg(target_os = "linux")]
