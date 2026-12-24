@@ -152,8 +152,8 @@ export component HeartButton inherits Rectangle {
         }
     }
     button := ToolbarButton {
-        // (Up a little, for the marks at its foot.)
-        y: -3px;
+        // (Up a little, for the marks at its foot; a button with a body stays on its line.)
+        y: Skin.raised == 2 ? 0px : -3px;
         size: root.size;
         icon-size: root.icon-size;
         label: root.title == "" ? root.says : root.title + ". " + root.says;

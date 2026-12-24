@@ -1111,7 +1111,7 @@ component DetailHeader inherits Rectangle {
             text: State.d-title;
             color: Theme.text;
             font-family: Theme.display-font;
-            font-size: narrow ? 30px : (State.d-title.character-count > 28 ? 34px : 52px);
+            font-size: narrow ? 30px : Skin.wide ? clamp((root.width - 330px) / max(1, State.d-title.character-count) / 0.64, 28px, 52px) : (State.d-title.character-count > 28 ? 34px : 52px);
             font-weight: Skin.glass ? 800 : Skin.type.title-weight;
             letter-spacing: Skin.glass ? -1.2px : Skin.type.title-spacing;
             overflow: elide;

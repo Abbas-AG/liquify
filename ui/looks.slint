@@ -553,6 +553,8 @@ export global Skin {
     out property <length> foot: clear ? 28px : State.phone ? State.safe-bottom + 190px : bar-h + gap + 24px;
     // Words that lie straight on the full player's scene.
     out property <color> stage-ink: scene == Face.gloss || scene == Face.wood ? #f6e7cb : scene == Face.hills ? #ffffff : tone.text;
+    // Every letter of a title is as wide as an m.
+    out property <bool> wide: now.face == Face.llama || now.face == Face.tube || now.face == Face.dots;
     // The scroll bar's block.
     out property <color> scroll-ink: now.face == Face.hills ? (State.dark ? #55617a : #b4c8f6) : now.face == Face.llama ? #6b7093 : tone.text-3;
     out property <color> scroll-track: now.face == Face.hills ? (State.dark ? #1b1f28 : #eef2fc) : now.face == Face.llama ? #10121c : tone.fill-2;

@@ -1168,9 +1168,9 @@ component NowPlaying inherits Rectangle {
     property <bool> narrow: self.width < 900px;
     // The controls panel (on a phone its real height: the title's block keeps two
     // lines' height, so it doesn't change from song to song).
-    property <length> ctl-h: State.phone ? ctl.preferred-height : 264px;
+    property <length> ctl-h: State.phone || !Skin.glass ? ctl.preferred-height : 264px;
     property <length> art-size: max(140px, narrow
-        ? min(self.width - 80px, self.height - 80px - ctl-h - 60px)
+        ? min(self.width - 80px, self.height - 80px - ctl-h - 60px - (Skin.glass ? 0px : root.drop))
         : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px) - (Skin.glass ? 0px : root.drop));
     property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
     // Swiping the cover (touch): left for the next song, right for the previous.
@@ -1569,6 +1569,9 @@ component NowPlaying inherits Rectangle {
             width: min(parent.width - (State.phone ? 28px : 48px), 640px);
             height: ctl.preferred-height;
             part: Part.deck;
+            // (In a narrow window lyrics or queue lie over it, and would leave its edges out.)
+            fade: !Skin.glass && root.narrow && State.np-panel != "" ? 0 : 1;
+            animate fade { duration: Motion.fade; }
             radius: Theme.r-xl;
             material: 2;
             elevated: true;
