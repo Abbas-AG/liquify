@@ -226,6 +226,11 @@ pub fn endpoint_family(rel: &str) -> String {
     }
 }
 
+/// No account to send to: signed out, or Spotify ended the sign-in. An edit waits for the
+/// next sign-in (signing out by hand clears them).
+const SIGNED_OUT: &str = "not logged in";
+const ENDED: &str = "Spotify ended Liquify's sign-in; signing in again";
+
 pub struct Inner {
     http: reqwest::Client,
     token: Mutex<Option<AccessToken>>,
@@ -478,6 +483,30 @@ impl Spotify {
         v["product"].as_str().filter(|p| !p.is_empty()).map(str::to_string).ok_or_else(|| anyhow!("Spotify didn't say which plan this account has"))
     }
 
+    pub(super) fn owner_known(&self) -> bool {
+        self.meta.collection("owner-unsure").is_none()
+    }
+
+    /// Makes sure that what's stored here (the library, edits not sent yet) is the signed-in
+    /// account's: after a sign-in that ended, somebody else's may follow, and nothing of the
+    /// first one's may reach it.
+    pub async fn check_owner(&self) -> Result<()> {
+        if self.owner_known() && self.meta.collection("owner").is_some() {
+            return Ok(());
+        }
+        let me = self.request("GET", "/me", None, None).await?;
+        let id = me["id"].as_str().filter(|x| !x.is_empty()).ok_or_else(|| anyhow!("Spotify didn't say whose account this is"))?;
+        let was = self.meta.collection("owner").and_then(|(v, _)| v.into_iter().next());
+        if was.is_some_and(|(w, _)| !w.eq_ignore_ascii_case(id)) {
+            log::info!("another Spotify account signed in: the last one's library and unsent changes are forgotten");
+            self.meta.clear();
+            self.cache.clear();
+        }
+        self.meta.put_collection("owner", &[(id.to_string(), 0)]);
+        self.meta.forget_collection("owner-unsure");
+        Ok(())
+    }
+
     pub async fn request(&self, method: &str, path: &str, query: Option<Vec<(String, String)>>, body: Option<Value>) -> Result<Value> {
         let rel = if let Some(rest) = path.strip_prefix(self.base.as_str()).or_else(|| path.strip_prefix(API_BASE)) {
             rest.to_string()
@@ -598,7 +627,7 @@ impl Spotify {
             }
             Err(Fail::Limited(d)) => Err(WriteFail::Retry(Some(d + jitter(1000)))),
             Err(Fail::Offline(_)) => Err(WriteFail::Retry(None)),
-            Err(Fail::Other(m)) if m.contains("API 5") => Err(WriteFail::Retry(None)),
+            Err(Fail::Other(m)) if m.contains("API 5") || m.contains(SIGNED_OUT) || m.contains(ENDED) => Err(WriteFail::Retry(None)),
             Err(Fail::Other(m)) => Err(WriteFail::Definitive(m)),
         }
     }
@@ -938,6 +967,9 @@ impl Inner {
 
     /// The saved login stopped working: forget it, keep everything cached.
     async fn expire(&self) {
+        // (The next sign-in may be another account's.)
+        self.meta.put_collection("owner-unsure", &[]);
+        self.cache.forget(&webcache::cache_key("/me", None));
         *self.token.lock().await = None;
         let mut s = config::load_secrets_at(&self.secrets_file);
         s.refresh_token = None;
@@ -1118,7 +1150,7 @@ impl Inner {
         let mut attempts = 0;
         let mut hiccups = 0u64;
         loop {
-            let rt = config::load_secrets_at(&self.secrets_file).refresh_token.ok_or_else(|| anyhow!("not logged in"))?;
+            let rt = config::load_secrets_at(&self.secrets_file).refresh_token.ok_or_else(|| anyhow!(SIGNED_OUT))?;
             let sent = self
                 .http
                 .post(&self.token_url)
@@ -1149,10 +1181,10 @@ impl Inner {
                 // The login ended (not the person logging out): cached
                 // playlists and the library stay; the UI signs in again.
                 self.expire().await;
-                bail!("Spotify ended Liquify's sign-in; signing in again");
+                bail!(ENDED);
             }
             if config::load_secrets_at(&self.secrets_file).refresh_token.is_none() {
-                bail!("not logged in"); // signed out meanwhile
+                bail!(SIGNED_OUT); // signed out meanwhile
             }
             return self.store_token_response(resp).await;
         }
@@ -1427,7 +1459,29 @@ mod tests {
         let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), "http://127.0.0.1:9/token".into(), secrets.clone());
         assert_eq!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Retry(None)));
         config::save_secrets_at(&secrets, &config::Secrets::default()).unwrap();
-        assert!(matches!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Definitive(_))), "signed out");
+        assert_eq!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Retry(None)), "signed out: kept for the next sign-in");
+    }
+
+    #[tokio::test]
+    async fn unsent_likes_wait_for_their_own_account_only() {
+        use crate::core::writes::Edit;
+        for (me, left) in [(r#"{"id":"Ana"}"#, 1), (r#"{"id":"bo"}"#, 0)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut s, _) = test_client(vec![(200, me, None, 0)]).await;
+            Arc::get_mut(&mut s.0).unwrap().secrets_file = dir.path().join("secrets.json");
+            s.meta.put_collection("owner", &[("ana".into(), 0)]);
+            s.meta.push_edit(&Edit::Library { uri: "spotify:track:a".into(), saved: true });
+            assert!(s.owner_known(), "likes don't wait for a look at the account while signed in");
+            // (Signed in again, with a new token.)
+            let token = s.token.lock().await.take();
+            s.expire().await;
+            *s.token.lock().await = token;
+            assert!(!s.owner_known());
+            s.check_owner().await.unwrap();
+            assert_eq!(s.meta.pending_edits::<Edit>().len(), left, "{me}");
+            assert!(s.owner_known());
+            assert!(s.meta.collection("owner").unwrap().0[0].0.eq_ignore_ascii_case(if left == 1 { "ana" } else { "bo" }));
+        }
     }
 
     #[tokio::test]

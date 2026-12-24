@@ -101,11 +101,20 @@ pub(crate) fn refresh_me(c: &mut Ctx) {
         return;
     }
     let sp = c.svc.spotify.clone();
-    c.spawn(async move { catalog::me(&sp).await }, |c, r| {
+    let me = async move {
+        sp.check_owner().await?;
+        catalog::me(&sp).await
+    };
+    c.spawn(me, |c, r| {
         if not_logged_in(c) {
             return; // signed out meanwhile
         }
         if let Ok(me) = r {
+            // Another account than the one shown so far: its likes aren't these.
+            if c.me.as_ref().is_some_and(|m| !m.id.eq_ignore_ascii_case(&me.id)) {
+                super::hearts::signed_out(c, crate::core::likes::Place::Spotify);
+                super::hearts::load(c);
+            }
             if let Some(ui) = c.ui() {
                 let s = ui.global::<State>();
                 s.set_user_name(ss(&me.name));

@@ -71,9 +71,22 @@ impl Ctx {
     /// A song's heart: liked, its places (or where a press puts it), waiting for an account.
     pub fn heart_of(&self, list: &str, key: &str, signed: Places) -> (bool, i32, bool) {
         let h = self.likes.heart(key, self.others(list, key));
+        // (In one place's own list, the heart is that place's: a press there touches no other.)
+        if let Some(p) = self.only(list) {
+            let liked = h.places.has(p);
+            return (liked, if liked || h.waiting { h.places.0 } else { p.bit() } as i32, h.waiting);
+        }
         let liked = h.places.any();
         let places = if liked || h.waiting { h.places } else { likes::Likes::destination(key, self.hearts.rule, signed) };
         (liked, places.0 as i32, h.waiting)
+    }
+
+    /// The one place whose likes `list` is.
+    fn only(&self, list: &str) -> Option<Place> {
+        match self.page {
+            super::Page::Liked(super::liked::Shelf::Only(p)) if list == "detail" => Some(p),
+            _ => None,
+        }
     }
 
     /// The other copies of a row that stands for several (everything liked, as one list).
@@ -132,14 +145,24 @@ pub(crate) fn playing(c: &Ctx) -> Option<Track> {
 
 pub(crate) fn press_current(c: &mut Ctx) {
     if let Some(t) = playing(c) {
-        press(c, "", t);
+        press(c, "", t, None);
     }
 }
 
-/// A heart was pressed: `song` in to the setting's places, or out of all it's in.
-pub(crate) fn press(c: &mut Ctx, list: &str, song: Track) {
+/// Just under the heart that was pressed.
+pub(crate) fn hot_at(c: &Ctx) -> Option<(f32, f32)> {
+    let ui = c.ui()?;
+    let h = ui.global::<UiHearts>();
+    Some((h.get_hot_x(), h.get_hot_y()))
+}
+
+/// A heart was pressed: `song` in to the setting's places, or out of the one it's in. In
+/// several, its card opens (at `at`, else in the middle) and nothing is changed yet.
+pub(crate) fn press(c: &mut Ctx, list: &str, song: Track, at: Option<(f32, f32)>) {
     let others = c.others(list, song.target()).to_vec();
-    let changes = c.likes.press(song.target(), &others, c.hearts.rule, signed(c));
+    let Some(changes) = c.likes.press(song.target(), &others, c.hearts.rule, signed(c), c.only(list)) else {
+        return choose(c, song, others, at);
+    };
     if changes.is_empty() {
         let place = c.likes.heart(song.target(), &others).places.names();
         return c.toast(format!("In {place}, which is signed out. Sign in to change it"), true);
@@ -507,7 +530,7 @@ fn set_rule_shown(c: &mut Ctx) {
 
 /// The hearts' words (see `likes::describe`).
 pub(crate) fn wire_words(h: &UiHearts) {
-    h.on_describe(|places, liked, waiting| ss(likes::describe(Places(places as u8), liked, waiting)));
+    h.on_describe(|places, liked, waiting, only| ss(likes::describe(Places(places as u8), liked, waiting, Place::from_bit(only))));
 }
 
 pub(crate) fn wire(ui: &super::AppWindow) {
@@ -542,18 +565,30 @@ pub(crate) fn open_hot(ui: &super::AppWindow) {
 
 /// The card of a row's song (`list` "": the one playing) at (x, y), just under its heart.
 pub(crate) fn open_card(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
-    let song = if list.is_empty() { playing(c) } else { c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() };
-    let (Some(song), Some(ui)) = (song, c.ui()) else { return };
-    let s = ui.global::<State>();
-    if s.get_mini_mode() {
+    if c.ui().is_some_and(|ui| ui.global::<State>().get_mini_mode()) {
         return; // (No room for it there.)
     }
+    let song = if list.is_empty() { playing(c) } else { c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() };
+    let Some(song) = song else { return };
     let others = c.others(list, song.target()).to_vec();
+    choose(c, song, others, Some((x, y)));
+}
+
+fn choose(c: &mut Ctx, song: Track, others: Vec<String>, at: Option<(f32, f32)>) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    if s.get_mini_mode() {
+        // The mini player has no room for it: the window first.
+        super::actions::toggle_mini(c);
+        slint::Timer::single_shot(Duration::from_millis(500), move || on(move |c| choose(c, song, others, None)));
+        return;
+    }
     let h = ui.global::<UiHearts>();
     h.set_card_title(ss(&song.title));
     h.set_card_artist(ss(song.artist_names()));
     c.hearts.card = Some(Card { song, others, looking: None, missing: vec![] });
     let size = ui.window().size().to_logical(ui.window().scale_factor());
+    let (x, y) = at.unwrap_or(((size.width - h.get_card_w()) / 2.0, (size.height - h.get_card_h()) / 2.0));
     let at = interaction::card_rect(x, y, 52.0, (h.get_card_w(), h.get_card_h()), size.width, s.get_safe_top(), size.height - s.get_safe_bottom());
     h.set_card_open(false);
     h.set_card_x(at.x);

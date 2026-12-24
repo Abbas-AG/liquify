@@ -80,8 +80,8 @@ impl Places {
 }
 
 /// What a heart says of itself (its tooltip and its name for a screen reader): before a
-/// press where the like goes, after it where it is.
-pub fn describe(places: Places, liked: bool, waiting: bool) -> String {
+/// press where the like goes, after it where it is. `only`: on that account's own list.
+pub fn describe(places: Places, liked: bool, waiting: bool, only: Option<Place>) -> String {
     let accounts = Places(places.0 & !Place::Device.bit());
     match (liked, waiting) {
         (false, false) if places == Places::of(&[Place::Device]) => "Like: stays on this device".into(),
@@ -89,7 +89,15 @@ pub fn describe(places: Places, liked: bool, waiting: bool) -> String {
         (false, true) => "Being removed. The account hasn't confirmed it yet".into(),
         (true, true) if accounts.any() => format!("On its way to {}", accounts.names()),
         (true, true) => "On this device. An account hasn't confirmed your change yet".into(),
-        (true, false) => format!("In {}. Press to remove", places.names().replace("this device", "this device's likes")),
+        (true, false) => {
+            let several = places.iter().count() > 1;
+            let press = match only {
+                Some(p) if several => format!("remove from {} only", p.name()),
+                None if several => "choose which to remove".into(),
+                _ => "remove".into(),
+            };
+            format!("In {}. Press to {press}", places.names().replace("this device", "this device's likes"))
+        }
     }
 }
 
@@ -253,10 +261,25 @@ impl Likes {
         to
     }
 
-    /// What a press on the heart changes: in to the rule's places, or, liked, out of every
-    /// place it's in (an account that's signed out keeps its own).
-    pub fn press(&self, key: &str, others: &[String], rule: Rule, signed: Places) -> Vec<Change> {
-        let copies = self.copies(key, others);
+    /// What a press on the heart changes: in to the rule's places, or, liked, out of the one
+    /// place it's in (an account that's signed out keeps its own). `only`: in the list of that
+    /// place alone, the press is about that place. None: it's in several, and which of them
+    /// to leave is the person's to say.
+    pub fn press(&self, key: &str, others: &[String], rule: Rule, signed: Places, only: Option<Place>) -> Option<Vec<Change>> {
+        let mut copies = self.copies(key, others);
+        if let Some(p) = only {
+            copies.retain(|(q, _)| *q == p);
+            if copies.is_empty() {
+                return Some(vec![Change { place: p, key: key.to_string(), on: true }]);
+            }
+        }
+        if Places::of(&copies.iter().map(|(p, _)| *p).collect::<Vec<_>>()).iter().count() > 1 {
+            return None;
+        }
+        Some(self.changes(key, copies, rule, signed))
+    }
+
+    fn changes(&self, key: &str, copies: Vec<(Place, &str)>, rule: Rule, signed: Places) -> Vec<Change> {
         if copies.is_empty() {
             return Self::destination(key, rule, signed).iter().map(|place| Change { place, key: key.to_string(), on: true }).collect();
         }
@@ -425,18 +448,25 @@ mod tests {
     fn a_press_takes_a_song_out_of_every_place_it_is_in() {
         let mut l = Likes::default();
         let all = Places::of(&BOTH_IN);
-        for ch in l.press(SP, &[], Rule::Both, all) {
+        for ch in l.press(SP, &[], Rule::Both, all, None).unwrap() {
             l.apply(&ch);
         }
         assert_eq!(l.heart(SP, &[]).places.names(), "Spotify Liked Songs and this device");
-        let off = l.press(SP, &[], Rule::Match, all);
-        assert_eq!(off, [Change { place: Place::Spotify, key: SP.into(), on: false }, Change { place: Place::Device, key: SP.into(), on: false }]);
+        assert_eq!(l.press(SP, &[], Rule::Match, all, None), None, "in two places: asked, nothing removed");
+        for p in [Place::Spotify, Place::Device] {
+            assert_eq!(l.press(SP, &[], Rule::Match, all, Some(p)), Some(vec![Change { place: p, key: SP.into(), on: false }]), "its own list takes only its own");
+        }
+        assert_eq!(l.press(SP, &[], Rule::Device, all, Some(Place::YouTube)).unwrap().len(), 1);
+        // Out of Spotify by its own list: still on this device, and that's now all there is.
+        l.press(SP, &[], Rule::Match, all, Some(Place::Spotify)).unwrap().iter().for_each(|ch| l.apply(ch));
+        assert_eq!(l.heart(SP, &[]).places, Places::of(&[Place::Device]));
+        let off = l.press(SP, &[], Rule::Match, all, None).unwrap();
+        assert_eq!(off, [Change { place: Place::Device, key: SP.into(), on: false }]);
         off.iter().for_each(|ch| l.apply(ch));
         assert!(!l.heart(SP, &[]).places.any());
-        // Signed out of Spotify, only what is here can go.
+        // Signed out of the only place it's in: nothing can go.
         l.apply(&Change { place: Place::Spotify, key: SP.into(), on: true });
-        l.apply(&Change { place: Place::Device, key: SP.into(), on: true });
-        assert_eq!(l.press(SP, &[], Rule::Match, Places::default()).len(), 1);
+        assert_eq!(l.press(SP, &[], Rule::Match, Places::default(), None), Some(vec![]));
     }
 
     #[test]
@@ -446,7 +476,7 @@ mod tests {
         l.apply(&Change { place: Place::YouTube, key: YT.into(), on: true });
         for key in [SP, YT] {
             assert_eq!(l.heart(key, &[]).places.names(), "YouTube Music likes");
-            assert_eq!(l.press(key, &[], Rule::Match, Places::of(&BOTH_IN)), [Change { place: Place::YouTube, key: YT.into(), on: false }]);
+            assert_eq!(l.press(key, &[], Rule::Match, Places::of(&BOTH_IN), None).unwrap(), [Change { place: Place::YouTube, key: YT.into(), on: false }]);
         }
     }
 
@@ -497,11 +527,13 @@ mod tests {
         let (s, d) = (Places::of(&[Place::Spotify]), Places::of(&[Place::Device]));
         let both = Places(s.0 | d.0);
         assert_eq!(Places(7).names(), "Spotify Liked Songs, YouTube Music likes and this device");
-        assert_eq!(describe(s, false, false), "Like: goes to Spotify Liked Songs");
-        assert_eq!(describe(d, false, false), "Like: stays on this device");
+        assert_eq!(describe(s, false, false, None), "Like: goes to Spotify Liked Songs");
+        assert_eq!(describe(d, false, false, None), "Like: stays on this device");
         // The account hasn't said yes: it never reads as done.
-        assert_eq!(describe(both, true, true), "On its way to Spotify Liked Songs");
-        assert_eq!(describe(both, true, false), "In Spotify Liked Songs and this device's likes. Press to remove");
+        assert_eq!(describe(both, true, true, None), "On its way to Spotify Liked Songs");
+        assert_eq!(describe(both, true, false, None), "In Spotify Liked Songs and this device's likes. Press to choose which to remove");
+        assert_eq!(describe(both, true, false, Some(Place::Spotify)), "In Spotify Liked Songs and this device's likes. Press to remove from Spotify Liked Songs only");
+        assert_eq!(describe(s, true, false, Some(Place::Spotify)), "In Spotify Liked Songs. Press to remove");
         assert_eq!(done(both, Places::default()), "Added to Spotify Liked Songs and this device");
         assert_eq!(done(Places::default(), s), "Removed from Spotify Liked Songs");
         assert_eq!(not_yet(true, s, true), "Not in Spotify Liked Songs yet. Liquify adds it when you're back online");

@@ -801,7 +801,7 @@ fn a_rows_heart_says_where_its_like_goes_and_a_press_only_likes() {
         "Spot. Like: goes to Spotify Liked Songs",
         "Tube. Like: goes to YouTube Music likes",
         "File. Like: stays on this device",
-        "Both. In Spotify Liked Songs and this device's likes. Press to remove",
+        "Both. In Spotify Liked Songs and this device's likes. Press to choose which to remove",
         "Sent. On its way to Spotify Liked Songs",
     ];
     for (i, name) in names.iter().enumerate() {
