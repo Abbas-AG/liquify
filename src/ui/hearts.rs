@@ -612,7 +612,7 @@ pub(crate) fn show_card(c: &mut Ctx) {
             let there = keys.iter().find(|k| Place::account_of(k) == Some(p));
             let can = p == Place::Device || (signed.has(p) && !card.missing.contains(&p));
             let note = if p == Place::Device {
-                if on { "Kept in Liquify, no account needed" } else { "Not kept here" }
+                if on { "Kept here, no account needed" } else { "Not kept here" }
             } else if !signed.has(p) {
                 "Signed out"
             } else if card.looking == Some(p) {
@@ -624,7 +624,7 @@ pub(crate) fn show_card(c: &mut Ctx) {
             } else if on {
                 "Liked there"
             } else if there.is_none() {
-                "Not liked. Finds the same song there"
+                "Not liked. Looks it up there"
             } else {
                 "Not liked there"
             };
