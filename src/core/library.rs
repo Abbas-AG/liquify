@@ -355,16 +355,34 @@ impl Library {
         Ok(self.conn.query_row("SELECT id FROM tracks WHERE path=?1", [&t.path], |r| r.get(0))?)
     }
 
+    /// All songs, or those whose title, artist and album hold every word of `filter`.
     pub fn tracks(&self, filter: Option<&str>) -> Result<Vec<LocalTrack>> {
         let base = "SELECT * FROM tracks";
         let order = " ORDER BY album_artist COLLATE NOCASE, album COLLATE NOCASE, disc_no, track_no, title COLLATE NOCASE";
         let out = match filter.map(str::trim).filter(|f| !f.is_empty()) {
             Some(f) => {
-                let like = format!("%{}%", f.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
-                let mut st = self.conn.prepare(&format!(
-                    "{base} WHERE title LIKE ?1 ESCAPE '\\' OR artist LIKE ?1 ESCAPE '\\' OR album LIKE ?1 ESCAPE '\\'{order}"
-                ))?;
-                st.query_map([like], row_to_track)?.collect::<rusqlite::Result<Vec<_>>>()?
+                let mut likes: Vec<String> = vec![];
+                let mut every = vec![];
+                for w in f.split_whitespace().take(12) {
+                    // (SQLite's LIKE knows only the capitals of a to z: "É" and "Ж" are asked for both ways.)
+                    let mut ways = vec![w.to_string()];
+                    if !w.is_ascii() {
+                        let low = w.to_lowercase();
+                        let mut c = low.chars();
+                        let title = c.next().map(|a| a.to_uppercase().chain(c).collect()).unwrap_or_default();
+                        ways.extend([w.to_uppercase(), title, low]);
+                    }
+                    let any: Vec<String> = ways
+                        .into_iter()
+                        .map(|w| {
+                            likes.push(format!("%{}%", w.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_")));
+                            format!("title || ' ' || artist || ' ' || album LIKE ?{} ESCAPE '\\'", likes.len())
+                        })
+                        .collect();
+                    every.push(format!("({})", any.join(" OR ")));
+                }
+                let mut st = self.conn.prepare(&format!("{base} WHERE {}{order}", every.join(" AND ")))?;
+                st.query_map(rusqlite::params_from_iter(likes), row_to_track)?.collect::<rusqlite::Result<Vec<_>>>()?
             }
             None => {
                 let mut st = self.conn.prepare(&format!("{base}{order}"))?;
@@ -420,12 +438,14 @@ impl Library {
     }
 
     pub fn playlist_add(&self, id: i64, track_ids: &[i64]) -> Result<()> {
+        // (All or none; its caller may have a transaction open already.)
+        let tx = self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
         let mut pos: i64 = self.conn.query_row("SELECT COALESCE(MAX(pos)+1,0) FROM playlist_tracks WHERE playlist_id=?1", [id], |r| r.get(0))?;
         for t in track_ids {
             self.conn.execute("INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES(?1,?2,?3)", params![id, t, pos])?;
             pos += 1;
         }
-        Ok(())
+        Ok(tx.map_or(Ok(()), |t| t.commit())?)
     }
 
     /// Remove the entry at `index` (0-based position in the ordered list).
@@ -442,6 +462,11 @@ impl Library {
             self.conn.execute("DELETE FROM playlist_tracks WHERE rowid=?1", [r])?;
         }
         Ok(())
+    }
+
+    /// Counts every change made here: the same number, the same contents.
+    pub fn changes(&self) -> u64 {
+        self.conn.total_changes()
     }
 
     pub fn kv_get(&self, key: &str) -> Result<Option<String>> {
@@ -527,6 +552,11 @@ impl Library {
     }
     /// The account's likes as just read (newest first); empty at its sign-out.
     pub fn put_account_likes(&self, likes: &[Track]) -> Result<()> {
+        let new = likes.iter().map(serde_json::to_string).collect::<Result<Vec<_>, _>>()?;
+        // (The same as before, at most visits: nothing to write.)
+        if self.strings("SELECT json FROM account_likes ORDER BY pos")? == new {
+            return Ok(());
+        }
         let tx = self.conn.unchecked_transaction()?;
         let old: std::collections::HashMap<String, i64> = {
             let mut st = tx.prepare("SELECT uri, added_at FROM account_likes")?;
@@ -538,7 +568,7 @@ impl Library {
             let mut st = tx.prepare("INSERT OR IGNORE INTO account_likes(uri, json, added_at, pos) VALUES(?1, ?2, ?3, ?4)")?;
             for (i, t) in likes.iter().enumerate() {
                 let at = old.get(&t.uri).copied().unwrap_or(if old.is_empty() { 0 } else { now });
-                st.execute(params![t.uri, serde_json::to_string(t)?, at, i as i64])?;
+                st.execute(params![t.uri, new[i], at, i as i64])?;
             }
         }
         Ok(tx.commit()?)
@@ -872,6 +902,19 @@ mod tests {
         LocalTrack { path: format!("/m/{title}.flac"), title: title.into(), artist: "A".into(), album: "B".into(), album_artist: "A".into(), codec: "FLAC".into(), duration_ms: 1000, ..Default::default() }
     }
 
+    #[test]
+    fn songs_are_found_by_words_from_anywhere_in_any_case() {
+        let l = Library::open_in_memory().unwrap();
+        for (i, (title, artist, album)) in [("Élan", "Björk Ñu", "Été"), ("100% Pure_Love", "A\\B", "Х"), ("طير يا طير", "فيروز", "ليالي"), ("Copper Wire", "Glass Atlas", "Continents")].into_iter().enumerate() {
+            l.upsert(&LocalTrack { path: format!("/m/{i}"), title: title.into(), artist: artist.into(), album: album.into(), ..t("x") }, 1).unwrap();
+        }
+        let find = |q: &str| l.tracks(Some(q)).unwrap().iter().map(|t| t.path[3..].to_string()).collect::<String>();
+        for (q, want) in [("élan", "0"), ("ÉLAN björk", "0"), ("BJÖRK", "0"), ("100%", "1"), ("%", "1"), ("pure_", "1"), ("r_l", ""), ("a\\b", "1"), ("х", "1"), ("فيروز طير", "2"), ("atlas  copper", "3"), ("copper glass continents", "3"), ("copper björk", "")] {
+            assert_eq!(find(q), want, "{q}");
+        }
+        assert_eq!(l.tracks(Some("  ")).unwrap().len(), 4);
+    }
+
     /// Likes from before 0.6 (YouTube Music's songs only, in `saved_tracks`) stay as they are.
     #[test]
     fn likes_on_this_device_hold_any_song_and_undo_keeps_their_place() {
@@ -903,6 +946,9 @@ mod tests {
         l.put_account_likes(&[y("a"), y("b")]).unwrap();
         assert!(l.account_likes().unwrap().iter().all(|(_, at)| *at == 0), "when isn't known");
         l.put_account_likes(&[y("new"), y("a"), y("b")]).unwrap();
+        let written = l.changes();
+        l.put_account_likes(&[y("new"), y("a"), y("b")]).unwrap();
+        assert_eq!(l.changes(), written, "the same likes read again: nothing written");
         l.account_like(&y("here"), true).unwrap();
         l.account_like(&y("b"), false).unwrap();
         let got = l.account_likes().unwrap();
