@@ -2,7 +2,7 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
-## Unreleased
+## Frozen 0.5.4 (beta) — Same loudness, drag the queue, playlist files
 
 - **Same loudness for every song** (Settings → Playback, off at first): your own files, downloads and YouTube Music songs all play at one level, by their ReplayGain tags or measured once by Liquify; an album played in order keeps its quiet and loud songs as they are. Until now it was only for Spotify Premium.
 - **Drag songs around in the queue** by the grip at the end of each, with the mouse or a finger. (Spotify's own queue can't be changed from outside.)
