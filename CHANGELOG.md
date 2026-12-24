@@ -2,6 +2,23 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.5.5 (beta) — Hearts that say where, thirteen looks, two games
+
+- **A heart says where the like goes**: a small S (Spotify), Y (YouTube Music) or screen (this device) at its foot, the full name when you point at it, and a message with Undo after you press. Right-click it (long-press on a phone) to see every place the song is liked in and switch each one.
+- **Removing a like touches only what you meant**: in one place's own tab that place, and elsewhere a song liked in several places asks which.
+- **New hearts go where you choose** (Settings → Library): the song's own account, both accounts, or this device. Your own files can be liked too.
+- **Liked Songs in one list**, with tabs for Spotify, YouTube Music and this device.
+- **Likes not sent yet survive a sign-in that ended**, and never go to another account.
+- **Thirteen looks beside Liquid Glass** (Settings → Desktop → Theme): Eleven Panes, Googol, Slide to Unlock, Rolling Hills, Llama, Phosphor, Inkpaper, Walnut, Ulm, Dot Matrix, Baghdad Nights, Lights Out and Five Apples.
+- **Two games** on the Wrapped page: First Notes and a cover puzzle.
+- **Sort a list** by title, artist, album, length or last added. **Press ?** for the keyboard shortcuts.
+- **Paused for half a minute, the sound output is closed** and opens again with Play: a quarter of the wake-ups.
+- **Going back to Liked Songs is lighter**, covers are decoded once per album, and clearing a long queue is instant.
+- **A damaged music file ends its own song**, no longer all sound.
+- **Find in Local Music** takes words in any order, and accented capitals.
+- **Smart Shuffle off keeps the song that's playing**, and a song that's twice in a list goes on from the right copy.
+- **Long titles fit the full player.**
+
 ## Frozen 0.5.4 (beta) — Same loudness, drag the queue, playlist files
 
 - **Same loudness for every song** (Settings → Playback, off at first): your own files, downloads and YouTube Music songs all play at one level, by their ReplayGain tags or measured once by Liquify; an album played in order keeps its quiet and loud songs as they are. Until now it was only for Spotify Premium.
