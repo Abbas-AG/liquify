@@ -56,7 +56,7 @@ runs while a song plays and the window can be seen.
 2. For a control of its own, add a value to `Face` and an `if root.face == Face.x` branch to that
    painter in `ui/skins.slint`. Leave out what an existing face does already.
 3. Text on every plate needs 4.5:1. `cargo test every_theme_is_readable` checks text, secondary text, selected rows
-   and buttons of every entry. (Written last: it still fails for the themes it lists.)
+   and buttons of every entry.
 4. Fonts go through `dev/themes/fonts.py` (Latin subsets; other scripts fall back to the
    system's) and into `ui/fonts/LICENSES.md`; textures come from `dev/themes/textures.py`, icon
    weights from `dev/themes/icons.py`.

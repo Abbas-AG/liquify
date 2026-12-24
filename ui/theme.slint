@@ -42,6 +42,9 @@ export global Theme {
     out property <color> solid: !Skin.glass ? Skin.tone.panel.top : dark ? State.base.mix(#ffffff, 0.92) : #f4f5f8;
     out property <color> solid-2: !Skin.glass ? Skin.tone.ctl.top : dark ? State.base.mix(#ffffff, 0.86) : #ffffff;
 
+    // What the pages lie on, with nothing showing through: a mark's rim, and the letter in it.
+    out property <color> paper: Skin.glass ? solid-2 : Skin.tone.base.mix(Skin.tone.page.with-alpha(1), 1 - Skin.tone.page.to-hsv().alpha);
+
     // Surfaces the backdrop is made of.
     out property <color> base: !Skin.glass ? Skin.tone.base : dark ? State.base : State.base.mix(#f3f4f8, 0.12);
 
@@ -126,6 +129,8 @@ export global Icons {
     out property <image> globe: Skin.icons == 0 ? @image-url("icons/globe.svg") : Skin.icons == 1 ? @image-url("icons/thin/globe.svg") : Skin.icons == 2 ? @image-url("icons/bold/globe.svg") : @image-url("icons/hard/globe.svg");
     out property <image> instagram: @image-url("icons/instagram.svg");
     out property <image> clock: Skin.icons == 0 ? @image-url("icons/clock.svg") : Skin.icons == 1 ? @image-url("icons/thin/clock.svg") : Skin.icons == 2 ? @image-url("icons/bold/clock.svg") : @image-url("icons/hard/clock.svg");
+    out property <image> sort: Skin.icons == 0 ? @image-url("icons/sort.svg") : Skin.icons == 1 ? @image-url("icons/thin/sort.svg") : Skin.icons == 2 ? @image-url("icons/bold/sort.svg") : @image-url("icons/hard/sort.svg");
+    out property <image> device: Skin.icons == 0 ? @image-url("icons/device.svg") : Skin.icons == 1 ? @image-url("icons/thin/device.svg") : Skin.icons == 2 ? @image-url("icons/bold/device.svg") : @image-url("icons/hard/device.svg");
     out property <image> logout: Skin.icons == 0 ? @image-url("icons/logout.svg") : Skin.icons == 1 ? @image-url("icons/thin/logout.svg") : Skin.icons == 2 ? @image-url("icons/bold/logout.svg") : @image-url("icons/hard/logout.svg");
     out property <image> import: Skin.icons == 0 ? @image-url("icons/import.svg") : Skin.icons == 1 ? @image-url("icons/thin/import.svg") : Skin.icons == 2 ? @image-url("icons/bold/import.svg") : @image-url("icons/hard/import.svg");
     out property <image> speaker: Skin.icons == 0 ? @image-url("icons/speaker.svg") : Skin.icons == 1 ? @image-url("icons/thin/speaker.svg") : Skin.icons == 2 ? @image-url("icons/bold/speaker.svg") : @image-url("icons/hard/speaker.svg");

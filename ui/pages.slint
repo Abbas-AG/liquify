@@ -6,18 +6,7 @@ import { Theme, Icons, Motion } from "theme.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
 import { PlateView, Preview } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassSwitch, GlassField, GlassScrollEdges, GlassProgressiveBlur, GlassSlider, Tap, GlassMath } from "glass.slint";
-import { Icon, Artwork, PlayButton, ActionButton, TrackRow, CardTile, QuickTile, CardRow, SectionTitle, Notice, Spinner, SkeletonRow, SkeletonRows, Shimmer, EmptyState, StatusPill } from "components.slint";
-
-// A card of content: solid, with a hairline. Glass is kept for the layer
-// of controls that floats above content (Apple's rule for Liquid Glass,
-// and the cheaper one: every glass surface reads what's drawn beneath it).
-component ContentCard inherits Rectangle {
-    border-radius: Theme.r-lg;
-    background: !Skin.glass ? transparent : Theme.dark ? #ffffff0d : #ffffffa6;
-    border-width: Skin.glass ? 1px : 0px;
-    border-color: Theme.separator;
-    if !Skin.glass: PlateView { plate: Skin.tone.card; radius: Skin.shape.card; }
-}
+import { ContentCard, Icon, Artwork, PlayButton, ActionButton, TrackRow, CardTile, QuickTile, CardRow, SectionTitle, Notice, Spinner, SkeletonRow, SkeletonRows, Shimmer, EmptyState, StatusPill } from "components.slint";
 
 // Room under every page for the floating player bar (on a phone, also for
 // the navigation bar beneath it and the gesture bar).
@@ -564,7 +553,7 @@ component FindRow inherits Rectangle {
         size: 38px;
         icon-size: 18px;
         label: State.sorted ? "Sort (not in list order)" : "Sort";
-        icon: @image-url("icons/sort.svg");
+        icon: Icons.sort;
         active: State.sorted;
         dot: State.sorted;
         tint: State.sorted ? Theme.accent : Theme.text-2;

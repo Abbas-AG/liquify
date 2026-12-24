@@ -5,6 +5,17 @@ import { Skin, Part, Face } from "looks.slint";
 import { PlateView, PlayFace, PlayInk, Star } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, Tap, GlassMath, BusyRing } from "glass.slint";
 
+// A card of content: solid, with a hairline. Glass is kept for the layer
+// of controls that floats above content (Apple's rule for Liquid Glass,
+// and the cheaper one: every glass surface reads what's drawn beneath it).
+export component ContentCard inherits Rectangle {
+    border-radius: Theme.r-lg;
+    background: !Skin.glass ? transparent : Theme.dark ? #ffffff0d : #ffffffa6;
+    border-width: Skin.glass ? 1px : 0px;
+    border-color: Theme.separator;
+    if !Skin.glass: PlateView { plate: Skin.tone.card; radius: Skin.shape.card; }
+}
+
 // A line of text that rolls to its new value when the song changes: the old
 // line slides out and the new one in, the way the song went (State.np-dir:
 // up for Next, down for Previous, a cross-fade for a song picked), set off

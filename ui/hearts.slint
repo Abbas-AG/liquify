@@ -5,6 +5,8 @@
 
 import { State } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Part } from "looks.slint";
+import { PlateView } from "skins.slint";
 import { GlassSurface, GlassSwitch, ToolbarButton, Tap, BusyRing } from "glass.slint";
 
 // One of the three places on a heart's card.
@@ -65,21 +67,22 @@ export component PlaceMark inherits Rectangle {
     in property <length> size: 13px;
     width: root.size;
     height: root.size;
-    border-radius: root.size / 2;
+    // (Square where the theme's buttons are.)
+    border-radius: Skin.glass ? root.size / 2 : Skin.corner(Part.ctl, root.size);
     background: Theme.text;
     if root.place != 4: Text {
         text: root.place == 1 ? "S" : "Y";
         font-size: root.size * 0.74;
         font-weight: 800;
-        color: Theme.solid-2;
+        color: Theme.paper;
         horizontal-alignment: center;
         vertical-alignment: center;
     }
     if root.place == 4: Image {
-        source: @image-url("icons/device.svg");
+        source: Icons.device;
         width: root.size * 0.74;
         height: self.width;
-        colorize: Theme.solid-2;
+        colorize: Theme.paper;
     }
 }
 
@@ -175,16 +178,16 @@ export component HeartButton inherits Rectangle {
         animate opacity { duration: Motion.fade; }
         visible: self.opacity > 0;
         if root.waiting: Rectangle {
-            border-radius: self.height / 2;
+            border-radius: Skin.glass ? self.height / 2 : Skin.corner(Part.ctl, self.height);
             background: Theme.text;
-            Image { source: Icons.clock; width: parent.width - 1px; height: self.width; colorize: Theme.solid-2; }
+            Image { source: Icons.clock; width: parent.width - 1px; height: self.width; colorize: Theme.paper; }
         }
         for p[i] in [1, 2, 4]: Rectangle {
             property <int> before: (i > 0 && Hearts.in(root.places, 1) ? 1 : 0) + (i > 1 && Hearts.in(root.places, 2) ? 1 : 0);
             x: self.before * (root.mark + 1px);
             width: root.mark;
             visible: !root.waiting && Hearts.in(root.places, p);
-            Rectangle { x: -1.5px; y: -1.5px; width: root.mark + 3px; height: root.mark + 3px; border-radius: self.width / 2; background: Theme.solid-2; }
+            Rectangle { x: -1.5px; y: -1.5px; width: root.mark + 3px; height: root.mark + 3px; border-radius: Skin.glass ? self.width / 2 : Skin.corner(Part.ctl, self.width); background: Theme.paper; }
             PlaceMark { place: p; size: root.mark; opacity: root.liked ? 1 : 0.72; }
         }
     }
@@ -203,12 +206,13 @@ export component HeartTip inherits Rectangle {
     animate opacity { duration: Motion.fade; }
     visible: self.opacity > 0;
     border-radius: 11px;
-    background: Theme.solid-2;
-    border-width: 1px;
+    background: Skin.glass ? Theme.solid-2 : transparent;
+    border-width: Skin.glass ? 1px : 0px;
     border-color: Theme.separator;
-    drop-shadow-blur: 18px;
+    drop-shadow-blur: Skin.glass ? 18px : 0px;
     drop-shadow-offset-y: 6px;
     drop-shadow-color: Theme.shadow;
+    if !Skin.glass: PlateView { plate: Skin.tone.fly; radius: Skin.corner(Part.fly, root.height); }
     words := VerticalLayout {
         padding: 8px;
         padding-left: 12px;
@@ -231,6 +235,7 @@ export component HeartCard inherits Rectangle {
         width: root.width;
         height: root.height;
         material: 2;
+        part: Part.fly;
         radius: 22px;
         elevated: true;
         transform-scale: root.shown || !Motion.full ? 1 : 0.94;
@@ -279,7 +284,7 @@ export component HeartCard inherits Rectangle {
                         y: 6px;
                         width: parent.width - 16px;
                         height: parent.height - 14px;
-                        border-radius: 14px;
+                        border-radius: Skin.glass ? 14px : min(14px, Skin.r-row);
                         background: more.pressed ? Theme.fill-3 : Theme.fill-2;
                         opacity: more.pressed || more.has-hover ? 1 : 0;
                         animate opacity { duration: Motion.fade; }

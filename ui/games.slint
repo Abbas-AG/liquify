@@ -3,8 +3,10 @@
 
 import { State, Row } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Part } from "looks.slint";
+import { PlateView } from "skins.slint";
 import { GlassSurface, GlassButton, GlassTabs, Tap, BusyRing } from "glass.slint";
-import { TrackRow, ActionButton } from "components.slint";
+import { TrackRow, ActionButton, ContentCard } from "components.slint";
 
 export struct GameOption {
     title: string,
@@ -49,19 +51,12 @@ export global Games {
     in-out property <bool> keys-open;
 }
 
-component Card inherits Rectangle {
-    border-radius: Theme.r-lg;
-    background: Theme.dark ? #ffffff0d : #ffffffa6;
-    border-width: 1px;
-    border-color: Theme.separator;
-}
-
 component Title inherits Text {
     color: Theme.text;
     font-family: Theme.display-font;
-    font-size: State.width-class == 0 ? 30px : 38px;
-    font-weight: 800;
-    letter-spacing: -0.8px;
+    font-size: Skin.glass ? (State.width-class == 0 ? 30px : 38px) : State.width-class == 0 ? min(30px, Skin.type.title-size) : Skin.type.title-size;
+    font-weight: Skin.glass ? 800 : Skin.type.title-weight;
+    letter-spacing: Skin.glass ? -0.8px : Skin.type.title-spacing;
     wrap: word-wrap;
 }
 
@@ -82,7 +77,7 @@ component Bars inherits Rectangle {
         x: i * root.width / 4.5;
         height: max(self.width, root.height * h * self.move);
         y: (root.height - self.height) / 2;
-        border-radius: self.width / 2;
+        border-radius: Skin.glass ? self.width / 2 : Skin.corner(Part.ctl, self.width);
         background: Theme.text;
     }
 }
@@ -99,12 +94,14 @@ component Choice inherits Rectangle {
         Rectangle {
             transform-scale: tap.pressed ? 0.975 : 1;
             animate transform-scale { duration: tap.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
-            border-radius: 18px;
+            border-radius: Skin.glass ? 18px : min(18px, Skin.shape.card);
             border-width: root.data.state == 1 ? 2px : 1px;
             border-color: root.data.state == 1 ? Theme.accent : Theme.separator;
             background: root.data.state == 1 ? Theme.accent.with-alpha(0.22) : tap.pressed ? Theme.fill-3 : tap.has-hover && root.data.state == 0 ? Theme.fill-2 : Theme.fill-1;
             animate background { duration: Motion.fade; }
             opacity: root.data.state >= 2 ? 0.62 : 1;
+            if !Skin.glass && root.data.state != 1: PlateView { plate: Skin.tone.ctl; radius: parent.border-radius; down: tap.pressed; }
+            if !Skin.glass && root.data.state == 0 && tap.has-hover: Rectangle { border-radius: parent.border-radius; background: Theme.fill-2; }
             HorizontalLayout {
                 padding-left: 16px;
                 padding-right: 16px;
@@ -134,7 +131,7 @@ component TuneGame inherits VerticalLayout {
         Text { text: "Song " + Games.round + " of " + Games.rounds; color: Theme.text-2; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
         Text { text: Games.score + (Games.score == 1 ? " point" : " points"); color: Theme.text; font-size: 14px; font-weight: 700; vertical-alignment: center; }
     }
-    Card {
+    ContentCard {
         height: State.width-class == 0 ? 136px : 168px;
         clip: true;
         if Games.stage == "getting": VerticalLayout {
@@ -181,7 +178,7 @@ component TuneGame inherits VerticalLayout {
     HorizontalLayout {
         alignment: start;
         spacing: 10px;
-        if root.answered: GlassButton { height: 44px; text: Games.round >= Games.rounds ? "See the result" : "Next song"; tint: Theme.accent; foreground: Theme.on-accent; clicked => { Games.tune-next(); } }
+        if root.answered: GlassButton { height: 44px; text: Games.round >= Games.rounds ? "See the result" : "Next song"; tint: Theme.accent; foreground: Skin.glass ? Theme.on-accent : Theme.lit-ink; clicked => { Games.tune-next(); } }
         ActionButton { height: 44px; text: "Stop"; clicked => { Games.leave(); } }
     }
     if root.answered: VerticalLayout {
@@ -208,7 +205,7 @@ component PuzzleGame inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: start;
-        board := Card {
+        board := ContentCard {
             property <length> cell: (root.board-w - 12px) / Games.side;
             width: root.board-w;
             height: root.board-w;
@@ -246,7 +243,7 @@ component PuzzleGame inherits VerticalLayout {
                     y: 8px;
                     width: 22px;
                     height: 22px;
-                    border-radius: 11px;
+                    border-radius: Skin.glass ? 11px : Skin.corner(Part.ctl, self.width);
                     background: #000000b3;
                     Text { text: t + 1; color: white; font-size: 12px; font-weight: 700; }
                 }
@@ -263,7 +260,7 @@ component PuzzleGame inherits VerticalLayout {
     }
 }
 
-component GameCard inherits Card {
+component GameCard inherits ContentCard {
     in property <string> title;
     in property <string> text;
     in property <string> note;
@@ -303,7 +300,10 @@ export component GamesPage inherits Rectangle {
                 VerticalLayout {
                     width: min(fl.width - 2 * root.side, 720px);
                     spacing: 22px;
-                    Title { text: Games.stage == "" || Games.stage == "few" ? "Games" : Games.stage == "puzzle" ? "Cover puzzle" : "First Notes"; }
+                    Title {
+                        property <string> name: Games.stage == "" || Games.stage == "few" ? "Games" : Games.stage == "puzzle" ? "Cover puzzle" : "First Notes";
+                        text: Skin.type.caps ? self.name.to-uppercase() : self.name;
+                    }
                     if Games.stage == "" || Games.stage == "few": VerticalLayout {
                         spacing: 14px;
                         if Games.stage == "few": Words { text: "First Notes needs at least 12 different songs to ask about. Like a few, or add your music folder in Settings, Library."; color: Theme.text; }
@@ -345,14 +345,14 @@ export component GamesPage inherits Rectangle {
                         HorizontalLayout {
                             alignment: start;
                             spacing: 12px;
-                            Text { text: Games.score; color: Theme.text; font-family: Theme.display-font; font-size: 84px; font-weight: 850; letter-spacing: -2px; }
+                            Text { text: Games.score; color: Theme.text; font-family: Theme.display-font; font-size: 84px; font-weight: Skin.glass ? 850 : Skin.type.title-weight; letter-spacing: Skin.glass ? -2px : 0px; }
                             Text { text: "of " + Games.most + " points"; color: Theme.text-2; font-size: 18px; font-weight: 600; vertical-alignment: bottom; }
                         }
                         Words { text: Games.verdict; color: Theme.text; font-size: 16px; }
                         HorizontalLayout {
                             alignment: start;
                             spacing: 10px;
-                            GlassButton { height: 44px; text: "Play again"; tint: Theme.accent; foreground: Theme.on-accent; clicked => { Games.tune-start(); } }
+                            GlassButton { height: 44px; text: "Play again"; tint: Theme.accent; foreground: Skin.glass ? Theme.on-accent : Theme.lit-ink; clicked => { Games.tune-start(); } }
                             ActionButton { height: 44px; text: "Done"; clicked => { Games.leave(); } }
                         }
                         VerticalLayout {
@@ -370,9 +370,11 @@ component Key inherits Rectangle {
     width: max(28px, t.preferred-width + 16px);
     height: 26px;
     border-radius: 8px;
-    background: Theme.fill-2;
-    border-width: 1px;
+    background: Skin.glass ? Theme.fill-2 : transparent;
+    border-width: Skin.glass ? 1px : 0px;
     border-color: Theme.separator;
+    // (A key cap: the theme's own button.)
+    if !Skin.glass: PlateView { plate: Skin.tone.ctl; radius: min(8px, Skin.corner(Part.ctl, root.height)); }
     t := Text { text: root.text; color: Theme.text; font-size: 12.5px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
 }
 
@@ -389,6 +391,7 @@ export component KeysSheet inherits Rectangle {
         y: (parent.height - self.height) / 2;
         radius: 30px;
         material: 2;
+        part: Part.fly;
         elevated: true;
         transform-scale: root.shown || !Motion.full ? 1 : 0.94;
         animate transform-scale { duration: Motion.release; easing: spring(0.28); }
@@ -399,7 +402,7 @@ export component KeysSheet inherits Rectangle {
                 width: parent.width;
                 padding: 24px;
                 spacing: 9px;
-                Text { text: "Keyboard shortcuts"; color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; }
+                Text { text: "Keyboard shortcuts"; color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: Skin.glass ? 750 : Skin.type.section-weight; }
                 Rectangle { height: 4px; }
                 for k in [
                     { does: "Play or pause", keys: ["Space"] },

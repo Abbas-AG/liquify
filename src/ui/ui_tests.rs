@@ -606,12 +606,27 @@ fn a_tab_drag_back_to_the_current_tab_picks_nothing() {
     assert!(taken(&log).is_empty(), "let go on the current tab: nothing changes");
 }
 
-/// The "Reduce transparency" switch on Settings → Desktop: (left, centre y) of its track.
-fn transparency_switch(ui: &AppWindow) -> (f32, f32) {
+/// Settings → Desktop, scrolled until the control labelled `label` is in the window (the
+/// themes come first, and what's scrolled out of a page isn't there to be found).
+fn scroll_desktop_settings_to(ui: &AppWindow, label: &str) {
     let s = ui.global::<State>();
     s.set_page("settings".into());
     s.set_settings_section("desktop".into());
     settle();
+    let position = LogicalPosition::new(700.0, 400.0);
+    for _ in 0..40 {
+        if ElementHandle::find_by_accessible_label(ui, label).any(|e| visible(&e) && rect(&e).1 < 600.0) {
+            return;
+        }
+        ui.window().dispatch_event(WindowEvent::PointerScrolled { position, delta_x: 0.0, delta_y: -100.0 });
+        settle();
+    }
+    panic!("no {label:?} anywhere on the page");
+}
+
+/// The "Reduce transparency" switch on Settings → Desktop: (left, centre y) of its track.
+fn transparency_switch(ui: &AppWindow) -> (f32, f32) {
+    scroll_desktop_settings_to(ui, "Reduce transparency");
     // The switch itself (its row carries the same label and toggles on a click too).
     let sw = ElementHandle::find_by_accessible_label(ui, "Reduce transparency")
         .find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Switch))
@@ -665,10 +680,7 @@ fn a_switch_dragged_and_brought_back_does_not_toggle() {
 #[test]
 fn a_switch_toggles_once_per_click() {
     let (ui, log) = app();
-    let s = ui.global::<State>();
-    s.set_page("settings".into());
-    s.set_settings_section("desktop".into());
-    settle();
+    scroll_desktop_settings_to(&ui, "Reduce transparency");
     let (x, y) = center(&find(&ui, "Reduce transparency"));
     click(&ui, x, y, 120);
     assert_eq!(taken(&log), ["toggle reduce-transparency true"]);
@@ -1130,6 +1142,8 @@ fn every_theme_is_readable() {
             }
             let base = over(t.base, [0.5; 3]);
             let page = over(t.page, base);
+            // (Rolling Hills' sidebar is only a backdrop: its words are in boxes, app.slint's Sidebar.)
+            let side = if look.id == "rolling-hills" { &t.panel } else { &t.side };
             let mut check = |what: &str, ink: Color, on: [f32; 3]| {
                 let (a, b) = (light(over(ink, on)), light(on));
                 let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
@@ -1137,14 +1151,12 @@ fn every_theme_is_readable() {
                     bad.push(format!("{} {name}: {what} {ratio:.1}", look.id));
                 }
             };
-            for (place, plate, below) in [("sidebar", &t.side, base), ("panel", &t.panel, page), ("bar", &t.bar, base), ("deck", &t.deck, page), ("menu", &t.fly, page), ("card", &t.card, page)] {
+            for (place, plate, below) in [("sidebar", side, base), ("panel", &t.panel, page), ("bar", &t.bar, base), ("deck", &t.deck, page), ("menu", &t.fly, page), ("card", &t.card, page)] {
                 for (end, c) in [("top", plate.top), ("bottom", plate.bottom)] {
                     let on = over(c, below);
                     check(&format!("text on {place} {end}"), t.text, on);
                     check(&format!("text-2 on {place} {end}"), t.text_2, on);
-                    if place != "sidebar" {
-                        check(&format!("text-3 on {place} {end}"), t.text_3, on);
-                    }
+                    check(&format!("text-3 on {place} {end}"), t.text_3, on);
                 }
             }
             for (what, ink) in [("text", t.text), ("text-2", t.text_2), ("text-3", t.text_3), ("accent", t.accent), ("danger", t.danger)] {
