@@ -139,8 +139,57 @@ fn open_sink(rate: Option<u32>, lost: &Sender<Cmd>) -> Result<MixerDeviceSink, S
 trait Media: std::io::Read + std::io::Seek + Send + Sync {}
 impl<T: std::io::Read + std::io::Seek + Send + Sync> Media for T {}
 
+/// The decoder of a damaged file can panic (a division by zero, a missing header: found by
+/// `broken_files`): the song ends there, and the sound thread lives on.
+struct Guard<S> {
+    dec: S,
+    broken: bool,
+}
+
+fn guarded<T>(f: impl FnOnce() -> T) -> Option<T> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).ok()
+}
+
+impl<S: Source> Iterator for Guard<S> {
+    type Item = rodio::Sample;
+    #[inline]
+    fn next(&mut self) -> Option<rodio::Sample> {
+        if self.broken {
+            return None;
+        }
+        guarded(|| self.dec.next()).unwrap_or_else(|| {
+            self.broken = true;
+            None
+        })
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.dec.size_hint()
+    }
+}
+
+impl<S: Source> Source for Guard<S> {
+    fn current_span_len(&self) -> Option<usize> {
+        if self.broken { Some(0) } else { self.dec.current_span_len() }
+    }
+    fn channels(&self) -> rodio::ChannelCount {
+        self.dec.channels()
+    }
+    fn sample_rate(&self) -> rodio::SampleRate {
+        self.dec.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.dec.total_duration()
+    }
+    fn try_seek(&mut self, to: Duration) -> Result<(), rodio::source::SeekError> {
+        guarded(|| self.dec.try_seek(to)).unwrap_or_else(|| {
+            self.broken = true;
+            Ok(())
+        })
+    }
+}
+
 struct Opened {
-    dec: Decoder<BufReader<Box<dyn Media>>>,
+    dec: Guard<Decoder<BufReader<Box<dyn Media>>>>,
     rate: u32,
     channels: u16,
     duration_ms: u64,
@@ -163,12 +212,15 @@ fn open_file(path: &Path) -> Result<Opened, String> {
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         b = b.with_hint(ext);
     }
-    let dec = b.build().map_err(|e| format!("Can't decode {}: {e}", path.file_name().unwrap_or_default().to_string_lossy()))?;
+    let name = || path.file_name().unwrap_or_default().to_string_lossy();
+    let dec = guarded(|| b.build())
+        .ok_or_else(|| format!("Can't decode {}: the file is damaged", name()))?
+        .map_err(|e| format!("Can't decode {}: {e}", name()))?;
     Ok(Opened {
         rate: dec.sample_rate().get(),
         channels: dec.channels().get(),
         duration_ms: dec.total_duration().map(|d| d.as_millis() as u64).unwrap_or(0),
-        dec,
+        dec: Guard { dec, broken: false },
     })
 }
 
@@ -270,7 +322,7 @@ struct Engine {
     lost: Sender<Cmd>,
     /// Even loudness, when it's on.
     level: Leveller,
-    /// The output went while the song was paused: Play goes on with it.
+    /// The output went, or was closed, while the song was paused: Play goes on with it.
     put_down: bool,
     /// The song waits for a sound output, and hasn't been announced (`Started`) yet.
     unannounced: bool,
@@ -282,6 +334,9 @@ const STUCK: Duration = Duration::from_secs(3);
 const REOPEN: Duration = Duration::from_secs(1);
 /// so many times before playback gives up.
 const REVIVE_TRIES: u32 = 60;
+/// Paused for this long, the output is closed: while it's open it goes on asking for sound
+/// (tens of wake-ups a second, and the device can't sleep). Play opens it again.
+const REST: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 30 });
 
 /// A song that stopped here was cut off (not just a length that's a little off).
 fn cut_short(pos: u64, dur: u64) -> bool {
@@ -323,6 +378,17 @@ impl Engine {
         match (&self.player, &self.ctl) {
             (Some(_), Some(c)) => c.pos_ms(),
             _ => 0,
+        }
+    }
+
+    /// The output is closed; the song that's paused goes on from its place at Play.
+    fn put_down(&mut self) {
+        let at = self.player.is_some().then(|| self.pos());
+        self.leave();
+        self.sink = None;
+        if let Some(pos) = at {
+            self.state.lock().position_ms = pos;
+            self.put_down = true;
         }
     }
 
@@ -598,6 +664,8 @@ impl Engine {
                 self.emit(LocalEvent::Cut(at));
                 return;
             }
+            // (Play after the last song plays it again, from its start.)
+            self.state.lock().position_ms = 0;
             self.emit(LocalEvent::Playing(false));
             self.emit(LocalEvent::Ended);
             return;
@@ -616,6 +684,18 @@ impl Engine {
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(c) => Some(c),
                     Err(RecvTimeoutError::Timeout) => None,
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
+            } else if self.sink.is_some() {
+                match rx.recv_timeout(REST) {
+                    Ok(c) => Some(c),
+                    // (A song still downloading can only play from its start: it keeps its place.)
+                    Err(RecvTimeoutError::Timeout) => {
+                        if self.current.as_ref().is_none_or(|c| !crate::core::youtube::downloading(c)) {
+                            self.put_down();
+                        }
+                        continue;
+                    }
                     Err(RecvTimeoutError::Disconnected) => return,
                 }
             } else {
@@ -692,7 +772,10 @@ impl Engine {
                 Some(Cmd::Seek(ms)) => {
                     // (Opened again there: see `start_as`. One still downloading can't seek;
                     // the controller waits for all of it first.)
-                    if let Some(path) = self.current.clone().filter(|p| self.player.is_some() && !crate::core::youtube::downloading(p)) {
+                    if self.put_down {
+                        self.state.lock().position_ms = ms;
+                        self.emit(LocalEvent::Position(ms));
+                    } else if let Some(path) = self.current.clone().filter(|p| self.player.is_some() && !crate::core::youtube::downloading(p)) {
                         let playing = self.playing;
                         self.start_as(path, ms, playing, false);
                     }
@@ -711,13 +794,7 @@ impl Engine {
                     if self.playing && self.player.is_some() {
                         self.revive();
                     } else {
-                        let (pos, song) = (self.pos(), self.player.is_some());
-                        self.leave();
-                        self.sink = None;
-                        if song {
-                            self.state.lock().position_ms = pos;
-                            self.put_down = true;
-                        }
+                        self.put_down();
                     }
                 }
                 Some(Cmd::Lost) => {}
@@ -727,10 +804,12 @@ impl Engine {
                     // Reopen on the new device, resuming where we were.
                     let pos = self.pos();
                     let was_playing = self.playing;
-                    self.leave();
-                    self.sink = None;
-                    if let Some(path) = self.current.clone() {
-                        self.start_as(path, pos, was_playing, false);
+                    if !self.put_down {
+                        self.leave();
+                        self.sink = None;
+                        if let Some(path) = self.current.clone() {
+                            self.start_as(path, pos, was_playing, false);
+                        }
                     }
                 }
                 None => {}
@@ -749,6 +828,78 @@ pub(super) mod tests {
         assert!(cut_short(60_000, 200_000));
         assert!(!cut_short(197_000, 200_000) && !cut_short(200_500, 200_000), "ended, its length a little off");
         assert!(!cut_short(10_000, 0), "length unknown");
+    }
+
+    #[test]
+    fn a_decoder_that_panics_ends_the_song() {
+        struct Bad(u32);
+        impl Iterator for Bad {
+            type Item = f32;
+            fn next(&mut self) -> Option<f32> {
+                self.0 += 1;
+                assert!(self.0 != 4, "damaged (the test's own panic)");
+                Some(0.5)
+            }
+        }
+        impl Source for Bad {
+            fn current_span_len(&self) -> Option<usize> { None }
+            fn channels(&self) -> rodio::ChannelCount { rodio::ChannelCount::new(2).unwrap() }
+            fn sample_rate(&self) -> rodio::SampleRate { rodio::SampleRate::new(48_000).unwrap() }
+            fn total_duration(&self) -> Option<Duration> { None }
+        }
+        let mut g = Guard { dec: Bad(0), broken: false };
+        assert_eq!(g.by_ref().count(), 3);
+        assert_eq!((g.next(), g.current_span_len()), (None, Some(0)));
+    }
+
+    /// `LIQUIFY_TEST_BROKEN=<folder of small songs> cargo test --release -- --ignored broken_files`:
+    /// each one damaged in a few hundred ways never panics or hangs the tag reader or the decoder.
+    #[test]
+    #[ignore]
+    fn broken_files_are_errors_not_panics() {
+        use rand::{Rng, SeedableRng};
+        let dir = std::env::var("LIQUIFY_TEST_BROKEN").expect("LIQUIFY_TEST_BROKEN");
+        let rounds: u64 = std::env::var("LIQUIFY_TEST_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(300);
+        std::panic::set_hook(Box::new(|_| {}));
+        let tmp = tempfile::tempdir().unwrap();
+        let mut bad = std::collections::BTreeMap::<String, u32>::new();
+        for f in std::fs::read_dir(dir).unwrap().flatten() {
+            let whole = std::fs::read(f.path()).unwrap();
+            let name = f.file_name().to_string_lossy().into_owned();
+            for seed in 0..rounds {
+                let mut r = rand::rngs::StdRng::seed_from_u64(seed);
+                let mut b = whole.clone();
+                // (The first part more often: that's where the tags and tables are.)
+                for _ in 0..r.random_range(1..12) {
+                    let top = if r.random() { b.len().min(2000) } else { b.len() };
+                    let at = r.random_range(0..top);
+                    b[at] = if r.random_range(0..4) == 0 { 0xff } else { r.random() };
+                }
+                if r.random_range(0..4) == 0 {
+                    b.truncate(r.random_range(0..b.len()));
+                }
+                let p = tmp.path().join(&name);
+                std::fs::write(&p, b).unwrap();
+                let t = Instant::now();
+                let what = std::panic::catch_unwind(|| crate::core::library::read_track(&p).is_ok());
+                if what.is_err() {
+                    *bad.entry(format!("{name}: tags panic")).or_default() += 1;
+                }
+                let what = std::panic::catch_unwind(|| match open_file(&p) {
+                    Ok(o) => o.dec.take(48_000 * 60).count(),
+                    Err(_) => 0,
+                });
+                if let Err(e) = what {
+                    let m = e.downcast_ref::<String>().cloned().or_else(|| e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    *bad.entry(format!("{name}: decoder panic: {}", m.chars().take(70).collect::<String>())).or_default() += 1;
+                }
+                if t.elapsed() > Duration::from_secs(3) {
+                    *bad.entry(format!("{name}: {} s at seed {seed}", t.elapsed().as_secs())).or_default() += 1;
+                }
+            }
+        }
+        drop(std::panic::take_hook());
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     #[test]
@@ -868,6 +1019,50 @@ mod live {
         assert!(end >= Duration::from_millis(2300) && end <= Duration::from_millis(3300), "ended at {end:?}");
         let st = audio.state();
         assert_eq!(st.output_rate, 48000, "output opened at the file's rate");
+        audio.stop();
+    }
+
+    /// Paused for a while the output is closed; Play, a seek meanwhile and a song that's
+    /// over all go on from the right place.
+    #[test]
+    #[ignore]
+    fn a_long_pause_closes_the_output_and_play_goes_on() {
+        let sink = std::env::var("LIQUIFY_TEST_SINK").expect("set LIQUIFY_TEST_SINK");
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a.wav");
+        tests::write_wav(&a, 48000, 6.0);
+        let (tx, rx) = mpsc::channel();
+        let audio = LocalAudio::new(Arc::new(move |e| drop(tx.send(e))), 30, sink, true, Leveller::new(Arc::new(Mutex::new(crate::core::library::Library::open_in_memory().unwrap())), false));
+        let open = || String::from_utf8(std::process::Command::new("pactl").args(["list", "short", "sink-inputs"]).output().unwrap().stdout).unwrap().lines().count();
+        let wait = |s: f32| std::thread::sleep(Duration::from_secs_f32(s));
+        audio.load(a.clone(), 0, true);
+        wait(1.5);
+        assert_eq!(open(), 1);
+        audio.pause();
+        wait(1.0);
+        assert_eq!(open(), 1, "a short pause keeps it");
+        let at = audio.state().position_ms;
+        assert!((800..2000).contains(&at), "{at}");
+        wait(2.5);
+        assert_eq!(open(), 0, "closed");
+        assert!(audio.state().position_ms.abs_diff(at) < 50, "(a buffer more may have gone out as it paused)");
+        audio.play();
+        wait(1.0);
+        let now = audio.state().position_ms;
+        assert!(open() == 1 && (at + 500..at + 1300).contains(&now), "{at} -> {now}");
+        audio.pause();
+        wait(3.0);
+        audio.seek(4500);
+        wait(0.3);
+        assert_eq!(audio.state().position_ms, 4500);
+        audio.play();
+        wait(0.7);
+        let now = audio.state().position_ms;
+        assert!((4800..5400).contains(&now), "{now}");
+        while !matches!(rx.recv_timeout(Duration::from_secs(4)).expect("it ends"), LocalEvent::Ended) {}
+        assert_eq!(audio.state().position_ms, 0);
+        wait(2.5);
+        assert_eq!(open(), 0, "closed after the last song too");
         audio.stop();
     }
 
