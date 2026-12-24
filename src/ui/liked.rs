@@ -104,6 +104,25 @@ pub(crate) fn tracks(c: &Ctx) -> impl Future<Output = Vec<Track>> + Send + 'stat
     async move { all.await.0.into_iter().map(|m| m.track).collect() }
 }
 
+/// The same song liked in two places is one song in every list, not only in this one: its
+/// heart shows both wherever it is.
+pub(crate) fn link(c: &mut Ctx) {
+    if !c.likes.any_on_device() && !c.likes.any_of(Place::YouTube) {
+        return;
+    }
+    let all = songs(c.svc.spotify.clone(), c.svc.library.clone(), c.likes.clone(), c.hearts.spotify.clone(), Shelf::All);
+    c.spawn(all, |c, (rows, ..)| {
+        pair(c, &rows);
+        c.refresh_rows();
+    });
+}
+
+fn pair(c: &mut Ctx, rows: &[Merged]) {
+    for r in rows {
+        r.others.iter().for_each(|o| c.likes.pair(r.track.target(), o));
+    }
+}
+
 /// The card that opens Liked Songs (Library, Home).
 pub(crate) fn card() -> Card {
     Card { kind: CardKind::Liked, id: "liked".into(), title: "Liked Songs".into(), subtitle: "Everything you've liked".into(), ..Default::default() }
@@ -175,6 +194,7 @@ fn read_spotify(c: &mut Ctx, offset: usize) {
 
 /// The YouTube Music account's likes were read again.
 pub(crate) fn account_read(c: &mut Ctx) {
+    link(c);
     if let Page::Liked(shelf @ (Shelf::All | Shelf::Only(Place::YouTube))) = c.page
         && !(shelf == Shelf::All && only_spotify(c))
     {
@@ -208,6 +228,7 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
         };
         let wait = first && reads && (rows.is_empty() || unread > 0);
         s.set_loading(wait && rows.is_empty());
+        pair(c, &rows);
         c.hearts.merged = rows.iter().filter(|r| !r.others.is_empty()).map(|r| (r.track.target().to_string(), r.others.clone())).collect();
         let ms: u64 = rows.iter().map(|r| r.track.duration_ms).sum();
         let mut meta = if rows.is_empty() && !wait { empty_text(shelf, signed.has(Place::Spotify), signed.has(Place::YouTube)).to_string() } else { format!("{} · {}", model::songs(rows.len()), model::fmt_total(ms)) };

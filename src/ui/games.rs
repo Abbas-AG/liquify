@@ -24,8 +24,12 @@ pub(crate) struct Games {
     file: PathBuf,
     /// The next song, got ready while this one is played.
     ready: Option<(Track, PathBuf)>,
-    /// Counts what was asked for: an answer to something older doesn't count.
+    /// ... and it's on its way.
+    loading: bool,
+    /// Counts the games: an answer to an older one's question doesn't count.
     turn: u64,
+    /// Counts the openings played: only the last one's timer ends it.
+    sounds: u64,
     /// The music was playing, and goes on afterwards.
     resume: bool,
     puzzle: Option<Puzzle>,
@@ -74,7 +78,7 @@ pub(crate) fn open(c: &mut Ctx) {
 /// Out of a game (its page left too): the music goes on where it was.
 pub(crate) fn leave(c: &mut Ctx) {
     c.games.turn += 1;
-    (c.games.tune, c.games.puzzle, c.games.ready) = (None, None, None);
+    (c.games.tune, c.games.puzzle, c.games.ready, c.games.loading) = (None, None, None, false);
     quiet(c);
     ui_games(c, |g| g.set_stage(ss("")));
     if std::mem::take(&mut c.games.resume) && !c.np.playing {
@@ -151,7 +155,7 @@ fn start(c: &mut Ctx) {
                 return ui_games(c, |g| g.set_stage(ss("few")));
             };
             c.games.tune = Some(game);
-            c.games.ready = None;
+            (c.games.ready, c.games.loading) = (None, false);
             get_ready(c, TRIES);
         },
     );
@@ -161,6 +165,7 @@ fn start(c: &mut Ctx) {
 fn get_ready(c: &mut Ctx, tries: u32) {
     let turn = c.games.turn;
     let Some(song) = c.games.tune.as_mut().and_then(|g| g.draw(&mut rand::rng())) else { return ready_failed(c) };
+    c.games.loading = true;
     let (yt, t) = (c.svc.player.youtube.clone(), song.clone());
     c.spawn(
         async move {
@@ -174,6 +179,7 @@ fn get_ready(c: &mut Ctx, tries: u32) {
             if c.games.turn != turn || c.games.tune.is_none() {
                 return;
             }
+            c.games.loading = false;
             match file {
                 Some(file) => {
                     c.games.ready = Some((song, file));
@@ -247,8 +253,8 @@ fn sound(c: &mut Ctx) {
     let clip = c.games.clip.get_or_insert_with(|| c.svc.player.clip());
     clip.volume(if cfg!(target_os = "android") { 100 } else { c.np.volume });
     clip.load(c.games.file.clone(), 0, true);
-    c.games.turn += 1;
-    let turn = c.games.turn;
+    c.games.sounds += 1;
+    let sounds = c.games.sounds;
     ui_games(c, |g| {
         g.set_sounding(false);
         g.set_sound_for(ms as i64);
@@ -256,7 +262,7 @@ fn sound(c: &mut Ctx) {
     });
     slint::Timer::single_shot(Duration::from_millis(ms), move || {
         on(move |c| {
-            if c.games.turn == turn {
+            if c.games.sounds == sounds {
                 quiet(c);
             }
         })
@@ -270,7 +276,7 @@ fn pick(c: &mut Ctx, i: usize) {
     let song = g.round().map(|r| r.song.clone()).unwrap_or_default();
     let verdict = if right { format!("Right, {worth} {}", if worth == 1 { "point" } else { "points" }) } else { "Not this time".to_string() };
     // It plays on while the answer is up (the timer of its opening no longer counts).
-    c.games.turn += 1;
+    c.games.sounds += 1;
     if let Some(clip) = &c.games.clip {
         clip.load(c.games.file.clone(), 0, true);
     }
@@ -301,8 +307,7 @@ fn next(c: &mut Ctx) {
     });
     if c.games.ready.is_some() {
         ask(c);
-    } else {
-        // (On its way, or it failed meanwhile: whichever is there first is asked.)
+    } else if !c.games.loading {
         get_ready(c, TRIES);
     }
 }
@@ -455,9 +460,9 @@ fn party(c: &mut Ctx) {
     let mut n = 0;
     PARTY.with(|t| {
         t.start(slint::TimerMode::Repeated, Duration::from_millis(80), move || {
+            n += 1;
             on(move |c| {
                 let Some(ui) = c.ui() else { return };
-                n += 1;
                 // (Another song's cover brought its own colour: that one stays.)
                 let over = n >= STEPS || c.art_serial != serial;
                 if c.art_serial == serial {

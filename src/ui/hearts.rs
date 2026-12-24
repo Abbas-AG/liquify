@@ -420,6 +420,7 @@ pub(crate) fn load(c: &mut Ctx) {
             },
         );
     }
+    super::liked::link(c);
     load_account(c);
     send_youtube(c);
 }

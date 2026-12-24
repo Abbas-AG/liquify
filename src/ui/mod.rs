@@ -1517,10 +1517,14 @@ fn test_hooks(c: &mut Ctx) {
                                 "esc" => Key::Escape.into(),
                                 t => t.into(),
                             };
-                            ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-                            if name != "ctrl" {
-                                ui.window().dispatch_event(WindowEvent::KeyReleased { text });
-                            }
+                            // (Not from in here: the key's handler needs `c` itself.)
+                            let hold = name == "ctrl";
+                            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                                ui.window().dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+                                if !hold {
+                                    ui.window().dispatch_event(WindowEvent::KeyReleased { text });
+                                }
+                            });
                         }
                         Some(("snap", path)) => {
                             if let Ok(shot) = ui.window().take_snapshot() {
