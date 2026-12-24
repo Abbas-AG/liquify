@@ -33,7 +33,7 @@ pub use queue::Repeat;
 use queue::Queue;
 use serde_json::{Value, json};
 use spotify_engine::{Engine, EngineEvent, EngineStatus};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::{mpsc, watch};
@@ -271,6 +271,13 @@ fn show_own(inner: &mut Inner, t: &Track, duration_ms: u64) {
     np.repeat = inner.queue.repeat;
 }
 
+static WRITING_QUEUE: Mutex<()> = Mutex::new(());
+
+/// Where the song goes on at the next start (one that's over: from its start).
+fn resume_at(np: &NowPlaying) -> u64 {
+    Some(np.position_now()).filter(|p| np.duration_ms == 0 || p + 1000 < np.duration_ms).unwrap_or(0)
+}
+
 /// Liquify's own queue as it was (shown again, paused, at the next start).
 #[derive(serde::Serialize, serde::Deserialize)]
 struct SavedQueue {
@@ -291,13 +298,38 @@ fn saved_queue_path() -> PathBuf {
     config::data_dir().join("queue.json")
 }
 
-fn write_queue(q: &SavedQueue) {
-    if let Ok(b) = serde_json::to_vec(q) {
-        let tmp = saved_queue_path().with_extension("tmp");
+/// Where in the queue's song, apart from it: noted every half minute while music plays, the
+/// queue itself (up to 250 KB) only when it changes. Counts when it's the newer of the two.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedPosition {
+    current: String,
+    position_ms: u64,
+}
+
+fn saved_position_path() -> PathBuf {
+    saved_queue_path().with_file_name("queue-position.json")
+}
+
+fn write_whole(path: PathBuf, v: &impl serde::Serialize) {
+    if let Ok(b) = serde_json::to_vec(v) {
+        let tmp = path.with_extension("tmp");
         if std::fs::write(&tmp, b).is_ok() {
-            let _ = std::fs::rename(&tmp, saved_queue_path());
+            let _ = std::fs::rename(&tmp, path);
         }
     }
+}
+
+/// The queue as last saved, at the last place noted in its song.
+fn read_queue(queue: &Path, position: &Path) -> Option<SavedQueue> {
+    let mut q: SavedQueue = serde_json::from_slice(&std::fs::read(queue).ok()?).ok()?;
+    let saved = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if saved(position) >= saved(queue)
+        && let Some(at) = std::fs::read(position).ok().and_then(|b| serde_json::from_slice::<SavedPosition>(&b).ok())
+        && at.current == q.current
+    {
+        q.position_ms = at.position_ms;
+    }
+    Some(q)
 }
 
 /// A YouTube Music download that wouldn't decode: dropped from the cache so it's fetched
@@ -542,7 +574,7 @@ impl Player {
         // (Every half minute, and at a pause: little is lost if Liquify is killed.)
         if heard >= std::time::Duration::from_secs(30) || (!np.playing && heard >= std::time::Duration::from_secs(1)) {
             self.save_heard();
-            self.save_queue(); // where in the song, too
+            self.save_position();
         }
         self.np_tx.send_if_modified(|cur| {
             if *cur != np {
@@ -885,12 +917,28 @@ impl Player {
         std::thread::spawn(move || me.save_queue_now());
     }
 
+    /// Where the queue's song is, when it's Liquify's own.
+    fn save_position(&self) {
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let _one = WRITING_QUEUE.lock();
+            let at = {
+                let g = me.inner.lock();
+                if g.np.source != Source::Local || g.stand_in.is_some() {
+                    return;
+                }
+                let Some(cur) = g.queue.current() else { return };
+                SavedPosition { current: cur.target().to_string(), position_ms: resume_at(&g.np) }
+            };
+            write_whole(saved_position_path(), &at);
+        });
+    }
+
     fn save_queue_now(&self) {
         // One at a time, each as the queue is at its turn: the last one written is the newest.
-        static WRITING: Mutex<()> = Mutex::new(());
-        let _one = WRITING.lock();
+        let _one = WRITING_QUEUE.lock();
         if let Some(q) = self.queue_snapshot() {
-            write_queue(&q);
+            write_whole(saved_queue_path(), &q);
         }
     }
 
@@ -904,7 +952,7 @@ impl Player {
             // (Queued songs aren't in the list itself: they go where they'd play.)
             let (at, queued) = g.queue.queued();
             // shortcut: 500 songs of the list are kept, up to 100 of them before this one; all, once
-            // someone misses the rest (the file is written again every 30 s).
+            // someone misses the rest (the file is written again at every song).
             let from = at.saturating_sub(100).min(g.queue.list().len().saturating_sub(500));
             let mut list: Vec<Track> = g.queue.list().iter().skip(from).take(500).cloned().collect();
             let mut at = (at - from).min(list.len());
@@ -919,8 +967,7 @@ impl Player {
                 current: cur.target().to_string(),
                 at,
                 list,
-                // (Over: from its start next time.)
-                position_ms: Some(g.np.position_now()).filter(|p| g.np.duration_ms == 0 || p + 1000 < g.np.duration_ms).unwrap_or(0),
+                position_ms: resume_at(&g.np),
                 shuffle: g.queue.shuffle,
                 order: g.queue.shuffled().filter(|(o, _)| o.len() <= 500),
                 repeat: match g.queue.repeat {
@@ -935,7 +982,7 @@ impl Player {
     /// At start: Liquify's own queue as it was, paused, when its song is the one played
     /// last (`last`, from the history); Play goes on where it stopped.
     pub fn restore_queue(&self, last: &str) {
-        let Some(q) = std::fs::read(saved_queue_path()).ok().and_then(|b| serde_json::from_slice::<SavedQueue>(&b).ok()) else { return };
+        let Some(q) = read_queue(&saved_queue_path(), &saved_position_path()) else { return };
         if q.current != last {
             return;
         }
@@ -3248,6 +3295,29 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
         assert_eq!(lib.lock().history_between(0, i64::MAX).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_place_in_a_song_counts_when_its_newer_than_the_queue_and_of_its_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let (queue, position) = (dir.path().join("q.json"), dir.path().join("p.json"));
+        // (As 0.5.4 wrote it.)
+        std::fs::write(&queue, r#"{"list":[],"current":"a","position_ms":1000,"shuffle":false,"repeat":0}"#).unwrap();
+        let at = || read_queue(&queue, &position).unwrap().position_ms;
+        assert_eq!(at(), 1000);
+        let note = |song: &str, age: u64| {
+            write_whole(position.clone(), &SavedPosition { current: song.into(), position_ms: 31_000 });
+            let when = std::fs::metadata(&queue).unwrap().modified().unwrap() + std::time::Duration::from_secs(60) - std::time::Duration::from_secs(age);
+            std::fs::File::options().write(true).open(&position).unwrap().set_modified(when).unwrap();
+        };
+        note("a", 0);
+        assert_eq!(at(), 31_000);
+        note("a", 90);
+        assert_eq!(at(), 1000, "the queue was saved after it");
+        note("b", 0);
+        assert_eq!(at(), 1000, "another song's");
+        std::fs::write(&position, "{").unwrap();
+        assert_eq!(at(), 1000);
     }
 
     /// A song that can't play at all is skipped; when none can, it stops, and Play tries again.
