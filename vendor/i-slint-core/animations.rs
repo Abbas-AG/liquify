@@ -173,6 +173,55 @@ pub enum EasingCurve {
     // Custom(Box<dyn Fn(f32) -> f32>),
 }
 
+/// LIQUIFY-PATCH: how the whole interface moves, set by the app's theme: every property
+/// animation's time is scaled (0 = changes happen at once), and springs follow `curve`
+/// instead when there is one. Looping animations keep their own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HouseMotion {
+    /// What springs become.
+    pub curve: Option<EasingCurve>,
+    /// Durations and delays are multiplied by this.
+    pub scale: f32,
+}
+
+crate::thread_local!(
+    static HOUSE_MOTION: core::cell::Cell<Option<HouseMotion>> = const { core::cell::Cell::new(None) };
+    static STEADY_TEXT: core::cell::Cell<bool> = const { core::cell::Cell::new(false) }
+);
+
+/// LIQUIFY-PATCH: glyphs are laid on whole pixels of the screen. (Off, on whole pixels of
+/// their item: in one that itself lies between two pixels, each glyph's bitmap falls to
+/// whichever side its rounding error leans, and letters hop.)
+pub fn set_steady_text(on: bool) {
+    STEADY_TEXT.with(|s| s.set(on));
+}
+
+/// LIQUIFY-PATCH: see [`set_steady_text`].
+pub fn steady_text() -> bool {
+    STEADY_TEXT.with(|s| s.get())
+}
+
+/// LIQUIFY-PATCH: see [`HouseMotion`]. Animations already running keep how they started.
+pub fn set_house_motion(motion: Option<HouseMotion>) {
+    HOUSE_MOTION.with(|m| m.set(motion));
+}
+
+/// LIQUIFY-PATCH: `details` as the house moves.
+pub(crate) fn house_motion(
+    mut details: crate::items::PropertyAnimation,
+) -> crate::items::PropertyAnimation {
+    if let Some(m) = HOUSE_MOTION.with(|m| m.get())
+        && details.iteration_count == 1.
+    {
+        details.duration = (details.duration as f32 * m.scale).round() as _;
+        details.delay = (details.delay as f32 * m.scale).round() as _;
+        if let (EasingCurve::Spring(_), Some(curve)) = (details.easing, m.curve) {
+            details.easing = curve;
+        }
+    }
+    details
+}
+
 /// Represents an instant, in whole nanoseconds since the AnimationDriver's initial_instant.
 #[repr(transparent)]
 #[derive(Copy, Clone, Debug, Default, PartialEq, Ord, PartialOrd, Eq)]

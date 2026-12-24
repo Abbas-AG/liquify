@@ -212,6 +212,7 @@ pub(crate) fn wire(ui: &AppWindow) {
             apply_appearance(c);
         })
     });
+    s.on_set_theme(|i, x, y| on(move |c| super::themes::pick(c, i.max(0) as usize, x, y)));
     s.on_set_wrapped_period(|p| on(move |c| pages::wrapped(c, Some(p.to_string()))));
     s.on_search(|q| on(move |c| pages::search(c, q.to_string())));
     s.on_set_music_source(|v| {
@@ -1130,6 +1131,8 @@ pub(crate) fn apply_appearance(c: &mut Ctx) {
             _ => true,
         },
     };
+    s.set_s_dark(dark);
+    let dark = super::themes::dark(ui.global::<super::slint_ui::Skin>().get_now().appearance, dark);
     s.set_s_appearance(st.appearance.min(2) as i32);
     s.set_dark(dark);
     s.set_s_reduce_motion_system(c.system_reduce_motion);
@@ -2327,7 +2330,7 @@ fn show_signed_out(c: &mut Ctx) {
 
 // ------------------------------------------------------------------ settings
 
-fn update_settings(_c: &mut Ctx, f: impl FnOnce(&mut config::Settings)) {
+pub(crate) fn update_settings(_c: &mut Ctx, f: impl FnOnce(&mut config::Settings)) {
     if let Err(e) = config::change_settings(f) {
         log::warn!("saving settings failed: {e}");
     }
@@ -2371,6 +2374,15 @@ pub(crate) fn rescan(c: &mut Ctx) {
     );
 }
 
+/// The Frozen look is Liquid Glass's: with another theme it waits, as it was left.
+pub(crate) fn show_winter(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let st = config::load_settings();
+    let s = ui.global::<State>();
+    s.set_s_frozen(st.frozen_theme);
+    s.set_frozen(st.winter());
+}
+
 pub(crate) fn load_settings_into_ui() {
     with(load_settings_into_ui_ctx);
 }
@@ -2381,7 +2393,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     let s = ui.global::<State>();
     s.set_s_normalisation(st.normalisation);
     s.set_s_bass_viz(st.bass_visualizer);
-    s.set_frozen(st.frozen_theme);
+    show_winter(c);
     s.set_snowfall(st.snowfall);
     s.set_s_close_to_tray(st.close_to_tray);
     s.set_s_notifications(st.notifications);
@@ -2439,7 +2451,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
         Some(d) => format!("{d} · animations render at up to this rate"),
         None => "Frames follow the compositor's pacing".to_string(),
     }));
-    apply_appearance(c);
+    super::themes::apply(c);
     // Output devices (pw-dump) off the UI thread.
     let current = st.output_device.clone();
     c.spawn(async { tokio::task::spawn_blocking(crate::core::devices::list_output_devices).await.unwrap_or_default() }, move |c, devs| {

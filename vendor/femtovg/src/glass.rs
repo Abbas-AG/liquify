@@ -48,6 +48,13 @@ pub enum GlassMaterial {
     /// frame drawn so far; glass over glass (a lens on a bar) cost one each,
     /// for a refraction of frost that barely shows.
     Rim,
+    /// LIQUIFY-PATCH: filters over what is drawn, for themes (the glass's shape, no optics).
+    /// Electronic paper: greys only, sixteen of them, the ones between dithered.
+    Paper,
+    /// A one-colour picture tube: the tint's ramp, scanlines, a little bleed.
+    Tube,
+    /// Greys, and red where it is red.
+    RedOnly,
 }
 
 impl GlassMaterial {
@@ -58,6 +65,9 @@ impl GlassMaterial {
             Self::ProgressiveTop => 3.0,
             Self::ProgressiveBottom => 4.0,
             Self::Rim => 5.0,
+            Self::Paper => 6.0,
+            Self::Tube => 7.0,
+            Self::RedOnly => 8.0,
         }
     }
 
@@ -265,13 +275,12 @@ impl<T: Renderer> Canvas<T> {
         let on_screen = self.current_render_target == crate::RenderTarget::Screen;
         let rim = glass.material == GlassMaterial::Rim;
         let blur_sigma = match glass.material {
-            GlassMaterial::Clear | GlassMaterial::Rim => 0.0,
             GlassMaterial::Regular => 7.33 * css,
             GlassMaterial::ProgressiveTop | GlassMaterial::ProgressiveBottom => 0.5 * (glass.blur * k).clamp(0.0, 64.0 * css),
+            _ => 0.0,
         };
         // The ring reaches about twice the blur beyond it.
         let ring = match glass.material {
-            GlassMaterial::Clear | GlassMaterial::Rim => 0.0,
             GlassMaterial::Regular => (if glass.dark { 21.8 } else { 23.0 }) * css,
             _ => 2.0 * blur_sigma,
         };

@@ -23,7 +23,9 @@
 // inside it moves.
 
 import { State } from "state.slint";
-import { Theme, Motion } from "theme.slint";
+import { Theme, Motion, Icons } from "theme.slint";
+import { Skin, Part, Face } from "looks.slint";
+import { PlateView, SliderFace, SwitchFace, TabsFace } from "skins.slint";
 
 export global GlassMath {
     // iOS rubber band (core/spring.ts rubberBand): follows a short drag,
@@ -79,6 +81,9 @@ export component GlassMaterial inherits Rectangle {
     in property <length> join-b-height;
     in property <length> join-b-radius;
     in property <length> join-smooth: 18px;
+    // Another theme than Liquid Glass: what this is there (its material and corners).
+    in property <Part> part: Part.ctl;
+    in property <bool> down;
     border-radius: radius;
     glass-join-a-x: join-a-x;
     glass-join-a-y: join-a-y;
@@ -94,12 +99,12 @@ export component GlassMaterial inherits Rectangle {
     // On a touch screen (a phone's tiled GPU), Clear glass is rim glass (5):
     // the same rim, light and tint without reading what's beneath, which
     // would cost a copy of the whole frame each (see vendor/femtovg glass.rs).
-    glass-material: State.reduce-transparency ? 0 : State.touch && material == 1 ? 5 : material;
+    glass-material: State.reduce-transparency || !Skin.glass ? 0 : State.touch && material == 1 ? 5 : material;
     glass-dark: Theme.dark;
     // The bass visualizer: with each beat the glass swells a little wider than
     // tall and its lens bends the light more, then settles (State.bass rises
     // fast and falls back slower). What's on the glass stays still.
-    property <float> beat: State.s-bass-viz && Motion.full ? State.bass : 0;
+    property <float> beat: State.s-bass-viz && Motion.full && Skin.glass ? State.bass : 0;
     transform-scale-x: 1 + 0.012 * root.beat;
     transform-scale-y: 1 + 0.005 * root.beat;
     glass-refraction: refraction * (1 + 0.7 * root.beat);
@@ -125,11 +130,12 @@ export component GlassMaterial inherits Rectangle {
     glass-glow-x: gx;
     glass-glow-y: gy;
     // Reduce Transparency: an opaque body with a hairline instead.
-    background: !State.reduce-transparency ? transparent : tint.to-hsv().alpha > 0 ? tint : material == 1 ? Theme.solid-2 : Theme.solid;
-    border-width: State.reduce-transparency ? 1px : 0px;
+    background: !State.reduce-transparency || !Skin.glass ? transparent : tint.to-hsv().alpha > 0 ? tint : material == 1 ? Theme.solid-2 : Theme.solid;
+    border-width: State.reduce-transparency && Skin.glass ? 1px : 0px;
     border-color: Theme.separator;
     // Invisible glass draws nothing (its pass would still run otherwise).
     visible: self.opacity > 0.001;
+    if !Skin.glass: PlateView { plate: Skin.plate(root.part); radius: Skin.corner(root.part, min(root.width, root.height)); down: root.down; }
 }
 
 // A container of glass: material, optional ambient shadow, then children.
@@ -161,12 +167,14 @@ export component GlassSurface inherits Rectangle {
     in property <length> join-b-height;
     in property <length> join-b-radius;
     in property <length> join-smooth: 18px;
+    in property <Part> part: Part.panel;
+    in property <bool> bare;                // another theme draws no body here
     out property <bool> hovered: hover.has-hover;
     property <angle> light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
     property <float> glow: interactive && hover.has-hover ? 0.35 : 0;
     animate glow { duration: Motion.glow; easing: spring(0.0); }
     visible: fade > 0.001;
-    if root.elevated: Rectangle {
+    if root.elevated && Skin.glass: Rectangle {
         border-radius: root.radius;
         // A constant caster: Slint keys shadow textures by size and colour.
         background: #00000001;
@@ -177,6 +185,7 @@ export component GlassSurface inherits Rectangle {
     }
     GlassMaterial {
         material: root.material;
+        part: root.part;
         radius: root.radius;
         refraction: root.refraction;
         tint: root.tint;
@@ -185,7 +194,7 @@ export component GlassSurface inherits Rectangle {
         glow: root.glow;
         glow-x: hover.mouse-x;
         glow-y: hover.mouse-y;
-        opacity: root.fade;
+        opacity: root.bare ? 0 : root.fade;
         join-a-x: root.join-a-x;
         join-a-y: root.join-a-y;
         join-a-width: root.join-a-width;
@@ -234,7 +243,8 @@ export component BusyRing inherits Rectangle {
     in property <color> ink: Theme.text;
     width: 16px;
     height: 16px;
-    for i in 8: Rectangle {
+    if Motion.still: Image { width: parent.width; height: parent.height; source: Icons.hourglass; colorize: root.ink; }
+    for i in Motion.still ? 0 : 8: Rectangle {
         property <float> phase: mod(animation-tick() / 760ms - i / 8, 1);
         width: max(2px, root.width * 0.17);
         height: self.width;
@@ -297,8 +307,12 @@ export component GlassButton inherits Rectangle {
     min-height: 36px;
     visible: fade > 0.001;
 
+    // Another theme's body (it gives and grows only where that theme's do); `bare`: the
+    // caller paints it.
+    in property <bool> bare;
+    property <bool> soft: Skin.glass || Skin.jelly;
     property <bool> down: ta.pressed && root.enabled;
-    property <float> press: down ? 1 : 0;
+    property <float> press: down && soft ? 1 : 0;
     animate press { duration: root.down ? Motion.press : Motion.release; easing: spring(0.3); }
     property <float> glow: !root.enabled ? 0 : root.down ? 1 : ta.has-hover ? 0.35 : 0;
     animate glow { duration: root.down ? Motion.press : Motion.glow; easing: spring(0.0); }
@@ -308,9 +322,9 @@ export component GlassButton inherits Rectangle {
     // rubber band (a small one from the press point, a big one past its
     // edges). Under a finger every size follows from the press point.
     property <bool> follow: small || Motion.touch;
-    property <length> ox: !root.down || !Motion.full ? 0px
+    property <length> ox: !root.down || !root.soft || !Motion.full ? 0px
         : follow ? ta.mouse-x - ta.pressed-x : ta.mouse-x - clamp(ta.mouse-x, 0px, self.width);
-    property <length> oy: !root.down || !Motion.full ? 0px
+    property <length> oy: !root.down || !root.soft || !Motion.full ? 0px
         : follow ? ta.mouse-y - ta.pressed-y : ta.mouse-y - clamp(ta.mouse-y, 0px, self.height);
     property <length> limit: small ? 6px + 0.2 * big : min(16px, 5px + 0.07 * big);
     property <length> tx: GlassMath.rubber(ox, limit);
@@ -335,7 +349,7 @@ export component GlassButton inherits Rectangle {
         opacity: root.ok-go ? 0 : 0.8;
         animate opacity { duration: root.ok-go ? 580ms : 0ms; easing: ease-out; }
     }
-    if root.elevated: Rectangle {
+    if root.elevated && Skin.glass: Rectangle {
         border-radius: root.radius;
         background: #00000001;
         drop-shadow-blur: 22px;
@@ -353,6 +367,9 @@ export component GlassButton inherits Rectangle {
             transform-scale-x: root.ok-scale * (1 + root.grow) * (1 + root.ex) / sqrt(1 + root.ey);
             transform-scale-y: root.ok-scale * (1 + root.grow) * (1 + root.ey) / sqrt(1 + root.ex);
             GlassMaterial {
+                part: root.tint.to-hsv().alpha > 0 ? Part.lit : Part.ctl;
+                down: root.down;
+                visible: self.opacity > 0.001 && !(root.bare && !Skin.glass);
                 material: root.material;
                 radius: root.radius;
                 refraction: root.refraction;
@@ -363,6 +380,12 @@ export component GlassButton inherits Rectangle {
                 glow-x: ta.mouse-x - root.tx;
                 glow-y: ta.mouse-y - root.ty;
                 opacity: root.fade;
+            }
+            if !Skin.glass && !root.bare: Rectangle {
+                border-radius: Skin.corner(Part.ctl, min(root.width, root.height));
+                background: root.foreground;
+                opacity: root.fade * (!root.enabled ? 0 : root.down ? 0.12 : ta.has-hover ? 0.07 : 0);
+                animate opacity { duration: Motion.fade; }
             }
             Rectangle {
                 opacity: root.fade * (root.enabled ? 1 : 0.4);
@@ -416,6 +439,12 @@ export component ToolbarButton inherits Rectangle {
     in property <length> radius: self.height / 2;
     // Accessible name of an icon-only button.
     in property <string> label;
+    // Another theme: a button of the player or a header (its body may show), one that's
+    // switched on, and the ink either asks for.
+    in property <bool> key: root.size == 38px || (root.icon-size >= 17px && !(State.touch && root.size == 40px));
+    property <bool> lit: !Skin.glass && root.active && root.dot;
+    property <int> body: Skin.glass || (!root.enabled && Skin.raised < 2) ? 0 : root.lit && Skin.on == 1 ? 1 : (root.key && (Skin.raised == 2 || (Skin.raised == 1 && (ta.has-hover || ta.pressed)))) || (root.lit && Skin.on == 2) ? 2 : 0;
+    property <color> ink: root.body == 1 ? Theme.on-accent : root.tint;
     out property <bool> hovered: ta.has-hover;
     out property <bool> pressed: ta.pressed;
     callback clicked();
@@ -495,10 +524,19 @@ export component ToolbarButton inherits Rectangle {
             root.clicked();
         }
         Rectangle {
-            transform-scale: ta.pressed ? 0.9 : root.pop ? 1.22 : 1.0;
+            transform-scale: ta.pressed && (Skin.glass || Skin.jelly) ? 0.9 : root.pop ? 1.22 : 1.0;
             animate transform-scale { duration: ta.pressed ? Motion.press : root.pop ? 120ms : Motion.release; easing: spring(0.36); }
+            if root.body > 0: PlateView {
+                x: root.body == 2 ? 1px : 0px;
+                y: self.x;
+                width: parent.width - 2 * self.x;
+                height: parent.height - 2 * self.x;
+                plate: Skin.plate(root.body == 1 ? Part.lit : Part.ctl);
+                radius: Skin.corner(Part.ctl, self.height);
+                down: ta.pressed || root.lit;
+            }
             Rectangle {
-                border-radius: root.radius;
+                border-radius: Skin.glass ? root.radius : Skin.corner(Part.ctl, root.height);
                 background: Theme.text;
                 opacity: !root.enabled ? 0 : ta.pressed ? 0.14 : ta.has-hover ? 0.08 : 0;
                 animate opacity { duration: Motion.fade; }
@@ -510,7 +548,7 @@ export component ToolbarButton inherits Rectangle {
                     y: (parent.height - self.height) / 2;
                     width: root.icon-size;
                     height: root.icon-size;
-                    ink: root.tint.with-alpha(1);
+                    ink: root.ink.with-alpha(1);
                 }
                 if root.icon.width > 0 && !root.spinning: Image {
                     y: (parent.height - self.height) / 2;
@@ -519,21 +557,21 @@ export component ToolbarButton inherits Rectangle {
                     height: root.icon-size;
                     // Hue switches, alpha fades: re-colouring an icon makes a
                     // new texture, so only its opacity animates.
-                    colorize: root.tint.with-alpha(1);
-                    opacity: !root.enabled ? 0.35 : root.tint.to-hsv().alpha;
+                    colorize: root.ink.with-alpha(1);
+                    opacity: !root.enabled ? 0.35 : root.ink.to-hsv().alpha;
                     animate opacity { duration: Motion.fade; }
                 }
                 if root.text != "": Text {
                     text: root.text;
                     font-size: 13.5px;
                     font-weight: 600;
-                    color: root.tint;
+                    color: root.ink;
                     vertical-alignment: center;
                 }
             }
             Rectangle {
                 y: parent.height - 4px;
-                width: root.dot ? 4px : 0px;
+                width: root.dot && (Skin.glass || Skin.on == 0) ? 4px : 0px;
                 height: 4px;
                 border-radius: 2px;
                 background: Theme.accent;
@@ -547,6 +585,8 @@ export component ToolbarButton inherits Rectangle {
 export component GlassToolbar inherits GlassSurface {
     in property <length> inset: 3px;
     material: 2;
+    part: Part.ctl;
+    bare: !Skin.glass && Skin.raised == 2;
     radius: self.height / 2;
     interactive: true;
     min-height: 42px;
@@ -655,14 +695,19 @@ export component GlassTabs inherits Rectangle {
     // Stretched between two tabs it thins, like a drop pulled long.
     property <float> stretch: max(0, (root.lens-right - root.lens-left - root.seg) / max(1px, root.seg));
     property <length> grow: 9px * root.lift;
-    GlassSurface {
+    property <int> hot-tab: -1;
+    if !Skin.glass: TabsFace {
+        face: Skin.tabs; tone: Skin.tone; a: root.lens-left; b: root.lens-right; seg: root.seg; count: root.labels.length;
+        hot: root.hot-tab; any: root.idx >= 0 || root.dragging; nav: root.captions; icon: root.icon-size;
+    }
+    if Skin.glass: GlassSurface {
         material: 2;
         radius: root.height / 2;
         interactive: true;
         blocks: false;
         elevated: root.elevated;
     }
-    GlassMaterial {
+    if Skin.glass: GlassMaterial {
         opacity: root.idx >= 0 || root.dragging ? 1 : 0;
         animate opacity { duration: Motion.fade; }
         x: root.lens-left - root.grow;
@@ -682,6 +727,7 @@ export component GlassTabs inherits Rectangle {
         y: 4px;
         width: root.seg;
         height: root.height - 8px;
+        changed has-hover => { if self.has-hover { root.hot-tab = i; } else if root.hot-tab == i { root.hot-tab = -1; } }
         // A pressed TouchArea keeps the pointer while it's dragged past its
         // edges, so the tab first held follows the whole drag.
         pointer-event(e) => {
@@ -714,7 +760,7 @@ export component GlassTabs inherits Rectangle {
             width: root.icon-size;
             height: root.icon-size;
             source: root.icons[i];
-            colorize: i == root.lit ? Theme.accent : Theme.text;
+            colorize: Skin.glass || Skin.tabs == Face.panes ? (i == root.lit ? Theme.accent : Theme.text) : i == root.lit ? (Skin.tabs == Face.tonal ? Skin.tone.nav-on : Skin.tone.tab-on) : Theme.text;
             opacity: i == root.lit ? 1 : 0.72;
             animate opacity { duration: Motion.fade; }
         }
@@ -725,7 +771,7 @@ export component GlassTabs inherits Rectangle {
             text: label;
             font-size: 10.5px;
             font-weight: 600;
-            color: i == root.lit ? Theme.accent : Theme.text-2;
+            color: Skin.glass || Skin.tabs == Face.panes ? (i == root.lit ? Theme.accent : Theme.text-2) : i == root.lit ? (Skin.tabs == Face.tonal ? Skin.tone.nav-on : Skin.tone.tab-on) : Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -737,7 +783,7 @@ export component GlassTabs inherits Rectangle {
             font-size: root.seg < 62px ? 12.5px : 14px;   // (six tabs on a phone)
             font-weight: 600;
             letter-spacing: 0.15px;
-            color: i == root.lit ? Theme.text : Theme.text.with-alpha(Theme.dark ? 0.66 : 0.62);
+            color: !Skin.glass ? (i == root.lit ? Skin.tone.tab-on : Skin.tabs == Face.llama ? #e6e8f4 : Theme.text-2) : i == root.lit ? Theme.text : Theme.text.with-alpha(Theme.dark ? 0.66 : 0.62);
             horizontal-alignment: center;
             vertical-alignment: center;
             animate color { duration: Motion.full ? 260ms : 0ms; easing: ease-out; }
@@ -833,7 +879,11 @@ export component GlassSlider inherits Rectangle {
     property <length> fill-end: root.at(root.shown);
     animate fill-end { duration: ((ta.pressed && !Motion.touch) || root.glide) && Motion.full ? 240ms : 0ms; easing: spring(0.42); }
     property <length> track-left: min(0px, root.over);
-    Rectangle {
+    if !Skin.glass: SliderFace {
+        face: Skin.slider; tone: Skin.tone; end: root.at(root.shown); at: root.at(root.shown); value: root.shown;
+        thumb: root.show-thumb; hot: ta.has-hover; down: ta.pressed; seek: root.progress-slot > 0;
+    }
+    if Skin.glass: Rectangle {
         x: root.track-left;
         width: root.width + abs(root.over);
         y: (parent.height - root.th) / 2;
@@ -848,7 +898,7 @@ export component GlassSlider inherits Rectangle {
             background: root.fill;
         }
     }
-    thumb := Rectangle {
+    if Skin.glass: Rectangle {
         property <length> gx: 3px * root.lift;
         property <length> gy: 2.5px * root.lift;
         width: (20px + 2 * gx) * (1 + 0.42 * root.stretch);
@@ -889,9 +939,10 @@ export component GlassSlider inherits Rectangle {
         fade: show ? 1 : 0;
         animate fade { duration: Motion.fade; }
         material: 2;
+        part: Part.note;
         radius: 15px;
         elevated: true;
-        Text { text: root.bubble-text; color: Theme.text; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
+        Text { text: root.bubble-text; color: Theme.note-ink; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
     }
     ta := Tap {
         active: root.interactive;
@@ -974,7 +1025,13 @@ export component GlassSwitch inherits Rectangle {
         root.dragging = false;
     }
 
-    Rectangle {
+    if !Skin.glass: SwitchFace {
+        property <float> glide: root.pos;
+        animate glide { duration: root.dragging ? 0ms : Motion.layout; easing: spring(0.2); }
+        face: Skin.switch; tone: Skin.tone; pos: self.glide; hot: ta.has-hover; down: ta.pressed;
+        opacity: root.enabled ? 1 : 0.45;
+    }
+    if Skin.glass: Rectangle {
         border-radius: self.height / 2;
         property <color> off: Theme.dark ? #80808066 : #80808059;
         background: root.dragging ? Theme.accent.mix(self.off, root.pos) : root.checked ? Theme.accent : self.off;
@@ -998,7 +1055,7 @@ export component GlassSwitch inherits Rectangle {
         easing: root.dragging ? cubic-bezier(0.25, 1, 0.5, 1) : spring(0.34);
     }
     property <float> stretch: max(0, (root.right-edge - root.left-edge - 32px) / 32px);
-    Rectangle {
+    if Skin.glass: Rectangle {
         property <length> gx: 9px * root.lift;
         property <length> gy: 5.5px * root.lift;
         width: root.right-edge - root.left-edge + 2 * gx;
@@ -1066,10 +1123,10 @@ export component GlassProgressiveBlur inherits Rectangle {
     in property <string> edge: "bottom";
     in property <length> blur: 20px;
     in property <float> strength: 1.0;
-    glass-material: State.reduce-transparency ? 0 : (root.edge == "top" ? 3 : 4);
+    glass-material: State.reduce-transparency || !Skin.glass ? 0 : (root.edge == "top" ? 3 : 4);
     backdrop-blur: root.blur;
     opacity: root.strength;
-    visible: self.opacity > 0.001 && !State.reduce-transparency;
+    visible: self.opacity > 0.001 && !State.reduce-transparency && Skin.glass;
 }
 
 // Scroll edges: a progressive blur where content scrolls under the edge of
@@ -1123,13 +1180,25 @@ export component GlassField inherits Rectangle {
     animate focus-t { duration: input.has-focus ? Motion.press : Motion.release; easing: spring(0.3); }
     GlassSurface {
         material: 2;
+        part: Part.well;
         radius: root.height / 2;
         elevated: input.has-focus;
         interactive: true;
         blocks: false;
     }
     // Focus ring on its own element (Slint keys shadow textures by colour).
-    Rectangle {
+    if !Skin.glass: Rectangle {
+        property <length> r: Skin.corner(Part.well, root.height);
+        // (The one with a line at its foot: only that line, in the accent.)
+        property <bool> foot: Skin.now.face == Face.panes;
+        border-radius: self.r;
+        border-width: self.foot ? 0px : 2px;
+        border-color: Theme.accent;
+        opacity: root.focus-t;
+        clip: self.foot;
+        if self.foot: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
+    }
+    if Skin.glass: Rectangle {
         border-radius: root.height / 2;
         border-width: 1.5px;
         border-color: Theme.accent.with-alpha(0.75 * root.focus-t);
@@ -1178,7 +1247,7 @@ export component GlassField inherits Rectangle {
         y: (parent.height - self.height) / 2;
         size: 34px;
         icon-size: 13px;
-        icon: @image-url("icons/close.svg");
+        icon: Icons.close;
         tint: Theme.text-2;
         clicked => {
             input.text = "";

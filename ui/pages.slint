@@ -1,6 +1,8 @@
 import { ListView, AboutSlint } from "std-widgets.slint";
 import { State, Card, Row, Section, WrappedFact } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
+import { Looks, Skin, Part, Face } from "looks.slint";
+import { PlateView, Preview } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassSwitch, GlassField, GlassScrollEdges, GlassProgressiveBlur, GlassSlider, Tap, GlassMath } from "glass.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, CardTile, QuickTile, CardRow, SectionTitle, Notice, Spinner, SkeletonRow, SkeletonRows, Shimmer, EmptyState, StatusPill } from "components.slint";
 
@@ -9,15 +11,16 @@ import { Icon, Artwork, PlayButton, ActionButton, TrackRow, CardTile, QuickTile,
 // and the cheaper one: every glass surface reads what's drawn beneath it).
 component ContentCard inherits Rectangle {
     border-radius: Theme.r-lg;
-    background: Theme.dark ? #ffffff0d : #ffffffa6;
-    border-width: 1px;
+    background: !Skin.glass ? transparent : Theme.dark ? #ffffff0d : #ffffffa6;
+    border-width: Skin.glass ? 1px : 0px;
     border-color: Theme.separator;
+    if !Skin.glass: PlateView { plate: Skin.tone.card; radius: Skin.shape.card; }
 }
 
 // Room under every page for the floating player bar (on a phone, also for
 // the navigation bar beneath it and the gesture bar).
 global Page {
-    out property <length> bottom: State.phone ? State.safe-bottom + 190px : 120px;
+    out property <length> bottom: !Skin.glass ? Skin.foot : State.phone ? State.safe-bottom + 190px : 120px;
     out property <length> side: State.width-class == 0 ? 22px : 34px;
 }
 
@@ -35,24 +38,24 @@ component PageHeader inherits HorizontalLayout {
     in property <string> caption;
     spacing: 14px;
     // The window's buttons sit at the end of this line (see WindowControls).
-    padding-right: max(0px, State.chrome-right - Page.side);
+    padding-right: Skin.glass ? max(0px, State.chrome-right - Page.side) : 0px;
     VerticalLayout {
         horizontal-stretch: 1;
         min-width: 0px;
         spacing: 2px;
         if root.caption != "": Caption { text: root.caption.to-uppercase(); }
         Text {
-            text: root.title;
+            text: Skin.type.caps ? root.title.to-uppercase() : root.title;
             font-family: Theme.display-font;
-            font-size: State.width-class == 0 ? 30px : 38px;
-            font-weight: 800;
+            font-size: Skin.glass ? (State.width-class == 0 ? 30px : 38px) : State.width-class == 0 ? min(30px, Skin.type.title-size) : Skin.type.title-size;
+            font-weight: Skin.glass ? 800 : Skin.type.title-weight;
             color: Theme.text;
-            letter-spacing: -0.8px;
+            letter-spacing: Skin.glass ? -0.8px : Skin.type.title-spacing;
             overflow: elide;
         }
     }
     @children
-    if !State.phone: VerticalLayout { alignment: center; StatusPill { } }
+    if !State.phone && (Skin.glass || State.net-visible): VerticalLayout { alignment: center; StatusPill { } }
 }
 
 // Where Home and Search take their music from: Spotify or YouTube Music.
@@ -149,7 +152,7 @@ component ConnectButton inherits GlassButton {
     height: 42px;
     text: State.login-label;
     tint: Theme.accent;
-    foreground: Theme.on-accent;
+    foreground: Theme.lit-ink;
     // While signing in it brings Spotify's page forward.
     // A quiet sign-in (at start) makes way for a press at once.
     enabled: !State.logging-in || State.login-stage == "window" || State.login-stage == "browser" || State.login-stage == "silent";
@@ -448,7 +451,7 @@ export component WrappedPage inherits Rectangle {
                 height: hero.preferred-height;
                 border-radius: Theme.r-xl;
                 clip: true;
-                background: @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%);
+                background: Skin.glass ? @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%) : Theme.accent;
                 hero := VerticalLayout {
                     padding: State.phone ? 22px : 32px;
                     spacing: 4px;
@@ -458,11 +461,11 @@ export component WrappedPage inherits Rectangle {
                         font-size: State.phone ? 54px : 84px;
                         font-weight: 850;
                         letter-spacing: -2px;
-                        color: #ffffff;
+                        color: Skin.glass ? #ffffff : Theme.on-accent;
                         overflow: elide;
                     }
-                    Text { text: "minutes of music"; font-size: State.phone ? 18px : 22px; font-weight: 700; color: #ffffffe0; }
-                    Text { text: State.w-summary; font-size: 14px; color: #ffffffb8; wrap: word-wrap; }
+                    Text { text: "minutes of music"; font-size: State.phone ? 18px : 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
+                    Text { text: State.w-summary; font-size: 14px; color: Skin.glass ? #ffffffb8 : Theme.on-accent; wrap: word-wrap; }
                 }
             }
             if !State.w-empty: facts := Rectangle {
@@ -591,7 +594,7 @@ export component DownloadsPage inherits Rectangle {
                     height: hero.preferred-height;
                     border-radius: Theme.r-xl;
                     clip: true;
-                    background: @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%);
+                    background: Skin.glass ? @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%) : Theme.accent;
                     hero := VerticalLayout {
                         padding: State.phone ? 22px : 32px;
                         spacing: 4px;
@@ -601,11 +604,11 @@ export component DownloadsPage inherits Rectangle {
                             font-size: State.phone ? 54px : 84px;
                             font-weight: 850;
                             letter-spacing: -2px;
-                            color: #ffffff;
+                            color: Skin.glass ? #ffffff : Theme.on-accent;
                             overflow: elide;
                         }
-                        Text { text: State.dl-count-label; font-size: State.phone ? 18px : 22px; font-weight: 700; color: #ffffffe0; }
-                        Text { text: State.dl-summary; font-size: 14px; color: #ffffffb8; wrap: word-wrap; }
+                        Text { text: State.dl-count-label; font-size: State.phone ? 18px : 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
+                        Text { text: State.dl-summary; font-size: 14px; color: Skin.glass ? #ffffffb8 : Theme.on-accent; wrap: word-wrap; }
                     }
                 }
                 if !State.dl-empty && State.dl-facts.length > 0: facts := Rectangle {
@@ -657,7 +660,7 @@ export component DownloadsPage inherits Rectangle {
                 if !State.dl-empty: HorizontalLayout {
                     spacing: 12px;
                     alignment: start;
-                    GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.on-accent; elevated: true; clicked => { State.downloads-play(false); } }
+                    GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.lit-ink; elevated: true; clicked => { State.downloads-play(false); } }
                     GlassToolbar {
                         height: 44px;
                         ToolbarButton { text: root.width < 380px ? "" : "Shuffle"; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; clicked => { State.downloads-play(true); } }
@@ -699,7 +702,7 @@ component RecentSearch inherits Rectangle {
     ta := Tap {
         clicked => { State.search-recent(root.text); }
         Rectangle {
-            border-radius: 13px;
+            border-radius: Skin.glass ? 13px : Skin.r-row;
             background: ta.pressed ? Theme.fill-3 : Theme.fill-1;
             opacity: ta.pressed || ta.has-hover ? 1 : 0;
             animate opacity { duration: Motion.fade; }
@@ -1051,10 +1054,10 @@ component DetailHeader inherits Rectangle {
         opacity: shown ? 1 : 0;
         animate transform-scale { duration: Motion.release; easing: spring(0.25); }
         animate opacity { duration: 300ms; }
-        border-radius: State.d-round ? self.width / 2 : 22px;
-        drop-shadow-blur: 46px;
-        drop-shadow-offset-y: 22px;
-        drop-shadow-color: Theme.dark ? #00000094 : #1b1e2a42;
+        border-radius: State.d-round ? self.width / 2 : Skin.glass ? 22px : Skin.r-art;
+        drop-shadow-blur: Skin.glass ? 46px : 14px;
+        drop-shadow-offset-y: Skin.glass ? 22px : 4px;
+        drop-shadow-color: Skin.glass ? (Theme.dark ? #00000094 : #1b1e2a42) : Skin.solid ? #00000059 : #00000000;
         background: Theme.base;
         Artwork {
             source: State.d-image;
@@ -1089,8 +1092,8 @@ component DetailHeader inherits Rectangle {
             color: Theme.text;
             font-family: Theme.display-font;
             font-size: narrow ? 30px : (State.d-title.character-count > 28 ? 34px : 52px);
-            font-weight: 800;
-            letter-spacing: -1.2px;
+            font-weight: Skin.glass ? 800 : Skin.type.title-weight;
+            letter-spacing: Skin.glass ? -1.2px : Skin.type.title-spacing;
             overflow: elide;
         }
         if State.d-subtitle != "": Text { text: State.d-subtitle; color: Theme.text-2; font-size: 14px; overflow: elide; }
@@ -1099,7 +1102,7 @@ component DetailHeader inherits Rectangle {
         HorizontalLayout {
             spacing: 12px;
             alignment: start;
-            GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.on-accent; elevated: true; spinning: State.d-starting == "play"; success: State.d-play-ok; clicked => { State.detail-play(); } }
+            GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.lit-ink; elevated: true; spinning: State.d-starting == "play"; success: State.d-play-ok; clicked => { State.detail-play(); } }
             if State.d-can-shuffle || State.d-can-smart || State.d-can-save || State.d-can-rename || State.d-can-delete || State.d-can-download: GlassToolbar {
                 height: 44px;
                 if State.d-can-shuffle && root.others: ToolbarButton { text: root.words ? "Shuffle" : ""; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
@@ -1129,7 +1132,7 @@ component DetailHeader inherits Rectangle {
             }
         }
     }
-    if !State.phone: StatusPill { x: parent.width - self.width - max(28px, State.chrome-right); y: 33px; }
+    if !State.phone: StatusPill { x: parent.width - self.width - (Skin.glass ? max(28px, State.chrome-right) : 28px); y: 33px; }
 }
 
 // "Recommended songs" with what they're based on, and Refresh for others.
@@ -1240,6 +1243,7 @@ export component DetailPage inherits Rectangle {
         width: min(parent.width - 2 * Page.side + 20px, compact.preferred-width + 8px);
         height: 52px;
         radius: 26px;
+        part: Part.fly;
         material: 2;
         elevated: true;
         interactive: true;
@@ -1347,10 +1351,10 @@ component Picker inherits Rectangle {
     ta := Tap {
         clicked => { root.open(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
         Rectangle {
-            border-radius: 12px;
+            border-radius: Skin.glass ? 12px : Skin.corner(Part.ctl, 38px);
             background: ta.pressed ? Theme.fill-3 : ta.has-hover ? Theme.fill-2 : Theme.fill-1;
             border-width: 1px;
-            border-color: Theme.separator;
+            border-color: Skin.now.face == Face.ink ? Theme.text : Theme.separator;
             animate background { duration: Motion.fade; }
         }
         HorizontalLayout {
@@ -1514,6 +1518,63 @@ component EqCurve inherits Rectangle {
     }
 }
 
+// The themes, each as a small Liquify painted by itself, and what the one that's on decides.
+component ThemePicker inherits VerticalLayout {
+    spacing: 14px;
+    property <int> cols: max(2, floor((self.width + 14px) / 214px));
+    property <length> w: (self.width + 14px) / self.cols - 14px;
+    property <length> pic: self.w * 0.64;
+    property <length> step: self.pic + 72px;
+    SectionTitle { text: "Theme"; }
+    Rectangle {
+        height: ceil(Looks.all.length / root.cols) * root.step;
+        for l[i] in Looks.all: card := Rectangle {
+            property <bool> on: Skin.index == i;
+            x: mod(i, root.cols) * (root.w + 14px);
+            y: floor(i / root.cols) * root.step;
+            width: root.w;
+            height: root.step - 14px;
+            ta := Tap {
+                accessible-role: radio-button;
+                accessible-label: l.name + ". " + l.note;
+                accessible-checked: card.on;
+                clicked => { State.haptic(0); State.set-theme(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + root.pic / 2); }
+                Preview {
+                    width: root.w;
+                    height: root.pic;
+                    y: 0;
+                    look: l;
+                    dark: Looks.is-dark(l, State.s-dark);
+                    cache-rendering-hint: true;
+                }
+                // which one is on, and which one is under the pointer
+                Rectangle {
+                    x: -4px;
+                    y: -4px;
+                    width: root.w + 8px;
+                    height: root.pic + 8px;
+                    border-radius: 12px;
+                    border-width: 2px;
+                    border-color: card.on ? Theme.text : Theme.text-3;
+                    opacity: card.on ? 1 : ta.has-hover ? 0.7 : 0;
+                    animate opacity { duration: Motion.fade; }
+                }
+                Text { x: 0; y: root.pic + 9px; width: parent.width - (card.on ? 22px : 0px); text: l.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
+                if card.on: Icon { x: parent.width - 18px; y: root.pic + 10px; width: 15px; height: 15px; source: Icons.check; tint: Theme.text; }
+                Text { y: root.pic + 28px; width: parent.width; height: 28px; text: l.note; color: Theme.text-3; font-size: 11.5px; wrap: word-wrap; overflow: elide; }
+            }
+        }
+    }
+    if !Skin.glass: Notice {
+        text: Skin.now.name + " brings its own shapes, type" + (Skin.icons > 0 ? ", icons" : "") + " and movement"
+            + (Skin.scene == Face.tonal ? ", in the colours of what's playing. " : " and colours. ")
+            + (Skin.now.appearance == 1 ? "It is always dark. " : Skin.now.appearance == 2 ? "It is always light. " : "")
+            + "The settings it decides say so below, and are as you left them in Liquid Glass.";
+        action: "Liquid Glass";
+        act => { State.set-theme(0, self.absolute-position.x + self.width - 70px, self.absolute-position.y + self.height / 2); }
+    }
+}
+
 component SettingsSection inherits VerticalLayout {
     property <bool> shown;
     init => { shown = true; }
@@ -1566,7 +1627,7 @@ component SectionHeader inherits HorizontalLayout {
     spacing: 12px;
     height: 48px;
     GlassButton { y: 2px; width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.back; icon-size: 19px; label: "Settings"; clicked => { State.settings-list = true; } }
-    Text { text: root.title; color: Theme.text; font-family: Theme.display-font; font-size: 28px; font-weight: 800; letter-spacing: -0.6px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+    Text { text: root.title; color: Theme.text; font-family: Theme.display-font; font-size: 28px; font-weight: Skin.glass ? 800 : Skin.type.title-weight; letter-spacing: -0.6px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
 }
 
 export component SettingsPage inherits Rectangle {
@@ -1574,6 +1635,7 @@ export component SettingsPage inherits Rectangle {
     // the header's arrow return to the list). The desktop has the tabs.
     property <bool> listing: State.phone && State.settings-list;
     property <string> section: root.listing ? "" : State.settings-section;
+    property <string> fixed: Skin.now.name + (Skin.now.appearance == 1 ? " is always dark. " : " is always light. ") + "Your choice is back with a theme that has both.";
     property <bool> portable: State.windows && !State.update-can-install;
     pure function section-title(v: string) -> string {
         if v == "account" { return "Account"; }
@@ -1604,7 +1666,7 @@ export component SettingsPage inherits Rectangle {
                 SectionLink { icon: Icons.play; title: "Playback"; value: "playback"; detail: State.s-youtube-all ? "Everything from YouTube Music" : "YouTube Music for everything, quality, loudness"; }
                 SectionLink { icon: Icons.volume; title: "Sound"; value: "sound"; detail: State.fx-enabled ? "Effects on · " + State.fx-preset-label : "Bass boost, equaliser, stereo width"; }
                 SectionLink { icon: Icons.library; title: "Library"; value: "library"; detail: "Music folders, importing"; }
-                SectionLink { icon: Icons.sun; title: "Display"; value: "desktop"; detail: "Dark or light, transparency, motion"; }
+                SectionLink { icon: Icons.sun; title: "Display"; value: "desktop"; detail: "Themes, dark or light, transparency, motion"; }
                 SectionLink { icon: Icons.sparkle; title: "About"; value: "about"; detail: "Liquify Frozen " + State.version; last: true; }
             }
             if !State.phone: HorizontalLayout {
@@ -1958,14 +2020,15 @@ export component SettingsPage inherits Rectangle {
             }
 
             if root.section == "desktop": SettingsSection {
+                ThemePicker { }
                 Group {
                     // On a phone the choice sits beneath its words (beside
                     // them it squeezed them into a narrow column).
                     if State.phone: SettingRow {
                         title: "Appearance";
-                        detail: State.s-appearance == 2 ? "Follows the phone's light or dark setting." : "Dark is Liquify's default.";
+                        detail: Skin.now.appearance > 0 ? root.fixed : State.s-appearance == 2 ? "Follows the phone's light or dark setting." : "Dark is Liquify's default.";
                     }
-                    if State.phone: HorizontalLayout {
+                    if State.phone && Skin.now.appearance == 0: HorizontalLayout {
                         padding-left: 18px;
                         padding-right: 18px;
                         padding-bottom: 14px;
@@ -1980,8 +2043,9 @@ export component SettingsPage inherits Rectangle {
                     }
                     if !State.phone: SettingRow {
                         title: "Appearance";
-                        detail: State.s-appearance == 2 ? "Follows the system's light or dark setting." : "Dark is Liquify's default.";
-                        GlassTabs {
+                        detail: Skin.now.appearance > 0 ? root.fixed : State.s-appearance == 2 ? "Follows the system's light or dark setting." : "Dark is Liquify's default.";
+                        if Skin.now.appearance > 0: Text { text: "Set by the theme"; color: Theme.text-3; font-size: 13px; }
+                        if Skin.now.appearance == 0: GlassTabs {
                             width: 240px;
                             height: 36px;
                             item-min: 70px;
@@ -1993,21 +2057,21 @@ export component SettingsPage inherits Rectangle {
                     }
                     SettingRow {
                         title: "Frozen look";
-                        detail: "Liquify Frozen's winter: a winter-night backdrop, frost and snow on the glass, Christmas lights on Home.";
-                        GlassSwitch { label: "Frozen look"; checked: State.frozen; toggled(v) => { State.set-toggle("frozen", v); } }
+                        detail: Skin.glass ? "Liquify Frozen's winter: a winter-night backdrop, frost and snow on the glass, Christmas lights on Home." : "Part of Liquid Glass: it waits there as you left it.";
+                        GlassSwitch { label: "Frozen look"; checked: State.s-frozen; enabled: Skin.glass; toggled(v) => { State.set-toggle("frozen", v); } }
                     }
                     if State.frozen: SettingRow {
                         title: "Snowfall";
                         detail: State.reduce-motion ? "Off while Reduce motion is on." : State.phone ? "Snow falling behind the glass. It settles when you leave the screen alone, to save battery." : "Snow falling behind the glass, and the Christmas lights twinkling.";
                         GlassSwitch { label: "Snowfall"; checked: State.snowfall; toggled(v) => { State.set-toggle("snowfall", v); } }
                     }
-                    SettingRow { title: "Reduce transparency"; detail: "Solid surfaces instead of glass. Easier to read, lighter on the GPU."; GlassSwitch { label: "Reduce transparency"; checked: State.reduce-transparency; toggled(v) => { State.set-toggle("reduce-transparency", v); } } }
-                    SettingRow { title: "Bass visualizer"; detail: State.phone ? "The light behind Liquify and its glass pulse with the bass. Uses more battery: the screen redraws with every beat." : "The light behind Liquify and its glass pulse with the music's bass."; GlassSwitch { label: "Bass visualizer"; checked: State.s-bass-viz; toggled(v) => { State.set-toggle("bass-viz", v); } } }
+                    SettingRow { title: "Reduce transparency"; detail: Skin.glass || Skin.face == Face.panes ? "Solid surfaces instead of glass. Easier to read, lighter on the GPU." : Skin.now.name + " has solid surfaces already."; GlassSwitch { label: "Reduce transparency"; enabled: Skin.glass || Skin.face == Face.panes; checked: State.reduce-transparency; toggled(v) => { State.set-toggle("reduce-transparency", v); } } }
+                    SettingRow { title: "Bass visualizer"; detail: !Skin.glass ? (Skin.now.wave ? "What moves with the music in " + Skin.now.name + ". Off, it stays still." : "Nothing in " + Skin.now.name + " moves with the music.") : State.phone ? "The light behind Liquify and its glass pulse with the bass. Uses more battery: the screen redraws with every beat." : "The light behind Liquify and its glass pulse with the music's bass."; GlassSwitch { label: "Bass visualizer"; enabled: Skin.glass || Skin.now.wave; checked: State.s-bass-viz; toggled(v) => { State.set-toggle("bass-viz", v); } } }
                     SettingRow {
                         title: "Reduce motion";
                         last: State.phone;
-                        detail: State.s-reduce-motion-system ? (State.phone ? "On because the phone's animations are off." : "On because the desktop has animations turned off.") : "No springs, stretching or travel: changes happen at once.";
-                        GlassSwitch { checked: State.reduce-motion; enabled: !State.s-reduce-motion-system; toggled(v) => { State.set-toggle("reduce-motion", v); } }
+                        detail: Motion.still ? Skin.now.name + " never moves." : State.s-reduce-motion-system ? (State.phone ? "On because the phone's animations are off." : "On because the desktop has animations turned off.") : "No springs, stretching or travel: changes happen at once.";
+                        GlassSwitch { label: "Reduce motion"; checked: State.reduce-motion; enabled: !State.s-reduce-motion-system && !Motion.still; toggled(v) => { State.set-toggle("reduce-motion", v); } }
                     }
                     if !State.phone: SettingRow { title: "Keep running in the tray when closed"; last: State.windows; GlassSwitch { label: "Keep running in the tray when closed"; checked: State.s-close-to-tray; toggled(v) => { State.set-toggle("close-to-tray", v); } } }
                     if !State.phone: SettingRow { title: "Notify on track change"; detail: "Only while Liquify's window isn't focused."; GlassSwitch { label: "Notify on track change"; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }

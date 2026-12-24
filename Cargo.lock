@@ -3476,6 +3476,7 @@ dependencies = [
  "futures-util",
  "i-slint-backend-android-activity",
  "i-slint-backend-testing",
+ "i-slint-core",
  "image",
  "jni 0.21.1",
  "ksni",

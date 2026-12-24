@@ -1,0 +1,594 @@
+import { State } from "state.slint";
+import "fonts/OpenSans-Regular.ttf";
+import "fonts/OpenSans-SemiBold.ttf";
+import "fonts/Cantarell-Regular.otf";
+import "fonts/Cantarell-Bold.otf";
+import "fonts/LiquifyGrotesk-Regular.ttf";
+import "fonts/LiquifyGrotesk-Bold.ttf";
+import "fonts/DejaVuSansCondensed.ttf";
+import "fonts/DejaVuSansCondensed-Bold.ttf";
+import "fonts/AdwaitaMono-Regular.ttf";
+import "fonts/AdwaitaMono-Bold.ttf";
+import "fonts/NotoSerif-Regular.ttf";
+import "fonts/NotoSerif-Bold.ttf";
+import "fonts/LiquifyDots.ttf";
+import "fonts/LiquifyPixels.ttf";
+
+// ================================================================== Looks
+// Every theme is one entry in `Looks.all`: its colours and materials (a Tone for dark and
+// one for light), its corners, its room, its type, its controls and its motion. Nothing else
+// in the interface asks which theme is on: it reads Theme and Skin (theme.slint), and the
+// controls draw the face named here (skins.slint). docs/themes.md says how to add one.
+
+// Whose hand a control, a backdrop or a detail is drawn in.
+export enum Face { glass, panes, tonal, gloss, hills, llama, tube, ink, wood, ulm, dots, tiles, bare }
+
+// What a surface is made of: a body (two colours, top to bottom), an outline, a light and a
+// dark edge inside it (a bevel, or an embossed rim), a sheen over the upper half, a texture
+// (skins.slint Textures) and a shadow.
+export struct Plate {
+    top: color,
+    bottom: color,
+    line: length,           // the outline's width
+    line-top: color,
+    line-bottom: color,
+    light: color,           // inside the outline, along the top (and left)
+    dark: color,            // ... and the bottom (and right)
+    hard: bool,             // those two as a square bevel, 2 px, that turns over when pressed
+    gloss: float,           // white over the upper half
+    tex: int,
+    tex-a: float,
+    shade: color,
+    shade-y: length,
+    shade-blur: length,
+    frost: bool,            // blurs what's beneath (acrylic)
+    twin: color,            // a second hairline, 4 px in
+}
+
+export struct Tone {
+    text: color,
+    text-2: color,
+    text-3: color,
+    text-4: color,
+    accent: color,
+    on-accent: color,
+    spot: color,            // what the play position is marked with
+    danger: color,
+    fill-1: color,
+    fill-2: color,
+    fill-3: color,
+    line: color,
+    base: color,            // the window
+    page: color,            // the area the pages lie on
+    scrim: color,
+    nav-on: color,          // the picked place's word and icon in the sidebar
+    tab-on: color,          // the picked tab's word
+    row-on: color,          // the selected row's fill
+    row-ink: color,         // ... and its words
+    track: color,           // a slider's empty part
+    side: Plate,            // the sidebar
+    panel: Plate,           // the lyrics and queue panel
+    bar: Plate,             // the player bar
+    deck: Plate,            // the full player's controls
+    fly: Plate,             // menus, dialogs, bubbles
+    note: Plate,            // messages
+    card: Plate,            // content cards
+    ctl: Plate,             // buttons
+    lit: Plate,             // the button that matters
+    well: Plate,            // text fields, a tab bar
+    pick: Plate,            // what marks the picked one of several
+}
+
+export struct Shape {
+    frame: length,          // the window's corners
+    panel: length,
+    ctl: length,            // buttons; below 0: round
+    card: length,
+    row: length,
+    nav: length,
+    menu: length,
+    art: length,            // covers in cards; smaller ones follow
+}
+
+export struct Room {
+    top: length,            // a title bar across the window (0: none)
+    gap: length,            // round the sidebar; 0: docked
+    side: length,           // the sidebar's width
+    bar: length,            // the player bar's height
+    full: bool,             // ... which spans the window's foot
+    window: length,         // the window's own border
+    controls: length,       // the width of the window's buttons
+}
+
+export struct Type {
+    body: string,
+    display: string,
+    digits: string,
+    title-size: length,
+    title-weight: int,
+    title-spacing: length,
+    section-size: length,
+    section-weight: int,
+    caps: bool,
+}
+
+export struct Look {
+    id: string,
+    name: string,
+    note: string,
+    appearance: int,        // 0 dark and light, 1 dark only, 2 light only
+    face: Face,
+    slider: Face,
+    switch: Face,
+    tabs: Face,
+    nav: Face,
+    play: Face,
+    row: Face,
+    caption: Face,
+    scene: Face,
+    meter: Face,            // moves with the music in the sidebar and the full player
+    icons: int,             // 0 Liquify's, 1 thin, 2 bold, 3 hard-edged
+    filter: int,            // a pass over the whole window: 0 none, 6 paper, 7 tube, 8 red only
+    curve: int,             // how things move: 0 springs, 1 decelerate, 2 ease in and out, 3 linear, 4 heavy
+    pace: float,            // durations times this; 0: at once
+    raised: int,            // small buttons: 0 flat, 1 a button's body under the pointer, 2 always
+    on: int,                // one that's switched on: 0 a dot beneath, 1 filled, 2 pressed in
+    wave: bool,             // something moves with the music (the clock runs while it plays)
+    jelly: bool,            // buttons grow and give under a press
+    lift: bool,             // covers rise under the pointer
+    bar-kind: int,          // scrollbar: 1 thin to thick, 2 square with a track, 3 a line, 4 round
+    shape: Shape,
+    room: Room,
+    type: Type,
+    dark: Tone,
+    light: Tone,
+}
+
+export global Looks {
+    // The artwork's hue as a tonal palette: one lightness scale, little chroma.
+    property <float> hue: State.accent.to-oklch().hue;
+    property <float> rich: min(1, State.accent.to-oklch().chroma / 0.06);
+    pure function t(l: float, c: float) -> color { return oklch(l, c * root.rich, root.hue); }
+    pure function t3(l: float, c: float) -> color { return oklch(l, c, root.hue + 62); }
+
+    pure function flat(c: color) -> Plate { return { top: c, bottom: c }; }
+    pure function lined(c: color, l: color, w: length) -> Plate { return { top: c, bottom: c, line: w, line-top: l, line-bottom: l }; }
+
+    out property <[Look]> all: [
+        // ------------------------------------------------------------ Liquid Glass
+        // The default. Its material, colours and layout are Theme's and glass.slint's own
+        // (`Skin.glass`): what's here only paints its picture in the picker.
+        {
+            id: "liquid-glass", name: "Liquid Glass", note: "Clear glass that bends the light of your music",
+            appearance: 0, face: Face.glass, slider: Face.glass, switch: Face.glass, tabs: Face.glass, nav: Face.glass, play: Face.glass, row: Face.glass, caption: Face.glass, scene: Face.glass, meter: Face.glass,
+            pace: 1, jelly: true, lift: true,
+            shape: { frame: 36px, panel: 30px, ctl: -1px, card: 22px, row: 12px, nav: 13px, menu: 18px, art: 16px },
+            room: { top: 0px, gap: 12px, side: 236px, bar: 76px, full: false, controls: 156px },
+            type: { body: "Inter", display: "Inter Display", digits: "Inter", title-size: 38px, title-weight: 800, title-spacing: -0.8px, section-size: 21px, section-weight: 700 },
+            dark: {
+                text: #ffffff, text-2: #ffffffb8, text-3: #ffffff80, text-4: #ffffff4d, accent: #a9c4ff, on-accent: #0b0c12, base: #1a2340, track: #80808059,
+                panel: { top: #ffffff2e, bottom: #ffffff14, line: 1px, line-top: #ffffff8c, line-bottom: #ffffff33 },
+                bar: { top: #ffffff2e, bottom: #ffffff14, line: 1px, line-top: #ffffff8c, line-bottom: #ffffff33 },
+                ctl: { top: #ffffff2e, bottom: #ffffff14, line: 1px, line-top: #ffffff8c, line-bottom: #ffffff33 },
+                pick: { top: #ffffff33, bottom: #ffffff1a, line: 1px, line-top: #ffffff99, line-bottom: #ffffff4d },
+            },
+            light: {
+                text: #0d0e12, text-2: #0d0e12b3, text-3: #0d0e1280, text-4: #0d0e124d, accent: #3f63b8, on-accent: #ffffff, base: #e8edfb, track: #8080804d,
+                panel: { top: #ffffffb0, bottom: #ffffff70, line: 1px, line-top: #ffffff, line-bottom: #ffffffb0 },
+                bar: { top: #ffffffb0, bottom: #ffffff70, line: 1px, line-top: #ffffff, line-bottom: #ffffffb0 },
+                ctl: { top: #ffffffb0, bottom: #ffffff70, line: 1px, line-top: #ffffff, line-bottom: #ffffffb0 },
+                pick: { top: #ffffffd0, bottom: #ffffffa0, line: 1px, line-top: #ffffff, line-bottom: #ffffffd0 },
+            },
+        },
+        // ------------------------------------------------------------ Eleven Panes
+        {
+            id: "eleven-panes", name: "Eleven Panes", note: "Mica, acrylic and one small accent line",
+            appearance: 0, face: Face.panes, slider: Face.panes, switch: Face.panes, tabs: Face.panes, nav: Face.panes, play: Face.panes, row: Face.panes, caption: Face.panes, scene: Face.panes, meter: Face.panes,
+            icons: 1, curve: 1, pace: 0.62, bar-kind: 1, on: 1,
+            shape: { frame: 8px, panel: 8px, ctl: 4px, card: 8px, row: 4px, nav: 4px, menu: 8px, art: 6px },
+            room: { top: 44px, gap: 0px, side: 248px, bar: 88px, full: true, controls: 138px },
+            type: { body: "Open Sans", display: "Open Sans", digits: "Open Sans", title-size: 30px, title-weight: 600, title-spacing: -0.3px, section-size: 19px, section-weight: 600 },
+            dark: {
+                text: #ffffff, text-2: #ffffffc9, text-3: #ffffff99, text-4: #ffffff5d, accent: #60cdff, on-accent: #000000, spot: #60cdff, danger: #ff99a4,
+                fill-1: #ffffff0f, fill-2: #ffffff15, fill-3: #ffffff08, line: #ffffff15, base: #202020, page: #ffffff09, scrim: #0000004d,
+                nav-on: #ffffff, tab-on: #ffffff, row-on: #ffffff0f, row-ink: #ffffff, track: #ffffff8b,
+                panel: { top: #2c2c2cd9, bottom: #2c2c2cd9, line: 1px, line-top: #00000066, line-bottom: #00000066, light: #ffffff12, frost: true, shade: #00000042, shade-y: 8px, shade-blur: 16px },
+                bar: { top: #1c1c1c8c, bottom: #1c1c1c8c, light: #ffffff14, frost: true },
+                deck: { top: #2c2c2cb3, bottom: #2c2c2cb3, line: 1px, line-top: #ffffff14, line-bottom: #ffffff0d, frost: true, shade: #00000042, shade-y: 8px, shade-blur: 16px },
+                fly: { top: #2c2c2ce6, bottom: #2c2c2ce6, line: 1px, line-top: #00000066, line-bottom: #00000066, light: #ffffff14, frost: true, shade: #00000066, shade-y: 8px, shade-blur: 18px },
+                note: { top: #2c2c2cf5, bottom: #2c2c2cf5, line: 1px, line-top: #00000066, line-bottom: #00000066, light: #ffffff14, shade: #00000066, shade-y: 8px, shade-blur: 18px },
+                card: { top: #ffffff0d, bottom: #ffffff0d, line: 1px, line-top: #00000019, line-bottom: #00000019, light: #ffffff0a },
+                ctl: { top: #ffffff0f, bottom: #ffffff0f, line: 1px, line-top: #ffffff18, line-bottom: #ffffff12 },
+                lit: { top: #60cdff, bottom: #60cdff, line: 1px, line-top: #ffffff14, line-bottom: #00000024 },
+                well: { top: #ffffff0f, bottom: #ffffff0f, line: 1px, line-top: #ffffff14, line-bottom: #ffffff8b },
+                pick: { top: #ffffff14, bottom: #ffffff14 },
+            },
+            light: {
+                text: #000000e4, text-2: #0000009e, text-3: #00000099, text-4: #0000005c, accent: #005fb8, on-accent: #ffffff, spot: #005fb8, danger: #c42b1c,
+                fill-1: #00000009, fill-2: #0000000f, fill-3: #00000006, line: #0000000f, base: #f3f3f3, page: #ffffff80, scrim: #0000004d,
+                nav-on: #000000e4, tab-on: #000000e4, row-on: #0000000d, row-ink: #000000e4, track: #00000072,
+                panel: { top: #fcfcfcd9, bottom: #fcfcfcd9, line: 1px, line-top: #0000000f, line-bottom: #0000000f, light: #ffffff, frost: true, shade: #00000024, shade-y: 8px, shade-blur: 16px },
+                bar: { top: #f6f6f6a6, bottom: #f6f6f6a6, light: #0000000f, frost: true },
+                deck: { top: #fcfcfcb8, bottom: #fcfcfcb8, line: 1px, line-top: #0000000f, line-bottom: #0000001a, frost: true, shade: #00000024, shade-y: 8px, shade-blur: 16px },
+                fly: { top: #fcfcfce0, bottom: #fcfcfce0, line: 1px, line-top: #0000000f, line-bottom: #0000001f, light: #ffffff, frost: true, shade: #00000033, shade-y: 8px, shade-blur: 18px },
+                note: { top: #fcfcfcf7, bottom: #fcfcfcf7, line: 1px, line-top: #0000000f, line-bottom: #0000001f, shade: #00000033, shade-y: 8px, shade-blur: 18px },
+                card: { top: #ffffffb3, bottom: #ffffffb3, line: 1px, line-top: #0000000f, line-bottom: #0000000f },
+                ctl: { top: #ffffffb3, bottom: #ffffffb3, line: 1px, line-top: #0000000f, line-bottom: #00000029 },
+                lit: { top: #005fb8, bottom: #005fb8, line: 1px, line-top: #ffffff14, line-bottom: #00000066 },
+                well: { top: #ffffffb3, bottom: #ffffffb3, line: 1px, line-top: #0000000f, line-bottom: #00000072 },
+                pick: { top: #ffffffcc, bottom: #ffffffcc },
+            },
+        },
+        // ------------------------------------------------------------ Googol
+        {
+            id: "googol", name: "Googol", note: "Soft shapes, dressed in the colours of the cover",
+            appearance: 0, face: Face.tonal, slider: Face.tonal, switch: Face.tonal, tabs: Face.tonal, nav: Face.tonal, play: Face.tonal, row: Face.tonal, caption: Face.tonal, scene: Face.tonal, meter: Face.tonal,
+            icons: 2, curve: 0, pace: 0.9, jelly: true, bar-kind: 4, on: 1, wave: true,
+            shape: { frame: 28px, panel: 28px, ctl: 20px, card: 24px, row: 16px, nav: 28px, menu: 16px, art: 24px },
+            room: { top: 56px, gap: 12px, side: 232px, bar: 88px, full: false, controls: 132px },
+            type: { body: "Cantarell", display: "Cantarell", digits: "Cantarell", title-size: 40px, title-weight: 400, title-spacing: -0.4px, section-size: 22px, section-weight: 700 },
+            dark: {
+                text: t(0.93, 0.012), text-2: t(0.84, 0.022), text-3: t(0.74, 0.022), text-4: t(0.52, 0.02), accent: t(0.84, 0.10), on-accent: t(0.28, 0.07), spot: t(0.84, 0.10), danger: #ffb4ab,
+                fill-1: t(0.84, 0.03).with-alpha(0.08), fill-2: t(0.84, 0.03).with-alpha(0.12), fill-3: t(0.84, 0.03).with-alpha(0.18), line: t(0.40, 0.02).with-alpha(0.6), base: t(0.225, 0.02), page: t(0.17, 0.014), scrim: #00000080,
+                nav-on: t(0.92, 0.05), tab-on: t(0.28, 0.07), row-on: t(0.36, 0.045), row-ink: t(0.92, 0.05), track: t(0.40, 0.04),
+                panel: flat(t(0.26, 0.022)), bar: flat(t(0.33, 0.06)), deck: flat(t(0.26, 0.026)),
+                fly: { top: t(0.27, 0.022), bottom: t(0.27, 0.022), shade: #00000066, shade-y: 4px, shade-blur: 12px },
+                note: { top: t(0.92, 0.012), bottom: t(0.92, 0.012), shade: #00000066, shade-y: 4px, shade-blur: 12px },
+                card: flat(t(0.225, 0.02)), ctl: flat(t(0.36, 0.045)), lit: flat(t(0.84, 0.10)), well: flat(t(0.29, 0.024)), pick: flat(t(0.84, 0.10)),
+            },
+            light: {
+                text: t(0.22, 0.012), text-2: t(0.38, 0.022), text-3: t(0.47, 0.022), text-4: t(0.66, 0.02), accent: t(0.47, 0.115), on-accent: #ffffff, spot: t(0.47, 0.115), danger: #ba1a1a,
+                fill-1: t(0.38, 0.03).with-alpha(0.07), fill-2: t(0.38, 0.03).with-alpha(0.10), fill-3: t(0.38, 0.03).with-alpha(0.15), line: t(0.80, 0.02).with-alpha(0.7), base: t(0.945, 0.018), page: t(0.985, 0.006), scrim: #00000059,
+                nav-on: t(0.30, 0.07), tab-on: #ffffff, row-on: t(0.90, 0.045), row-ink: t(0.27, 0.06), track: t(0.86, 0.04),
+                panel: flat(t(0.93, 0.02)), bar: flat(t(0.89, 0.06)), deck: flat(t(0.945, 0.022)),
+                fly: { top: t(0.95, 0.016), bottom: t(0.95, 0.016), shade: #00000033, shade-y: 4px, shade-blur: 12px },
+                note: { top: t(0.32, 0.014), bottom: t(0.32, 0.014), shade: #00000033, shade-y: 4px, shade-blur: 12px },
+                card: flat(t(0.95, 0.016)), ctl: flat(t(0.90, 0.045)), lit: flat(t(0.47, 0.115)), well: flat(t(0.925, 0.022)), pick: flat(t(0.47, 0.115)),
+            },
+        },
+        // ------------------------------------------------------------ Slide to Unlock
+        {
+            id: "slide-to-unlock", name: "Slide to Unlock", note: "Leather, linen, brushed metal and real gloss",
+            appearance: 2, face: Face.gloss, slider: Face.gloss, switch: Face.gloss, tabs: Face.gloss, nav: Face.gloss, play: Face.gloss, row: Face.gloss, caption: Face.gloss, scene: Face.gloss, meter: Face.gloss,
+            curve: 2, pace: 0.75, bar-kind: 4,
+            shape: { frame: 10px, panel: 10px, ctl: 6px, card: 10px, row: 0px, nav: 6px, menu: 10px, art: 4px },
+            room: { top: 44px, gap: 0px, side: 236px, bar: 92px, full: true, controls: 100px },
+            type: { body: "Liquify Grotesk", display: "Liquify Grotesk", digits: "Liquify Grotesk", title-size: 30px, title-weight: 700, title-spacing: -0.5px, section-size: 18px, section-weight: 700 },
+            light: {
+                text: #15181d, text-2: #3c4350, text-3: #555d6b, text-4: #8a919d, accent: #1f5fbe, on-accent: #ffffff, spot: #2c78dd, danger: #b3221b,
+                fill-1: #2a549012, fill-2: #2a54901c, fill-3: #2a549033, line: #b3b9c2, base: #c9ced6, page: #ffffff, scrim: #00000080,
+                nav-on: #ffffff, tab-on: #ffffff, row-on: #2f72d6, row-ink: #ffffff, track: #ffffff,
+                side: { top: #dfe3ea, bottom: #cfd5de, tex: 1, tex-a: 0.7 }, panel: { top: #e3e6ea, bottom: #c3c8cf, line: 1px, line-top: #6f7680, line-bottom: #5d636c, light: #ffffffd0, tex: 2, tex-a: 0.5, shade: #00000059, shade-y: 6px, shade-blur: 16px },
+                bar: { top: #e2e4e7, bottom: #a9aeb5, light: #ffffffe0, dark: #00000026, tex: 2, tex-a: 0.8 },
+                deck: { top: #e9ebee, bottom: #b4b9c0, line: 1px, line-top: #42464c, line-bottom: #2f3237, light: #fffffff0, dark: #00000026, tex: 2, tex-a: 0.8, shade: #000000a0, shade-y: 8px, shade-blur: 24px },
+                fly: { top: #f7f8fa, bottom: #e4e7eb, line: 1px, line-top: #5d636c, line-bottom: #4a4f57, light: #ffffff, shade: #00000080, shade-y: 6px, shade-blur: 18px },
+                note: { top: #f7f8fa, bottom: #dfe3e8, line: 1px, line-top: #5d636c, line-bottom: #4a4f57, light: #ffffff, shade: #00000080, shade-y: 6px, shade-blur: 18px },
+                card: { top: #ffffff, bottom: #ffffff, line: 1px, line-top: #a5abb5, line-bottom: #b6bcc5, shade: #ffffffd0, shade-y: 1px, shade-blur: 0px },
+                ctl: { top: #fdfdfe, bottom: #c6cbd2, line: 1px, line-top: #7d848f, line-bottom: #6a717b, light: #ffffff, gloss: 0.55, shade: #ffffffb0, shade-y: 1px },
+                lit: { top: #6ea6ee, bottom: #1d5cc0, line: 1px, line-top: #1d3f78, line-bottom: #16305c, light: #ffffff8c, gloss: 0.28, shade: #ffffffb0, shade-y: 1px },
+                well: { top: #ffffff, bottom: #ffffff, line: 1px, line-top: #6a717b, line-bottom: #a5abb5, light: #0000002e },
+                pick: { top: #5b98ea, bottom: #1f5fc4, line: 1px, line-top: #1d4a92, line-bottom: #16386f, light: #ffffff59, gloss: 0.16 },
+            },
+        },
+        // ------------------------------------------------------------ Rolling Hills
+        {
+            id: "rolling-hills", name: "Rolling Hills", note: "A blue title bar, a green button and a clear sky",
+            appearance: 0, face: Face.hills, slider: Face.hills, switch: Face.hills, tabs: Face.hills, nav: Face.hills, play: Face.hills, row: Face.hills, caption: Face.hills, scene: Face.hills, meter: Face.hills,
+            curve: 3, pace: 0.4, bar-kind: 2, raised: 1, on: 2,
+            shape: { frame: 8px, panel: 4px, ctl: 3px, card: 4px, row: 0px, nav: 0px, menu: 0px, art: 2px },
+            room: { top: 30px, gap: 0px, side: 236px, bar: 84px, full: true, window: 4px, controls: 76px },
+            type: { body: "DejaVu Sans Condensed", display: "DejaVu Sans Condensed", digits: "DejaVu Sans Condensed", title-size: 27px, title-weight: 700, title-spacing: -0.6px, section-size: 16px, section-weight: 700 },
+            light: {
+                text: #10131a, text-2: #35404f, text-3: #57616f, text-4: #8b929c, accent: #1a4fc0, on-accent: #ffffff, spot: #38a938, danger: #b81c0c,
+                fill-1: #316ac514, fill-2: #316ac524, fill-3: #316ac53d, line: #b9c6dc, base: #ece9d8, page: #ffffff, scrim: #00000059,
+                nav-on: #ffffff, tab-on: #10131a, row-on: #316ac5, row-ink: #ffffff, track: #ece9d8,
+                side: { top: #7a9ee6, bottom: #5f7fd6 }, panel: { top: #f6f8fd, bottom: #d6dff7, line: 1px, line-top: #ffffff, line-bottom: #ffffff, shade: #00000040, shade-y: 3px, shade-blur: 6px },
+                bar: { top: #fbfcff, bottom: #c4d3f1, light: #ffffff, dark: #8ea6d3 },
+                deck: { top: #fdfdfe, bottom: #d6dff7, line: 1px, line-top: #0831d9, line-bottom: #0831d9, light: #ffffff, shade: #00000059, shade-y: 3px, shade-blur: 8px },
+                fly: { top: #ffffff, bottom: #ffffff, line: 1px, line-top: #8a867a, line-bottom: #8a867a, shade: #00000059, shade-y: 3px, shade-blur: 5px },
+                note: { top: #ffffe7, bottom: #ffffe1, line: 1px, line-top: #000000, line-bottom: #000000, shade: #00000059, shade-y: 3px, shade-blur: 5px },
+                card: { top: #ffffff, bottom: #f5f7fd, line: 1px, line-top: #c5d0e6, line-bottom: #a9b9da },
+                ctl: { top: #ffffff, bottom: #e3e0d2, line: 1px, line-top: #003c74, line-bottom: #003c74, light: #ffffff, dark: #cfcab9 },
+                lit: { top: #ffffff, bottom: #dfe8fb, line: 1px, line-top: #003c74, line-bottom: #003c74, light: #cee7ff, dark: #6982ee },
+                well: { top: #ffffff, bottom: #ffffff, line: 1px, line-top: #7f9db9, line-bottom: #7f9db9 },
+                pick: { top: #316ac5, bottom: #316ac5 },
+            },
+            dark: {
+                text: #f2f4f8, text-2: #c9d0dc, text-3: #a2abb9, text-4: #6b7482, accent: #8fb6ff, on-accent: #0b1220, spot: #5cc45c, danger: #ff8d7d,
+                fill-1: #8fb6ff14, fill-2: #8fb6ff24, fill-3: #8fb6ff3d, line: #38404f, base: #23272f, page: #14171d, scrim: #00000080,
+                nav-on: #ffffff, tab-on: #ffffff, row-on: #2c56a8, row-ink: #ffffff, track: #0b0d11,
+                side: { top: #2f3643, bottom: #1d222b }, panel: { top: #343b48, bottom: #232833, line: 1px, line-top: #4a5262, line-bottom: #4a5262, shade: #00000080, shade-y: 3px, shade-blur: 6px },
+                bar: { top: #4b5261, bottom: #171a21, light: #8c95a6, dark: #000000 },
+                deck: { top: #3b414e, bottom: #1a1d25, line: 1px, line-top: #000000, line-bottom: #000000, light: #717b8d, shade: #00000090, shade-y: 3px, shade-blur: 8px },
+                fly: { top: #262b35, bottom: #262b35, line: 1px, line-top: #59627290, line-bottom: #596272, shade: #00000099, shade-y: 3px, shade-blur: 5px },
+                note: { top: #2d2b1d, bottom: #2d2b1d, line: 1px, line-top: #b5ad74, line-bottom: #b5ad74, shade: #00000099, shade-y: 3px, shade-blur: 5px },
+                card: { top: #1f242d, bottom: #1a1e26, line: 1px, line-top: #3b4352, line-bottom: #2d3340 },
+                ctl: { top: #4b5261, bottom: #262b35, line: 1px, line-top: #0a0c10, line-bottom: #0a0c10, light: #7c8698, dark: #1a1d24 },
+                lit: { top: #4b5a7c, bottom: #22304f, line: 1px, line-top: #0a0c10, line-bottom: #0a0c10, light: #8fb6ff, dark: #3b62b0 },
+                well: { top: #0f1217, bottom: #0f1217, line: 1px, line-top: #4c5871, line-bottom: #4c5871 },
+                pick: { top: #3567c4, bottom: #24499a },
+            },
+        },
+        // ------------------------------------------------------------ Llama
+        {
+            id: "llama", name: "Llama", note: "Bevels, an LCD and a spectrum, very much 1998",
+            appearance: 1, face: Face.llama, slider: Face.llama, switch: Face.llama, tabs: Face.llama, nav: Face.llama, play: Face.llama, row: Face.llama, caption: Face.llama, scene: Face.llama, meter: Face.llama,
+            icons: 3, curve: 3, pace: 0.2, bar-kind: 2, raised: 2, on: 2, wave: true,
+            shape: { frame: 0px, panel: 0px, ctl: 0px, card: 0px, row: 0px, nav: 0px, menu: 0px, art: 0px },
+            room: { top: 24px, gap: 4px, side: 232px, bar: 92px, full: true, window: 4px, controls: 58px },
+            type: { body: "DejaVu Sans Condensed", display: "Liquify Pixels", digits: "Liquify Pixels", title-size: 30px, title-weight: 400, title-spacing: 0px, section-size: 20px, section-weight: 400, caps: true },
+            dark: {
+                text: #e6e8f4, text-2: #b9bdd4, text-3: #979cb8, text-4: #6a6e8a, accent: #28e828, on-accent: #001400, spot: #e8c65a, danger: #ff7a5c,
+                fill-1: #a4a9c81c, fill-2: #a4a9c830, fill-3: #a4a9c84a, line: #3a3d58, base: #2a2c44, page: #05060a, scrim: #000000a0,
+                nav-on: #28e828, tab-on: #28e828, row-on: #10209a, row-ink: #ffffff, track: #05060a,
+                side: { top: #41445f, bottom: #2b2d45, light: #7d82a4, dark: #12131f, hard: true, tex: 2, tex-a: 0.18 }, panel: { top: #41445f, bottom: #2b2d45, light: #7d82a4, dark: #12131f, hard: true, tex: 2, tex-a: 0.18 },
+                bar: { top: #484b68, bottom: #2a2c44, light: #8389ab, dark: #12131f, hard: true, tex: 2, tex-a: 0.2 },
+                deck: { top: #484b68, bottom: #2a2c44, light: #8389ab, dark: #12131f, hard: true, tex: 2, tex-a: 0.2 },
+                fly: { top: #3a3d58, bottom: #30324b, light: #8389ab, dark: #0c0d16, hard: true, shade: #000000a0, shade-y: 3px, shade-blur: 6px },
+                note: { top: #05060a, bottom: #05060a, light: #12131f, dark: #8389ab, hard: true, shade: #000000a0, shade-y: 3px, shade-blur: 6px },
+                card: { top: #10121c, bottom: #0a0b13, light: #05060a, dark: #454966, hard: true },
+                ctl: { top: #5a5e7e, bottom: #3b3e59, light: #a4a9c8, dark: #191a29, hard: true },
+                lit: { top: #6b6f92, bottom: #3f425f, light: #c4c8e2, dark: #191a29, hard: true },
+                well: { top: #05060a, bottom: #05060a, light: #12131f, dark: #5d6283, hard: true },
+                pick: { top: #1b1d2d, bottom: #252840, light: #0c0d16, dark: #6b7093, hard: true },
+            },
+        },
+        // ------------------------------------------------------------ Phosphor
+        // Drawn in greys; the tube (filter 7) gives them its one colour. "Light" is amber.
+        {
+            id: "phosphor", name: "Phosphor", note: "A green screen at night. Light is amber",
+            appearance: 0, face: Face.tube, slider: Face.tube, switch: Face.tube, tabs: Face.tube, nav: Face.tube, play: Face.tube, row: Face.tube, caption: Face.tube, scene: Face.tube, meter: Face.tube,
+            icons: 3, filter: 7, curve: 3, pace: 0.12, bar-kind: 2, on: 1, wave: true,
+            shape: { frame: 14px, panel: 0px, ctl: 0px, card: 0px, row: 0px, nav: 0px, menu: 0px, art: 0px },
+            room: { top: 34px, gap: 12px, side: 232px, bar: 92px, full: false, controls: 120px },
+            type: { body: "Adwaita Mono", display: "Adwaita Mono", digits: "Adwaita Mono", title-size: 30px, title-weight: 700, title-spacing: 0px, section-size: 17px, section-weight: 700, caps: true },
+            dark: {
+                text: #e4e4e4, text-2: #c0c0c0, text-3: #9c9c9c, text-4: #6a6a6a, accent: #ffffff, on-accent: #000000, spot: #ffffff, danger: #ffffff,
+                fill-1: #ffffff17, fill-2: #ffffff2b, fill-3: #ffffff47, line: #ffffff47, base: #020202, page: #020202, scrim: #000000b0,
+                nav-on: #000000, tab-on: #000000, row-on: #dcdcdc, row-ink: #000000, track: #6a6a6a,
+                side: lined(#050505, #8a8a8a, 1px), panel: lined(#050505, #8a8a8a, 1px), bar: lined(#050505, #8a8a8a, 1px), deck: lined(#050505, #8a8a8a, 1px), fly: lined(#0a0a0a, #dcdcdc, 1px), note: lined(#0a0a0a, #dcdcdc, 1px),
+                card: lined(#050505, #5a5a5a, 1px), ctl: flat(#00000000), lit: flat(#dcdcdc), well: lined(#050505, #7a7a7a, 1px), pick: flat(#dcdcdc),
+            },
+            light: {
+                text: #e4e4e4, text-2: #c0c0c0, text-3: #9c9c9c, text-4: #6a6a6a, accent: #ffffff, on-accent: #000000, spot: #ffffff, danger: #ffffff,
+                fill-1: #ffffff17, fill-2: #ffffff2b, fill-3: #ffffff47, line: #ffffff47, base: #020202, page: #020202, scrim: #000000b0,
+                nav-on: #000000, tab-on: #000000, row-on: #dcdcdc, row-ink: #000000, track: #6a6a6a,
+                side: lined(#050505, #8a8a8a, 1px), panel: lined(#050505, #8a8a8a, 1px), bar: lined(#050505, #8a8a8a, 1px), deck: lined(#050505, #8a8a8a, 1px), fly: lined(#0a0a0a, #dcdcdc, 1px), note: lined(#0a0a0a, #dcdcdc, 1px),
+                card: lined(#050505, #5a5a5a, 1px), ctl: flat(#00000000), lit: flat(#dcdcdc), well: lined(#050505, #7a7a7a, 1px), pick: flat(#dcdcdc),
+            },
+        },
+        // ------------------------------------------------------------ Inkpaper
+        // Greys at multiples of 0x11, which the paper filter (6) leaves without a pattern.
+        {
+            id: "inkpaper", name: "Inkpaper", note: "Ink on paper. Nothing moves until you turn the page",
+            appearance: 0, face: Face.ink, slider: Face.ink, switch: Face.ink, tabs: Face.ink, nav: Face.ink, play: Face.ink, row: Face.ink, caption: Face.ink, scene: Face.ink, meter: Face.ink,
+            icons: 1, filter: 6, curve: 3, pace: 0, bar-kind: 3, on: 1,
+            shape: { frame: 12px, panel: 0px, ctl: 4px, card: 0px, row: 0px, nav: 0px, menu: 4px, art: 0px },
+            room: { top: 40px, gap: 0px, side: 236px, bar: 88px, full: true, controls: 120px },
+            type: { body: "Noto Serif", display: "Noto Serif", digits: "Noto Serif", title-size: 34px, title-weight: 400, title-spacing: -0.4px, section-size: 19px, section-weight: 700 },
+            light: {
+                text: #000000, text-2: #333333, text-3: #555555, text-4: #888888, accent: #000000, on-accent: #eeeeee, spot: #000000, danger: #000000,
+                fill-1: #dddddd, fill-2: #cccccc, fill-3: #bbbbbb, line: #999999, base: #eeeeee, page: #eeeeee, scrim: #00000059,
+                nav-on: #000000, tab-on: #eeeeee, row-on: #dddddd, row-ink: #000000, track: #888888,
+                panel: lined(#eeeeee, #000000, 1px), bar: flat(#eeeeee), deck: flat(#eeeeee), fly: lined(#eeeeee, #000000, 2px), note: lined(#eeeeee, #000000, 2px),
+                card: lined(#eeeeee, #777777, 1px), ctl: lined(#eeeeee, #000000, 1.5px), lit: flat(#000000), well: lined(#eeeeee, #000000, 1px), pick: flat(#000000),
+            },
+            dark: {
+                text: #eeeeee, text-2: #cccccc, text-3: #aaaaaa, text-4: #777777, accent: #ffffff, on-accent: #000000, spot: #eeeeee, danger: #ffffff,
+                fill-1: #222222, fill-2: #333333, fill-3: #444444, line: #666666, base: #111111, page: #111111, scrim: #000000a0,
+                nav-on: #ffffff, tab-on: #111111, row-on: #333333, row-ink: #ffffff, track: #777777,
+                panel: lined(#111111, #eeeeee, 1px), bar: flat(#111111), deck: flat(#111111), fly: lined(#111111, #eeeeee, 2px), note: lined(#111111, #eeeeee, 2px),
+                card: lined(#111111, #777777, 1px), ctl: lined(#111111, #eeeeee, 1.5px), lit: flat(#eeeeee), well: lined(#111111, #eeeeee, 1px), pick: flat(#eeeeee),
+            },
+        },
+        // ------------------------------------------------------------ Walnut
+        {
+            id: "walnut", name: "Walnut", note: "An amplifier by the window, needles moving",
+            appearance: 0, face: Face.wood, slider: Face.wood, switch: Face.wood, tabs: Face.wood, nav: Face.wood, play: Face.wood, row: Face.wood, caption: Face.wood, scene: Face.wood, meter: Face.wood,
+            curve: 4, pace: 0.9, bar-kind: 3, raised: 2, on: 2, wave: true,
+            shape: { frame: 10px, panel: 3px, ctl: 3px, card: 4px, row: 2px, nav: 2px, menu: 4px, art: 3px },
+            room: { top: 38px, gap: 0px, side: 236px, bar: 96px, full: true, window: 14px, controls: 96px },
+            type: { body: "Liquify Grotesk", display: "Noto Serif", digits: "Liquify Grotesk", title-size: 33px, title-weight: 400, title-spacing: -0.3px, section-size: 19px, section-weight: 400 },
+            light: {
+                text: #211d17, text-2: #4a4338, text-3: #625a4c, text-4: #978d7b, accent: #9a4a12, on-accent: #fff6e4, spot: #c8371b, danger: #a32213,
+                fill-1: #5d3a1a12, fill-2: #5d3a1a1f, fill-3: #5d3a1a33, line: #b9ae98, base: #cfc7b6, page: #ece4d3, scrim: #1a0f0680,
+                nav-on: #211d17, tab-on: #8a3b05, row-on: #dccba6, row-ink: #211d17, track: #a89e8a,
+                side: { top: #dcd5c6, bottom: #c4bca9, light: #ffffffb0, dark: #0000002e, tex: 2, tex-a: 0.75 }, panel: { top: #dcd5c6, bottom: #c4bca9, light: #ffffffb0, dark: #0000002e, tex: 2, tex-a: 0.75 },
+                bar: { top: #e2dccf, bottom: #bdb4a1, light: #ffffffe0, dark: #00000040, tex: 2, tex-a: 0.9 },
+                deck: { top: #e2dccf, bottom: #bdb4a1, line: 1px, line-top: #3a2a18, line-bottom: #24180c, light: #ffffffe0, dark: #00000040, tex: 2, tex-a: 0.9, shade: #00000080, shade-y: 6px, shade-blur: 18px },
+                fly: { top: #f2ebdb, bottom: #e4dac5, line: 1px, line-top: #6d5a40, line-bottom: #4b3b26, light: #ffffffc0, shade: #00000066, shade-y: 5px, shade-blur: 14px },
+                note: { top: #ffe9b8, bottom: #f7d58d, line: 1px, line-top: #6d4a1c, line-bottom: #4b3112, light: #ffffffc0, shade: #00000066, shade-y: 5px, shade-blur: 14px },
+                card: { top: #f3ecdd, bottom: #ebe2cf, line: 1px, line-top: #c4b89f, line-bottom: #a99c80 },
+                ctl: { top: #f6f1e6, bottom: #bcb29d, line: 1px, line-top: #6f6552, line-bottom: #4c4436, light: #ffffff, dark: #00000026, shade: #00000040, shade-y: 1px, shade-blur: 3px },
+                lit: { top: #b5601f, bottom: #803a0b, line: 1px, line-top: #4c2206, line-bottom: #391903, light: #ffffff66, dark: #00000040, shade: #00000040, shade-y: 1px, shade-blur: 3px },
+                well: { top: #d9d0bd, bottom: #e8e0cf, line: 1px, line-top: #6f6552, line-bottom: #a89c85, light: #00000033 },
+                pick: { top: #7d3a0d, bottom: #9d5019, line: 1px, line-top: #4c2206, line-bottom: #391903 },
+            },
+            dark: {
+                text: #f3e9d6, text-2: #d0c4ac, text-3: #a99d86, text-4: #6e6554, accent: #ffb454, on-accent: #211100, spot: #ff7a3c, danger: #ff9077,
+                fill-1: #ffb45412, fill-2: #ffb45420, fill-3: #ffb45436, line: #4a4133, base: #1b1712, page: #191612, scrim: #000000a0,
+                nav-on: #ffcf8a, tab-on: #ffcf8a, row-on: #4a3514, row-ink: #ffe3b5, track: #0b0906,
+                side: { top: #35312b, bottom: #24211c, light: #ffffff26, dark: #00000080, tex: 2, tex-a: 0.22 }, panel: { top: #35312b, bottom: #24211c, light: #ffffff26, dark: #00000080, tex: 2, tex-a: 0.22 },
+                bar: { top: #3d3932, bottom: #211e19, light: #ffffff33, dark: #000000a0, tex: 2, tex-a: 0.28 },
+                deck: { top: #3d3932, bottom: #211e19, line: 1px, line-top: #000000, line-bottom: #000000, light: #ffffff33, dark: #000000a0, tex: 2, tex-a: 0.28, shade: #000000a0, shade-y: 6px, shade-blur: 18px },
+                fly: { top: #2f2a23, bottom: #26211a, line: 1px, line-top: #6e5a3a, line-bottom: #4d3e27, light: #ffffff1f, shade: #000000a0, shade-y: 5px, shade-blur: 14px },
+                note: { top: #4a3514, bottom: #37260c, line: 1px, line-top: #ffb454, line-bottom: #a86f26, shade: #000000a0, shade-y: 5px, shade-blur: 14px },
+                card: { top: #26211b, bottom: #201c17, line: 1px, line-top: #443b2c, line-bottom: #332c21 },
+                ctl: { top: #57524a, bottom: #2c2822, line: 1px, line-top: #0c0a07, line-bottom: #000000, light: #ffffff40, dark: #00000066, shade: #00000080, shade-y: 1px, shade-blur: 3px },
+                lit: { top: #ffc878, bottom: #d9852a, line: 1px, line-top: #4d2c06, line-bottom: #2e1a03, light: #ffffff80, shade: #00000080, shade-y: 1px, shade-blur: 3px },
+                well: { top: #0e0c09, bottom: #17140f, line: 1px, line-top: #000000, line-bottom: #4a4133 },
+                pick: { top: #ffbe66, bottom: #e6963a, line: 1px, line-top: #4d2c06, line-bottom: #2e1a03 },
+            },
+        },
+        // ------------------------------------------------------------ Ulm
+        {
+            id: "ulm", name: "Ulm", note: "As little as possible, and one orange dot",
+            appearance: 0, face: Face.ulm, slider: Face.ulm, switch: Face.ulm, tabs: Face.ulm, nav: Face.ulm, play: Face.ulm, row: Face.ulm, caption: Face.ulm, scene: Face.ulm, meter: Face.ulm,
+            icons: 1, curve: 1, pace: 0.7, bar-kind: 3,
+            shape: { frame: 16px, panel: 10px, ctl: -1px, card: 8px, row: 6px, nav: 6px, menu: 8px, art: 2px },
+            room: { top: 44px, gap: 0px, side: 228px, bar: 92px, full: true, controls: 108px },
+            type: { body: "Inter", display: "Inter", digits: "Inter", title-size: 30px, title-weight: 500, title-spacing: -0.8px, section-size: 17px, section-weight: 600 },
+            light: {
+                text: #1c1c1a, text-2: #4c4b47, text-3: #696762, text-4: #a3a19a, accent: #1c1c1a, on-accent: #f7f5ef, spot: #ec5b13, danger: #a83214,
+                fill-1: #1c1c1a0a, fill-2: #1c1c1a12, fill-3: #1c1c1a1f, line: #dcd9d0, base: #efede6, page: #f7f5ef, scrim: #1c1c1a4d,
+                nav-on: #1c1c1a, tab-on: #1c1c1a, row-on: #e6e3d9, row-ink: #1c1c1a, track: #c9c6bc,
+                panel: { top: #f7f5ef, bottom: #f3f1ea, line: 1px, line-top: #ffffff, line-bottom: #d5d2c8, shade: #1c1c1a26, shade-y: 6px, shade-blur: 20px },
+                bar: { top: #efede6, bottom: #e8e5dc, light: #ffffff },
+                deck: { top: #f7f5ef, bottom: #efede6, line: 1px, line-top: #ffffff, line-bottom: #d0cdc3, shade: #1c1c1a1f, shade-y: 8px, shade-blur: 24px },
+                fly: { top: #fbfaf6, bottom: #fbfaf6, line: 1px, line-top: #e4e1d8, line-bottom: #d0cdc3, shade: #1c1c1a2e, shade-y: 6px, shade-blur: 18px },
+                note: { top: #fbfaf6, bottom: #fbfaf6, line: 1px, line-top: #e4e1d8, line-bottom: #d0cdc3, shade: #1c1c1a2e, shade-y: 6px, shade-blur: 18px },
+                card: { top: #fbfaf6, bottom: #fbfaf6, line: 1px, line-top: #e4e1d8, line-bottom: #dcd9d0 },
+                ctl: { top: #ffffff, bottom: #e9e6dd, line: 1px, line-top: #dedbd1, line-bottom: #bdbab0, shade: #1c1c1a26, shade-y: 2px, shade-blur: 5px },
+                lit: { top: #2c2c29, bottom: #1c1c1a, line: 1px, line-top: #1c1c1a, line-bottom: #000000, shade: #1c1c1a33, shade-y: 2px, shade-blur: 5px },
+                well: { top: #e4e1d7, bottom: #ebe8df, line: 1px, line-top: #cbc8be, line-bottom: #ffffff },
+                pick: { top: #ffffff, bottom: #f1eee6, line: 1px, line-top: #ffffff, line-bottom: #c6c3b9, shade: #1c1c1a26, shade-y: 1px, shade-blur: 3px },
+            },
+            dark: {
+                text: #eceae4, text-2: #bdbbb4, text-3: #98968f, text-4: #62605b, accent: #eceae4, on-accent: #1c1c1a, spot: #ff6a1f, danger: #ff9a7a,
+                fill-1: #eceae40d, fill-2: #eceae417, fill-3: #eceae426, line: #383733, base: #201f1d, page: #262523, scrim: #00000080,
+                nav-on: #ffffff, tab-on: #ffffff, row-on: #383733, row-ink: #ffffff, track: #4a4843,
+                panel: { top: #2b2a27, bottom: #262523, line: 1px, line-top: #3b3a36, line-bottom: #191817, shade: #00000073, shade-y: 6px, shade-blur: 20px },
+                bar: { top: #252421, bottom: #1c1b19, light: #ffffff12 },
+                deck: { top: #2f2e2b, bottom: #272623, line: 1px, line-top: #403f3a, line-bottom: #171615, shade: #00000073, shade-y: 8px, shade-blur: 24px },
+                fly: { top: #302f2b, bottom: #302f2b, line: 1px, line-top: #46443f, line-bottom: #1c1b19, shade: #00000080, shade-y: 6px, shade-blur: 18px },
+                note: { top: #302f2b, bottom: #302f2b, line: 1px, line-top: #46443f, line-bottom: #1c1b19, shade: #00000080, shade-y: 6px, shade-blur: 18px },
+                card: { top: #2d2c29, bottom: #2d2c29, line: 1px, line-top: #3b3a36, line-bottom: #34332f },
+                ctl: { top: #403e3a, bottom: #2f2e2a, line: 1px, line-top: #54524c, line-bottom: #171615, shade: #00000066, shade-y: 2px, shade-blur: 5px },
+                lit: { top: #f3f1eb, bottom: #dbd8ce, line: 1px, line-top: #ffffff, line-bottom: #a3a097, shade: #00000066, shade-y: 2px, shade-blur: 5px },
+                well: { top: #1a1917, bottom: #211f1d, line: 1px, line-top: #131211, line-bottom: #3b3a36 },
+                pick: { top: #4a4843, bottom: #3b3935, line: 1px, line-top: #5d5b54, line-bottom: #22211f, shade: #00000066, shade-y: 1px, shade-blur: 3px },
+            },
+        },
+        // ------------------------------------------------------------ Dot Matrix
+        {
+            id: "dot-matrix", name: "Dot Matrix", note: "Black, white, and red where it matters",
+            appearance: 0, face: Face.dots, slider: Face.dots, switch: Face.dots, tabs: Face.dots, nav: Face.dots, play: Face.dots, row: Face.dots, caption: Face.dots, scene: Face.dots, meter: Face.dots,
+            icons: 1, filter: 8, curve: 1, pace: 0.55, bar-kind: 3, on: 1, wave: true,
+            shape: { frame: 24px, panel: 20px, ctl: -1px, card: 18px, row: 14px, nav: -1px, menu: 18px, art: 12px },
+            room: { top: 48px, gap: 12px, side: 232px, bar: 88px, full: false, controls: 124px },
+            type: { body: "Inter", display: "Liquify Dots", digits: "Liquify Dots", title-size: 42px, title-weight: 400, title-spacing: 0px, section-size: 24px, section-weight: 400 },
+            dark: {
+                text: #ffffff, text-2: #c4c4c4, text-3: #969696, text-4: #5c5c5c, accent: #ffffff, on-accent: #000000, spot: #e0202a, danger: #ff3b3b,
+                fill-1: #ffffff12, fill-2: #ffffff1c, fill-3: #ffffff2e, line: #2e2e2e, base: #000000, page: #000000, scrim: #000000a6,
+                nav-on: #000000, tab-on: #000000, row-on: #242424, row-ink: #ffffff, track: #4a4a4a,
+                side: flat(#141414), panel: flat(#141414), bar: flat(#1a1a1a), deck: flat(#141414), fly: lined(#1a1a1a, #3a3a3a, 1px), note: lined(#1a1a1a, #3a3a3a, 1px),
+                card: flat(#141414), ctl: lined(#00000000, #5c5c5c, 1px), lit: flat(#ffffff), well: lined(#0d0d0d, #3a3a3a, 1px), pick: flat(#ffffff),
+            },
+            light: {
+                text: #000000, text-2: #3d3d3d, text-3: #5f5f5f, text-4: #9c9c9c, accent: #000000, on-accent: #ffffff, spot: #d71921, danger: #c4121a,
+                fill-1: #0000000d, fill-2: #00000014, fill-3: #00000024, line: #d0d0d0, base: #ededed, page: #ededed, scrim: #00000066,
+                nav-on: #ffffff, tab-on: #ffffff, row-on: #d8d8d8, row-ink: #000000, track: #b0b0b0,
+                side: flat(#ffffff), panel: flat(#ffffff), bar: flat(#ffffff), deck: flat(#ffffff), fly: lined(#ffffff, #c4c4c4, 1px), note: lined(#ffffff, #c4c4c4, 1px),
+                card: flat(#ffffff), ctl: lined(#00000000, #8a8a8a, 1px), lit: flat(#000000), well: lined(#f7f7f7, #c4c4c4, 1px), pick: flat(#000000),
+            },
+        },
+        // ------------------------------------------------------------ Baghdad Nights
+        {
+            id: "baghdad-nights", name: "Baghdad Nights", note: "Blue tilework and brass, after sunset",
+            appearance: 1, face: Face.tiles, slider: Face.tiles, switch: Face.tiles, tabs: Face.tiles, nav: Face.tiles, play: Face.tiles, row: Face.tiles, caption: Face.tiles, scene: Face.tiles, meter: Face.tiles,
+            curve: 2, pace: 1.1, bar-kind: 3,
+            shape: { frame: 18px, panel: 12px, ctl: 8px, card: 10px, row: 6px, nav: 6px, menu: 10px, art: 6px },
+            room: { top: 46px, gap: 12px, side: 236px, bar: 88px, full: false, controls: 112px },
+            type: { body: "Inter", display: "Noto Serif", digits: "Noto Serif", title-size: 35px, title-weight: 400, title-spacing: -0.2px, section-size: 20px, section-weight: 400 },
+            dark: {
+                text: #f4ecd9, text-2: #cfcab9, text-3: #a3a7ae, text-4: #66708a, accent: #e2b765, on-accent: #1a1405, spot: #e2b765, danger: #ff9c84,
+                fill-1: #e2b76512, fill-2: #e2b76520, fill-3: #e2b76536, line: #e2b76533, base: #071534, page: #00000000, scrim: #020817b0,
+                nav-on: #f8e3b4, tab-on: #1a1405, row-on: #0f6f7a66, row-ink: #ffffff, track: #34507f,
+                side: { top: #0c2250f2, bottom: #081a40f2, line: 1px, line-top: #e2b765, line-bottom: #9a7432, twin: #e2b76552, shade: #00000080, shade-y: 8px, shade-blur: 24px }, panel: { top: #0c2250f2, bottom: #081a40f2, line: 1px, line-top: #e2b765, line-bottom: #9a7432, twin: #e2b76552, shade: #00000080, shade-y: 8px, shade-blur: 24px },
+                bar: { top: #0f2858f5, bottom: #0a1e49f5, line: 1px, line-top: #e2b765, line-bottom: #9a7432, twin: #e2b76552, shade: #00000080, shade-y: 8px, shade-blur: 24px },
+                deck: { top: #0f2858f5, bottom: #0a1e49f5, line: 1px, line-top: #e2b765, line-bottom: #9a7432, twin: #e2b76552, shade: #00000099, shade-y: 10px, shade-blur: 28px },
+                fly: { top: #112b5e, bottom: #0c2250, line: 1px, line-top: #e2b765, line-bottom: #9a7432, shade: #00000099, shade-y: 8px, shade-blur: 20px },
+                note: { top: #0f6f7a, bottom: #0b5560, line: 1px, line-top: #e2b765, line-bottom: #9a7432, shade: #00000099, shade-y: 8px, shade-blur: 20px },
+                card: { top: #0d2453e6, bottom: #0a1e49e6, line: 1px, line-top: #e2b76559, line-bottom: #e2b76533 },
+                ctl: { top: #14326b, bottom: #0d2453, line: 1px, line-top: #e2b765b0, line-bottom: #9a7432b0 },
+                lit: { top: #f0cd84, bottom: #c08f3b, line: 1px, line-top: #ffe9b8, line-bottom: #7d5a20 },
+                well: { top: #061330, bottom: #0a1b41, line: 1px, line-top: #e2b76566, line-bottom: #e2b76540 },
+                pick: { top: #e9c274, bottom: #c9993f },
+            },
+        },
+        // ------------------------------------------------------------ Lights Out
+        {
+            id: "lights-out", name: "Lights Out", note: "Black. Then type",
+            appearance: 1, face: Face.bare, slider: Face.bare, switch: Face.bare, tabs: Face.bare, nav: Face.bare, play: Face.bare, row: Face.bare, caption: Face.bare, scene: Face.bare, meter: Face.bare,
+            icons: 1, curve: 1, pace: 0.8, bar-kind: 3,
+            shape: { frame: 20px, panel: 0px, ctl: -1px, card: 0px, row: 0px, nav: 0px, menu: 12px, art: 0px },
+            room: { top: 48px, gap: 0px, side: 214px, bar: 88px, full: true, controls: 120px },
+            type: { body: "Inter", display: "Inter Display", digits: "Inter", title-size: 52px, title-weight: 300, title-spacing: -1.6px, section-size: 22px, section-weight: 300 },
+            dark: {
+                text: #ffffff, text-2: #b4b4b4, text-3: #858585, text-4: #484848, accent: #ffffff, on-accent: #000000, spot: #ffffff, danger: #ff8f8f,
+                fill-1: #00000000, fill-2: #00000000, fill-3: #ffffff12, line: #00000000, base: #000000, page: #000000, scrim: #000000c0,
+                nav-on: #ffffff, tab-on: #ffffff, row-on: #00000000, row-ink: #ffffff, track: #2e2e2e,
+                panel: flat(#000000), bar: flat(#000000), deck: flat(#00000000), fly: flat(#121212), note: flat(#121212),
+                card: flat(#00000000), ctl: flat(#00000000), lit: flat(#ffffff), well: flat(#00000000), pick: flat(#00000000),
+            },
+        },
+    ];
+    pure public function is-dark(look: Look, chosen: bool) -> bool { return look.appearance == 1 || (look.appearance == 0 && chosen); }
+    pure public function tone(look: Look, dark: bool) -> Tone {
+        return look.appearance == 1 ? look.dark : look.appearance == 2 ? look.light : dark ? look.dark : look.light;
+    }
+}
+
+// What a surface is, for its material and its corners.
+export enum Part { side, panel, bar, deck, fly, note, card, ctl, lit, well, pick }
+
+// The look that's on, as the interface reads it. `index` is set by src/ui/themes.rs.
+export global Skin {
+    in-out property <int> index;
+    out property <Look> now: Looks.all[index];
+    // Liquid Glass: everything draws as it always has.
+    out property <bool> glass: index == 0;
+    out property <Tone> tone: Looks.tone(root.now, State.dark);
+    out property <Shape> shape: now.shape;
+    out property <Room> room: now.room;
+    out property <Type> type: now.type;
+    // (A phone's screen has no window round it.)
+    out property <length> top: State.touch ? 0px : room.top;
+    out property <length> gap: room.gap;
+    out property <length> border: State.touch || State.maximized ? 0px : room.window;
+    out property <length> bar-h: State.phone ? min(room.bar, 78px) : room.bar;
+    out property <bool> docked: room.full;
+    // Room under every page: its area ends above the player, or runs beneath it.
+    out property <bool> clear: !glass;
+    out property <length> foot: clear ? 28px : State.phone ? State.safe-bottom + 190px : bar-h + gap + 24px;
+    // Words that lie straight on the full player's scene.
+    out property <color> stage-ink: scene == Face.gloss || scene == Face.wood ? #f6e7cb : scene == Face.hills ? #ffffff : tone.text;
+    // The scroll bar's block.
+    out property <color> scroll-ink: now.face == Face.hills ? (State.dark ? #55617a : #b4c8f6) : now.face == Face.llama ? #6b7093 : tone.text-3;
+    out property <color> scroll-track: now.face == Face.hills ? (State.dark ? #1b1f28 : #eef2fc) : now.face == Face.llama ? #10121c : tone.fill-2;
+    // Things here have weight: covers throw a shadow.
+    out property <bool> solid: scene == Face.panes || scene == Face.gloss || scene == Face.hills || scene == Face.wood || scene == Face.ulm || scene == Face.tiles;
+    // A menu's entry under the pointer is lit like a selected row.
+    out property <bool> strong: now.face == Face.gloss || now.face == Face.hills || now.face == Face.llama || now.face == Face.tube;
+    out property <Face> slider: now.slider;
+    out property <Face> switch: now.switch;
+    out property <Face> tabs: now.tabs;
+    out property <Face> nav: now.nav;
+    out property <Face> play: now.play;
+    out property <Face> row: now.row;
+    out property <Face> caption: now.caption;
+    out property <Face> scene: now.scene;
+    out property <Face> meter: now.meter;
+    out property <Face> face: now.face;
+    out property <int> icons: now.icons;
+    out property <bool> jelly: now.jelly;
+    out property <bool> lift: now.lift;
+    out property <int> raised: now.raised;
+    out property <int> on: now.on;
+    pure public function plate(p: Part) -> Plate {
+        return p == Part.side ? tone.side : p == Part.panel ? tone.panel : p == Part.bar ? tone.bar : p == Part.deck ? tone.deck
+            : p == Part.fly ? tone.fly : p == Part.note ? tone.note : p == Part.card ? tone.card : p == Part.ctl ? tone.ctl
+            : p == Part.lit ? tone.lit : p == Part.well ? tone.well : tone.pick;
+    }
+    // Its corners; `size` is the smaller side, for the round ones.
+    pure public function corner(p: Part, size: length) -> length {
+        return p == Part.side ? (docked ? 0px : shape.panel) : p == Part.bar ? (docked ? 0px : shape.panel) : p == Part.panel || p == Part.deck ? shape.panel
+            : p == Part.fly || p == Part.note ? min(shape.menu, size / 2) : p == Part.card ? shape.card
+            : shape.ctl < 0px ? size / 2 : min(shape.ctl, size / 2);
+    }
+    out property <length> r-ctl: shape.ctl;
+    out property <length> r-row: shape.row;
+    out property <length> r-nav: shape.nav;
+    out property <length> r-menu: shape.menu;
+    out property <length> r-art: shape.art;
+}

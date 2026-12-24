@@ -11,6 +11,7 @@ pub(crate) mod interaction;
 mod net;
 mod nowplaying;
 mod pages;
+mod themes;
 mod updates;
 pub(crate) mod visualizer;
 /// The window's frame on the desktop (ui/app.slint AppWindow `framed`): KWin's shadow around
@@ -18,24 +19,24 @@ pub(crate) mod visualizer;
 /// window on, the blur behind it in its shape. Set when that changes, not on every resize.
 #[cfg(target_os = "linux")]
 pub(crate) fn frame(window: &winit::window::Window, mini: bool, translucent: bool) {
-    /// The window's corner radius in ui/app.slint (AppWindow frame-r).
-    const RADIUS: f64 = 36.0;
+    // The window's corner radius in ui/app.slint (AppWindow frame-r).
+    let radius = themes::CORNER.load(std::sync::atomic::Ordering::Relaxed) as f64;
     thread_local! {
-        static LAST: std::cell::RefCell<Option<(bool, bool, Option<crate::system::window_glass::Shape>)>> = const { std::cell::RefCell::new(None) };
+        static LAST: std::cell::RefCell<Option<(bool, bool, f64, Option<crate::system::window_glass::Shape>)>> = const { std::cell::RefCell::new(None) };
     }
     let framed = !mini && !window.is_maximized() && window.fullscreen().is_none();
     let size = window.inner_size().to_logical::<f64>(window.scale_factor());
-    let blur = (translucent && !mini).then(|| (0.0, 0.0, size.width, size.height, if framed { RADIUS } else { 0.0 }));
-    let now = (mini, framed, blur);
+    let blur = (translucent && !mini).then(|| (0.0, 0.0, size.width, size.height, if framed { radius } else { 0.0 }));
+    let now = (mini, framed, radius, blur);
     let before = LAST.with(|l| l.replace(Some(now)));
-    if before.is_some_and(|(m, f, _)| m == mini && f == framed) {
+    if before.is_some_and(|(m, f, r, _)| m == mini && f == framed && r == radius) {
         // (Only the blur's shape follows a resize.)
-        if before.is_some_and(|(_, _, b)| b != blur) && blur.is_some() {
+        if before.is_some_and(|(_, _, _, b)| b != blur) && blur.is_some() {
             crate::system::window_glass::set(window, blur);
         }
         return;
     }
-    crate::system::window_glass::shadow(window, framed.then_some(RADIUS));
+    crate::system::window_glass::shadow(window, framed.then_some(radius));
     if !mini {
         crate::system::window_glass::set(window, blur);
     }
@@ -1344,6 +1345,26 @@ fn test_hooks(c: &mut Ctx) {
                             s.set_yt_signed_in(true);
                             s.set_yt_name(ss("AG"));
                         }
+                        // A theme by its id, as a click in the picker (or at once: theme-now).
+                        Some((how @ ("theme" | "theme-now"), id)) => {
+                            let all = ui.global::<slint_ui::Looks>().get_all();
+                            let i = all.iter().position(|l| l.id == id).unwrap_or(0);
+                            themes::pick(c, i, 640.0, 400.0);
+                            if how == "theme-now" {
+                                s.set_veil_on(false);
+                            }
+                        }
+                        Some(("appearance", v)) => s.invoke_set_appearance((v == "light") as i32),
+                        // A row's menu: menu:<list>:<row>:<x>:<y>.
+                        Some(("menu", at)) => {
+                            let p: Vec<&str> = at.split(':').collect();
+                            if let [list, row, x, y] = p[..] {
+                                let row = row.parse().unwrap_or(0);
+                                s.set_sel_list(ss(list));
+                                s.set_sel_index(row);
+                                s.invoke_row_menu(ss(list), row, x.parse().unwrap_or(0.0), y.parse().unwrap_or(0.0));
+                            }
+                        }
                         Some(("find", q)) => {
                             s.set_find(ss(q));
                             c.set_find(q);
@@ -1436,6 +1457,7 @@ fn test_hooks(c: &mut Ctx) {
                             "shuffle" => s.invoke_toggle_shuffle(),
                             "repeat" => s.invoke_cycle_repeat(),
                             "next" => s.invoke_next(),
+                            "new-playlist" => s.invoke_new_playlist(),
                             "login" => s.invoke_login(),
                             "recheck" => s.invoke_recheck_plan(),
                             "logout" => s.invoke_logout(),
@@ -1779,7 +1801,7 @@ pub(crate) fn clock_in(minutes: u64) -> String {
 /// Home's greeting: the season's with the Frozen look.
 pub(crate) fn home_greeting() -> &'static str {
     let (m, d, h) = local_time();
-    if crate::core::config::load_settings().frozen_theme { model::winter_greeting(m, d, h) } else { model::greeting(h) }
+    if crate::core::config::load_settings().winter() { model::winter_greeting(m, d, h) } else { model::greeting(h) }
 }
 
 pub fn shutdown() {

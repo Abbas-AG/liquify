@@ -99,6 +99,7 @@ impl<T: InterpolatedPropertyValue + Clone> PropertyValueAnimationData<T> {
         initial_velocity: f32,
     ) -> Self {
         let start_time = crate::animations::current_tick();
+        let details = crate::animations::house_motion(details); // LIQUIFY-PATCH
         let spring = Self::compute_spring(&details, &from_value, &to_value, initial_velocity);
         Self {
             from_value,

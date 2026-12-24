@@ -284,6 +284,10 @@ export global State {
     // Liquify Frozen's winter look (Settings → Display) and its snowfall.
     in property <bool> frozen: true;
     in property <bool> snowfall: true;
+    // ... as chosen: another theme than Liquid Glass leaves it out without forgetting it.
+    in property <bool> s-frozen;
+    // Dark as chosen (Settings, or the system), which a theme with only one may not follow.
+    in property <bool> s-dark: true;
     // Someone touched or pointed at Liquify in the last 20 s (the snow falls meanwhile).
     in-out property <bool> snow-awake: true;
     // The winter clock (seconds) the snowfall's timer moves on: the Christmas lights
@@ -557,6 +561,13 @@ export global State {
     callback pick-device(length, length);   // opens the device picker menu at x, y
     callback pick-bitrate(length, length);
     callback set-appearance(int);
+    // The theme (looks.slint `Looks.all`): pick one, the picture of the window as it was
+    // while the new one is uncovered, and from where.
+    callback set-theme(int, length, length);
+    in-out property <bool> veil-on;
+    in property <image> veil;
+    in property <length> veil-x;
+    in property <length> veil-y;
     callback set-toggle(string, bool);
     callback fx-band(int, float, bool);   // band, dB, final (false while dragging)
     callback fx-value(string, float, bool); // "bass" | "width" | "reverb-mix" | "reverb", value, final

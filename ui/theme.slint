@@ -1,45 +1,54 @@
 import { State } from "state.slint";
+import { Skin, Face } from "looks.slint";
 
 // ================================================================== Theme
-// One set of tokens for both appearances. Dark is the default; `State.dark`
+// One set of tokens for both appearances, of Liquid Glass or of the look that's on
+// (looks.slint). Dark is the default; `State.dark`
 // switches every colour, and the glass material's appearance with it.
 export global Theme {
     out property <bool> dark: State.dark;
-    out property <string> font: "Inter";
-    out property <string> display-font: "Inter Display";
+    out property <string> font: Skin.glass ? "Inter" : Skin.type.body;
+    out property <string> display-font: Skin.glass ? "Inter Display" : Skin.type.display;
+    // Times and counts.
+    out property <string> digit-font: Skin.glass ? "Inter" : Skin.type.digits;
+    // Words on a message (some themes print it the other way round).
+    out property <color> digit-ink: Skin.now.face == Face.llama ? accent : Skin.now.face == Face.dots ? text-2 : text-3;
+    out property <color> note-ink: Skin.now.face == Face.tonal ? base : text;
+    // Words on the button that matters.
+    out property <color> lit-ink: Skin.now.face == Face.hills ? text : Skin.now.face == Face.llama ? #ffffff : on-accent;
 
     // Text and icons
-    out property <color> text: dark ? #ffffff : #0d0e12;
-    out property <color> text-2: dark ? #ffffffb8 : #0d0e12b3;
-    out property <color> text-3: dark ? #ffffff80 : #0d0e1280;
-    out property <color> text-4: dark ? #ffffff4d : #0d0e124d;
+    out property <color> text: !Skin.glass ? Skin.tone.text : dark ? #ffffff : #0d0e12;
+    out property <color> text-2: !Skin.glass ? Skin.tone.text-2 : dark ? #ffffffb8 : #0d0e12b3;
+    out property <color> text-3: !Skin.glass ? Skin.tone.text-3 : dark ? #ffffff80 : #0d0e1280;
+    out property <color> text-4: !Skin.glass ? Skin.tone.text-4 : dark ? #ffffff4d : #0d0e124d;
     // The artwork's colour, kept legible: lighter in dark, deeper in light.
     // Light: the same hue, deeper and richer, to read on white (and white on it): about 4:1.
-    out property <color> accent: dark ? State.accent
+    out property <color> accent: !Skin.glass ? Skin.tone.accent : dark ? State.accent
         : hsv(State.accent.to-hsv().hue, min(1, State.accent.to-hsv().saturation * 1.6), State.accent.to-hsv().value * 0.58);
-    out property <color> on-accent: dark ? #0b0c12 : #ffffff;
-    out property <color> danger: dark ? #ff6b7a : #d92d45;
+    out property <color> on-accent: !Skin.glass ? Skin.tone.on-accent : dark ? #0b0c12 : #ffffff;
+    out property <color> danger: !Skin.glass ? Skin.tone.danger : dark ? #ff6b7a : #d92d45;
 
     // Fills over the backdrop: hover, selection, pressed; hairlines.
-    out property <color> fill-1: dark ? #ffffff0d : #0d0e120a;
-    out property <color> fill-2: dark ? #ffffff17 : #0d0e1212;
-    out property <color> fill-3: dark ? #ffffff24 : #0d0e121c;
-    out property <color> separator: dark ? #ffffff14 : #0d0e1214;
-    out property <color> rim: dark ? #ffffff1f : #ffffff99;
+    out property <color> fill-1: !Skin.glass ? Skin.tone.fill-1 : dark ? #ffffff0d : #0d0e120a;
+    out property <color> fill-2: !Skin.glass ? Skin.tone.fill-2 : dark ? #ffffff17 : #0d0e1212;
+    out property <color> fill-3: !Skin.glass ? Skin.tone.fill-3 : dark ? #ffffff24 : #0d0e121c;
+    out property <color> separator: !Skin.glass ? Skin.tone.line : dark ? #ffffff14 : #0d0e1214;
+    out property <color> rim: !Skin.glass ? Skin.tone.line : dark ? #ffffff1f : #ffffff99;
     out property <color> shadow: dark ? #00000070 : #1b1e2a2e;
-    out property <color> scrim: dark ? #00000080 : #0d0e1240;
+    out property <color> scrim: !Skin.glass ? Skin.tone.scrim : dark ? #00000080 : #0d0e1240;
 
     // Solid stand-ins for glass under Reduce Transparency.
-    out property <color> solid: dark ? State.base.mix(#ffffff, 0.92) : #f4f5f8;
-    out property <color> solid-2: dark ? State.base.mix(#ffffff, 0.86) : #ffffff;
+    out property <color> solid: !Skin.glass ? Skin.tone.panel.top : dark ? State.base.mix(#ffffff, 0.92) : #f4f5f8;
+    out property <color> solid-2: !Skin.glass ? Skin.tone.ctl.top : dark ? State.base.mix(#ffffff, 0.86) : #ffffff;
 
     // Surfaces the backdrop is made of.
-    out property <color> base: dark ? State.base : State.base.mix(#f3f4f8, 0.12);
+    out property <color> base: !Skin.glass ? Skin.tone.base : dark ? State.base : State.base.mix(#f3f4f8, 0.12);
 
-    out property <length> r-xl: 30px;
-    out property <length> r-lg: 22px;
-    out property <length> r-md: 14px;
-    out property <length> r-sm: 10px;
+    out property <length> r-xl: Skin.glass ? 30px : Skin.shape.panel;
+    out property <length> r-lg: Skin.glass ? 22px : Skin.shape.card;
+    out property <length> r-md: Skin.glass ? 14px : min(14px, Skin.shape.card);
+    out property <length> r-sm: Skin.glass ? 10px : min(10px, Skin.shape.card);
 }
 
 // ================================================================== Motion
@@ -55,7 +64,9 @@ export global Theme {
 // app's setting or the system's) removes springs and travel: durations are
 // zero and only short fades remain.
 export global Motion {
-    out property <bool> full: !State.reduce-motion;
+    out property <bool> full: !State.reduce-motion && (Skin.glass || Skin.now.pace > 0);
+    // Nothing may move, not even to say it's busy (electronic paper).
+    out property <bool> still: !Skin.glass && Skin.now.pace <= 0;
     // Under a finger the material sits where the finger is: no trailing.
     // A phone also moves a little quicker: the same springs, ~20 % shorter
     // (a finger expects the screen to keep up with it).
@@ -72,59 +83,59 @@ export global Motion {
 }
 
 export global Icons {
-    out property <image> home: @image-url("icons/home.svg");
-    out property <image> search: @image-url("icons/search.svg");
-    out property <image> library: @image-url("icons/library.svg");
-    out property <image> playlist: @image-url("icons/playlist.svg");
-    out property <image> album: @image-url("icons/album.svg");
-    out property <image> artist: @image-url("icons/artist.svg");
-    out property <image> settings: @image-url("icons/settings.svg");
-    out property <image> local: @image-url("icons/local.svg");
-    out property <image> play: @image-url("icons/play.svg");
-    out property <image> pause: @image-url("icons/pause.svg");
-    out property <image> next: @image-url("icons/next.svg");
-    out property <image> prev: @image-url("icons/prev.svg");
-    out property <image> shuffle: @image-url("icons/shuffle.svg");
-    out property <image> repeat: @image-url("icons/repeat.svg");
-    out property <image> repeat-one: @image-url("icons/repeat-one.svg");
-    out property <image> volume: @image-url("icons/volume.svg");
-    out property <image> volume-low: @image-url("icons/volume-low.svg");
-    out property <image> mute: @image-url("icons/mute.svg");
-    out property <image> queue: @image-url("icons/queue.svg");
-    out property <image> lyrics: @image-url("icons/lyrics.svg");
-    out property <image> heart: @image-url("icons/heart.svg");
-    out property <image> heart-fill: @image-url("icons/heart-fill.svg");
-    out property <image> back: @image-url("icons/back.svg");
-    out property <image> forward: @image-url("icons/forward.svg");
-    out property <image> chevron-down: @image-url("icons/chevron-down.svg");
-    out property <image> chevron-right: @image-url("icons/chevron-right.svg");
-    out property <image> edit: @image-url("icons/edit.svg");
-    out property <image> trash: @image-url("icons/trash.svg");
-    out property <image> grip: @image-url("icons/grip.svg");
-    out property <image> more: @image-url("icons/more.svg");
-    out property <image> note: @image-url("icons/note.svg");
-    out property <image> folder: @image-url("icons/folder.svg");
-    out property <image> plus: @image-url("icons/plus.svg");
-    out property <image> close: @image-url("icons/close.svg");
-    out property <image> minimize: @image-url("icons/minimize.svg");
-    out property <image> maximize: @image-url("icons/maximize.svg");
-    out property <image> restore: @image-url("icons/restore.svg");
-    out property <image> refresh: @image-url("icons/refresh.svg");
-    out property <image> mini: @image-url("icons/mini.svg");
-    out property <image> expand: @image-url("icons/expand.svg");
-    out property <image> globe: @image-url("icons/globe.svg");
+    out property <image> home: Skin.icons == 0 ? @image-url("icons/home.svg") : Skin.icons == 1 ? @image-url("icons/thin/home.svg") : Skin.icons == 2 ? @image-url("icons/bold/home.svg") : @image-url("icons/hard/home.svg");
+    out property <image> search: Skin.icons == 0 ? @image-url("icons/search.svg") : Skin.icons == 1 ? @image-url("icons/thin/search.svg") : Skin.icons == 2 ? @image-url("icons/bold/search.svg") : @image-url("icons/hard/search.svg");
+    out property <image> library: Skin.icons == 0 ? @image-url("icons/library.svg") : Skin.icons == 1 ? @image-url("icons/thin/library.svg") : Skin.icons == 2 ? @image-url("icons/bold/library.svg") : @image-url("icons/hard/library.svg");
+    out property <image> playlist: Skin.icons == 0 ? @image-url("icons/playlist.svg") : Skin.icons == 1 ? @image-url("icons/thin/playlist.svg") : Skin.icons == 2 ? @image-url("icons/bold/playlist.svg") : @image-url("icons/hard/playlist.svg");
+    out property <image> album: Skin.icons == 0 ? @image-url("icons/album.svg") : Skin.icons == 1 ? @image-url("icons/thin/album.svg") : Skin.icons == 2 ? @image-url("icons/bold/album.svg") : @image-url("icons/hard/album.svg");
+    out property <image> artist: Skin.icons == 0 ? @image-url("icons/artist.svg") : Skin.icons == 1 ? @image-url("icons/thin/artist.svg") : Skin.icons == 2 ? @image-url("icons/bold/artist.svg") : @image-url("icons/hard/artist.svg");
+    out property <image> settings: Skin.icons == 0 ? @image-url("icons/settings.svg") : Skin.icons == 1 ? @image-url("icons/thin/settings.svg") : Skin.icons == 2 ? @image-url("icons/bold/settings.svg") : @image-url("icons/hard/settings.svg");
+    out property <image> local: Skin.icons == 0 ? @image-url("icons/local.svg") : Skin.icons == 1 ? @image-url("icons/thin/local.svg") : Skin.icons == 2 ? @image-url("icons/bold/local.svg") : @image-url("icons/hard/local.svg");
+    out property <image> play: Skin.icons == 0 ? @image-url("icons/play.svg") : Skin.icons == 1 ? @image-url("icons/thin/play.svg") : Skin.icons == 2 ? @image-url("icons/bold/play.svg") : @image-url("icons/hard/play.svg");
+    out property <image> pause: Skin.icons == 0 ? @image-url("icons/pause.svg") : Skin.icons == 1 ? @image-url("icons/thin/pause.svg") : Skin.icons == 2 ? @image-url("icons/bold/pause.svg") : @image-url("icons/hard/pause.svg");
+    out property <image> next: Skin.icons == 0 ? @image-url("icons/next.svg") : Skin.icons == 1 ? @image-url("icons/thin/next.svg") : Skin.icons == 2 ? @image-url("icons/bold/next.svg") : @image-url("icons/hard/next.svg");
+    out property <image> prev: Skin.icons == 0 ? @image-url("icons/prev.svg") : Skin.icons == 1 ? @image-url("icons/thin/prev.svg") : Skin.icons == 2 ? @image-url("icons/bold/prev.svg") : @image-url("icons/hard/prev.svg");
+    out property <image> shuffle: Skin.icons == 0 ? @image-url("icons/shuffle.svg") : Skin.icons == 1 ? @image-url("icons/thin/shuffle.svg") : Skin.icons == 2 ? @image-url("icons/bold/shuffle.svg") : @image-url("icons/hard/shuffle.svg");
+    out property <image> repeat: Skin.icons == 0 ? @image-url("icons/repeat.svg") : Skin.icons == 1 ? @image-url("icons/thin/repeat.svg") : Skin.icons == 2 ? @image-url("icons/bold/repeat.svg") : @image-url("icons/hard/repeat.svg");
+    out property <image> repeat-one: Skin.icons == 0 ? @image-url("icons/repeat-one.svg") : Skin.icons == 1 ? @image-url("icons/thin/repeat-one.svg") : Skin.icons == 2 ? @image-url("icons/bold/repeat-one.svg") : @image-url("icons/hard/repeat-one.svg");
+    out property <image> volume: Skin.icons == 0 ? @image-url("icons/volume.svg") : Skin.icons == 1 ? @image-url("icons/thin/volume.svg") : Skin.icons == 2 ? @image-url("icons/bold/volume.svg") : @image-url("icons/hard/volume.svg");
+    out property <image> volume-low: Skin.icons == 0 ? @image-url("icons/volume-low.svg") : Skin.icons == 1 ? @image-url("icons/thin/volume-low.svg") : Skin.icons == 2 ? @image-url("icons/bold/volume-low.svg") : @image-url("icons/hard/volume-low.svg");
+    out property <image> mute: Skin.icons == 0 ? @image-url("icons/mute.svg") : Skin.icons == 1 ? @image-url("icons/thin/mute.svg") : Skin.icons == 2 ? @image-url("icons/bold/mute.svg") : @image-url("icons/hard/mute.svg");
+    out property <image> queue: Skin.icons == 0 ? @image-url("icons/queue.svg") : Skin.icons == 1 ? @image-url("icons/thin/queue.svg") : Skin.icons == 2 ? @image-url("icons/bold/queue.svg") : @image-url("icons/hard/queue.svg");
+    out property <image> lyrics: Skin.icons == 0 ? @image-url("icons/lyrics.svg") : Skin.icons == 1 ? @image-url("icons/thin/lyrics.svg") : Skin.icons == 2 ? @image-url("icons/bold/lyrics.svg") : @image-url("icons/hard/lyrics.svg");
+    out property <image> heart: Skin.icons == 0 ? @image-url("icons/heart.svg") : Skin.icons == 1 ? @image-url("icons/thin/heart.svg") : Skin.icons == 2 ? @image-url("icons/bold/heart.svg") : @image-url("icons/hard/heart.svg");
+    out property <image> heart-fill: Skin.icons == 0 ? @image-url("icons/heart-fill.svg") : Skin.icons == 1 ? @image-url("icons/thin/heart-fill.svg") : Skin.icons == 2 ? @image-url("icons/bold/heart-fill.svg") : @image-url("icons/hard/heart-fill.svg");
+    out property <image> back: Skin.icons == 0 ? @image-url("icons/back.svg") : Skin.icons == 1 ? @image-url("icons/thin/back.svg") : Skin.icons == 2 ? @image-url("icons/bold/back.svg") : @image-url("icons/hard/back.svg");
+    out property <image> forward: Skin.icons == 0 ? @image-url("icons/forward.svg") : Skin.icons == 1 ? @image-url("icons/thin/forward.svg") : Skin.icons == 2 ? @image-url("icons/bold/forward.svg") : @image-url("icons/hard/forward.svg");
+    out property <image> chevron-down: Skin.icons == 0 ? @image-url("icons/chevron-down.svg") : Skin.icons == 1 ? @image-url("icons/thin/chevron-down.svg") : Skin.icons == 2 ? @image-url("icons/bold/chevron-down.svg") : @image-url("icons/hard/chevron-down.svg");
+    out property <image> chevron-right: Skin.icons == 0 ? @image-url("icons/chevron-right.svg") : Skin.icons == 1 ? @image-url("icons/thin/chevron-right.svg") : Skin.icons == 2 ? @image-url("icons/bold/chevron-right.svg") : @image-url("icons/hard/chevron-right.svg");
+    out property <image> edit: Skin.icons == 0 ? @image-url("icons/edit.svg") : Skin.icons == 1 ? @image-url("icons/thin/edit.svg") : Skin.icons == 2 ? @image-url("icons/bold/edit.svg") : @image-url("icons/hard/edit.svg");
+    out property <image> trash: Skin.icons == 0 ? @image-url("icons/trash.svg") : Skin.icons == 1 ? @image-url("icons/thin/trash.svg") : Skin.icons == 2 ? @image-url("icons/bold/trash.svg") : @image-url("icons/hard/trash.svg");
+    out property <image> grip: Skin.icons == 0 ? @image-url("icons/grip.svg") : Skin.icons == 1 ? @image-url("icons/thin/grip.svg") : Skin.icons == 2 ? @image-url("icons/bold/grip.svg") : @image-url("icons/hard/grip.svg");
+    out property <image> more: Skin.icons == 0 ? @image-url("icons/more.svg") : Skin.icons == 1 ? @image-url("icons/thin/more.svg") : Skin.icons == 2 ? @image-url("icons/bold/more.svg") : @image-url("icons/hard/more.svg");
+    out property <image> note: Skin.icons == 0 ? @image-url("icons/note.svg") : Skin.icons == 1 ? @image-url("icons/thin/note.svg") : Skin.icons == 2 ? @image-url("icons/bold/note.svg") : @image-url("icons/hard/note.svg");
+    out property <image> folder: Skin.icons == 0 ? @image-url("icons/folder.svg") : Skin.icons == 1 ? @image-url("icons/thin/folder.svg") : Skin.icons == 2 ? @image-url("icons/bold/folder.svg") : @image-url("icons/hard/folder.svg");
+    out property <image> plus: Skin.icons == 0 ? @image-url("icons/plus.svg") : Skin.icons == 1 ? @image-url("icons/thin/plus.svg") : Skin.icons == 2 ? @image-url("icons/bold/plus.svg") : @image-url("icons/hard/plus.svg");
+    out property <image> close: Skin.icons == 0 ? @image-url("icons/close.svg") : Skin.icons == 1 ? @image-url("icons/thin/close.svg") : Skin.icons == 2 ? @image-url("icons/bold/close.svg") : @image-url("icons/hard/close.svg");
+    out property <image> minimize: Skin.icons == 0 ? @image-url("icons/minimize.svg") : Skin.icons == 1 ? @image-url("icons/thin/minimize.svg") : Skin.icons == 2 ? @image-url("icons/bold/minimize.svg") : @image-url("icons/hard/minimize.svg");
+    out property <image> maximize: Skin.icons == 0 ? @image-url("icons/maximize.svg") : Skin.icons == 1 ? @image-url("icons/thin/maximize.svg") : Skin.icons == 2 ? @image-url("icons/bold/maximize.svg") : @image-url("icons/hard/maximize.svg");
+    out property <image> restore: Skin.icons == 0 ? @image-url("icons/restore.svg") : Skin.icons == 1 ? @image-url("icons/thin/restore.svg") : Skin.icons == 2 ? @image-url("icons/bold/restore.svg") : @image-url("icons/hard/restore.svg");
+    out property <image> refresh: Skin.icons == 0 ? @image-url("icons/refresh.svg") : Skin.icons == 1 ? @image-url("icons/thin/refresh.svg") : Skin.icons == 2 ? @image-url("icons/bold/refresh.svg") : @image-url("icons/hard/refresh.svg");
+    out property <image> mini: Skin.icons == 0 ? @image-url("icons/mini.svg") : Skin.icons == 1 ? @image-url("icons/thin/mini.svg") : Skin.icons == 2 ? @image-url("icons/bold/mini.svg") : @image-url("icons/hard/mini.svg");
+    out property <image> expand: Skin.icons == 0 ? @image-url("icons/expand.svg") : Skin.icons == 1 ? @image-url("icons/thin/expand.svg") : Skin.icons == 2 ? @image-url("icons/bold/expand.svg") : @image-url("icons/hard/expand.svg");
+    out property <image> globe: Skin.icons == 0 ? @image-url("icons/globe.svg") : Skin.icons == 1 ? @image-url("icons/thin/globe.svg") : Skin.icons == 2 ? @image-url("icons/bold/globe.svg") : @image-url("icons/hard/globe.svg");
     out property <image> instagram: @image-url("icons/instagram.svg");
-    out property <image> clock: @image-url("icons/clock.svg");
-    out property <image> logout: @image-url("icons/logout.svg");
-    out property <image> import: @image-url("icons/import.svg");
-    out property <image> speaker: @image-url("icons/speaker.svg");
-    out property <image> check: @image-url("icons/check.svg");
-    out property <image> sparkle: @image-url("icons/sparkle.svg");
-    out property <image> shuffle-smart: @image-url("icons/shuffle-smart.svg");
-    out property <image> bars: @image-url("icons/bars.svg");
-    out property <image> sidebar: @image-url("icons/sidebar.svg");
-    out property <image> cloud-off: @image-url("icons/cloud-off.svg");
-    out property <image> hourglass: @image-url("icons/hourglass.svg");
-    out property <image> sun: @image-url("icons/sun.svg");
-    out property <image> moon: @image-url("icons/moon.svg");
+    out property <image> clock: Skin.icons == 0 ? @image-url("icons/clock.svg") : Skin.icons == 1 ? @image-url("icons/thin/clock.svg") : Skin.icons == 2 ? @image-url("icons/bold/clock.svg") : @image-url("icons/hard/clock.svg");
+    out property <image> logout: Skin.icons == 0 ? @image-url("icons/logout.svg") : Skin.icons == 1 ? @image-url("icons/thin/logout.svg") : Skin.icons == 2 ? @image-url("icons/bold/logout.svg") : @image-url("icons/hard/logout.svg");
+    out property <image> import: Skin.icons == 0 ? @image-url("icons/import.svg") : Skin.icons == 1 ? @image-url("icons/thin/import.svg") : Skin.icons == 2 ? @image-url("icons/bold/import.svg") : @image-url("icons/hard/import.svg");
+    out property <image> speaker: Skin.icons == 0 ? @image-url("icons/speaker.svg") : Skin.icons == 1 ? @image-url("icons/thin/speaker.svg") : Skin.icons == 2 ? @image-url("icons/bold/speaker.svg") : @image-url("icons/hard/speaker.svg");
+    out property <image> check: Skin.icons == 0 ? @image-url("icons/check.svg") : Skin.icons == 1 ? @image-url("icons/thin/check.svg") : Skin.icons == 2 ? @image-url("icons/bold/check.svg") : @image-url("icons/hard/check.svg");
+    out property <image> sparkle: Skin.icons == 0 ? @image-url("icons/sparkle.svg") : Skin.icons == 1 ? @image-url("icons/thin/sparkle.svg") : Skin.icons == 2 ? @image-url("icons/bold/sparkle.svg") : @image-url("icons/hard/sparkle.svg");
+    out property <image> shuffle-smart: Skin.icons == 0 ? @image-url("icons/shuffle-smart.svg") : Skin.icons == 1 ? @image-url("icons/thin/shuffle-smart.svg") : Skin.icons == 2 ? @image-url("icons/bold/shuffle-smart.svg") : @image-url("icons/hard/shuffle-smart.svg");
+    out property <image> bars: Skin.icons == 0 ? @image-url("icons/bars.svg") : Skin.icons == 1 ? @image-url("icons/thin/bars.svg") : Skin.icons == 2 ? @image-url("icons/bold/bars.svg") : @image-url("icons/hard/bars.svg");
+    out property <image> sidebar: Skin.icons == 0 ? @image-url("icons/sidebar.svg") : Skin.icons == 1 ? @image-url("icons/thin/sidebar.svg") : Skin.icons == 2 ? @image-url("icons/bold/sidebar.svg") : @image-url("icons/hard/sidebar.svg");
+    out property <image> cloud-off: Skin.icons == 0 ? @image-url("icons/cloud-off.svg") : Skin.icons == 1 ? @image-url("icons/thin/cloud-off.svg") : Skin.icons == 2 ? @image-url("icons/bold/cloud-off.svg") : @image-url("icons/hard/cloud-off.svg");
+    out property <image> hourglass: Skin.icons == 0 ? @image-url("icons/hourglass.svg") : Skin.icons == 1 ? @image-url("icons/thin/hourglass.svg") : Skin.icons == 2 ? @image-url("icons/bold/hourglass.svg") : @image-url("icons/hard/hourglass.svg");
+    out property <image> sun: Skin.icons == 0 ? @image-url("icons/sun.svg") : Skin.icons == 1 ? @image-url("icons/thin/sun.svg") : Skin.icons == 2 ? @image-url("icons/bold/sun.svg") : @image-url("icons/hard/sun.svg");
+    out property <image> moon: Skin.icons == 0 ? @image-url("icons/moon.svg") : Skin.icons == 1 ? @image-url("icons/thin/moon.svg") : Skin.icons == 2 ? @image-url("icons/bold/moon.svg") : @image-url("icons/hard/moon.svg");
 }

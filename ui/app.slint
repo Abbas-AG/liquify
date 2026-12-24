@@ -1,10 +1,13 @@
 import { State, Card, Row, Section, LyricLine, MenuEntry, Choice } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
+import { ScrollBarLook } from "std-widgets.slint";
+import { Looks, Skin, Part, Face } from "looks.slint";
+import { PlateView, NavFace, TitleFace, CaptionFace, SceneFace, PageFace, MeterFace, Meter, FrameFace } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
 import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage, DownloadsPage } from "pages.slint";
 
-export { State, Theme, Icons }
+export { State, Theme, Icons, Looks, Skin }
 
 global Fmt {
     public pure function time(ms: int) -> string {
@@ -57,7 +60,7 @@ component BassLight inherits Rectangle {
     in property <length> size;
     in property <float> strength: 1.0;
     property <float> b: State.s-bass-viz && Motion.full ? State.bass : 0;
-    visible: b > 0.01;
+    visible: b > 0.01 && Skin.glass;
     Glow {
         cx: root.cx;
         cy: root.cy;
@@ -266,12 +269,15 @@ component Backdrop inherits Rectangle {
     // redrawn every frame anything moved, most of a phone's GPU time. The
     // layer is drawn again only when something in it changes.
     cache-rendering-hint: true;
-    background: State.translucent ? Theme.base.with-alpha(0.55) : Theme.base;
-    animate background { duration: Motion.slow-fade; }
+    background: State.translucent ? Theme.base.with-alpha(!Skin.glass ? 0 : 0.55) : Theme.base;
+    animate background { duration: Skin.glass ? Motion.slow-fade : 0ms; }
+    in property <bool> stage;
+    in property <length> taken;
+    if !Skin.glass: SceneFace { face: Skin.scene; tone: Skin.tone; stage: root.stage; taken: root.taken; }
     // default light when nothing is playing
     Rectangle {
         opacity: State.bg-has-art ? 0 : 1;
-        visible: self.opacity > 0;
+        visible: self.opacity > 0 && Skin.glass;
         animate opacity { duration: Motion.slow-fade; }
         background: State.frozen
             ? (Theme.dark
@@ -292,7 +298,7 @@ component Backdrop inherits Rectangle {
         image-fit: cover;
         image-rendering: smooth;
         opacity: State.bg-has-art && State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
-        visible: self.opacity > 0;
+        visible: self.opacity > 0 && Skin.glass;
         animate opacity { duration: 1100ms; easing: ease-in-out; }
     }
     Image {
@@ -302,13 +308,14 @@ component Backdrop inherits Rectangle {
         image-fit: cover;
         image-rendering: smooth;
         opacity: State.bg-has-art && !State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
-        visible: self.opacity > 0;
+        visible: self.opacity > 0 && Skin.glass;
         animate opacity { duration: 1100ms; easing: ease-in-out; }
     }
     // the light source the glass picks up
-    Glow { cx: parent.width * 0.2; cy: parent.height * 0.05; size: root.big * 0.8; light: State.accent; strength: Theme.dark ? 0.24 : 0.18; }
+    Glow { cx: parent.width * 0.2; cy: parent.height * 0.05; size: root.big * 0.8; light: State.accent; strength: !Skin.glass ? 0 : Theme.dark ? 0.24 : 0.18; }
     // legibility veil (an eased ramp: a kink in it showed as a band)
     Rectangle {
+        visible: Skin.glass;
         background: Theme.dark
             ? @linear-gradient(180deg, #00000014 0%, #0000001c 20%, #0000002d 40%, #00000044 60%, #0000005f 80%, #00000080 100%)
             : @linear-gradient(180deg, #ffffff8c 0%, #ffffff95 20%, #ffffffa0 40%, #ffffffac 60%, #ffffffb9 80%, #ffffffc7 100%);
@@ -317,6 +324,7 @@ component Backdrop inherits Rectangle {
     Image {
         width: parent.width;
         height: parent.height;
+        visible: Skin.glass || Skin.scene == Face.panes || Skin.scene == Face.tiles || (Skin.scene == Face.hills && root.stage);
         source: State.grain;
         horizontal-tiling: repeat;
         vertical-tiling: repeat;
@@ -339,7 +347,7 @@ component DetailLight inherits Rectangle {
     property <length> top: -State.d-scrolled;
     property <color> tint: State.d-tint;
     animate tint { duration: Motion.slow-fade; }
-    visible: k > 0.002 && top > -header-h - 260px;
+    visible: k > 0.002 && top > -header-h - 260px && Skin.glass;
     Rectangle {
         y: root.top - 40px;
         height: root.header-h + 100px;
@@ -372,21 +380,21 @@ component NavItem inherits Rectangle {
         accessible-label: root.label;
         clicked => { root.clicked(); }
         Rectangle {
-            transform-scale: ta.pressed ? 0.96 : 1.0;
+            transform-scale: ta.pressed && (Skin.glass || Skin.jelly) ? 0.96 : 1.0;
             animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
             Rectangle {
-                border-radius: 12px;
+                border-radius: Skin.glass ? 12px : Skin.r-nav < 0px ? self.height / 2 : min(Skin.r-nav, self.height / 2);
                 background: Theme.fill-1;
                 opacity: !root.selected && ta.has-hover ? 1 : 0;
                 animate opacity { duration: Motion.fade; }
             }
             Image {
-                x: root.collapsed ? (parent.width - self.width) / 2 : 12px;
+                x: root.collapsed ? (parent.width - self.width) / 2 : Skin.nav == Face.tonal ? 16px : 12px;
                 y: (parent.height - self.height) / 2;
                 source: root.icon;
                 width: 21px;
                 height: 21px;
-                colorize: root.selected ? Theme.accent : Theme.text;
+                colorize: root.selected ? (Skin.glass ? Theme.accent : Skin.tone.nav-on) : Theme.text;
                 opacity: root.selected ? 1 : ta.has-hover ? 0.95 : 0.72;
                 animate x { duration: Motion.sheet; easing: spring(0.12); }
                 animate opacity { duration: Motion.fade; }
@@ -398,7 +406,7 @@ component NavItem inherits Rectangle {
                 vertical-alignment: center;
                 font-size: 14.5px;
                 font-weight: root.selected ? 650 : 500;
-                color: root.selected ? Theme.text : Theme.text-2;
+                color: root.selected ? (Skin.glass ? Theme.text : Skin.tone.nav-on) : Theme.text-2;
                 overflow: elide;
                 opacity: root.collapsed ? 0 : 1;
                 animate opacity { duration: Motion.fade; }
@@ -465,12 +473,31 @@ component Sidebar inherits Rectangle {
     property <float> lens-stretch: max(0, (root.lens-bottom - root.lens-top - root.item-h) / root.item-h);
     GlassSurface {
         material: 2;
+        part: Part.side;
         radius: Theme.r-xl;
         elevated: true;
         specular: true;
     }
+    property <length> nav-end: root.top + 9 * (root.item-h + root.gap) + root.section + 28px;
+    // (Blue all round: the places lie in a pale box, and so does the account.)
+    if Skin.nav == Face.hills: Rectangle {
+        x: 8px; y: root.top - 8px; width: parent.width - 16px; height: root.nav-end - self.y;
+        PlateView { plate: Skin.tone.panel; radius: 4px; flat: true; }
+    }
+    if Skin.nav == Face.hills: Rectangle { x: 8px; y: parent.height - 68px; width: parent.width - 16px; height: 60px; PlateView { plate: Skin.tone.panel; radius: 4px; flat: true; } }
+    if Skin.nav == Face.llama: Rectangle { x: 8px; y: root.top - 6px; width: parent.width - 16px; height: root.nav-end - self.y + 2px; PlateView { plate: Skin.tone.well; flat: true; } }
+    if Skin.nav == Face.ulm || Skin.nav == Face.ink: Rectangle { x: parent.width - 1px; width: 1px; background: Skin.nav == Face.ink ? Theme.text : Theme.separator; }
+    if Skin.nav == Face.gloss || Skin.nav == Face.wood: Rectangle { x: parent.width - 1px; width: 1px; background: #00000070; }
+    if !Skin.glass && root.sel >= 0: NavFace { face: Skin.nav; tone: Skin.tone; x: 10px; width: parent.width - 20px; y: root.lens-top; height: root.lens-bottom - root.lens-top; }
+    if Meter.any && !root.collapsed && root.height - 76px - root.nav-end > 74px: MeterFace {
+        face: Skin.meter; tone: Skin.tone;
+        x: 16px;
+        width: parent.width - 32px;
+        height: min(Skin.meter == Face.wood ? 62px : 108px, root.height - 76px - root.nav-end - 14px);
+        y: root.height - 76px - self.height;
+    }
     // selection lens: Clear glass over the Regular panel
-    GlassMaterial {
+    if Skin.glass: GlassMaterial {
         width: (parent.width - 20px) * (1 - 0.08 * min(1, root.lens-stretch));
         x: (parent.width - self.width) / 2;
         y: root.lens-top;
@@ -558,7 +585,8 @@ component Sidebar inherits Rectangle {
             height: 52px;
             clicked => { if State.logged-in { State.settings-section = "account"; State.navigate("settings"); } else { State.login(); } }
             Rectangle {
-                border-radius: 16px;
+                border-radius: Skin.glass ? 16px : Skin.r-nav < 0px ? 20px : min(20px, Skin.r-nav);
+                visible: Skin.glass || (Skin.nav != Face.hills && Skin.nav != Face.bare && Skin.nav != Face.ink) || account.has-hover;
                 background: account.pressed ? Theme.fill-3 : account.has-hover ? Theme.fill-2 : Theme.fill-1;
                 animate background { duration: Motion.fade; }
             }
@@ -568,11 +596,11 @@ component Sidebar inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 border-radius: 16px;
-                background: @linear-gradient(135deg, State.accent 0%, State.accent.darker(0.45) 100%);
+                background: Skin.glass ? @linear-gradient(135deg, State.accent 0%, State.accent.darker(0.45) 100%) : Theme.accent;
                 animate x { duration: Motion.sheet; easing: spring(0.12); }
                 Text {
                     text: State.logged-in ? "♪" : "?";
-                    color: #0b0c12;
+                    color: Skin.glass ? #0b0c12 : Theme.on-accent;
                     font-weight: 800;
                     font-size: 14px;
                     opacity: State.logged-in && State.has-user-avatar ? 0 : 1;
@@ -638,6 +666,7 @@ component VolumeHover inherits Rectangle {
             width: root.pop-w;
             height: root.pop-h;
             radius: root.pop-h / 2;
+            part: Part.fly;
             material: 2;
             elevated: true;
             visible: root.open || self.fade > 0.01;
@@ -702,6 +731,7 @@ component PlayerBar inherits Rectangle {
     changed size-class => { root.report-width(); }
     GlassSurface {
         material: 2;
+        part: Part.bar;
         radius: min(Theme.r-xl, root.height / 2);
         elevated: true;
         specular: true;
@@ -811,8 +841,8 @@ component PlayerBar inherits Rectangle {
         }
     }
     HorizontalLayout {
-        padding-left: 10px;
-        padding-right: 14px;
+        padding-left: Skin.glass ? 10px : 14px;
+        padding-right: Skin.glass ? 14px : 18px;
         spacing: 14px;
         // track → opens Now Playing (with a mouse; on a touch screen the whole
         // card does, see `card` above)
@@ -830,9 +860,9 @@ component PlayerBar inherits Rectangle {
                     width: 54px;
                     height: 54px;
                     y: (parent.height - self.height) / 2;
-                    border-radius: 13px;
+                    border-radius: Skin.glass ? 13px : min(Skin.r-art, 9px);
                     drop-shadow-blur: 12px;
-                    drop-shadow-color: #00000059;
+                    drop-shadow-color: Skin.glass ? #00000059 : Skin.solid ? #0000003d : #00000000;
                     drop-shadow-offset-y: 4px;
                     background: Theme.base;
                     // the cover settles in on a spring when the track changes
@@ -906,7 +936,7 @@ component PlayerBar inherits Rectangle {
             }
             if root.size-class > 0: HorizontalLayout {
                 spacing: 10px;
-                Text { width: 40px; text: Fmt.time(bar.dragging ? bar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.text-3; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                Text { font-family: Theme.digit-font; width: 40px; text: Fmt.time(bar.dragging ? bar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.digit-ink; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
                 bar := GlassSlider {
                     label: "Position";
                     progress-slot: 1;
@@ -918,7 +948,7 @@ component PlayerBar inherits Rectangle {
                     bubble-text: Fmt.time(self.preview * State.np-duration-ms);
                     changed(v) => { State.seek(v * State.np-duration-ms); }
                 }
-                Text { width: 40px; text: Fmt.time(State.np-duration-ms); color: Theme.text-3; font-size: 11.5px; vertical-alignment: center; }
+                Text { font-family: Theme.digit-font; width: 40px; text: Fmt.time(State.np-duration-ms); color: Theme.digit-ink; font-size: 11.5px; vertical-alignment: center; }
             }
         }
         // extras
@@ -956,7 +986,13 @@ component PlayerBar inherits Rectangle {
         }
     }
     // progress along the bottom edge in compact mode
-    if root.size-class == 0: Rectangle {
+    // (Across the whole edge where the bar is part of the window.)
+    if root.size-class == 0 && !Skin.glass && Skin.docked: Rectangle {
+        x: 0; y: 0; height: 2px;
+        background: Theme.separator;
+        Rectangle { x: 0; width: parent.width * root.progress; background: Skin.tone.spot; }
+    }
+    if root.size-class == 0 && (Skin.glass || !Skin.docked): Rectangle {
         x: 24px;
         y: parent.height - 5px;
         width: (parent.width - 48px) * root.progress;
@@ -992,8 +1028,8 @@ component LyricsPanel inherits Rectangle {
                 height: root.line-h;
                 text: l.text == "" ? "♪" : l.text;
                 font-family: Theme.display-font;
-                font-size: 22px;
-                font-weight: 750;
+                font-size: Skin.now.face == Face.llama ? 20px : 22px;
+                font-weight: Skin.glass ? 750 : Skin.type.section-weight;
                 wrap: word-wrap;
                 overflow: elide;
                 vertical-alignment: center;
@@ -1097,8 +1133,8 @@ component QueuePanel inherits Rectangle {
             if root.from >= 0 && root.from < State.queue-rows.length: ghost := Rectangle {
                 y: clamp(root.at - root.held, 0px, (State.queue-rows.length - 1) * 56px);
                 height: 56px;
-                border-radius: 12px;
-                background: Theme.dark ? #2b2e3a : #ffffff;
+                border-radius: Skin.glass ? 12px : Skin.r-row;
+                background: !Skin.glass ? Skin.tone.fly.top.with-alpha(1) : Theme.dark ? #2b2e3a : #ffffff;
                 drop-shadow-blur: 18px;
                 drop-shadow-offset-y: 5px;
                 drop-shadow-color: #00000059;
@@ -1129,7 +1165,7 @@ component NowPlaying inherits Rectangle {
     property <length> ctl-h: State.phone ? ctl.preferred-height : 264px;
     property <length> art-size: max(140px, narrow
         ? min(self.width - 80px, self.height - 80px - ctl-h - 60px)
-        : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px));
+        : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px) - (Skin.glass ? 0px : root.drop));
     property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
     // Swiping the cover (touch): left for the next song, right for the previous.
     // The covers sit on a strip a cover's width + 28 px apart; the ones either
@@ -1143,6 +1179,7 @@ component NowPlaying inherits Rectangle {
     // the cover flies off and the new one comes in from the other side.
     // When the song's own cover arrives, the strip goes back to rest in the
     // same frame, under the same picture.
+    property <length> cover-r: Skin.glass ? Theme.r-xl : Skin.now.face == Face.tonal ? 44px : Skin.r-art;
     property <length> swipe-dx;
     property <bool> swipe-held;
     property <int> swipe-commit;   // after a swipe: 1 on to the next cover, -1 the previous
@@ -1259,10 +1296,14 @@ component NowPlaying inherits Rectangle {
     Timer { interval: 2500ms; running: root.swipe-commit != 0; triggered => { root.end-swipe(); } }
 
     TouchArea { }   // the sheet takes clicks on its backdrop
+    // Room for the grab bar, or for another theme's title bar, which lies over this.
+    property <length> drop: State.phone ? 0px : Skin.glass ? 18px : Skin.top;
     Backdrop {
+        stage: true;
+        taken: root.panel ? 450px : 0px;
         intensity: 1.0;
         // a deeper wash of the artwork's colour behind the cover
-        Glow { cx: parent.width / 2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.8; light: State.accent; strength: Theme.dark ? 0.28 : 0.22; }
+        Glow { cx: parent.width / 2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.8; light: State.accent; strength: !Skin.glass ? 0 : Theme.dark ? 0.28 : 0.22; }
     }
     // The bass visualizer: the cover's light swells with the beat.
     BassLight { cx: parent.width / 2; cy: main.y + art.y + art.height / 2; size: max(root.art-size * 2.4, min(parent.width, parent.height)); strength: 1.25; }
@@ -1278,18 +1319,18 @@ component NowPlaying inherits Rectangle {
     // header (on a phone, beneath the status bar)
     HorizontalLayout {
         // (A computer: below the window's grab bar, which stays over the full player.)
-        y: 16px + State.safe-top + (State.phone ? 0px : 18px);
+        y: (Skin.glass || State.phone ? 16px : 12px) + State.safe-top + root.drop;
         height: 44px;
         padding-left: 18px;
         // (Clear of the window's own buttons, top right.)
-        padding-right: State.phone ? 18px : State.chrome-right;
+        padding-right: State.phone || !Skin.glass ? 18px : State.chrome-right;
         spacing: 10px;
         GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.chevron-down; icon-size: 20px; clicked => { State.np-expanded = false; } }
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            Text { text: "PLAYING FROM"; color: Theme.text-3; font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
-            Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? "YouTube Music" : "Liquify"; color: Theme.text; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
+            Text { text: "PLAYING FROM"; color: Skin.stage-ink == Theme.text ? Theme.text-3 : Skin.stage-ink.with-alpha(0.8); font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
+            Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? "YouTube Music" : "Liquify"; color: Skin.glass ? Theme.text : Skin.stage-ink; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
         }
         // The mini player is a small desktop window: on a phone, an empty place
         // keeps the title centred.
@@ -1299,7 +1340,7 @@ component NowPlaying inherits Rectangle {
 
     main := Rectangle {
         x: 0;
-        y: 70px + State.safe-top + (State.phone ? 0px : 18px);
+        y: 70px + State.safe-top + root.drop;
         width: root.panel && !root.narrow ? parent.width - 450px : parent.width;
         height: parent.height - self.y - State.safe-bottom;
         animate width { duration: Motion.sheet; easing: spring(0.12); }
@@ -1326,15 +1367,15 @@ component NowPlaying inherits Rectangle {
             opacity: root.swipe-alpha;
             animate opacity { duration: root.swipe-enter || root.swipe-snap ? 0ms : root.swipe-blind ? root.swipe-ms * 0.8 : 300ms; easing: ease-out; }
             Rectangle {
-                border-radius: Theme.r-xl;
-                drop-shadow-blur: 60px;
-                drop-shadow-offset-y: 26px;
-                drop-shadow-color: Theme.dark ? #000000a6 : #1b1e2a52;
+                border-radius: root.cover-r;
+                drop-shadow-blur: Skin.glass ? 60px : 30px;
+                drop-shadow-offset-y: Skin.glass ? 26px : 10px;
+                drop-shadow-color: !Skin.glass ? (Skin.solid ? #00000080 : #00000000) : Theme.dark ? #000000a6 : #1b1e2a52;
                 background: Theme.base;
                 transform-scale: 0.86 + 0.14 * root.mid-now;
             }
             Rectangle {
-                border-radius: Theme.r-xl;
+                border-radius: root.cover-r;
                 clip: true;
                 transform-scale: 0.86 + 0.14 * root.mid-now;
                 if !State.np-has-art: Icon { source: Icons.note; width: parent.width * 0.3; height: self.width; tint: Theme.text-4; }
@@ -1380,9 +1421,9 @@ component NowPlaying inherits Rectangle {
                 }
             }
             Rectangle {
-                border-radius: Theme.r-xl;
-                border-width: 1px;
-                border-color: #ffffff21;
+                border-radius: root.cover-r;
+                border-width: Skin.now.face == Face.ink ? 2px : 1px;
+                border-color: Skin.now.face == Face.ink ? Theme.text : Skin.now.face == Face.tiles ? Theme.accent : #ffffff21;
                 transform-scale: 0.86 + 0.14 * root.mid-now;
             }
             // The covers either side, riding along with a swipe: invisible at rest,
@@ -1390,7 +1431,7 @@ component NowPlaying inherits Rectangle {
             // (Only while the strip is off rest: at rest the next one would peek in.)
             if State.touch && root.next-has && !root.swipe-blind: Rectangle {
                 x: root.pitch;
-                border-radius: Theme.r-xl;
+                border-radius: root.cover-r;
                 clip: true;
                 opacity: 0.55 + 0.45 * root.mid-next;
                 transform-scale: 0.86 + 0.14 * root.mid-next;
@@ -1399,7 +1440,7 @@ component NowPlaying inherits Rectangle {
             }
             if State.touch && root.prev-has && !root.swipe-blind: Rectangle {
                 x: -root.pitch;
-                border-radius: Theme.r-xl;
+                border-radius: root.cover-r;
                 clip: true;
                 opacity: 0.55 + 0.45 * root.mid-prev;
                 transform-scale: 0.86 + 0.14 * root.mid-prev;
@@ -1521,6 +1562,7 @@ component NowPlaying inherits Rectangle {
             animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
             width: min(parent.width - (State.phone ? 28px : 48px), 640px);
             height: ctl.preferred-height;
+            part: Part.deck;
             radius: Theme.r-xl;
             material: 2;
             elevated: true;
@@ -1535,7 +1577,7 @@ component NowPlaying inherits Rectangle {
                     VerticalLayout {
                         spacing: 3px;
                         alignment: end;
-                        TickerText { lines: State.phone ? 2 : 1; text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: root.art-dir; fg: Theme.text; font-family: Theme.display-font; font-size: State.phone ? 22px : 24px; font-weight: 800; letter-spacing: -0.3px; }
+                        TickerText { lines: State.phone ? 2 : 1; text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: root.art-dir; fg: Theme.text; font-family: Theme.display-font; font-size: Skin.now.face == Face.llama ? 20px : State.phone ? 22px : 24px; font-weight: Skin.glass ? 800 : Skin.type.section-weight; letter-spacing: -0.3px; }
                         artist := Tap {
                             height: artist-t.preferred-height;
                             active: State.np-has-artist;
@@ -1561,9 +1603,9 @@ component NowPlaying inherits Rectangle {
                         changed(v) => { State.seek(v * State.np-duration-ms); }
                     }
                     HorizontalLayout {
-                        Text { text: Fmt.time(pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.text-3; font-size: 12px; }
+                        Text { font-family: Theme.digit-font; text: Fmt.time(pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.digit-ink; font-size: 12px; }
                         Text { text: State.np-quality; color: Theme.text-3; font-size: 11.5px; horizontal-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        Text { text: "-" + Fmt.time(State.np-duration-ms - State.np-position-s * 1000); color: Theme.text-3; font-size: 12px; horizontal-alignment: right; }
+                        Text { font-family: Theme.digit-font; text: "-" + Fmt.time(State.np-duration-ms - State.np-position-s * 1000); color: Theme.digit-ink; font-size: 12px; horizontal-alignment: right; }
                     }
                 }
                 HorizontalLayout {
@@ -1610,11 +1652,23 @@ component NowPlaying inherits Rectangle {
         }
     }
 
+    // Meters either side of the cover, where there's room for them.
+    if Meter.any && !root.panel && !root.narrow && (root.width - root.art-size) / 2 > 260px: Rectangle {
+        for i in 2: MeterFace {
+            property <length> space: (root.width - root.art-size) / 2;
+            face: Skin.meter; tone: Skin.tone; only: i + 1;
+            width: min(260px, self.space - 100px);
+            height: Skin.meter == Face.wood ? self.width * 0.62 : min(220px, root.art-size * 0.6);
+            x: i == 0 ? (self.space - self.width) / 2 : root.width - (self.space + self.width) / 2;
+            y: main.y + art.y + (root.art-size - self.height) / 2;
+        }
+    }
+
     // side panel: lyrics / queue, sliding in on a spring
     side := GlassSurface {
         width: root.narrow ? parent.width - 32px : 420px;
-        height: parent.height - 96px - State.safe-top - State.safe-bottom - (State.phone ? 0px : 18px);
-        y: 78px + State.safe-top + (State.phone ? 0px : 18px);
+        height: parent.height - 96px - State.safe-top - State.safe-bottom - root.drop;
+        y: 78px + State.safe-top + root.drop;
         x: root.panel ? parent.width - self.width - 16px : parent.width + 40px;
         animate x { duration: Motion.sheet; easing: spring(0.14); }
         radius: Theme.r-xl;
@@ -1622,7 +1676,7 @@ component NowPlaying inherits Rectangle {
         elevated: true;
         visible: self.x < parent.width;
         // (Over a dark cover the light theme's grey words need a lighter ground.)
-        if root.narrow && !Theme.dark: Rectangle { border-radius: Theme.r-xl; background: Theme.base.with-alpha(0.7); }
+        if root.narrow && !Theme.dark && Skin.glass: Rectangle { border-radius: Theme.r-xl; background: Theme.base.with-alpha(0.7); }
         VerticalLayout {
             padding: 18px;
             spacing: 14px;
@@ -1668,8 +1722,13 @@ component WindowControls inherits Rectangle {
     property <length> c1: root.d / 2 + (root.d + root.gap);
     property <length> c2: root.d / 2 + 2 * (root.d + root.gap) - (root.d + root.gap) * (1 - root.boot);
     property <float> size: 0.55 + 0.45 * root.boot;
-    width: 3 * root.d + 2 * root.gap;
-    height: root.d;
+    width: Skin.glass ? 3 * root.d + 2 * root.gap : Skin.room.controls;
+    height: Skin.glass ? root.d : Skin.top;
+    if !Skin.glass: CaptionFace {
+        face: Skin.caption; tone: Skin.tone; maximized: State.maximized;
+        hot: min-t.has-hover ? 0 : max-t.has-hover ? 1 : close-t.has-hover ? 2 : -1;
+        down: min-t.pressed ? 0 : max-t.pressed ? 1 : close-t.pressed ? 2 : -1;
+    }
     // One shadow under the capsule.
     Rectangle {
         border-radius: root.d / 2;
@@ -1678,8 +1737,10 @@ component WindowControls inherits Rectangle {
         drop-shadow-offset-y: 8px;
         drop-shadow-color: Theme.dark ? #0000004d : #1b1e2a1f;
         opacity: root.boot;
+        visible: Skin.glass;
     }
     glass := GlassMaterial {
+        visible: Skin.glass;
         width: root.s0 * root.size;
         height: self.width;
         x: root.c0 - self.width / 2;
@@ -1711,6 +1772,7 @@ component WindowControls inherits Rectangle {
         y: (root.d - self.height) / 2;
         border-radius: self.width / 2;
         background: #e5484d;
+        visible: Skin.glass;
         opacity: close-t.pressed ? 1 : close-t.has-hover ? 0.88 : 0;
         animate opacity { duration: Motion.fade; }
     }
@@ -1724,6 +1786,7 @@ component WindowControls inherits Rectangle {
         width: 14px;
         height: 14px;
         source: b.icon;
+        visible: Skin.glass;
         opacity: root.boot;
         tint: i == 2 && (close-t.has-hover || close-t.pressed) ? #ffffff : Theme.text-2;
     }
@@ -1741,7 +1804,7 @@ component MiniPlayer inherits Rectangle {
     property <bool> shown;
     // Windows' own glass is the whole window, with its corners: the player is the window.
     property <length> inset: State.windows ? 0px : 10px;
-    property <length> radius: State.windows ? 8px : 26px;
+    property <length> radius: State.windows ? 8px : Skin.glass ? 26px : Skin.shape.panel;
     init => { shown = true; }
     // Behind the clear glass: the desktop, blurred by the system, through a light tint (more
     // of it where nothing blurs), and the song's light pulsing with its bass.
@@ -1755,8 +1818,8 @@ component MiniPlayer inherits Rectangle {
         opacity: root.shown ? 1 : 0;
         animate opacity { duration: Motion.slow-fade; }
         Rectangle {
-            background: Theme.dark ? #0b0d14 : #f2f4fa;
-            opacity: State.mini-blur ? (Theme.dark ? 0.34 : 0.4) : 0.84;
+            background: !Skin.glass ? Theme.base : Theme.dark ? #0b0d14 : #f2f4fa;
+            opacity: !Skin.glass ? 1 : State.mini-blur ? (Theme.dark ? 0.34 : 0.4) : 0.84;
             animate opacity { duration: Motion.slow-fade; }
         }
         BassLight { cx: parent.width * 0.2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.9; strength: 0.8; }
@@ -1767,6 +1830,7 @@ component MiniPlayer inherits Rectangle {
         width: parent.width - 2 * root.inset;
         height: parent.height - 2 * root.inset;
         radius: root.radius;
+        part: Part.deck;
         material: 2;
         interactive: true;
         elevated: true;
@@ -1789,10 +1853,10 @@ component MiniPlayer inherits Rectangle {
                 width: min(106px, root.height - 2 * root.inset - 24px);
                 height: self.width;
                 y: (parent.height - self.height) / 2;
-                border-radius: 18px;
+                border-radius: Skin.glass ? 18px : min(Skin.r-art, 18px);
                 drop-shadow-blur: 16px;
                 drop-shadow-offset-y: 4px;
-                drop-shadow-color: #00000070;
+                drop-shadow-color: Skin.glass || Skin.solid ? #00000070 : #00000000;
                 background: Theme.base;
                 Artwork { source: State.np-art; has-image: State.np-has-art; radius: 18px; shimmer: false; }
             }
@@ -1855,6 +1919,8 @@ component MiniPlayer inherits Rectangle {
             width: 64px;
             height: 30px;
             radius: 15px;
+            part: Part.ctl;
+            bare: !Skin.glass;
             material: 2;
             refraction: 8px;
             HorizontalLayout {
@@ -1886,13 +1952,14 @@ component ContextMenu inherits Rectangle {
         width: 36px + (root.width - 36px) * root.grow;
         height: 36px + (root.height - 36px) * root.grow;
         material: 2;
+        part: Part.fly;
         radius: 18px;
         elevated: true;
         fade: root.shown ? 1 : 0;
         animate fade { duration: 90ms; }
         Rectangle {
           clip: true;
-          border-radius: 18px;
+          border-radius: Skin.glass ? 18px : Skin.r-menu;
           // (More playlists than the window is tall: they scroll.)
           Flickable {
            width: root.width;
@@ -1907,15 +1974,16 @@ component ContextMenu inherits Rectangle {
             padding: 6px;
             for m[mi] in State.menu-entries: item := Tap {
                 accessible-label: m.label;
+                property <bool> strong: Skin.strong && (self.has-hover || self.pressed);
                 height: State.menu-item-h;
                 clicked => {
                     State.menu-open = false;
                     State.menu-pick(m.id);
                 }
                 Rectangle {
-                    border-radius: 11px;
-                    background: Theme.text;
-                    opacity: item.pressed ? 0.12 : item.has-hover ? 0.08 : 0;
+                    border-radius: Skin.glass ? 11px : min(11px, Skin.r-row);
+                    background: item.strong ? Skin.tone.row-on : Theme.text;
+                    opacity: item.strong ? 1 : item.pressed ? 0.12 : item.has-hover ? 0.08 : 0;
                     animate opacity { duration: 90ms; }
                 }
                 // the entries pour in one after another as the menu opens
@@ -1928,9 +1996,9 @@ component ContextMenu inherits Rectangle {
                     padding-left: 12px;
                     padding-right: 12px;
                     spacing: 12px;
-                    Icon { y: (parent.height - self.height) / 2; source: m.icon; width: 17px; height: 17px; tint: m.danger ? Theme.danger : Theme.text-2; }
-                    Text { text: m.label; color: m.danger ? Theme.danger : Theme.text; font-size: 13.5px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
-                    if m.checked: Icon { y: (parent.height - self.height) / 2; source: Icons.check; width: 15px; height: 15px; tint: Theme.accent; }
+                    Icon { y: (parent.height - self.height) / 2; source: m.icon; width: 17px; height: 17px; tint: item.strong ? Skin.tone.row-ink : m.danger ? Theme.danger : Theme.text-2; }
+                    Text { text: m.label; color: item.strong ? Skin.tone.row-ink : m.danger ? Theme.danger : Theme.text; font-size: 13.5px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    if m.checked: Icon { y: (parent.height - self.height) / 2; source: Icons.check; width: 15px; height: 15px; tint: item.strong ? Skin.tone.row-ink : Theme.accent; }
                 }
             }
            }
@@ -1956,7 +2024,14 @@ export component AppWindow inherits Window {
     // a glass rim and KWin's shadow (set from Rust). Windows rounds its own corners.
     // Round corners of its own (36 px), on Linux and on Windows alike (Windows' own were 8).
     property <bool> framed: !State.touch && !State.maximized;
-    property <length> frame-r: 36px;
+    // The scroll bar is Slint's own widget (vendored): it's told, not bound.
+    property <int> bar-kind: Skin.glass ? 0 : Skin.now.bar-kind;
+    property <color> bar-ink: Skin.scroll-ink;
+    property <color> bar-track: Skin.scroll-track;
+    changed bar-kind => { ScrollBarLook.kind = root.bar-kind; ScrollBarLook.still = Motion.still; }
+    changed bar-ink => { ScrollBarLook.ink = root.bar-ink; }
+    changed bar-track => { ScrollBarLook.track = root.bar-track; }
+    property <length> frame-r: Skin.glass ? 36px : Skin.shape.frame;
     background: State.translucent || State.mini-mode || root.framed ? transparent : Theme.base;
     default-font-family: Theme.font;
     default-font-size: 14px;
@@ -1987,7 +2062,7 @@ export component AppWindow inherits Window {
     // along the bottom, above the gesture bar, with the player bar over it.
     property <bool> phone: State.phone;
     property <length> nav-h: 66px;
-    property <length> nav-y: self.height - State.safe-bottom - root.nav-h - 8px;
+    property <length> nav-y: self.height - State.safe-bottom - root.nav-h - (Skin.glass || !Skin.docked ? 8px : 0px);
     // Switching to or from the mini player destroys the other layout, and
     // with it whatever had focus: hand focus back to the shortcut scope.
     property <bool> mini: State.mini-mode;
@@ -1997,9 +2072,10 @@ export component AppWindow inherits Window {
     changed over => { if self.over { keys.focus(); } }
 
     property <bool> collapsed: State.width-class < 2 || State.sidebar-pinned-compact;
-    property <length> side-w: collapsed ? 76px : 236px;
+    property <length> side-full: Skin.glass ? 236px : Skin.room.side;
+    property <length> side-w: collapsed ? 76px : root.side-full;
     animate side-w { duration: Motion.sheet; easing: spring(0.14); }
-    property <bool> settling: abs(root.side-w - (root.collapsed ? 76px : 236px)) > 0.5px;
+    property <bool> settling: abs(root.side-w - (root.collapsed ? 76px : root.side-full)) > 0.5px;
     // (The layers come back a moment after it stops: drawing them again costs a frame or
     // two, better spent once nothing moves.)
     changed settling => {
@@ -2070,7 +2146,7 @@ export component AppWindow inherits Window {
             Snowfall { covered: root.np-covers; }
 
             // The page's title row, where nothing else takes the press, moves the window too.
-            if !root.phone: TouchArea {
+            if !root.phone && Skin.glass: TouchArea {
                 x: content.x;
                 width: parent.width - self.x;
                 height: 84px;
@@ -2079,11 +2155,14 @@ export component AppWindow inherits Window {
                 }
             }
             // ----- pages (beneath the floating glass, which refracts them)
+            if !Skin.glass: PageFace { x: content.x; y: content.y; width: content.width; height: content.height; face: Skin.scene; tone: Skin.tone; clip: true; }
             content := Rectangle {
-                x: root.phone ? 0px : root.side-w + 12px;
-                y: root.phone ? State.safe-top : 0px;
-                width: parent.width - self.x;
-                height: parent.height - self.y;
+                // (Another theme: beside its sidebar, under its title bar, and above the player
+                // where that isn't something floating.)
+                x: root.phone ? 0px : Skin.glass ? root.side-w + 12px : Skin.border + root.side-w + 2 * Skin.gap;
+                y: root.phone ? State.safe-top : Skin.glass ? 0px : Skin.top;
+                width: parent.width - self.x - (Skin.glass || root.phone ? 0px : Skin.border + (Skin.clear ? Skin.gap : 0px));
+                height: !Skin.glass && Skin.clear ? player-bar.y - self.y - (Skin.docked ? 0px : 10px) : parent.height - self.y - (Skin.glass ? 0px : Skin.border);
                 clip: true;
                 page := Rectangle {
                     // Tabs swap at once (as a tab bar does); opening a list or going back
@@ -2109,32 +2188,34 @@ export component AppWindow inherits Window {
             }
 
             if !root.phone: Sidebar {
-                x: 12px;
-                y: 12px;
+                x: Skin.glass ? 12px : Skin.border + Skin.gap;
+                y: Skin.glass ? 12px : Skin.top;
                 transform-origin: { x: 0px, y: self.height / 2 };
                 transform-scale: 0.92 + 0.08 * root.boot;
                 width: root.side-w;
-                height: parent.height - 24px - (root.bar-class == 0 ? 92px : 0px);
+                height: Skin.glass ? parent.height - 24px - (root.bar-class == 0 ? 92px : 0px) : Skin.docked || root.bar-class == 0 ? player-bar.y - self.y - (Skin.docked ? 0px : Skin.gap) : parent.height - self.y - Skin.gap;
                 collapsed: root.collapsed;
             }
 
+            if root.phone && !Skin.glass && Skin.docked: PlateView { x: 0; y: root.nav-y; height: parent.height - self.y; plate: Skin.tone.bar; flat: true; }
             if root.phone: PhoneNav {
-                x: 10px;
+                x: Skin.glass || !Skin.docked ? 10px : 0px;
                 y: root.nav-y;
                 transform-origin: { x: self.width / 2, y: self.height };
                 transform-scale: 0.9 + 0.1 * root.boot;
-                width: parent.width - 20px;
+                width: parent.width - 2 * self.x;
                 height: root.nav-h;
             }
 
             player-bar := PlayerBar {
-                x: root.phone || root.bar-class == 0 ? 10px : content.x + 14px;
-                width: root.phone || root.bar-class == 0 ? parent.width - 20px : content.width - 30px;
-                height: root.phone ? 70px : 76px;
+                property <bool> across: !Skin.glass && Skin.docked;
+                x: self.across ? (root.phone ? 0px : Skin.border) : root.phone || root.bar-class == 0 ? 10px : Skin.glass ? content.x + 14px : content.x;
+                width: self.across ? parent.width - 2 * self.x : root.phone || root.bar-class == 0 ? parent.width - 20px : Skin.glass ? content.width - 30px : parent.width - self.x - Skin.gap;
+                height: Skin.glass ? (root.phone ? 70px : 76px) : Skin.bar-h;
                 // Always fully in the window (it used to wait below the edge
                 // until the first song, and looked cut off). On a phone it
                 // floats above the navigation bar.
-                y: root.phone ? root.nav-y - self.height - 8px : parent.height - self.height - 14px;
+                y: root.phone ? root.nav-y - self.height - (self.across ? 0px : 8px) : parent.height - self.height - (Skin.glass ? 14px : self.across ? Skin.border : Skin.gap);
                 animate y { duration: Motion.sheet; easing: spring(0.2); }
                 size-class: root.bar-class;
                 // The message (and on a phone the network pill) while out of the bar's middle.
@@ -2159,6 +2240,7 @@ export component AppWindow inherits Window {
             // and how far (a hairline along its foot), and Stop.
             GlassSurface {
                 property <bool> show: State.dl-visible;
+                part: Part.fly;
                 material: 2;
                 radius: 18px;
                 elevated: true;
@@ -2200,7 +2282,8 @@ export component AppWindow inherits Window {
             // Transparency it's a solid card of its own, as before.)
             toast := GlassSurface {
                 property <bool> show: State.toast-visible;
-                property <bool> liquid: !State.reduce-transparency;
+                property <bool> liquid: !State.reduce-transparency && Skin.glass;
+                part: Part.note;
                 // A phone gives a message the screen's width and a second line
                 // rather than cutting it short.
                 property <length> full-w: State.phone ? parent.width - 32px : min(parent.width - 60px, tl.preferred-width + 16px);
@@ -2233,13 +2316,13 @@ export component AppWindow inherits Window {
                     spacing: 8px;
                     Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: State.toast-error ? Theme.danger : Theme.accent; }
                     Text {
-                        text: State.toast; color: Theme.text; font-size: 13.5px; vertical-alignment: center;
+                        text: State.toast; color: Theme.note-ink; font-size: 13.5px; vertical-alignment: center;
                         horizontal-stretch: 1;
                         wrap: State.phone ? TextWrap.word-wrap : TextWrap.no-wrap;
                         overflow: State.phone ? TextOverflow.clip : TextOverflow.elide;
                     }
                     if State.toast-action != "": ActionButton { y: (parent.height - self.height) / 2; height: 34px; text: State.toast-action; primary: true; clicked => { State.toast-act(); } }
-                    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; size: 34px; icon-size: 13px; clicked => { State.dismiss-toast(); } }
+                    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; tint: Theme.note-ink; size: 34px; icon-size: 13px; clicked => { State.dismiss-toast(); } }
                 }
             }
 
@@ -2258,6 +2341,7 @@ export component AppWindow inherits Window {
                 width: min(parent.width - 140px, np-toast.preferred-width);
                 height: max(46px, np-toast.preferred-height);
                 radius: 23px;
+                part: Part.note;
                 material: 2;
                 elevated: true;
                 np-toast := HorizontalLayout {
@@ -2267,7 +2351,7 @@ export component AppWindow inherits Window {
                     padding-bottom: 6px;
                     spacing: 8px;
                     Text {
-                        text: State.toast; color: State.toast-error ? Theme.danger : Theme.text; font-size: 13.5px; vertical-alignment: center;
+                        text: State.toast; color: State.toast-error ? Theme.danger : Theme.note-ink; font-size: 13.5px; vertical-alignment: center;
                         horizontal-stretch: 1;
                         wrap: State.phone ? TextWrap.word-wrap : TextWrap.no-wrap;
                         overflow: State.phone ? TextOverflow.clip : TextOverflow.elide;
@@ -2278,7 +2362,7 @@ export component AppWindow inherits Window {
 
             // Over the pages and the full player alike. The grab bar: the top of the window moves it (twice quickly: maximize), as a title
             // bar does, and shows it: glass that blurs what scrolls beneath it, and a handle.
-            if !root.phone: grab := TouchArea {
+            if !root.phone && Skin.glass: grab := TouchArea {
                 x: State.np-expanded ? 0px : content.x;
                 width: parent.width - self.x;
                 height: 30px;
@@ -2303,6 +2387,20 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // Another theme's window: its edges and its title bar.
+            if !root.phone && !Skin.glass: FrameFace { face: Skin.scene; tone: Skin.tone; border: Skin.border; }
+            if !root.phone && !Skin.glass: TouchArea {
+                y: 0;
+                height: Skin.top;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+                }
+                TitleFace {
+                    face: Skin.caption; tone: Skin.tone; controls: Skin.room.controls + 8px;
+                    text: State.np-active && State.np-playing && root.full-w > 700px ? State.np-title + " - " + State.np-artist : "Liquify";
+                }
+            }
+
             // ----- context menu (no overlay: see ContextMenu)
             if State.menu-open: ContextMenu { }
 
@@ -2319,6 +2417,7 @@ export component AppWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     radius: 30px;
+                    part: Part.fly;
                     material: 2;
                     elevated: true;
                     transform-scale: parent.shown ? 1.0 : 0.9;
@@ -2374,6 +2473,7 @@ export component AppWindow inherits Window {
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     radius: 28px;
+                    part: Part.fly;
                     material: 2;
                     elevated: true;
                     transform-scale: parent.shown ? 1.0 : 0.9;
@@ -2401,14 +2501,15 @@ export component AppWindow inherits Window {
             // Above everything, the full player too: on the line of the page's title (or the
             // full player's header) and the size of the buttons there.
             if !root.phone: WindowControls {
-                x: parent.width - self.width - 16px;
-                y: root.np-covers ? 36px : 31px;
+                x: parent.width - self.width - (Skin.glass ? 16px : Skin.border + (Skin.caption == Face.panes || Skin.caption == Face.bare || Skin.caption == Face.ink || Skin.caption == Face.wood ? 0px : 5px));
+                y: !Skin.glass ? 0px : root.np-covers ? 36px : 31px;
                 animate y { duration: Motion.sheet; easing: spring(0.2); }
             }
             // The window's edge: a hairline of glass, lit from above.
             if root.framed: Rectangle {
                 border-radius: root.frame-r;
                 border-width: 1px;
+                visible: Skin.glass || (Skin.scene != Face.llama && Skin.scene != Face.hills);
                 border-color: Theme.dark
                     ? @linear-gradient(180deg, #ffffff38 0%, #ffffff14 35%, #ffffff0d 100%)
                     : @linear-gradient(180deg, #ffffffb3 0%, #0000001a 30%, #00000024 100%);
@@ -2416,5 +2517,31 @@ export component AppWindow inherits Window {
         }
 
         if State.mini-mode: MiniPlayer { }
+
+        // A theme's pass over everything: ink on paper, a one-colour tube, only red.
+        if Skin.now.filter > 0: Rectangle { glass-material: Skin.now.filter; glass-tint: Theme.dark ? #54ff80 : #ffb430; }
+
+        // The look that was: it closes like an iris on the card that was picked, over the new
+        // one (src/ui/themes.rs). Without motion it only fades.
+        if State.veil-on: Rectangle {
+            property <bool> gone;
+            init => { veil-start.running = true; }
+            veil-start := Timer { interval: 30ms; running: false; triggered => { self.running = false; parent.gone = true; veil-end.running = true; } }
+            veil-end := Timer { interval: 640ms; running: false; triggered => { self.running = false; State.veil-on = false; } }
+            property <bool> iris: !State.reduce-motion;
+            property <length> full: 2 * sqrt(pow(max(State.veil-x, root.width - State.veil-x) / 1px, 2) + pow(max(State.veil-y, root.height - State.veil-y) / 1px, 2)) * 1px;
+            property <length> d: self.gone && self.iris ? 0px : self.full;
+            animate d { duration: 560ms; easing: cubic-bezier(0.5, 0, 0.2, 1); }
+            opacity: self.gone && !self.iris ? 0 : 1;
+            animate opacity { duration: 160ms; }
+            x: State.veil-x - self.d / 2;
+            y: State.veil-y - self.d / 2;
+            width: self.d;
+            height: self.d;
+            border-radius: self.d / 2;
+            clip: true;
+            TouchArea { x: -parent.x; y: -parent.y; width: root.width; height: root.height; }
+            Image { x: -parent.x; y: -parent.y; width: root.width; height: root.height; source: State.veil; image-fit: fill; }
+        }
     }
 }

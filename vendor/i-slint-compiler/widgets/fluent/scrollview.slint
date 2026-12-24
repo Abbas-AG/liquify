@@ -4,6 +4,16 @@
 
 import { ScrollViewInterface } from "../common/std-widget-interfaces.slint";
 
+// LIQUIFY-PATCH: which bar the app's theme wants. 0 is the glass capsule below; 1 a hairline
+// that thickens under the pointer, 2 a square block on a track, always there, 3 a plain line,
+// 4 a flat round bar.
+export global ScrollBarLook {
+    in-out property <int> kind;
+    in-out property <color> ink;
+    in-out property <color> track;
+    in-out property <bool> still;       // nothing fades or grows
+}
+
 // LIQUIFY-PATCH: a liquid glass scroll indicator in place of Fluent's bar (a line that grew a
 // grey track and arrow buttons under the pointer): a glass capsule, no track and no buttons,
 // that shows while the list moves or under the pointer, widens to be grabbed, and fades away
@@ -22,8 +32,9 @@ component ScrollBar inherits Rectangle {
     property <length> offset: 6px;
     // A vertical one keeps clear of the window's round corners (36 px): it starts lower and
     // ends higher (at 6 px half of it was outside the curve).
-    property <length> start: root.horizontal ? root.offset : 28px;
-    property <length> end: root.horizontal ? root.offset : 28px;
+    property <int> kind: ScrollBarLook.kind;
+    property <length> start: root.kind == 2 ? 3px : root.horizontal ? root.offset : root.kind > 0 ? 10px : 28px;
+    property <length> end: root.kind == 2 ? 3px : root.horizontal ? root.offset : root.kind > 0 ? 10px : 28px;
     property <length> track-size: (root.horizontal ? root.width : root.height) - root.start - root.end;
     property <length> length: root.maximum <= 0phx ? 0phx : max(min(32px, root.track-size), root.track-size * root.page-size / (root.maximum + root.page-size));
     property <bool> hot: touch-area.has-hover || touch-area.pressed;
@@ -39,27 +50,35 @@ component ScrollBar inherits Rectangle {
         running: false;
         triggered => { root.awake = false; self.running = false; }
     }
-    property <length> size: touch-area.pressed ? 10px : root.hot ? 9px : 6px;
-    animate size { duration: 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
-    property <float> shown: root.hot || root.awake ? 1 : 0;
-    animate shown { duration: 420ms; easing: ease-out; }
+    property <length> size: root.kind == 1 ? (root.hot ? 7px : 2px) : root.kind == 2 ? 12px : root.kind == 3 ? 2px : root.kind == 4 ? (root.hot ? 8px : 5px) : touch-area.pressed ? 10px : root.hot ? 9px : 6px;
+    animate size { duration: ScrollBarLook.still ? 0ms : root.kind == 1 ? 167ms : 320ms; easing: cubic-bezier(0.22, 1, 0.36, 1); }
+    property <float> shown: root.hot || root.awake || root.kind == 2 ? 1 : 0;
+    animate shown { duration: ScrollBarLook.still ? 0ms : 420ms; easing: ease-out; }
 
     visible: (self.policy == ScrollBarPolicy.always-on) || (self.policy == ScrollBarPolicy.as-needed && self.maximum > 0);
 
+    if root.kind == 2 || (root.kind == 1 && root.hot): Rectangle {
+        x: root.horizontal ? 0px : parent.width - self.width - (root.kind == 2 ? 0px : 1px);
+        y: root.horizontal ? parent.height - self.height - (root.kind == 2 ? 0px : 1px) : 0px;
+        width: root.horizontal ? parent.width : root.kind == 2 ? 14px : 13px;
+        height: root.horizontal ? root.kind == 2 ? 14px : 13px : parent.height;
+        border-radius: root.kind == 2 ? 0px : 6.5px;
+        background: ScrollBarLook.track;
+    }
     thumb := Rectangle {
         width: !root.horizontal ? root.size : root.length;
         height: root.horizontal ? root.size : root.length;
-        x: !root.horizontal ? parent.width - 4px - self.width : root.offset + (root.track-size - self.width) * (-root.value / root.maximum);
-        y: root.horizontal ? parent.height - 4px - self.height : root.start + (root.track-size - self.height) * (-root.value / root.maximum);
-        border-radius: min(self.width, self.height) / 2;
+        x: !root.horizontal ? parent.width - (root.kind == 2 ? 1px : 4px) - self.width : root.offset + (root.track-size - self.width) * (-root.value / root.maximum);
+        y: root.horizontal ? parent.height - (root.kind == 2 ? 1px : 4px) - self.height : root.start + (root.track-size - self.height) * (-root.value / root.maximum);
+        border-radius: root.kind == 2 || root.kind == 3 ? 0px : min(self.width, self.height) / 2;
         opacity: root.shown;
         visible: self.opacity > 0.01;
-        glass-material: 5;
+        glass-material: root.kind == 0 ? 5 : 0;
         glass-dark: true;
         glass-refraction: 3px;
         glass-specular: 1.0;
         glass-light-angle: -135deg;
-        background: touch-area.pressed ? #c4c9d68c : #a3a9b866;
+        background: root.kind > 0 ? ScrollBarLook.ink : touch-area.pressed ? #c4c9d68c : #a3a9b866;
         animate background { duration: 200ms; }
     }
 

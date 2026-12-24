@@ -149,6 +149,8 @@ pub struct Settings {
     /// Liquify Frozen's winter look: a winter-night backdrop, frost and snow on the glass,
     /// Christmas lights on Home.
     pub frozen_theme: bool,
+    /// The theme, by its id in ui/looks.slint. Empty: Liquid Glass.
+    pub theme: String,
     /// Snow falling behind the glass (with the Frozen look).
     pub snowfall: bool,
     /// Appearance: 0 dark (the default), 1 light, 2 follow the system.
@@ -180,6 +182,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// The winter look shows (it belongs to Liquid Glass).
+    pub fn winter(&self) -> bool {
+        self.frozen_theme && self.theme.is_empty()
+    }
+
     /// How long songs blend into each other, if they do.
     pub fn crossfade(&self) -> Option<std::time::Duration> {
         self.crossfade_on.then(|| std::time::Duration::from_secs(self.crossfade_seconds.clamp(1, 12) as u64))
@@ -241,6 +248,7 @@ impl Default for Settings {
             // battery (measured ~45 % of a core and half the GPU), so it's asked for there.
             bass_visualizer: !cfg!(target_os = "android"),
             frozen_theme: true,
+            theme: String::new(),
             snowfall: true,
             appearance: 0,
             window_width: 1280,

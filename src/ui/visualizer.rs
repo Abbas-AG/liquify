@@ -45,7 +45,9 @@ thread_local! {
 fn wanted(c: &Ctx) -> bool {
     let Some(ui) = c.ui() else { return false };
     let s = ui.global::<State>();
-    s.get_s_bass_viz() && !s.get_reduce_motion() && s.get_np_playing() && ui.window().is_visible() && FOREGROUND.load(Ordering::Relaxed)
+    // (A theme with nothing that moves with the music has no use for the clock.)
+    let skin = ui.global::<super::slint_ui::Skin>();
+    s.get_s_bass_viz() && (skin.get_glass() || skin.get_now().wave) && !s.get_reduce_motion() && s.get_np_playing() && ui.window().is_visible() && FOREGROUND.load(Ordering::Relaxed)
 }
 
 /// Start or stop for what's true now (play state, the setting, the window). Cheap:

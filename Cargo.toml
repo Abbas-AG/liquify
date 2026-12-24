@@ -11,6 +11,8 @@ flate2 = "1"
 # ---- UI: Slint (native, GPU-accelerated via OpenGL/femtovg). The backend is per platform:
 # winit (Wayland/X11) on the desktop, android-activity on Android (target sections below).
 slint = { version = "1.19", default-features = false, features = ["std", "compat-1-2"] }
+# (The vendored one below: how the theme moves things, `set_house_motion`.)
+i-slint-core = { version = "=1.19.0", default-features = false }
 
 # ---- async + networking
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "sync", "io-util", "process", "fs"] }

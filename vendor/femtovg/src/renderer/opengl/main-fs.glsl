@@ -549,8 +549,8 @@ vec4 renderGlass() {
     // Progressive blur: sharp, to the blurred level, to that level widened
     // by the ring toward the strongest edge.
     // LIQUIFY-PATCH: rim glass (5) is Clear glass reading no backdrop.
-    bool rimOnly = material > 4.5;
-    if (material > 2.5 && !rimOnly) {
+    bool rimOnly = material > 4.5 && material < 5.5;
+    if (material > 2.5 && material < 4.5) {
         float y = (fpos.y - glassOrigin.y) / max(glassSize.y, 1.0);
         float strength = glassSat(material > 3.5 ? y : 1.0 - y);
         strength = strength * strength * (3.0 - 2.0 * strength);
@@ -558,6 +558,35 @@ vec4 renderGlass() {
         vec4 mid = glassTap(glyphtex, fpos);
         vec4 color = strength < 0.5 ? mix(sharp, mid, strength / 0.5) : mix(mid, glassRing(glyphtex, fpos, ring), (strength - 0.5) / 0.5);
         return color * alpha;
+    }
+
+    // LIQUIFY-PATCH: the themes' filters (GlassMaterial::Paper, Tube, RedOnly).
+    if (material > 5.5) {
+        vec4 seen = glassTap0(fpos);
+        vec3 c = glassUnpremultiply(seen);
+        float lum = dot(c, vec3(0.299, 0.587, 0.114));
+        if (material < 6.5) {
+            // Sixteen greys; a value between two becomes a pattern of both (Bayer 4 x 4).
+            vec2 q = mod(floor(gl_FragCoord.xy), 4.0);
+            vec2 h = floor(q * 0.5);
+            vec2 l = q - 2.0 * h;
+            float b = (4.0 * mod(2.0 * l.x + 3.0 * l.y, 4.0) + mod(2.0 * h.x + 3.0 * h.y, 4.0) + 0.5) / 16.0;
+            c = vec3(floor(lum * 15.0 + 0.02 + b * 0.96) / 15.0);
+        } else if (material < 7.5) {
+            float px = max(glassCss, 1.0);
+            float side = dot(glassUnpremultiply(glassTap0(fpos + vec2(1.4 * px, 0.0))) + glassUnpremultiply(glassTap0(fpos - vec2(1.4 * px, 0.0))), vec3(0.150, 0.293, 0.057));
+            float lit = max(lum, mix(lum, side, 0.45));
+            float line = mod(floor(gl_FragCoord.y / px), 3.0) < 1.0 ? 0.84 : 1.0;
+            vec2 at01 = (fpos - glassOrigin) / max(glassSize, vec2(1.0)) - 0.5;
+            float shade = 1.0 - 0.55 * dot(at01, at01);
+            c = innerCol.rgb * (0.035 + lit * 0.965);
+            c = (c + vec3(1.0) * pow(lit, 5.0) * 0.35) * line * shade;
+        } else {
+            float red = c.r - max(c.g, c.b);
+            float keep = smoothstep(0.22, 0.42, red) * (1.0 - smoothstep(0.03, 0.12, abs(c.g - c.b)));
+            c = mix(vec3(lum), c, keep);
+        }
+        return vec4(clamp(c, 0.0, 1.0) * seen.a, seen.a) * alpha;
     }
 
     vec3 field = glassField(fpos);

@@ -1111,15 +1111,25 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GlyphRenderer for GLItemRendere
     ) {
         let font_id = font_cache::FONT_CACHE.with(|cache| cache.borrow_mut().font(font));
 
+        // LIQUIFY-PATCH: see set_steady_text. The part of a pixel the item is off by moves from
+        // the transform to the glyphs, which are then rounded with it.
+        let [a, b, c, d, tx, ty] = self.canvas.borrow().transform().0;
+        let steady = i_slint_core::animations::steady_text()
+            && (a - 1.).abs() + b.abs() + c.abs() + (d - 1.).abs() < 1e-4;
+        let (dx, dy) = if steady { (tx - tx.floor(), ty - ty.floor() + 0.01) } else { (0., 0.) };
         let mut glyphs_it = glyphs_it
             .map(|glyph| femtovg::PositionedGlyph {
-                x: glyph.x,
-                y: glyph.y + y_offset.get(),
+                x: glyph.x + dx,
+                y: glyph.y + y_offset.get() + dy,
                 glyph_id: glyph.id as u16,
             })
             .peekable();
 
         let mut canvas = self.canvas.borrow_mut();
+        if steady {
+            canvas.save();
+            canvas.translate(-dx, -(ty - ty.floor()));
+        }
 
         // Faux italic for a font without an italic face: lean the glyphs to the right around
         // the baseline.
@@ -1143,6 +1153,9 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GlyphRenderer for GLItemRendere
         }
 
         if skew.is_some() {
+            canvas.restore();
+        }
+        if steady {
             canvas.restore();
         }
     }
@@ -1416,6 +1429,9 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
             3 => Some(femtovg::GlassMaterial::ProgressiveTop),
             4 => Some(femtovg::GlassMaterial::ProgressiveBottom),
             5 => Some(femtovg::GlassMaterial::Rim),
+            6 => Some(femtovg::GlassMaterial::Paper),
+            7 => Some(femtovg::GlassMaterial::Tube),
+            8 => Some(femtovg::GlassMaterial::RedOnly),
             _ => None,
         };
         if let Some(material) = material {
