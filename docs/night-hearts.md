@@ -3,6 +3,8 @@
 ## Hearts
 - The heart says where a like goes before you press it: a small S (Spotify), Y (YouTube Music) or screen (this device) at its foot, and the full place name in its tooltip.
 - After a press, a message names the exact place, with Undo. A like that hasn't reached the account yet says so and shows a clock until it does. A refused one goes back to how it was and says why.
+- On a tab for one place, a heart only touches that place. Anywhere else, a song liked in more than one place asks which to remove.
+- If Spotify ends the sign-in, likes not sent yet are kept for when that account signs in again. They used to be dropped. They never go to another account.
 - Right-click a heart (long-press on a phone) to see everywhere the song is saved and switch each place on or off.
 - Settings, Library, "New hearts go to": the song's own account (as before), both accounts, or this device.
 - Songs from your own files can be liked. They're kept on this device.

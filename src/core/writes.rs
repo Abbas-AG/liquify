@@ -9,6 +9,7 @@
 //!   them, so quitting Liquify doesn't lose them.
 //! * One worker sends them in order. `Retry-After`, network loss and server
 //!   errors wait and retry (exponential backoff with jitter, ≤ 5 min).
+//! * When Spotify ends the sign-in, they wait for that account to sign in again.
 //! * A definitive rejection (4xx other than 429) drops the edit and is
 //!   reported, so the UI can undo it and say why.
 //! * Liking then unliking the same thing before it's sent cancels out.
@@ -168,8 +169,15 @@ impl Writes {
                 self.wake.notified().await;
                 continue;
             };
+            // (Whose they are is settled first: another account's sign-in empties the queue.)
+            if !sp.owner_known() && sp.check_owner().await.is_ok() {
+                *self.sending.lock() = None;
+                self.publish();
+                continue;
+            }
             // Both the way Spotify's own apps send them (the Web API only as a fallback).
             let sent = match &edit {
+                _ if !sp.owner_known() => Err(WriteFail::Retry(None)),
                 Edit::Library { uri, saved } => sp.library_write(uri, *saved).await,
                 _ => sp.playlist_write(&edit).await,
             };

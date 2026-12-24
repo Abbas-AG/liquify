@@ -21,7 +21,7 @@ export struct HeartPlace {
 
 export global Hearts {
     // "Like: goes to Spotify Liked Songs", for a heart's tooltip and its accessible name.
-    pure callback describe(int, bool, bool) -> string;
+    pure callback describe(int, bool, bool, int) -> string;
     pure function has(places: int, place: int) -> bool { return mod(floor(places / place), 2) == 1; }
     public pure function in(places: int, place: int) -> bool { return self.has(places, place); }
 
@@ -99,7 +99,9 @@ export component HeartButton inherits Rectangle {
     // Marks of a heart that isn't liked show only when it's pointed at (a long list).
     in property <bool> quiet;
     callback clicked();
-    property <string> says: Hearts.describe(root.places, root.liked, root.waiting);
+    property <string> says: Hearts.describe(root.places, root.liked, root.waiting, root.only);
+    // On one place's tab of Liked Songs, the hearts are that place's.
+    property <int> only: root.list != "detail" ? 0 : State.d-liked == "spotify" ? 1 : State.d-liked == "youtube" ? 2 : State.d-liked == "device" ? 4 : 0;
     property <int> count: (Hearts.in(root.places, 1) ? 1 : 0) + (Hearts.in(root.places, 2) ? 1 : 0) + (Hearts.in(root.places, 4) ? 1 : 0);
     property <length> mark: root.icon-size < 18px ? 11px : 12px;
     property <bool> held;
@@ -164,6 +166,7 @@ export component HeartButton inherits Rectangle {
         clicked => {
             if root.held { root.held = false; return; }
             State.haptic(0);
+            root.point();
             root.clicked();
         }
     }

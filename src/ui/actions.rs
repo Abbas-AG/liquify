@@ -148,7 +148,8 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_like_row(|list, i| {
         on(move |c| {
             if let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(i as usize)).cloned() {
-                super::hearts::press(c, &list, t);
+                let at = super::hearts::hot_at(c);
+                super::hearts::press(c, &list, t, at);
             }
         });
     });
@@ -330,7 +331,14 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_toggle_mute(|| on(toggle_mute));
     s.on_toggle_shuffle(|| on(toggle_shuffle));
     s.on_cycle_repeat(|| on(cycle_repeat));
-    s.on_like_current(|| on(super::hearts::press_current));
+    s.on_like_current(|| {
+        on(|c| {
+            if let Some(t) = super::hearts::playing(c) {
+                let at = super::hearts::hot_at(c);
+                super::hearts::press(c, "", t, at);
+            }
+        })
+    });
     s.on_open_np_album(|| {
         on(move |c| {
             let np = c.np.clone();
@@ -1615,7 +1623,10 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             let (name, id) = t.artists.first().cloned().unwrap_or_else(|| (t.artist_names(), String::new()));
             open_artist(c, &name, &id);
         }
-        "like" => super::hearts::press(c, &list, t),
+        "like" => {
+            let at = c.ui().map(|ui| (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y()));
+            super::hearts::press(c, &list, t, at);
+        }
         "heart" => {
             let at = c.ui().map(|ui| (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y())).unwrap_or_default();
             super::hearts::open_card(c, &list, idx, at.0, at.1);
@@ -2981,7 +2992,13 @@ pub(crate) fn sys(c: &mut Ctx, cmd: SysCmd) {
                 Ok(())
             });
         }
-        SysCmd::Like => super::hearts::press_current(c),
+        SysCmd::Like => {
+            super::hearts::press_current(c);
+            // (It asks which: that must be seen.)
+            if c.ui().is_some_and(|ui| ui.global::<super::UiHearts>().get_card_open()) {
+                raise(c);
+            }
+        }
         SysCmd::Raise => raise(c),
         SysCmd::ShowHide => show_hide(c),
         SysCmd::OpenSpotifyWindow => login(c),

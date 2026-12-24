@@ -160,6 +160,10 @@ impl Store {
         self.with(|c| c.execute("INSERT OR REPLACE INTO collections(name, items, fetched_at) VALUES (?1, ?2, ?3)", params![name, j, now()]).map(|_| ()))
     }
 
+    pub fn forget_collection(&self, name: &str) {
+        self.with(|c| c.execute("DELETE FROM collections WHERE name = ?1", [name]).map(|_| ()))
+    }
+
     /// Stored entities whose name (or first artist's name) contains `q`
     /// (case-insensitive), for one URI kind ("track", "album", "artist").
     pub fn search(&self, kind: &str, q: &str, limit: usize) -> Vec<(String, Value)> {
