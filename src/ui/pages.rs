@@ -1246,23 +1246,15 @@ fn header_art(c: &mut Ctx, art: Art) {
     let size = c.thumb_px(240.0);
     let art = art.for_px(size);
     c.spawn_page(
-        async move {
-            let img = cache.load(&art, size).await;
-            let pal = cache.backdrop(&art).await.map(|(_, p)| p);
-            (img, pal)
-        },
-        |c, (img, pal)| {
-            let Some(ui) = c.ui() else { return };
+        async move { cache.header(&art, size).await },
+        |c, got| {
+            let (Some(ui), Ok((img, palette))) = (c.ui(), got) else { return };
             let s = ui.global::<State>();
-            if let Ok(p) = img {
-                s.set_d_image(super::to_image(&p));
-                s.set_d_has_image(true);
-            }
-            if let Ok(p) = pal {
-                let [r, g, b] = p.accent;
-                s.set_d_tint(slint::Color::from_rgb_u8(r, g, b).darker(0.35));
-                s.set_d_glow(slint::Color::from_rgb_u8(r, g, b).brighter(0.15));
-            }
+            s.set_d_image(super::to_image(&img));
+            s.set_d_has_image(true);
+            let [r, g, b] = palette.accent;
+            s.set_d_tint(slint::Color::from_rgb_u8(r, g, b).darker(0.35));
+            s.set_d_glow(slint::Color::from_rgb_u8(r, g, b).brighter(0.15));
         },
     );
 }

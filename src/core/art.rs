@@ -15,6 +15,8 @@ use super::model::Art;
 use anyhow::{Result, anyhow};
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
 use sha2::{Digest, Sha256};
+use std::collections::VecDeque;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,7 +59,13 @@ pub struct ArtCache {
     dir: PathBuf,
     decode: Semaphore,
     net: Semaphore,
+    /// The last small covers made from files, by what the picture is: an album's songs all
+    /// carry the same one, and each decoded it again.
+    made: parking_lot::Mutex<VecDeque<((u64, u32), Pixels)>>,
 }
+
+/// Those kept (at most 64 KB each).
+const MADE: usize = 24;
 
 impl ArtCache {
     pub fn new(http: reqwest::Client, dir: PathBuf) -> Self {
@@ -67,6 +75,7 @@ impl ArtCache {
             dir,
             decode: Semaphore::new(2),
             net: Semaphore::new(6),
+            made: Default::default(),
         }
     }
 
@@ -131,22 +140,55 @@ impl ArtCache {
 
     /// Square-ish thumbnail no larger than `size` px (physical) on its long side.
     pub async fn load(&self, art: &Art, size: u32) -> Result<Pixels> {
-        let decode = self.decoder(art, self.bytes(art).await?);
+        let bytes = self.bytes(art).await?;
+        let key = (matches!(art, Art::File(_)) && size <= 128).then(|| {
+            let mut h = std::hash::DefaultHasher::new();
+            bytes.hash(&mut h);
+            (h.finish(), size)
+        });
+        let decode = self.decoder(art, bytes);
         let _permit = self.decode.acquire().await?;
-        tokio::task::spawn_blocking(move || -> Result<Pixels> {
+        if let Some((_, p)) = key.and_then(|k| self.made.lock().iter().find(|(m, _)| *m == k).cloned()) {
+            return Ok(p);
+        }
+        let p = tokio::task::spawn_blocking(move || -> Result<Pixels> {
             let img = decode()?;
             Ok(Pixels::from_image(downscale(img, size)))
+        })
+        .await??;
+        if let Some(k) = key {
+            let mut made = self.made.lock();
+            made.push_back((k, p.clone()));
+            if made.len() > MADE {
+                made.pop_front();
+            }
+        }
+        Ok(p)
+    }
+
+    /// A cover for Now Playing, from one decode: at most `size` px, a copy of at most `small`,
+    /// and the blurred backdrop with its palette.
+    pub async fn now_playing(&self, art: &Art, size: u32, small: u32) -> Result<(Pixels, Pixels, Pixels, Palette)> {
+        let decode = self.decoder(art, self.bytes(art).await?);
+        let _permit = self.decode.acquire().await?;
+        tokio::task::spawn_blocking(move || {
+            let img = decode()?;
+            let (wash, palette) = backdrop(&img);
+            let cover = Pixels::from_image(downscale(img, size));
+            let thumb = shrink(&cover, small);
+            Ok((cover, thumb, wash, palette))
         })
         .await?
     }
 
-    /// Blurred backdrop + palette for the Now Playing background.
-    pub async fn backdrop(&self, art: &Art) -> Result<(Pixels, Palette)> {
+    /// A page's cover, at most `size` px, with its palette.
+    pub async fn header(&self, art: &Art, size: u32) -> Result<(Pixels, Palette)> {
         let decode = self.decoder(art, self.bytes(art).await?);
         let _permit = self.decode.acquire().await?;
-        tokio::task::spawn_blocking(move || -> Result<(Pixels, Palette)> {
+        tokio::task::spawn_blocking(move || {
             let img = decode()?;
-            Ok(backdrop(&img))
+            let palette = palette(&tiny(&img));
+            Ok((Pixels::from_image(downscale(img, size)), palette))
         })
         .await?
     }
@@ -204,6 +246,10 @@ fn downscale(img: DynamicImage, size: u32) -> RgbaImage {
 /// Side of the backdrop image, in pixels.
 pub const BACKDROP: u32 = 256;
 
+fn tiny(img: &DynamicImage) -> RgbaImage {
+    img.resize_exact(24, 24, FilterType::Triangle).into_rgba8()
+}
+
 /// The cover as a 256×256 heavily blurred, slightly darkened wash + palette.
 ///
 /// The window stretches it ~5× (it was 128 px and stretched ~10×, which
@@ -212,7 +258,7 @@ pub const BACKDROP: u32 = 256;
 /// adds no visible creases), and dithered once on the way to 8 bits, since
 /// rounding a dark, slow gradient to 8 bits at every step leaves rings.
 pub fn backdrop(img: &DynamicImage) -> (Pixels, Palette) {
-    let small = img.resize_exact(24, 24, FilterType::Triangle).into_rgba8();
+    let small = tiny(img);
     let palette = palette(&small);
     let f = DynamicImage::ImageRgba32F(DynamicImage::ImageRgba8(small).into_rgba32f());
     // σ 6 at 64 px is the old σ 12 at 128 px: the same softness.
@@ -368,6 +414,32 @@ mod tests {
         std::fs::write(&kept, "<html>Sign in to the Wi-Fi</html>").unwrap();
         assert!(cache.load(&art, 64).await.is_err());
         assert!(!kept.exists());
+    }
+
+    /// One decode gives what each of its parts gave alone (`--nocapture` shows the time saved).
+    #[tokio::test]
+    async fn covers_made_from_one_decode_are_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ArtCache::new(reqwest::Client::new(), dir.path().into());
+        let img = RgbaImage::from_fn(1400, 1400, |x, y| image::Rgba([(x / 6) as u8, (y / 6) as u8, ((x * y) >> 9) as u8, 255]));
+        DynamicImage::ImageRgba8(img).into_rgb8().save(dir.path().join("cover.jpg")).unwrap();
+        for s in ["a.flac", "b.flac"] {
+            std::fs::write(dir.path().join(s), b"x").unwrap();
+        }
+        let art = |s: &str| Art::File(dir.path().join(s).to_string_lossy().into());
+        let same = |a: &Pixels, b: &Pixels| (a.width, a.height) == (b.width, b.height) && a.rgba[..] == b.rgba[..];
+        let t = std::time::Instant::now();
+        let cover = cache.load(&art("a.flac"), 560).await.unwrap();
+        let alone = t.elapsed();
+        let (c, thumb, wash, palette) = cache.now_playing(&art("a.flac"), 560, 112).await.unwrap();
+        assert!(same(&c, &cover) && same(&thumb, &shrink(&cover, 112)) && wash.width == BACKDROP);
+        let (h, p) = cache.header(&art("a.flac"), 560).await.unwrap();
+        assert!(same(&h, &cover) && p.accent == palette.accent && p.base == palette.base);
+        let first = cache.load(&art("a.flac"), 64).await.unwrap();
+        let t = std::time::Instant::now();
+        let again = cache.load(&art("b.flac"), 64).await.unwrap();
+        println!("a decode {alone:?}; the album's next song {:?}", t.elapsed());
+        assert!(same(&first, &again) && std::sync::Arc::strong_count(&first.rgba) > 1, "made once");
     }
 
     #[tokio::test]

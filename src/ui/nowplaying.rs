@@ -400,26 +400,15 @@ fn load_np_art(c: &mut Ctx, art: Art) {
     let small = super::px(&ui, 112.0);
     let a2 = art.for_px(size);
     c.spawn(
-        async move {
-            let img = cache.load(&a2, size).await;
-            let thumb = match &img {
-                Ok(p) => {
-                    let p = p.clone();
-                    tokio::task::spawn_blocking(move || crate::core::art::shrink(&p, small)).await.ok()
-                }
-                Err(_) => None,
-            };
-            let bd = cache.backdrop(&a2).await;
-            (img, thumb, bd)
-        },
-        move |c, (img, thumb, bd)| {
+        async move { cache.now_playing(&a2, size, small).await },
+        move |c, got| {
             if c.np.art != art {
                 return; // superseded
             }
             let Some(ui) = c.ui() else { return };
             let s = ui.global::<State>();
-            match img {
-                Ok(p) => {
+            let bd = match got {
+                Ok((p, thumb, wash, palette)) => {
                     let img = super::to_image(&p);
                     // Now Playing cross-fade: fill the hidden slot, then flip.
                     if c.np_slot_a {
@@ -432,8 +421,9 @@ fn load_np_art(c: &mut Ctx, art: Art) {
                     // The new cover slides in the way the song changed.
                     s.set_np_dir(change_dir(c, std::time::Instant::now()));
                     entering(&s, |s, v| s.set_np_art_entering(v));
-                    s.set_np_art(thumb.as_ref().map(super::to_image).unwrap_or(img));
+                    s.set_np_art(super::to_image(&thumb));
                     s.set_np_has_art(true);
+                    Some((wash, palette))
                 }
                 Err(_) => {
                     s.set_np_has_art(false);
@@ -447,11 +437,12 @@ fn load_np_art(c: &mut Ctx, art: Art) {
                             }
                         })
                     });
+                    None
                 }
-            }
+            };
             c.art_serial += 1;
             s.set_np_art_serial(c.art_serial);
-            if let Ok((px, pal)) = bd {
+            if let Some((px, pal)) = bd {
                 let img = super::to_image(&px);
                 // cross-fade: fill the hidden slot, then flip
                 if c.bg_slot_a {
