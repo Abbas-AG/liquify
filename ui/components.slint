@@ -2,7 +2,7 @@ import { HeartButton } from "hearts.slint";
 import { State, Card, Row } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
-import { PlateView, PlayFace, PlayInk, Star } from "skins.slint";
+import { PlateView, PlayFace, PlayInk, Star, Bow, Tile } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, Tap, GlassMath, BusyRing } from "glass.slint";
 
 // A card of content: solid, with a hairline. Glass is kept for the layer
@@ -256,8 +256,8 @@ export component Artwork inherits Rectangle {
     }
     Rectangle {
         border-radius: parent.border-radius;
-        border-width: 1px;
-        border-color: Skin.now.face == Face.ink ? Theme.text : Theme.dark ? #ffffff17 : #0000000f;
+        border-width: Skin.now.face == Face.apples ? 2px : 1px;
+        border-color: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? Theme.text : Theme.dark ? #ffffff17 : #0000000f;
     }
 }
 
@@ -431,6 +431,7 @@ export component CardTile inherits Rectangle {
                     background: @linear-gradient(100deg, #ffffff00 0%, #ffffff2e 50%, #ffffff00 100%);
                 }
             }
+            if Skin.now.face == Face.apples && root.hot: Bow { width: 46px; x: parent.width - 34px; y: -11px; transform-rotation: 20deg; }
             if root.card.kind != "artist": PlayButton {
                 size: 46px;
                 x: parent.width - self.width - 10px;
@@ -614,6 +615,8 @@ export component TrackRow inherits Rectangle {
             height: 1px;
             background: Skin.row == Face.gloss ? #dfe3e8 : Theme.separator.with-alpha(0.75);
         }
+        // (a stitched seam)
+        if Skin.row == Face.apples && !root.selected: Tile { x: 12px; y: parent.height - 2px; width: parent.width - 24px; height: 2px; tex: 13; colorize: #d98fa5; }
         if Skin.row == Face.hills && Math.mod(root.data.index, 2) == 1: Rectangle { background: Theme.fill-1; opacity: 0.6; }
         // hover and selection
         Rectangle {
@@ -623,7 +626,7 @@ export component TrackRow inherits Rectangle {
             animate opacity { duration: Motion.fade; }
         }
         if !Skin.glass && root.selected: PlateView {
-            plate: Skin.row == Face.gloss || Skin.row == Face.hills ? Skin.tone.pick : { top: Skin.tone.row-on, bottom: Skin.tone.row-on };
+            plate: Skin.row == Face.apples ? Skin.tone.well : Skin.row == Face.gloss || Skin.row == Face.hills ? Skin.tone.pick : { top: Skin.tone.row-on, bottom: Skin.tone.row-on };
             radius: Skin.r-row;
             flat: true;
             if Skin.row == Face.panes || Skin.row == Face.tiles || Skin.row == Face.wood: Rectangle { x: 0; y: (parent.height - self.height) / 2; width: 3px; height: 18px; border-radius: 1.5px; background: Theme.accent; }

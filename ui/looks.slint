@@ -11,6 +11,8 @@ import "fonts/AdwaitaMono-Regular.ttf";
 import "fonts/AdwaitaMono-Bold.ttf";
 import "fonts/NotoSerif-Regular.ttf";
 import "fonts/NotoSerif-Bold.ttf";
+import "fonts/Fredoka-Regular.ttf";
+import "fonts/Fredoka-Bold.ttf";
 import "fonts/LiquifyDots.ttf";
 import "fonts/LiquifyPixels.ttf";
 
@@ -21,7 +23,7 @@ import "fonts/LiquifyPixels.ttf";
 // controls draw the face named here (skins.slint). docs/themes.md says how to add one.
 
 // Whose hand a control, a backdrop or a detail is drawn in.
-export enum Face { glass, panes, tonal, gloss, hills, llama, tube, ink, wood, ulm, dots, tiles, bare }
+export enum Face { glass, panes, tonal, gloss, hills, llama, tube, ink, wood, ulm, dots, tiles, bare, apples }
 
 // What a surface is made of: a body (two colours, top to bottom), an outline, a light and a
 // dark edge inside it (a bevel, or an embossed rim), a sheen over the upper half, a texture
@@ -520,6 +522,23 @@ export global Looks {
                 nav-on: #ffffff, tab-on: #ffffff, row-on: #00000000, row-ink: #ffffff, track: #2e2e2e,
                 panel: flat(#000000), bar: flat(#000000), deck: flat(#00000000), fly: flat(#121212), note: flat(#121212),
                 card: flat(#00000000), ctl: flat(#00000000), lit: flat(#ffffff), well: flat(#00000000), pick: flat(#00000000),
+            },
+        },
+        // ------------------------------------------------------------ Five Apples
+        {
+            id: "apples", name: "Five Apples", note: "Pink gingham, a red bow and thick outlines",
+            appearance: 2, face: Face.apples, slider: Face.apples, switch: Face.apples, tabs: Face.apples, nav: Face.apples, play: Face.apples, row: Face.apples, caption: Face.apples, scene: Face.apples, meter: Face.apples,
+            icons: 2, pace: 1, jelly: true, lift: true, raised: 1, bar-kind: 4,
+            shape: { frame: 28px, panel: 24px, ctl: -1px, card: 20px, row: 14px, nav: -1px, menu: 18px, art: 18px },
+            room: { top: 48px, gap: 12px, side: 236px, bar: 98px, full: false, controls: 116px },
+            type: { body: "Fredoka", display: "Fredoka", digits: "Fredoka", title-size: 38px, title-weight: 700, title-spacing: -0.3px, section-size: 21px, section-weight: 700 },
+            light: {
+                text: #3a2028, text-2: #6d4652, text-3: #74495a, text-4: #a97d8c, accent: #2458a8, on-accent: #ffffff, spot: #d8122f, danger: #b00d26,
+                fill-1: #d8122f12, fill-2: #d8122f1f, fill-3: #d8122f33, line: #e3a9ba, base: #ffe4ec, page: #00000000, scrim: #3a202866,
+                nav-on: #3a2028, tab-on: #ffffff, row-on: #ffffff, row-ink: #3a2028, track: #ffd0de,
+                side: { top: #fff3f7, bottom: #fff3f7, line: 2px, line-top: #3a2028, line-bottom: #3a2028 }, panel: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028 }, bar: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028 }, deck: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028, shade: #3a2028, shade-y: 3px },
+                fly: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028, shade: #3a2028, shade-y: 3px }, note: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028, shade: #3a2028, shade-y: 3px }, card: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028, shade: #3a2028, shade-y: 3px },
+                ctl: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028, shade: #3a2028, shade-y: 3px }, lit: { top: #cf102c, bottom: #cf102c, line: 2px, line-top: #3a2028, line-bottom: #3a2028, shade: #3a2028, shade-y: 3px }, well: { top: #ffffff, bottom: #ffffff, line: 2px, line-top: #3a2028, line-bottom: #3a2028 }, pick: { top: #cf102c, bottom: #cf102c },
             },
         },
     ];

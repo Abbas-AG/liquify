@@ -78,6 +78,15 @@ for s, n in [("TTF/OpenSans-Regular.ttf", "OpenSans-Regular"), ("TTF/OpenSans-Se
 for w in ("Regular", "Bold"):
     cut(f"liberation/LiberationSans-{w}.ttf", f"LiquifyGrotesk-{w}", family="Liquify Grotesk")
 from fontTools.varLib import instancer
+# Fredoka isn't packaged here: github.com/google/fonts, ofl/fredoka, its variable font as argument 1.
+for wght, style in ((420, "Regular"), (600, "Bold")):
+    f = instancer.instantiateVariableFont(TTFont(sys.argv[1]), {"wght": wght, "wdth": 100})
+    o = subset.Options(); o.layout_features = ["kern", "ccmp", "mark"]; o.name_IDs = [0, 1, 2, 3, 4, 5, 6, 13, 14]; o.hinting = False
+    s = subset.Subsetter(o); s.populate(unicodes=LATIN); s.subset(f)
+    f["OS/2"].usWeightClass = 400 if style == "Regular" else 700
+    f["name"].setName("Fredoka", 1, 3, 1, 0x409); f["name"].setName(style, 2, 3, 1, 0x409)
+    f["name"].setName(f"Fredoka-{style}", 6, 3, 1, 0x409); f["name"].setName(f"Fredoka {style}", 4, 3, 1, 0x409)
+    f.save(f"{OUT}/Fredoka-{style}.ttf")
 for wght, style in ((400, "Regular"), (700, "Bold")):
     f = instancer.instantiateVariableFont(TTFont(F + "cantarell/Cantarell-VF.otf"), {"wght": wght})
     o = subset.Options(); o.layout_features = ["kern", "ccmp"]; o.name_IDs = [0, 1, 2, 3, 4, 5, 6, 13, 14]

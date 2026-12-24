@@ -7,6 +7,7 @@ Glass) come with their own licence as before.
 |---|---|---|
 | OpenSans-* | Open Sans | SIL OFL 1.1 |
 | Cantarell-* | Cantarell (two instances of the variable font) | SIL OFL 1.1 |
+| Fredoka-* | Fredoka (two instances of the variable font) | SIL OFL 1.1 |
 | NotoSerif-* | Noto Serif | SIL OFL 1.1 |
 | AdwaitaMono-* | Adwaita Mono | SIL OFL 1.1 |
 | LiquifyGrotesk-* | Liberation Sans, renamed because that name is reserved for the unmodified font | SIL OFL 1.1 |
@@ -16,6 +17,7 @@ Glass) come with their own licence as before.
 ## Copyright notices of the OFL fonts
 
 - Copyright 2020 The Open Sans Project Authors (https://github.com/googlefonts/opensans)
+- Copyright 2016 The Fredoka Project Authors (https://github.com/hafontia/Fredoka-One)
 - Copyright 2019 The Cantarell Project Authors (https://gitlab.gnome.org/GNOME/cantarell-fonts)
 - Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic)
 - Copyright 2015-2026, Renzhi Li (aka. Belleve Invis, belleve@typeof.net); Copyright (c) 2016, The Inter Project Authors; Copyright (c) 2025, Jamie Gravendeel; Copyright (c) 2025, Florian Müllner

@@ -2,7 +2,7 @@ import { State, Card, Row, Section, LyricLine, MenuEntry, Choice } from "state.s
 import { Theme, Icons, Motion } from "theme.slint";
 import { ScrollBarLook } from "std-widgets.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
-import { PlateView, NavFace, TitleFace, CaptionFace, SceneFace, PageFace, MeterFace, Meter, FrameFace } from "skins.slint";
+import { PlateView, NavFace, TitleFace, CaptionFace, SceneFace, PageFace, MeterFace, Meter, FrameFace, Bow } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
 import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage, DownloadsPage } from "pages.slint";
@@ -885,6 +885,7 @@ component PlayerBar inherits Rectangle {
                     transform-scale: self.pulse ? 0.88 : info.pressed ? 0.95 : 1.0;
                     animate transform-scale { duration: Motion.release; easing: spring(0.4); }
                     Artwork { source: State.np-art; has-image: State.np-has-art; radius: 13px; shimmer: false; }
+                    if Skin.now.face == Face.apples && State.np-active: Bow { width: 26px; x: parent.width - 17px; y: -7px; pen: 1.5px; transform-rotation: 20deg; }
                 }
                 VerticalLayout {
                     alignment: center;
@@ -917,7 +918,8 @@ component PlayerBar inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             alignment: center;
-            spacing: 0px;
+            // (Five Apples' play key and the fruit under it need air between them.)
+            spacing: Skin.play == Face.apples ? 5px : 0px;
             HorizontalLayout {
                 alignment: root.size-class == 0 ? end : center;
                 spacing: 8px;
@@ -1004,7 +1006,7 @@ component PlayerBar inherits Rectangle {
         width: (parent.width - 48px) * root.progress;
         height: 2px;
         border-radius: 1px;
-        background: Theme.accent;
+        background: Skin.now.face == Face.apples ? Skin.tone.spot : Theme.accent;
     }
 }
 
@@ -1428,10 +1430,11 @@ component NowPlaying inherits Rectangle {
             }
             Rectangle {
                 border-radius: root.cover-r;
-                border-width: Skin.now.face == Face.ink ? 2px : 1px;
-                border-color: Skin.now.face == Face.ink ? Theme.text : Skin.now.face == Face.tiles ? Theme.accent : #ffffff21;
+                border-width: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? 2px : 1px;
+                border-color: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? Theme.text : Skin.now.face == Face.tiles ? Theme.accent : #ffffff21;
                 transform-scale: 0.86 + 0.14 * root.mid-now;
             }
+            if Skin.now.face == Face.apples && State.np-active: Bow { width: clamp(parent.width * 0.3, 60px, 130px); x: parent.width - self.width * 0.68; y: -self.height * 0.42; pen: 3px; transform-rotation: 20deg; opacity: root.narrow && root.panel ? 0 : root.mid-now; }
             // The covers either side, riding along with a swipe: invisible at rest,
             // they fade and grow in as they come toward the middle.
             // (Only while the strip is off rest: at rest the next one would peek in.)
@@ -1871,6 +1874,7 @@ component MiniPlayer inherits Rectangle {
                 drop-shadow-color: Skin.glass || Skin.solid ? #00000070 : #00000000;
                 background: Theme.base;
                 Artwork { source: State.np-art; has-image: State.np-has-art; radius: 18px; shimmer: false; }
+                if Skin.now.face == Face.apples && State.np-active: Bow { width: 34px; x: parent.width - 23px; y: -9px; pen: 1.5px; transform-rotation: 20deg; }
             }
             VerticalLayout {
                 alignment: space-between;

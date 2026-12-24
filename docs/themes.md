@@ -1,6 +1,6 @@
 # Themes
 
-Liquid Glass is the default and looks as it always did. Twelve others sit beside it in
+Liquid Glass is the default and looks as it always did. Thirteen others sit beside it in
 Settings → Desktop → Theme (on a phone: Settings → Display).
 
 | Theme | In a word | Dark / light |
@@ -17,6 +17,7 @@ Settings → Desktop → Theme (on a phone: Settings → Display).
 | Dot Matrix | black, white and red, dotted type | both |
 | Baghdad Nights | blue tilework, brass, eight-pointed stars | dark only |
 | Lights Out | true black and type | dark only |
+| Five Apples | pink gingham, 2 px outlines, flat stamped shadows, a red bow, five apples along the song | light only |
 
 ## How it fits together
 
@@ -62,5 +63,7 @@ runs while a song plays and the window can be seen.
    weights from `dev/themes/icons.py`.
 5. Look at it: `LIQUIFY_TEST_UI=theme:<id>@3000,snap:/tmp/a.png@4500` (see `test_hooks` in
    `src/ui/mod.rs`), in both appearances, at 420 px wide with `state:touch`, and as the mini player.
+
+A plate whose `shade` has no blur is drawn as a second shape beneath it, and a press closes it.
 
 Names hint; they are never a company's, and nothing here copies a logo, a font or artwork.

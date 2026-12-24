@@ -1346,7 +1346,7 @@ component SettingRow inherits Rectangle {
         cross-axis-alignment: center;
         @children
     }
-    if !root.last: Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 18px; height: 1px; background: Theme.separator; }
+    if !root.last: Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 18px - (Skin.now.face == Face.apples ? 2px : 0px); height: 1px; background: Theme.separator; }
 }
 
 // A group of settings: content, so a solid card.
@@ -1650,7 +1650,7 @@ component SectionLink inherits Rectangle {
             Icon { y: (parent.height - self.height) / 2; source: Icons.chevron-right; width: 16px; height: 16px; tint: Theme.text-3; }
         }
     }
-    if !root.last: Rectangle { x: 56px; y: parent.height - 1px; width: parent.width - 56px; height: 1px; background: Theme.separator; }
+    if !root.last: Rectangle { x: 56px; y: parent.height - 1px; width: parent.width - 56px - (Skin.now.face == Face.apples ? 2px : 0px); height: 1px; background: Theme.separator; }
 }
 
 // A phone's open Settings section: back to the list, and its name.
@@ -1881,7 +1881,7 @@ export component SettingsPage inherits Rectangle {
                     Rectangle {
                         height: 236px;
                         EqCurve { x: 14px; y: 10px; width: parent.width - 28px; enabled: State.fx-enabled; }
-                        Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 18px; height: 1px; background: Theme.separator; }
+                        Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 18px - (Skin.now.face == Face.apples ? 2px : 0px); height: 1px; background: Theme.separator; }
                     }
                     SettingRow {
                         title: "Bass boost";

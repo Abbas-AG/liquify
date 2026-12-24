@@ -64,6 +64,9 @@ svg("lamp", 10, 10, '<circle cx="5" cy="5" r="2.5" fill="#fff"/>')
 svg("dots", 8, 8, '<circle cx="4" cy="4" r="1.5" fill="#fff"/>')
 svg("cells", 10, 12, "".join(f'<rect x="{x}" y="{y}" width="1" height="1" fill="#fff"/>' for y in range(1, 11, 2) for x in range(1 + (y // 2) % 2, 9, 2)))
 svg("ticks", 40, 12, "".join(f'<rect x="{x}" y="{0 if x == 0 else 5}" width="1" height="{12 if x == 0 else 7}" fill="#fff" fill-opacity="{1 if x == 0 else .55}"/>' for x in range(0, 40, 8)))
+# a stitch; a tablecloth of two crossing stripes
+svg("stitch", 14, 2, '<rect x="2" y="0" width="8" height="2" rx="1" fill="#fff"/>')
+svg("gingham", 36, 36, '<path d="M0 0H18V36H0Z" fill="#fff" fill-opacity=".5"/><path d="M0 0H36V18H0Z" fill="#fff" fill-opacity=".5"/>')
 print({f: os.path.getsize(f"{D}/{f}") for f in sorted(os.listdir(D))}, sum(os.path.getsize(f"{D}/{f}") for f in os.listdir(D)))
 
 # clouds for Rolling Hills: puffs along a flat foot, their edges eaten by noise, lit from above
