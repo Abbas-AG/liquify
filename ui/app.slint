@@ -2314,7 +2314,7 @@ export component AppWindow inherits Window {
                     padding-top: State.phone ? 7px : 0px;
                     padding-bottom: State.phone ? 7px : 0px;
                     spacing: 8px;
-                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: State.toast-error ? Theme.danger : Theme.accent; }
+                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: State.toast-error ? Theme.danger : Skin.now.face == Face.tonal ? Theme.note-ink : Theme.accent; }
                     Text {
                         text: State.toast; color: Theme.note-ink; font-size: 13.5px; vertical-alignment: center;
                         horizontal-stretch: 1;

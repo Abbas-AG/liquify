@@ -185,3 +185,15 @@ loop and Liquify was gone, at start or in the middle of a song.
 - `widgets/fluent/scrollview.slint`: the scroll bar is a glass capsule (rim glass over a veil)
   that shows while the list moves or under the pointer and fades when idle, instead of Fluent's
   line with a grey track and arrow buttons.
+
+## Liquify themes
+
+- `i-slint-core/animations.rs`, `properties/properties_animations.rs`: `set_house_motion`
+  (`HouseMotion { curve, scale }`): durations and delays times `scale`, springs replaced by
+  `curve`. Looping animations keep their own. `set_steady_text`: glyphs land on whole pixels of
+  the screen even where their item lies between two (`draw_glyph_run` in the FemtoVG renderer);
+  off for Liquid Glass, whose pixels stay as they were.
+- `i-slint-renderer-femtovg/itemrenderer.rs`: `glass-material` 6, 7, 8 are femtovg's `Paper`,
+  `Tube` and `RedOnly` (see `femtovg/LIQUIFY-PATCH.md`); `glass-tint` is the tube's colour.
+- `widgets/fluent/scrollview.slint`: global `ScrollBarLook` (exported from `std-widgets.slint`)
+  picks one of four other scroll bars; 0 is the glass capsule.

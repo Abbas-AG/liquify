@@ -1566,8 +1566,8 @@ component ThemePicker inherits VerticalLayout {
         }
     }
     if !Skin.glass: Notice {
-        text: Skin.now.name + " brings its own shapes, type" + (Skin.icons > 0 ? ", icons" : "") + " and movement"
-            + (Skin.scene == Face.tonal ? ", in the colours of what's playing. " : " and colours. ")
+        text: Skin.now.name + " brings its own shapes, type" + (Skin.icons > 0 ? ", icons" : "")
+            + (Skin.scene == Face.tonal ? " and movement, in the colours of what's playing. " : ", movement and colours. ")
             + (Skin.now.appearance == 1 ? "It is always dark. " : Skin.now.appearance == 2 ? "It is always light. " : "")
             + "The settings it decides say so below, and are as you left them in Liquid Glass.";
         action: "Liquid Glass";

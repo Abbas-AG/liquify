@@ -907,3 +907,59 @@ fn a_menu_taller_than_the_window_scrolls_to_its_last_entry() {
     click(&ui, 700.0, 475.0, 60);
     assert_eq!(taken(&log), ["menu-pick pl:39"]);
 }
+
+/// Every theme's words can be read on everything they're written on (WCAG AA, 4.5:1), its id
+/// is its own, and it can be put on.
+#[test]
+fn every_theme_is_readable() {
+    use super::slint_ui::{Looks, Skin};
+    use slint::{Color, Model};
+    fn over(c: Color, below: [f32; 3]) -> [f32; 3] {
+        let a = c.alpha() as f32 / 255.0;
+        let c = [c.red(), c.green(), c.blue()];
+        std::array::from_fn(|i| c[i] as f32 / 255.0 * a + below[i] * (1.0 - a))
+    }
+    fn light(c: [f32; 3]) -> f32 {
+        let l = c.map(|v| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) });
+        0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2]
+    }
+    let (ui, _) = app();
+    let looks: Vec<_> = ui.global::<Looks>().get_all().iter().collect();
+    let ids: std::collections::HashSet<_> = looks.iter().map(|l| l.id.to_string()).collect();
+    assert_eq!(ids.len(), looks.len());
+    let mut bad = vec![];
+    for (n, look) in looks.iter().enumerate().skip(1) {
+        for (name, only, t) in [("dark", 1, &look.dark), ("light", 2, &look.light)] {
+            if look.appearance != 0 && look.appearance != only {
+                continue;
+            }
+            let base = over(t.base, [0.5; 3]);
+            let page = over(t.page, base);
+            let mut check = |what: &str, ink: Color, on: [f32; 3]| {
+                let (a, b) = (light(over(ink, on)), light(on));
+                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                if ratio < 4.5 {
+                    bad.push(format!("{} {name}: {what} {ratio:.1}", look.id));
+                }
+            };
+            for (place, plate, below) in [("sidebar", &t.side, base), ("panel", &t.panel, page), ("bar", &t.bar, base), ("deck", &t.deck, page), ("menu", &t.fly, page), ("card", &t.card, page)] {
+                for (end, c) in [("top", plate.top), ("bottom", plate.bottom)] {
+                    let on = over(c, below);
+                    check(&format!("text on {place} {end}"), t.text, on);
+                    check(&format!("text-2 on {place} {end}"), t.text_2, on);
+                    if place != "sidebar" {
+                        check(&format!("text-3 on {place} {end}"), t.text_3, on);
+                    }
+                }
+            }
+            for (what, ink) in [("text", t.text), ("text-2", t.text_2), ("text-3", t.text_3), ("accent", t.accent), ("danger", t.danger)] {
+                check(&format!("{what} on page"), ink, page);
+            }
+            check("selected row", t.row_ink, over(t.row_on, page));
+            check("on accent", t.on_accent, over(t.accent, page));
+        }
+        ui.global::<Skin>().set_index(n as i32);
+        settle();
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}

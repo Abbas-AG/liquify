@@ -760,18 +760,18 @@ export component GlassTabs inherits Rectangle {
             width: root.icon-size;
             height: root.icon-size;
             source: root.icons[i];
-            colorize: Skin.glass || Skin.tabs == Face.panes ? (i == root.lit ? Theme.accent : Theme.text) : i == root.lit ? (Skin.tabs == Face.tonal ? Skin.tone.nav-on : Skin.tone.tab-on) : Theme.text;
+            colorize: Skin.glass || Skin.tabs == Face.panes ? (i == root.lit ? Theme.accent : Theme.text) : i == root.lit ? (root.captions && (Skin.tabs == Face.tonal || Skin.tabs == Face.hills || Skin.tabs == Face.wood) ? Skin.tone.nav-on : Skin.tone.tab-on) : Theme.text;
             opacity: i == root.lit ? 1 : 0.72;
             animate opacity { duration: Motion.fade; }
         }
         if root.icons.length > i && root.captions: Text {
             y: (parent.height + root.icon-size - 14px) / 2 + 2px;
             width: parent.width;
-            height: 12px;
+            height: Skin.glass ? 12px : 16px;
             text: label;
             font-size: 10.5px;
             font-weight: 600;
-            color: Skin.glass || Skin.tabs == Face.panes ? (i == root.lit ? Theme.accent : Theme.text-2) : i == root.lit ? (Skin.tabs == Face.tonal ? Skin.tone.nav-on : Skin.tone.tab-on) : Theme.text-2;
+            color: Skin.glass || Skin.tabs == Face.panes ? (i == root.lit ? Theme.accent : Theme.text-2) : i == root.lit ? (root.captions && (Skin.tabs == Face.tonal || Skin.tabs == Face.hills || Skin.tabs == Face.wood) ? Skin.tone.nav-on : Skin.tone.tab-on) : Theme.text-2;
             horizontal-alignment: center;
             overflow: elide;
         }
@@ -1025,11 +1025,17 @@ export component GlassSwitch inherits Rectangle {
         root.dragging = false;
     }
 
-    if !Skin.glass: SwitchFace {
-        property <float> glide: root.pos;
-        animate glide { duration: root.dragging ? 0ms : Motion.layout; easing: spring(0.2); }
-        face: Skin.switch; tone: Skin.tone; pos: self.glide; hot: ta.has-hover; down: ta.pressed;
+    // (Some are taller than the 24 px kept for them: faded, a layer cuts at its own edge.)
+    if !Skin.glass: Rectangle {
+        y: -8px;
+        height: root.height + 16px;
         opacity: root.enabled ? 1 : 0.45;
+        SwitchFace {
+            property <float> glide: root.pos;
+            animate glide { duration: root.dragging ? 0ms : Motion.layout; easing: spring(0.2); }
+            y: 8px; width: root.width; height: root.height;
+            face: Skin.switch; tone: Skin.tone; pos: self.glide; hot: ta.has-hover; down: ta.pressed;
+        }
     }
     if Skin.glass: Rectangle {
         border-radius: self.height / 2;

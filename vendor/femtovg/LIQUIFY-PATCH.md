@@ -164,3 +164,9 @@ the two shapes' normals mixed by the same weight (the field's exact gradient).
   One shape alone leaves the rows zero and draws as before.
 
 Test: `glass::tests::joined_glass_is_one_draw_over_all_its_shapes`.
+
+## Filters for themes
+
+`GlassMaterial::Paper` (sixteen greys, Bayer dither), `Tube` (the tint's ramp, scanlines, a little
+bleed and vignette) and `RedOnly` (greys, red kept) go through `renderGlass` in `main-fs.glsl` with
+the glass's shape but no refraction, blur or rim: one read of the frame drawn so far.
