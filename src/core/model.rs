@@ -231,12 +231,12 @@ pub fn sharper_url(url: &str, min_px: u32) -> String {
 /// Smallest image at least `min` logical px wide at the window's scale
 /// (falls back to the largest).
 pub fn pick_image(images: &Value, min: u32) -> Art {
-    let min = physical(min);
     let Some(arr) = images.as_array() else { return Art::None };
-    let mut v: Vec<(u32, &str)> = arr
-        .iter()
-        .filter_map(|i| Some((i["width"].as_u64().unwrap_or(640) as u32, i["url"].as_str()?)))
-        .collect();
+    pick_of(arr.iter().filter_map(|i| Some((i["width"].as_u64().unwrap_or(640) as u32, i["url"].as_str()?))).collect(), min)
+}
+
+fn pick_of(mut v: Vec<(u32, &str)>, min: u32) -> Art {
+    let min = physical(min);
     if v.is_empty() {
         return Art::None;
     }
@@ -288,6 +288,77 @@ pub fn track(v: &Value, album_fallback: Option<&Value>) -> Option<Track> {
         position: None,
         linked: v["linked"].as_array().map(|a| a.iter().filter_map(|u| u.as_str()).filter(|u| u.starts_with("spotify:track:")).map(str::to_string).collect()).unwrap_or_default(),
     })
+}
+
+/// [`track`] of an object still in text, without building its JSON first: a tenth of the time.
+pub fn track_from_json(json: &str) -> Option<Track> {
+    use std::borrow::Cow;
+    #[derive(serde::Deserialize)]
+    struct Named<'a> {
+        #[serde(borrow, default)]
+        name: Cow<'a, str>,
+        #[serde(borrow, default)]
+        id: Cow<'a, str>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Image<'a> {
+        #[serde(borrow)]
+        url: Cow<'a, str>,
+        width: Option<u32>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Album<'a> {
+        #[serde(borrow, default)]
+        name: Cow<'a, str>,
+        #[serde(borrow, default)]
+        id: Cow<'a, str>,
+        #[serde(borrow, default)]
+        uri: Cow<'a, str>,
+        #[serde(borrow, default)]
+        images: Vec<Image<'a>>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Song<'a> {
+        #[serde(borrow, default)]
+        id: Cow<'a, str>,
+        #[serde(borrow)]
+        uri: Cow<'a, str>,
+        #[serde(borrow, default)]
+        name: Cow<'a, str>,
+        #[serde(borrow)]
+        artists: Vec<Named<'a>>,
+        #[serde(borrow)]
+        album: Album<'a>,
+        duration_ms: u64,
+        #[serde(default)]
+        explicit: bool,
+        is_playable: Option<bool>,
+        #[serde(default)]
+        is_local: bool,
+        track_number: Option<u32>,
+        #[serde(default)]
+        linked: Vec<String>,
+    }
+    match serde_json::from_str::<Song>(json) {
+        Ok(v) if v.uri.starts_with("spotify:track:") && !v.artists.is_empty() => Some(Track {
+            id: v.id.into(),
+            title: v.name.into(),
+            artists: v.artists.into_iter().filter(|a| !a.name.is_empty()).map(|a| (a.name.into(), a.id.into())).collect(),
+            album: v.album.name.into(),
+            album_id: v.album.id.into(),
+            album_uri: v.album.uri.into(),
+            duration_ms: v.duration_ms,
+            explicit: v.explicit,
+            playable: v.is_playable.unwrap_or(true) && !v.is_local,
+            number: v.track_number,
+            art: pick_of(v.album.images.iter().map(|i| (i.width.unwrap_or(640), &*i.url)).collect(), 48),
+            linked: v.linked.into_iter().filter(|u| u.starts_with("spotify:track:")).collect(),
+            uri: v.uri.into(),
+            ..Default::default()
+        }),
+        // Anything out of the ordinary: the careful way.
+        _ => track(&serde_json::from_str(json).ok()?, None),
+    }
 }
 
 /// Playlist entries use `item` since Feb 2026 (`track` is a deprecated alias).
@@ -452,6 +523,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_stored_song_reads_the_same_from_text() {
+        let full = serde_json::json!({"id": "a", "uri": "spotify:track:a", "name": "Say \"hi\" مرحبا", "duration_ms": 200_000, "explicit": true, "track_number": 3, "disc_number": 1, "avail": 2,
+            "artists": [{"name": "A \\ B", "id": "x", "uri": "spotify:artist:x"}, {"name": "", "id": "y"}, {"id": "z"}],
+            "album": {"name": "Al", "id": "y", "uri": "spotify:album:y", "images": [{"url": "big", "width": 640, "height": 640}, {"url": "small", "width": 64}, {"url": "none"}]},
+            "linked": ["spotify:track:b", "junk"]});
+        let mut all = vec![full.clone()];
+        for (k, v) in [("uri", serde_json::json!("spotify:album:a")), ("uri", Value::Null), ("name", Value::Null), ("artists", Value::Null), ("artists", serde_json::json!([])), ("album", Value::Null), ("duration_ms", serde_json::json!(-1)), ("is_playable", serde_json::json!(false)), ("is_playable", Value::Null), ("is_local", serde_json::json!(true)), ("track_number", Value::Null), ("linked", Value::Null), ("explicit", Value::Null)] {
+            let mut o = full.clone();
+            o[k] = v;
+            all.push(o);
+            let mut o = full.clone();
+            o.as_object_mut().unwrap().remove(k);
+            all.push(o);
+        }
+        for v in all {
+            assert_eq!(track_from_json(&v.to_string()), track(&v, None), "{v}");
+        }
+        assert_eq!(track_from_json("{"), None);
+        let text = full.to_string();
+        let time = |f: &dyn Fn() -> Option<Track>| { let t = std::time::Instant::now(); (0..3000).for_each(|_| drop(std::hint::black_box(f()))); t.elapsed() };
+        println!("3,000 stored songs: {:?}, was {:?}", time(&|| track_from_json(&text)), time(&|| track(&serde_json::from_str(&text).ok()?, None)));
+    }
     use serde_json::json;
 
     #[test]

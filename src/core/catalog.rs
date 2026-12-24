@@ -121,17 +121,15 @@ pub async fn followed_artists(sp: &Spotify) -> Result<Vec<Card>> {
 pub fn liked_cached(sp: &Spotify, max: usize) -> Option<(Vec<Track>, u64)> {
     let uris = native::stored_liked(&sp.meta)?;
     let head: Vec<String> = uris.iter().take(max).cloned().collect();
-    let known = sp.meta.entities(&head);
-    if head.iter().any(|u| !known.contains_key(u)) {
-        return None;
-    }
-    Some((head.iter().filter_map(|u| model::track(&known[u], None)).collect(), uris.len() as u64))
+    let known = sp.meta.tracks(&head);
+    let songs: Vec<Track> = head.iter().filter_map(|u| known.get(u).cloned()).collect();
+    (songs.len() == head.len()).then_some((songs, uris.len() as u64))
 }
 
 /// The Liked Songs whose details are on disk (any order).
 pub fn liked_known(sp: &Spotify) -> Vec<Track> {
     let uris = native::stored_liked(&sp.meta).unwrap_or_default();
-    sp.meta.entities(&uris).values().filter_map(|v| model::track(v, None)).collect()
+    sp.meta.tracks(&uris).into_values().collect()
 }
 
 /// One page of Liked Songs. Returns (tracks, total, has_more). Natively the
@@ -356,9 +354,13 @@ fn playlist_header(v: &Value, my_id: &str, total_ms: Option<u64>, count: usize) 
 pub fn playlist_cached(sp: &Spotify, id: &str, my_id: &str) -> Option<PlaylistView> {
     let snap = sp.meta.playlist(id)?;
     let songs: Vec<String> = snap.uris.iter().filter(|u| u.starts_with("spotify:track:")).cloned().collect();
-    let known = sp.meta.entities(&songs);
+    let known = sp.meta.tracks(&songs);
     let complete = songs.iter().all(|u| known.contains_key(u));
-    let tracks: Vec<Track> = if complete { native::rows_from(&snap.uris, 0, snap.uris.len(), |u| known.get(u)).iter().filter_map(model::entry_track).collect() } else { vec![] };
+    let row = |(i, u): (usize, &String)| match known.get(u) {
+        Some(t) => Some(Track { position: Some(i as u32), ..t.clone() }),
+        None => model::entry_track(&native::playlist_entry(i, u, None)),
+    };
+    let tracks: Vec<Track> = if complete { snap.uris.iter().enumerate().filter_map(row).collect() } else { vec![] };
     let total_ms = complete.then(|| tracks.iter().map(|t| t.duration_ms).sum());
     Some(PlaylistView { header: playlist_header(&snap.header, my_id, total_ms, snap.uris.len()), revision: snap.revision.clone(), total: snap.uris.len(), tracks })
 }

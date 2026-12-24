@@ -168,13 +168,19 @@ pub struct Likes {
     /// The same song under its key elsewhere, both ways: liked in the other service from
     /// this song's card.
     twins: HashMap<String, Vec<String>>,
+    /// Counts what changed: the same number, the same likes.
+    stamp: u64,
 }
 
 impl Likes {
+    pub fn stamp(&self) -> u64 {
+        self.stamp
+    }
     /// What an account says of `key`; the person's own change since then wins.
     pub fn heard(&mut self, key: &str, liked: bool) {
-        if !self.touched.contains(key) {
+        if !self.touched.contains(key) && self.account.get(key) != Some(&liked) {
             self.account.insert(key.to_string(), liked);
+            self.stamp += 1;
         }
     }
     /// Whether the account's answer for `key` is known.
@@ -188,17 +194,15 @@ impl Likes {
         self.device.contains(key)
     }
     pub fn set_device(&mut self, key: &str, on: bool) {
-        if on {
-            self.device.insert(key.to_string());
-        } else {
-            self.device.remove(key);
-        }
+        let changed = if on { self.device.insert(key.to_string()) } else { self.device.remove(key) };
+        self.stamp += changed as u64;
     }
     pub fn pair(&mut self, a: &str, b: &str) {
         for (x, y) in [(a, b), (b, a)] {
             let v = self.twins.entry(x.to_string()).or_default();
             if x != y && !v.iter().any(|k| k == y) {
                 v.push(y.to_string());
+                self.stamp += 1;
             }
         }
     }
@@ -293,6 +297,7 @@ impl Likes {
             _ => {
                 self.touched.insert(ch.key.clone());
                 self.account.insert(ch.key.clone(), ch.on);
+                self.stamp += 1;
             }
         }
     }
@@ -301,12 +306,15 @@ impl Likes {
     pub fn refused(&mut self, key: &str, asked: bool) {
         self.waiting.remove(key);
         self.account.insert(key.to_string(), !asked);
+        self.stamp += 1;
     }
 
     /// All of `place`'s likes as its account has them now; the person's own changes win.
     pub fn account_read(&mut self, place: Place, keys: &[String]) {
-        let touched = &self.touched;
-        self.account.retain(|k, _| Place::account_of(k) != Some(place) || touched.contains(k));
+        let new: HashSet<&str> = keys.iter().map(String::as_str).collect();
+        let (touched, before) = (&self.touched, self.account.len());
+        self.account.retain(|k, on| Place::account_of(k) != Some(place) || touched.contains(k) || (*on && new.contains(k.as_str())));
+        self.stamp += (self.account.len() != before) as u64;
         keys.iter().for_each(|k| self.heard(k, true));
     }
 
@@ -325,8 +333,11 @@ impl Likes {
     }
     /// The changes of `place` not confirmed yet, as its queue has them now.
     pub fn set_waiting(&mut self, place: Place, now: impl IntoIterator<Item = (String, bool)>) {
+        let before = self.waiting.len();
         self.waiting.retain(|k, _| Place::account_of(k) != Some(place));
+        self.stamp += (self.waiting.len() != before) as u64;
         for (k, on) in now {
+            self.stamp += 1;
             // (After a restart too: the heart shows what was asked for.)
             self.account.insert(k.clone(), on);
             self.touched.insert(k.clone());
@@ -337,6 +348,7 @@ impl Likes {
     /// `place`'s account signed out: its likes are no longer known here.
     pub fn forget_account(&mut self, place: Place) {
         let theirs = |k: &String| Place::account_of(k) == Some(place);
+        self.stamp += 1;
         self.account.retain(|k, _| !theirs(k));
         self.touched.retain(|k| !theirs(k));
         self.waiting.retain(|k, _| !theirs(k));

@@ -5,7 +5,7 @@ use super::pages::clear_detail;
 use super::slint_ui::State;
 use super::{Ctx, Page, liked_cover, ss};
 use crate::core::library::Library;
-use crate::core::likes::{self, Likes, Merged, Place};
+use crate::core::likes::{self, Likes, Merged, Place, Places};
 use crate::core::model::{self, Card, CardKind, Track};
 use crate::core::spotify_api::Spotify;
 use crate::core::{catalog, metastore};
@@ -42,6 +42,32 @@ struct Lists {
     unread: usize,
 }
 
+/// What a list of likes was made from.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Made {
+    shelf: Shelf,
+    stored: u64,
+    library: u64,
+    likes: u64,
+    /// (The songs the Web API gave: only their number, they're read whole.)
+    web: usize,
+    signed: Places,
+    narrow: bool,
+}
+
+/// ... if it were made now. None: the library is busy, so who knows.
+fn made(c: &Ctx, shelf: Shelf) -> Option<Made> {
+    Some(Made {
+        shelf,
+        stored: c.svc.spotify.meta.changes(),
+        library: c.svc.library.try_lock()?.changes(),
+        likes: c.likes.stamp(),
+        web: c.hearts.spotify.len(),
+        signed: signed(c),
+        narrow: c.ui()?.global::<State>().get_width_class() == 0,
+    })
+}
+
 /// Reads them from disk (off the UI thread), with the changes not sent yet.
 fn read(sp: &Spotify, lib: &Mutex<Library>, likes: &Likes) -> Lists {
     let (device, mut youtube, queue) = {
@@ -55,8 +81,8 @@ fn read(sp: &Spotify, lib: &Mutex<Library>, likes: &Likes) -> Lists {
     dated.extend(waiting.into_iter().filter(|(u, on)| *on && u.starts_with("spotify:track:")).map(|(u, _)| (u, now)));
     dated.sort_by_key(|x| std::cmp::Reverse(x.1));
     let uris: Vec<String> = dated.iter().map(|(u, _)| u.clone()).collect();
-    let known = sp.meta.entities(&uris);
-    let spotify: Vec<_> = dated.iter().filter_map(|(u, at)| Some((model::track(known.get(u)?, None)?, *at))).collect();
+    let mut known = sp.meta.tracks(&uris);
+    let spotify: Vec<_> = dated.iter().filter_map(|(u, at)| Some((known.remove(u)?, *at))).collect();
     youtube.retain(|(t, _)| likes.in_account(&t.uri) && !queue.iter().any(|(q, _)| q.uri == t.uri));
     youtube.splice(0..0, queue.into_iter().rev().filter(|(_, on)| *on).map(|(t, _)| (t, now)));
     Lists { unread: dated.len() - spotify.len(), spotify, youtube, device }
@@ -141,6 +167,14 @@ pub(crate) fn open(c: &mut Ctx, shelf: Shelf) {
     let as_spotify = signed.has(Place::Spotify) && (shelf == Shelf::Only(Place::Spotify) || (shelf == Shelf::All && only_spotify(c)));
     if as_spotify {
         super::pages::liked(c);
+    } else if c.hearts.shown.is_some() && c.hearts.shown == made(c, shelf) {
+        // Back on it, and nothing changed since: it's all still here.
+        if let Some(ui) = c.ui() {
+            let s = ui.global::<State>();
+            s.set_d_gen(s.get_d_gen().wrapping_add(1));
+            s.set_loading(false);
+        }
+        c.refresh_rows();
     } else {
         clear_detail(c, "Playlist", "");
         show(c, shelf, true);
@@ -164,29 +198,32 @@ pub(crate) fn open(c: &mut Ctx, shelf: Shelf) {
         super::hearts::load_account(c);
     }
     if shelf == Shelf::All && signed.has(Place::Spotify) && !as_spotify {
-        c.hearts.spotify.clear();
-        read_spotify(c, 0);
+        read_spotify(c, vec![]);
     }
 }
 
 /// Spotify's list and its songs' details, page by page, into the store the page reads.
-fn read_spotify(c: &mut Ctx, offset: usize) {
+fn read_spotify(c: &mut Ctx, mut all: Vec<Track>) {
     let sp = c.svc.spotify.clone();
+    let offset = all.len();
     c.spawn_page(async move { catalog::liked_page(&sp, offset).await }, move |c, r| match r {
         Ok((tracks, _, more)) => {
             for t in &tracks {
                 c.likes.heard(&t.uri, true);
             }
-            let n = tracks.len();
-            c.hearts.spotify.extend(tracks);
-            if more && n > 0 {
-                read_spotify(c, offset + n);
-            } else {
-                show(c, Shelf::All, false);
+            let more = more && !tracks.is_empty();
+            all.extend(tracks);
+            if more {
+                return read_spotify(c, all);
             }
+            c.hearts.spotify = all;
+            show(c, Shelf::All, false);
         }
         Err(e) => {
             log::info!("Spotify's liked songs: {e:#}");
+            if all.len() > c.hearts.spotify.len() {
+                c.hearts.spotify = all; // (as far as they came)
+            }
             show(c, Shelf::All, false);
         }
     });
@@ -194,12 +231,13 @@ fn read_spotify(c: &mut Ctx, offset: usize) {
 
 /// The YouTube Music account's likes were read again.
 pub(crate) fn account_read(c: &mut Ctx) {
-    link(c);
-    if let Page::Liked(shelf @ (Shelf::All | Shelf::Only(Place::YouTube))) = c.page
-        && !(shelf == Shelf::All && only_spotify(c))
-    {
-        show(c, shelf, false);
+    match c.page {
+        // (It links the songs, too.)
+        Page::Liked(Shelf::All) if !only_spotify(c) => return show(c, Shelf::All, false),
+        Page::Liked(Shelf::Only(Place::YouTube)) => show(c, Shelf::Only(Place::YouTube), false),
+        _ => {}
     }
+    link(c);
 }
 
 /// ... or couldn't be: what was read before stays, and with nothing to show, that's said.
@@ -217,6 +255,10 @@ pub(crate) fn account_failed(c: &mut Ctx, why: &str) {
 
 /// `shelf`'s songs from disk into the open page. `first`: Spotify may still be read.
 fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
+    let before = made(c, shelf);
+    if before.is_some() && before == c.hearts.shown {
+        return;
+    }
     let list = songs(c.svc.spotify.clone(), c.svc.library.clone(), c.likes.clone(), c.hearts.spotify.clone(), shelf);
     let signed = signed(c);
     c.spawn_page(list, move |c, (rows, counts, unread)| {
@@ -228,6 +270,8 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
         };
         let wait = first && reads && (rows.is_empty() || unread > 0);
         s.set_loading(wait && rows.is_empty());
+        // (Something changed while it was read: made again next time.)
+        let settled = !wait && before.is_some() && before == made(c, shelf);
         pair(c, &rows);
         c.hearts.merged = rows.iter().filter(|r| !r.others.is_empty()).map(|r| (r.track.target().to_string(), r.others.clone())).collect();
         let ms: u64 = rows.iter().map(|r| r.track.duration_ms).sum();
@@ -247,6 +291,7 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
             let m = c.set_rows("detail", rows.into_iter().map(|r| r.track).collect(), None);
             s.set_d_rows(m);
         }
+        c.hearts.shown = if settled { made(c, shelf) } else { None };
         c.refresh_rows();
     });
 }

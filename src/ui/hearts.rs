@@ -43,6 +43,8 @@ pub(crate) struct Hearts {
     pub rule: Rule,
     /// Spotify's Liked Songs as just read, for when no list of them is kept on disk.
     pub spotify: Vec<Track>,
+    /// What the open list of likes was made from (see `liked.rs`): the same, the same list.
+    pub shown: Option<super::liked::Made>,
     /// Everything liked, as one list: a row's other copies (see `liked.rs`).
     pub merged: HashMap<String, Vec<String>>,
     /// The library's writes, one after the other in the order pressed, off the UI thread.

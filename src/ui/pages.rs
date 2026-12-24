@@ -1084,6 +1084,7 @@ pub(crate) fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     s.set_d_reco(m);
     c.detail = Default::default();
     c.hearts.merged.clear();
+    c.hearts.shown = None;
 }
 
 // ------------------------------------------------------------------ recommended songs

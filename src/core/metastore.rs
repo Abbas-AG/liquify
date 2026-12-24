@@ -11,6 +11,7 @@
 //! * `collections`: Liked Songs, saved albums and followed artists, already
 //!   sorted newest first.
 
+use super::model::{self, Track};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -81,22 +82,34 @@ impl Store {
 
     /// Fresh entities for `uris` (missing and expired ones are left out).
     pub fn entities(&self, uris: &[String]) -> HashMap<String, Value> {
+        self.entities_as(uris, |j| serde_json::from_str(j).ok())
+    }
+
+    /// ... as the songs they are: a list of thousands opens without building each one's JSON.
+    pub fn tracks(&self, uris: &[String]) -> HashMap<String, Track> {
+        self.entities_as(uris, model::track_from_json)
+    }
+
+    fn entities_as<T>(&self, uris: &[String], read: impl Fn(&str) -> Option<T>) -> HashMap<String, T> {
         let oldest = now() - ENTITY_MAX_AGE_SECS;
         self.with(|c| {
             let mut stmt = c.prepare_cached("SELECT json FROM entities WHERE uri = ?1 AND fetched_at >= ?2")?;
-            let mut out = HashMap::new();
+            let mut out = HashMap::with_capacity(uris.len());
             for u in uris {
                 if out.contains_key(u) {
                     continue;
                 }
-                if let Some(j) = stmt.query_row(params![u, oldest], |r| r.get::<_, String>(0)).optional()?
-                    && let Ok(v) = serde_json::from_str(&j)
-                {
+                if let Some(Some(v)) = stmt.query_row(params![u, oldest], |r| Ok(r.get_ref(0)?.as_str().ok().and_then(&read))).optional()? {
                     out.insert(u.clone(), v);
                 }
             }
             Ok(out)
         })
+    }
+
+    /// Counts every change made here: the same number, the same contents.
+    pub fn changes(&self) -> u64 {
+        self.conn.lock().as_ref().map_or(0, |c| c.total_changes())
     }
 
     pub fn put_entities(&self, items: &[(String, Value)]) {
@@ -268,7 +281,11 @@ mod tests {
     fn entities_and_collections() {
         let s = Store::in_memory();
         s.put_entities(&[("spotify:track:a".into(), json!({"name": "A"}))]);
+        let before = s.changes();
         let got = s.entities(&["spotify:track:a".into(), "spotify:track:b".into(), "spotify:track:a".into()]);
+        assert_eq!(s.changes(), before);
+        s.put_entities(&[("spotify:track:z".into(), json!({"name": "Z", "avail": 2}))]);
+        assert!(s.changes() > before);
         assert_eq!(got.len(), 1);
         assert_eq!(got["spotify:track:a"]["name"], "A");
         s.put_collection("tracks", &[("u2".into(), 20), ("u1".into(), 10)]);
