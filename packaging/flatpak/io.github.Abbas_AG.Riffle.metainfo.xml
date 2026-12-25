@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.5" type="stable" date="2026-12-26">
+      <description><p>Hearts that say where a like goes, Liked Songs in one list, thirteen new looks, two games and sorting.</p></description>
+    </release>
     <release version="0.5.4" type="stable" date="2026-12-24">
       <description><p>Liquify Frozen 0.5.4 (beta). The same loudness for every song, a queue you can reorder, playlist files, and a library that survives damage.</p></description>
     </release>

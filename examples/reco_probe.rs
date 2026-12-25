@@ -3,6 +3,9 @@
 //! account. Prints only counts, timings and response shapes (no names).
 #[path = "../src/core/metastore.rs"]
 mod metastore;
+#[path = "../src/core/model.rs"]
+#[allow(dead_code)]
+mod model;
 #[path = "../src/core/native.rs"]
 mod native;
 use serde_json::Value;
