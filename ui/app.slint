@@ -10,8 +10,9 @@ import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage,
 import { Hearts, HeartButton, HeartTip, HeartCard } from "hearts.slint";
 
 import { Games, GamesPage, KeysSheet } from "games.slint";
+import { Jam, JamSheet, JamPerson } from "jam.slint";
 
-export { State, Theme, Icons, Looks, Skin, Hearts, Games }
+export { State, Theme, Icons, Looks, Skin, Hearts, Games, Jam, JamPerson }
 
 global Fmt {
     public pure function time(ms: int) -> string {
@@ -1653,6 +1654,7 @@ component NowPlaying inherits Rectangle {
                     if !State.phone: Rectangle { width: 8px; }
                     if !State.phone: ToolbarButton { label: "Lyrics"; y: (parent.height - self.height) / 2; icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
                     if !State.phone: ToolbarButton { label: "Queue"; y: (parent.height - self.height) / 2; icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
+                    if !State.phone: ToolbarButton { label: Jam.active ? "Jam (on)" : "Jam"; y: (parent.height - self.height) / 2; icon: Icons.artist; size: 36px; icon-size: 18px; active: Jam.active; dot: Jam.active; clicked => { Jam.open = true; } }
                     if !State.phone: ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; y: (parent.height - self.height) / 2; icon: Icons.moon; size: 36px; icon-size: 18px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
                     if !State.phone && State.np-has-album: ToolbarButton { label: "Album"; y: (parent.height - self.height) / 2; icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
                 }
@@ -1660,6 +1662,7 @@ component NowPlaying inherits Rectangle {
                     alignment: space-around;
                     ToolbarButton { label: "Lyrics"; icon: Icons.lyrics; size: 52px; icon-size: 19px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.haptic(0); State.set-panel("lyrics"); } }
                     ToolbarButton { label: "Queue"; icon: Icons.queue; size: 52px; icon-size: 19px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.haptic(0); State.set-panel("queue"); } }
+                    ToolbarButton { label: Jam.active ? "Jam (on)" : "Jam"; icon: Icons.artist; size: 52px; icon-size: 19px; active: Jam.active; dot: Jam.active; clicked => { State.haptic(0); Jam.open = true; } }
                     ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; icon: Icons.moon; size: 52px; icon-size: 19px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
                     if State.np-has-album: ToolbarButton { label: "Album"; icon: Icons.album; size: 52px; icon-size: 19px; clicked => { State.np-expanded = false; State.open-np-album(); } }
                 }
@@ -2423,6 +2426,7 @@ export component AppWindow inherits Window {
             HeartTip { win-w: parent.width; }
             if Hearts.card-open: HeartCard { }
             if Games.keys-open: KeysSheet { }
+            if Jam.open: JamSheet { }
 
             // ----- "Set up your phone": the code the phone's camera opens
             if State.pair-open: Rectangle {

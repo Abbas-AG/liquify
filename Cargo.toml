@@ -1,6 +1,6 @@
 [package]
 name = "liquify"
-version = "0.5.6-beta"
+version = "0.6.0-beta"
 edition = "2024"
 description = "Native Rust music player for Linux: Spotify (native browsing for all plans; Premium in-app via librespot; Free via Spotify's own player, built in and headless) and local files"
 license = "MIT"
@@ -48,7 +48,10 @@ sha1 = "0.10"
 qrcode = { version = "0.14", default-features = false }
 base64 = "0.22"
 rand = "0.9"
-futures-util = { version = "0.3", default-features = false, features = ["std", "async-await-macro"] }
+# WebSockets: a Jam (ui/jam.rs) and the browser's DevTools socket, for a sign-in in its
+# window (playback/ytlogin.rs); the version already in the tree (librespot's).
+tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect", "rustls-tls-native-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink", "async-await-macro"] }
 
 # ---- Spotify Premium engine: librespot (pinned dev-branch commit; 0.8.0 on crates.io
 # predates Spotify's Aug 2026 login changes).
@@ -63,9 +66,6 @@ protobuf = "3.7"
 [target.'cfg(not(target_os = "android"))'.dependencies]
 slint = { version = "1.19", default-features = false, features = ["backend-winit", "renderer-femtovg", "unstable-winit-030"] }
 winit = { version = "0.30", default-features = false, features = ["wayland", "x11"] }
-# The browser's DevTools socket, for a sign-in in its window (playback/ytlogin.rs); the
-# version already in the tree (librespot's).
-tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }
 
 # ---- Linux: D-Bus integration (one implementation: zbus on tokio), PulseAudio output for
 # librespot

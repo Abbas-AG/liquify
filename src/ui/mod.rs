@@ -8,6 +8,7 @@ mod slint_ui {
 mod actions;
 mod games;
 mod hearts;
+mod jam;
 mod jobs;
 mod liked;
 pub(crate) mod interaction;
@@ -1165,6 +1166,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
     actions::wire(&ui);
     hearts::wire(&ui);
     games::wire(&ui);
+    jam::wire(&ui);
     install_input_hook(&ui);
     wake_snow(&ui.global::<State>());
     watch_system_preferences();
@@ -1429,6 +1431,26 @@ fn test_hooks(c: &mut Ctx) {
                             s.set_yt_signing_in(false);
                             s.set_yt_signed_in(true);
                             s.set_yt_name(ss("AG"));
+                        }
+                        // jam:start, jam:join, jam:listen:<on|off>, jam:open (joining: the code
+                        // the host wrote to LIQUIFY_TEST_JAM_OUT).
+                        Some(("jam", what)) => {
+                            let j = ui.global::<slint_ui::Jam>();
+                            match what {
+                                "start" => j.invoke_start(),
+                                "join" => j.invoke_join(ss(std::env::var("LIQUIFY_TEST_JAM_CODE").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default())),
+                                "listen:on" => j.invoke_listen(true),
+                                "listen:off" => j.invoke_listen(false),
+                                "leave" => j.invoke_leave(),
+                                "open" => j.set_open(true),
+                                "allow" => j.invoke_allow(true, true),
+                                "add" => {
+                                    if let Some(t) = c.rows("search:tracks").and_then(|(r, _)| r.first().cloned()) {
+                                        log::info!("jam add: {} “{}”", jam::add(c, &t), t.title);
+                                    }
+                                }
+                                w => j.invoke_ask(ss(w)),
+                            }
                         }
                         // A theme by its id, as a click in the picker (or at once: theme-now).
                         Some((how @ ("theme" | "theme-now"), id)) => {
@@ -2217,6 +2239,9 @@ pub fn rescan_library() {
 pub fn take_pair_link() {
     with_ctx(|c| {
         if let Some(link) = crate::android_web::take_pair_link() {
+            if link.starts_with("liquify://jam?") {
+                return jam::open_link(c, &link);
+            }
             log::info!("opened by the computer's \"Set up your phone\" code");
             actions::pair_from_link(c, link);
         }

@@ -1,0 +1,208 @@
+// Jam: listening together (src/ui/jam.rs).
+import { State } from "state.slint";
+import { Skin, Part } from "looks.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { GlassSurface, GlassField, GlassSwitch, ToolbarButton, BusyRing } from "glass.slint";
+import { ActionButton, Icon } from "components.slint";
+
+export struct JamPerson { name: string, host: bool, listening: bool }
+
+export global Jam {
+    in-out property <bool> open;
+    in property <string> stage;             // "" | connecting | on
+    in property <string> error;
+    in property <bool> host;
+    in property <string> code;
+    in property <string> link;
+    in property <image> qr;
+    in property <[JamPerson]> people;
+    in-out property <bool> can-add: true;
+    in-out property <bool> can-control;
+    in property <bool> listening;
+    in property <string> title;             // what the host plays
+    in property <string> artist;
+    in property <bool> playing;
+    in property <string> spotify-stage;     // "" | busy | on
+    in property <string> spotify-link;
+    in property <image> spotify-qr;
+    in property <string> spotify-note;
+    out property <bool> active: self.stage != "" || self.spotify-stage == "on";
+    callback start();
+    callback join(string);
+    callback leave();
+    callback listen(bool);
+    callback allow(bool, bool);
+    callback ask(string);
+    callback spotify-start();
+    callback spotify-leave();
+}
+
+component Words inherits Text {
+    color: Theme.text-2;
+    font-size: 13.5px;
+    wrap: word-wrap;
+}
+
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: 15px;
+    font-weight: 650;
+}
+
+component Choice inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> on;
+    callback toggled(bool);
+    spacing: 14px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+        Text { text: root.title; color: Theme.text; font-size: 14px; font-weight: 600; wrap: word-wrap; }
+        if root.detail != "": Words { text: root.detail; font-size: 12.5px; }
+    }
+    VerticalLayout {
+        alignment: center;
+        GlassSwitch { label: root.title; checked: root.on; toggled(v) => { root.toggled(v); } }
+    }
+}
+
+// The code to scan, and the link to send.
+component Invite inherits VerticalLayout {
+    in property <image> qr;
+    in property <string> link;
+    property <bool> copied;
+    spacing: 12px;
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 188px;
+            height: 188px;
+            border-radius: 18px;
+            background: #ffffff;
+            Image { width: 168px; height: 168px; source: root.qr; image-rendering: pixelated; }
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        ActionButton {
+            text: root.copied ? "Link copied" : "Copy link";
+            clicked => { words.select-all(); words.copy(); words.clear-selection(); root.copied = true; }
+        }
+        // (What the clipboard takes the link from.)
+        Rectangle { width: 0px; height: 0px; clip: true; words := TextInput { text: root.link; read-only: true; } }
+    }
+}
+
+export component JamSheet inherits Rectangle {
+    property <bool> shown;
+    init => { self.shown = true; }
+    background: self.shown ? Theme.scrim : transparent;
+    animate background { duration: Motion.fade; }
+    TouchArea { clicked => { Jam.open = false; } }
+    GlassSurface {
+        width: min(parent.width - 32px, 440px);
+        height: min(parent.height - 32px - State.safe-top - State.safe-bottom, col.preferred-height);
+        x: (parent.width - self.width) / 2;
+        y: State.safe-top + (parent.height - State.safe-top - State.safe-bottom - self.height) / 2;
+        radius: 30px;
+        material: 2;
+        part: Part.fly;
+        elevated: true;
+        transform-scale: root.shown || !Motion.full ? 1 : 0.94;
+        animate transform-scale { duration: Motion.release; easing: spring(0.28); }
+        TouchArea { }
+        Flickable {
+            content-width: self.width;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                width: parent.width;
+                padding: 24px;
+                spacing: 16px;
+                HorizontalLayout {
+                    Text { text: "Jam"; color: Theme.text; font-family: Theme.display-font; font-size: 22px; font-weight: 750; horizontal-stretch: 1; vertical-alignment: center; }
+                    ToolbarButton { label: "Close"; icon: Icons.close; size: 34px; icon-size: 14px; clicked => { Jam.open = false; } }
+                }
+                if Jam.error != "": Text { text: Jam.error; color: Theme.danger; font-size: 13.5px; wrap: word-wrap; }
+
+                // ---- none on
+                if Jam.stage == "": VerticalLayout {
+                    spacing: 14px;
+                    Words { text: "Listen together: each on your own device wherever you are, or everyone adding songs to one speaker. It works with any Spotify plan, or none."; }
+                    ActionButton { text: "Start a Jam"; primary: true; height: 44px; clicked => { Jam.start(); } }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        field := GlassField { icon: Icons.artist; placeholder: "Code or link"; horizontal-stretch: 1; accepted(t) => { Jam.join(t); } }
+                        VerticalLayout { alignment: center; ActionButton { text: "Join"; height: 44px; enabled: field.text != ""; clicked => { Jam.join(field.text); } } }
+                    }
+                }
+
+                // ---- a Liquify Jam
+                if Jam.stage != "": VerticalLayout {
+                    spacing: 16px;
+                    if Jam.stage == "connecting": HorizontalLayout {
+                        alignment: center;
+                        spacing: 10px;
+                        BusyRing { width: 20px; height: 20px; ink: Theme.accent; }
+                        Words { text: "Connecting…"; vertical-alignment: center; }
+                    }
+                    if Jam.host: VerticalLayout {
+                        spacing: 10px;
+                        Text { text: Jam.code; color: Theme.text; font-size: 30px; font-weight: 750; letter-spacing: 3px; horizontal-alignment: center; }
+                        Invite { qr: Jam.qr; link: Jam.link; }
+                        Words { text: "What you play is what the Jam hears. Friends scan the code, open the link, or type the code in Jam on their Liquify."; horizontal-alignment: center; }
+                    }
+                    if Jam.host: Choice { title: "Guests can add songs"; on: Jam.can-add; toggled(v) => { Jam.can-add = v; Jam.allow(v, Jam.can-control); } }
+                    if Jam.host: Choice { title: "Guests can pause and skip"; on: Jam.can-control; toggled(v) => { Jam.can-control = v; Jam.allow(Jam.can-add, v); } }
+                    if !Jam.host: VerticalLayout {
+                        spacing: 2px;
+                        Words { text: Jam.title == "" ? "The host hasn't played anything yet" : Jam.playing ? "Playing in the Jam" : "Paused in the Jam"; }
+                        if Jam.title != "": Text { text: Jam.title; color: Theme.text; font-size: 18px; font-weight: 700; overflow: elide; }
+                        if Jam.artist != "": Words { text: Jam.artist; overflow: elide; wrap: no-wrap; }
+                    }
+                    if !Jam.host && Jam.can-control && Jam.title != "": HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        ToolbarButton { label: "Previous for everyone"; icon: Icons.prev; size: 44px; icon-size: 20px; clicked => { Jam.ask("prev"); } }
+                        ToolbarButton { label: "Play or pause for everyone"; icon: Jam.playing ? Icons.pause : Icons.play; size: 44px; icon-size: 20px; clicked => { Jam.ask("toggle"); } }
+                        ToolbarButton { label: "Next for everyone"; icon: Icons.next; size: 44px; icon-size: 20px; clicked => { Jam.ask("next"); } }
+                    }
+                    if !Jam.host: Choice {
+                        title: "Listen here";
+                        detail: Jam.listening ? "This device plays along with the host." : "Off when you're in the same room as the host's speaker.";
+                        on: Jam.listening;
+                        toggled(v) => { Jam.listen(v); }
+                    }
+                    if !Jam.host && Jam.can-add: Words { text: "Add songs from any list: a song's ⋯ menu, Add to queue."; }
+                    VerticalLayout {
+                        spacing: 6px;
+                        Heading { text: Jam.people.length == 1 ? "1 person" : Jam.people.length + " people"; }
+                        for p in Jam.people: HorizontalLayout {
+                            spacing: 10px;
+                            Icon { source: Icons.artist; width: 17px; height: 24px; tint: Theme.text-2; }
+                            Text { text: p.name; color: Theme.text; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; min-width: 0px; }
+                            Words { text: p.host ? "Host" : p.listening ? "Listening" : "Adding songs"; wrap: no-wrap; vertical-alignment: center; }
+                        }
+                    }
+                    ActionButton { text: Jam.host ? "End Jam" : "Leave Jam"; danger: true; height: 42px; clicked => { Jam.leave(); } }
+                }
+
+                // ---- Spotify's
+                if Jam.stage == "" && State.logged-in: VerticalLayout {
+                    spacing: 12px;
+                    Rectangle { height: 1px; background: Theme.separator; }
+                    Heading { text: "Spotify Jam"; }
+                    if Jam.spotify-stage != "on": Words { text: "For friends who use Spotify's own app. Spotify needs Premium to host one. With a free account you can join where the host is: paste their link above."; }
+                    if Jam.spotify-stage == "on" && Jam.spotify-link != "": Invite { qr: Jam.spotify-qr; link: Jam.spotify-link; }
+                    if Jam.spotify-note != "": Words { text: Jam.spotify-note; color: Theme.text; }
+                    ActionButton {
+                        text: Jam.spotify-stage == "on" ? "Leave Spotify Jam" : Jam.spotify-stage == "busy" ? "Asking Spotify…" : "Start a Spotify Jam";
+                        height: 40px;
+                        enabled: Jam.spotify-stage != "busy";
+                        clicked => { if Jam.spotify-stage == "on" { Jam.spotify-leave(); } else { Jam.spotify-start(); } }
+                    }
+                }
+            }
+        }
+    }
+}

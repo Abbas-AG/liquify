@@ -1,3 +1,4 @@
+import { Jam } from "jam.slint";
 import { ListView, AboutSlint } from "std-widgets.slint";
 import { Hearts } from "hearts.slint";
 import { Games } from "games.slint";
@@ -273,6 +274,7 @@ export component HomePage inherits Rectangle {
                     spacing: 8px;
                     Caption { text: State.date-text.to-uppercase(); vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                     // (The narrowest phones: the date needs the room.)
+                    GlassButton { height: 38px; width: 38px; icon: Icons.artist; has-icon: true; icon-size: 17px; label: "Jam: listen together"; clicked => { Jam.open = true; } }
                     if root.width >= 390px: GlassButton { height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
                     if root.width < 390px: GlassButton { height: 38px; width: 38px; icon: Icons.sparkle; has-icon: true; icon-size: 17px; label: "Wrapped"; clicked => { State.navigate("wrapped"); } }
                     GlassButton { height: 38px; width: 38px; icon: Icons.import; has-icon: true; icon-size: 17px; label: "Downloads"; clicked => { State.navigate("downloads"); } }

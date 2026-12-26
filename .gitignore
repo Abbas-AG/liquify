@@ -27,3 +27,5 @@
 /android/*/target
 # Android: Inter 4.1 (fetched by android/fetch-fonts.sh, like the Flatpak)
 /packaging/android/assets/fonts/Inter.ttc
+/target-fast
+/relay/.wrangler

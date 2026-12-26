@@ -432,6 +432,14 @@ pub fn split_uri(uri: &str) -> Option<(&str, &str)> {
 /// canonical `spotify:<kind>:<id>` for playable kinds.
 #[cfg_attr(target_os = "android", allow(dead_code))] // Android: links from intents, later
 pub fn parse_spotify_link(s: &str) -> Option<String> {
+    // An invitation to a Jam: Liquify's (liquify://jam?c=…) or Spotify's.
+    if s.starts_with("liquify://jam?") {
+        return Some(s.into()); // (ui/jam.rs reads the code)
+    }
+    if let Some((_, t)) = s.strip_prefix("https://open.spotify.com/").and_then(|p| p.split_once("socialsession/")) {
+        let t: String = t.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+        return (t.len() >= 10).then(|| format!("https://open.spotify.com/socialsession/{t}"));
+    }
     // Liked Songs: spotify:collection[:tracks], spotify:user:<id>:collection,
     // open.spotify.com/collection/tracks
     if s == "spotify:collection" || s.starts_with("spotify:collection:") || (s.starts_with("spotify:user:") && s.ends_with(":collection")) {

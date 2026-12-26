@@ -5,6 +5,7 @@ pub mod art;
 pub mod catalog;
 pub mod config;
 pub mod devices;
+pub mod jam;
 pub mod library;
 pub mod likes;
 pub mod lyrics;

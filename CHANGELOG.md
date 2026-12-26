@@ -2,6 +2,13 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.6.0 (beta) — Jam
+
+- **Jam: the same song, at the same moment, wherever you are.** Start one on Home or in the full player and share its code, QR code or link. Everyone who joins hears what you play, when you play it: pausing, skipping and moving through a song carry over.
+- **Or one speaker and many hands**: guests leave "Listen here" off, and "Add to queue" on their phone puts songs in the host's queue. The host decides whether they may add, and whether they may pause and skip.
+- **For any account**: Spotify Free, YouTube Music or none. Each device plays the song itself; only its name and the place in it are sent, never the music. Your own files play for guests from YouTube Music, when it has the song.
+- **Spotify's own Jam too**: start one, or join by its link, from the same window. Spotify's rules apply there: hosting needs Premium.
+
 ## Frozen 0.5.6 (beta) — Where the song is, in every theme
 
 - **Googol, Eleven Panes, Slide to Unlock, Rolling Hills and Inkpaper always mark where the song is** on the player bar and in the mini player. The marker was only there with the pointer on the bar.

@@ -18,7 +18,7 @@ public final class PairActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Uri data = getIntent() == null ? null : getIntent().getData();
-        if (data != null && "liquify".equals(data.getScheme()) && "pair".equals(data.getHost())) pending = data.toString();
+        if (data != null && "liquify".equals(data.getScheme()) && ("pair".equals(data.getHost()) || "jam".equals(data.getHost()))) pending = data.toString();
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);

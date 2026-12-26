@@ -1600,6 +1600,7 @@ fn menu_pick(c: &mut Ctx, id: &str) {
     }
     match id {
         "play" => play_row(c, &list, idx),
+        "queue" if super::jam::add(c, &t) => {}
         "queue" => {
             let p = c.svc.player.clone();
             c.spawn(async move { p.add_to_queue(t).await }, |c, r| match r {
@@ -2122,7 +2123,7 @@ thread_local! {
 
 /// The QR code for `text`: dark modules on white, a two-module quiet zone, 8 px a module.
 /// Error correction L: the code is read off a clean screen, and it carries a session.
-fn qr_image(text: &str) -> Option<slint::Image> {
+pub(crate) fn qr_image(text: &str) -> Option<slint::Image> {
     let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::L).ok()?;
     let (w, quiet, scale) = (code.width(), 2usize, 8usize);
     let colors = code.to_colors();
@@ -2633,6 +2634,12 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
 /// As in Spotify's own app, an album, playlist or artist link opens its page
 /// without starting playback; a track or episode link plays.
 fn open_link(c: &mut Ctx, uri: String) {
+    if let Some(token) = super::jam::spotify_token(&uri) {
+        return super::jam::spotify_join(c, token);
+    }
+    if uri.starts_with("liquify://jam?") {
+        return super::jam::open_link(c, &uri);
+    }
     if uri == "spotify:collection" {
         c.navigate(Page::Liked(super::liked::Shelf::All), true);
         return;

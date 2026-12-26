@@ -1,0 +1,22 @@
+name = "jam"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+# Per address and minute, before a room is woken: joins (wrong codes too), and new Jams.
+[[ratelimits]]
+name = "JOINS"
+namespace_id = "7301"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "STARTS"
+namespace_id = "7302"
+simple = { limit = 6, period = 60 }
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
