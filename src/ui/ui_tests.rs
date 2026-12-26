@@ -701,9 +701,8 @@ fn the_progress_bar_seeks_once_where_it_was_clicked() {
     let seeks = taken(&log);
     assert_eq!(seeks.len(), 1, "{seeks:?}");
     let ms: i32 = seeks[0].trim_start_matches("seek ").parse().unwrap();
-    // The thumb's centre travels from 10 px in to 10 px before the end
-    // (glass.slint GlassSlider), and that span is 0..100 %.
-    let want = ((w * 0.25 - 10.0) / (w - 20.0) * 200_000.0) as i32;
+    // The whole bar is 0..100 % with the pointer on it and off it, so the marker never moves.
+    let want = 50_000;
     assert!((ms - want).abs() < 1_500, "seek to the point clicked ({want}): {ms}");
 }
 

@@ -302,6 +302,10 @@ export global State {
     // The bass visualizer's clock (src/ui/visualizer.rs): running, and its steps.
     in property <bool> viz-running;
     in-out property <int> viz-step;
+    // Android's playing line as path commands (src/ui/themes.rs `squiggle`): width, played
+    // (0..1), drift, height (0..1).
+    pure callback squiggle(float, float, float, float) -> string;
+    in-out property <float> viz-clock;      // the same clock in seconds, starting over at 1000
     // The same clock in quarter seconds, for what may move in steps (the Christmas
     // lights): what follows it is drawn again 4 times a second, not 60.
     in-out property <float> winter-slow;

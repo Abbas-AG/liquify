@@ -263,14 +263,14 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
 
 /// Position ticker: runs only while playing and the window is shown (no
 /// idle or tray wake-ups), and only as often as the progress bar in view
-/// moves a pixel: duration / its width in device pixels (the bars report
-/// their widths), 50–500 ms, so a 3-minute song on a 450 px bar ticks every
-/// 400 ms. Every tick redraws the window, so a fixed high rate would spend
-/// GPU/CPU on sub-pixel changes. Synced lyrics change lines on time, so they
+/// moves `step` of a pixel: duration / its width in device pixels (the bars
+/// report their widths), 33–500 ms. A whole pixel at a time is seen as a hop,
+/// a quarter isn't (edges are smoothed): a 3-minute song on a 450 px bar ticks
+/// every 100 ms. Every tick redraws the window, so no more often than that. Synced lyrics change lines on time, so they
 /// tighten it to at most 100 ms.
-fn ticker_interval(duration_ms: u64, synced_lyrics: bool, bar_px: f32) -> Duration {
+fn ticker_interval(duration_ms: u64, synced_lyrics: bool, bar_px: f32, step: f32) -> Duration {
     let px = if bar_px.is_finite() { bar_px.max(100.0) } else { 1000.0 };
-    let mut ms = ((duration_ms as f32 / px) as u64).clamp(50, 500);
+    let mut ms = ((duration_ms as f32 / px * step) as u64).clamp(33, 500);
     if synced_lyrics {
         ms = ms.min(100);
     }
@@ -309,7 +309,10 @@ fn current_interval(c: &Ctx, ui: &AppWindow) -> Duration {
     // tick per point moves the bar as smoothly to the eye, with a third of the
     // frames (measured: drawing is most of what Liquify costs a phone while it plays).
     let scale = if cfg!(target_os = "android") { 1.0 } else { ui.window().scale_factor() };
-    ticker_interval(c.np.duration_ms, synced, s.get_progress_width() * scale)
+    // (A terminal's cells, a dot display and paper move in steps, as they do.)
+    use super::slint_ui::{Face, Skin};
+    let steps = matches!(ui.global::<Skin>().get_slider(), Face::Tube | Face::Dots | Face::Ink);
+    ticker_interval(c.np.duration_ms, synced, s.get_progress_width() * scale, if steps { 1.0 } else { 0.25 })
 }
 
 /// Restarts the position ticker for the play state the UI shows (an
@@ -802,4 +805,17 @@ fn notify_cover(path: &str, bytes: &[u8]) -> Option<String> {
         }
     }
     Some(file.to_string_lossy().into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_marker_moves_by_quarters_of_a_pixel() {
+        let ms = |step, lyrics| ticker_interval(240_000, lyrics, 480.0, step).as_millis();
+        assert_eq!((ms(0.25, false), ms(1.0, false)), (125, 500));
+        assert_eq!(ms(1.0, true), 100, "synced lyrics stay on time");
+        assert_eq!(ticker_interval(1_000, false, 480.0, 0.25).as_millis(), 33, "never faster than 30 a second");
+    }
 }

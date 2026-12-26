@@ -2,6 +2,13 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.6.1 (beta) — A timeline that behaves
+
+- **Pointing at the timeline no longer moves the song's marker.** It slid by up to 10 pixels, most near the start and the end of a song, in Liquid Glass and the themes.
+- **It glides while a song plays**, a quarter of a pixel at a time, instead of hopping a whole one. Phosphor, Dot Matrix and Inkpaper still go in steps: a terminal, a dot display and paper do.
+- **Googol's timeline is Android's own**: the same thin wave at the same slow drift, running on faintly past the marker, and lying down when you pause.
+- **Rolling Hills and Llama put the marker where you click at once**, as Windows XP and Winamp did, without a springy glide.
+
 ## Frozen 0.6.0 (beta) — Jam, and Rolling Hills with its visualizers
 
 - **Jam: the same song, at the same moment, wherever you are.** Start one from Home or the player and share its code, QR code or link. Everyone who joins hears what you play, when you play it: pausing, skipping and moving through a song carry over.

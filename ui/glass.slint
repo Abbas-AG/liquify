@@ -831,9 +831,12 @@ export component GlassSlider inherits Rectangle {
     // no thumb (a progress bar at rest) fills its whole width; `k` blends
     // the two as the thumb comes and goes, so nothing jumps.
     // (A bare line has no thumb to make room for: it reaches both ends.)
-    property <length> pad: Skin.slider == Face.bare ? 0px : 10px;
+    // Where the song is never moves under the pointer: the themes always mark
+    // it, so their room stays, and the glass thumb goes over the ends instead.
+    property <bool> song: root.progress-slot > 0;
+    property <length> pad: Skin.slider == Face.bare || (root.song && Skin.glass) ? 0px : 10px;
     property <length> travel: max(1px, root.width - 2 * root.pad);
-    property <float> k: root.show-thumb ? 1 : 0;
+    property <float> k: root.show-thumb || root.song ? 1 : 0;
     animate k { duration: Motion.fade; }
     pure function at(v: float) -> length { return (1 - root.k) * v * root.width + root.k * (root.pad + v * root.travel); }
     pure function value-at(x: length) -> float { return clamp((x - root.pad) / root.travel, 0, 1); }
@@ -859,7 +862,9 @@ export component GlassSlider inherits Rectangle {
     property <length> grab;                 // pointer's offset from the thumb's centre
     property <bool> glide;
     property <float> shown: root.preview;
-    animate shown { duration: root.glide && Motion.full ? 300ms : 0ms; easing: spring(0.22); }
+    // (Old Windows and Winamp put it there at once.)
+    property <bool> glides: Motion.full && Skin.slider != Face.hills && Skin.slider != Face.llama;
+    animate shown { duration: root.glide && root.glides ? 300ms : 0ms; easing: spring(0.22); }
     calm := Timer { interval: 70ms; running: false; triggered => { root.stretch = 0; self.running = false; } }
     glide-end := Timer { interval: 280ms; running: false; triggered => { root.glide = false; self.running = false; } }
     function follow(x: length) {
@@ -885,7 +890,7 @@ export component GlassSlider inherits Rectangle {
     property <length> track-left: min(0px, root.over);
     if !Skin.glass: SliderFace {
         face: Skin.slider; tone: Skin.tone; end: root.at(root.shown); at: root.at(root.shown); value: root.shown;
-        thumb: root.show-thumb; hot: ta.has-hover; down: ta.pressed; seek: root.progress-slot > 0;
+        thumb: root.show-thumb; hot: ta.has-hover; down: ta.pressed; seek: root.song;
     }
     if Skin.glass: Rectangle {
         x: root.track-left;

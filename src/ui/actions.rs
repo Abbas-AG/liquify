@@ -554,6 +554,7 @@ pub(crate) fn wire(ui: &AppWindow) {
             restart_engine_if_premium(c);
         });
     });
+    ui.global::<State>().on_squiggle(|width, played, drift, height| super::themes::squiggle(width, played, drift, height).into());
     ui.global::<super::slint_ui::Visual>().on_turn(|by| on(move |c| super::visuals::turn(c, by)));
     s.on_set_toggle(|name, v| {
         on(move |c| {

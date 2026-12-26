@@ -95,6 +95,7 @@ fn tick() {
             // (The snow moves in the same frame.)
             let s = ui.global::<State>();
             s.set_viz_step(s.get_viz_step().wrapping_add(1));
+            s.set_viz_clock((s.get_viz_clock() + dt.min(0.1)) % 1000.0);
             viz.since += dt;
             let kind = ui.global::<super::slint_ui::Visual>().get_kind();
             if kind > 0 && viz.since > 0.03 && ui.global::<super::slint_ui::Skin>().get_meter() == super::slint_ui::Face::Hills {

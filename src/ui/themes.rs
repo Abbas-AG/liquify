@@ -39,6 +39,28 @@ fn motion(look: &Look) -> Option<HouseMotion> {
     (curve.is_some() || look.pace != 1.0).then_some(HouseMotion { curve, scale: look.pace })
 }
 
+/// Googol's playing line, drawn as Android draws it (SystemUI's SquigglyProgress): a wave 20
+/// long and 1.5 high about y = 8, moved left by `drift`. Its end runs a little ahead of the
+/// place played, until they meet at 60 %, and it lies flat within one and a half waves of it.
+pub(crate) fn squiggle(width: f32, played: f32, drift: f32, height: f32) -> String {
+    use std::fmt::Write;
+    const WAVE: f32 = 20.0;
+    const FLAT: f32 = 1.5 * WAVE;
+    let end = width * if played > 0.6 { played } else { 0.2 + 0.4 * played / 0.6 };
+    let y = |x: f32, sign: f32| 8.0 + sign * 1.5 * height * ((end + FLAT / 2.0 - x) / FLAT).clamp(0.0, 1.0);
+    let (mut x, mut sign) = (-drift - WAVE / 2.0, 1.0);
+    let mut from = y(x, sign);
+    let mut path = format!("M{x:.2} 8");
+    while x < width {
+        sign = -sign;
+        let (mid, next) = (x + WAVE / 4.0, x + WAVE / 2.0);
+        let to = y(next, sign);
+        let _ = write!(path, "C{mid:.2} {from:.3} {mid:.2} {to:.3} {next:.2} {to:.3}");
+        (x, from) = (next, to);
+    }
+    path
+}
+
 /// The look the settings name, on the whole interface.
 pub(crate) fn apply(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
@@ -84,6 +106,17 @@ pub(crate) fn pick(c: &mut Ctx, index: usize, x: f32, y: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_playing_line_waves_then_lies_flat() {
+        // The height at the end of each half wave.
+        let ends = |path: &str| path.split('C').skip(1).map(|c| c.rsplit(' ').next().unwrap().parse::<f32>().unwrap()).collect::<Vec<_>>();
+        let playing = ends(&squiggle(400.0, 0.7, 0.0, 1.0));
+        assert_eq!((playing[3], playing[4]), (9.5, 6.5), "1.5 above and below the middle");
+        assert!(playing.iter().rev().take(5).all(|y| *y == 8.0), "flat after the place played");
+        assert!(ends(&squiggle(400.0, 0.7, 5.0, 0.0)).iter().all(|y| *y == 8.0), "flat when paused");
+        assert!(ends(&squiggle(400.0, 0.0, 0.0, 1.0))[3] != 8.0, "a song just begun has a wave ahead of it");
+    }
 
     #[test]
     fn an_unknown_theme_is_liquid_glass() {

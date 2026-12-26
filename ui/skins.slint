@@ -174,36 +174,36 @@ component PanesBar inherits Bar {
     }
 }
 
-// A position is a wave as far as it has played, running while the music does; an amount is a
-// thick bar. The thumb is an upright pill with a gap either side.
+// A position is Android's own media line, with its numbers (SystemUI's SquigglyProgress and
+// dimens.xml): a wave 20 long and 1.5 high drawn 2 thick, drifting 8 a second, faint after the
+// place it has reached and flat soon after; it lies down when paused or held. The thumb is a
+// 4 x 16 pill. An amount is a thick bar, with a gap either side of the pill.
 component TonalBar inherits Bar {
-    property <length> gap: root.marked ? 6px : 0px;
+    property <length> gap: root.marked && !root.seek ? 6px : 0px;
     property <length> cut: root.marked ? root.spot : root.end;
-    property <length> th: root.seek ? 4px : 14px;
+    property <length> th: 14px;
     if root.seek: wave := Rectangle {
-        property <float> amp: State.np-playing && !root.down && Motion.full ? 1 : 0;
-        animate amp { duration: 500ms; easing: ease-in-out; }
-        x: 0;
-        y: root.mid - 8px;
-        width: max(0px, root.cut - root.gap);
-        height: 16px;
-        clip: true;
-        if self.amp < 0.02: Rectangle { y: 6px; height: 4px; border-radius: 2px; background: root.tone.accent; }
-        // pieces of 40 waves, which slide by one wave and start over
-        if self.amp >= 0.02: Rectangle {
-            x: Math.mod(State.viz-step * 0.32, 24) * 1px - 24px;
-            for i in ceil((root.width + 24px) / 960px): Path {
-                x: i * 960px;
-                y: 8px - self.height / 2;
-                width: 960px;
-                height: 16px * wave.amp;
-                viewbox-width: 960;
-                viewbox-height: 16;
-                fit: fill;
-                stroke: root.tone.accent;
-                stroke-width: 4px;
+        property <bool> up: State.np-playing && !root.down && Motion.full;
+        property <float> amp: self.up ? 1 : 0;
+        animate amp { duration: wave.up ? 800ms : 550ms; easing: cubic-bezier(0.05, 0.7, 0.1, 1); }
+        property <string> line: State.squiggle(root.width / 1px, root.cut / max(1px, root.width), Math.mod(State.viz-clock * 8, 20), self.amp);
+        for part in 2: Rectangle {
+            x: part == 0 ? 0px : root.cut;
+            y: root.mid - 8px;
+            width: part == 0 ? root.cut : max(0px, root.width - root.cut);
+            height: 16px;
+            clip: true;
+            Path {
+                // As it is, unscaled (Slint moves a path by half its stroke).
+                x: -parent.x - 1px;
+                y: -1px;
+                width: root.width;
+                height: 16px;
+                fit: preserve;
+                commands: wave.line;
+                stroke: root.tone.accent.with-alpha(part == 0 ? 1 : 0.3);
+                stroke-width: 2px;
                 stroke-line-cap: round;
-                commands: "M0 8q6-5.8 12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0";
             }
         }
     }
@@ -218,7 +218,7 @@ component TonalBar inherits Bar {
         border-bottom-right-radius: 2px;
         background: root.tone.accent;
     }
-    Rectangle {
+    if !root.seek: Rectangle {
         x: min(root.width, root.cut + root.gap);
         y: root.mid - root.th / 2;
         width: max(0px, root.width - self.x);
@@ -228,11 +228,11 @@ component TonalBar inherits Bar {
         border-top-right-radius: root.th / 2;
         border-bottom-right-radius: root.th / 2;
         background: root.tone.track;
-        if self.width > 12px: Rectangle { x: parent.width - self.width - (root.seek ? 0px : 5px); width: 4px; height: 4px; border-radius: 2px; background: root.tone.accent; }
+        if self.width > 12px: Rectangle { x: parent.width - self.width - 5px; width: 4px; height: 4px; border-radius: 2px; background: root.tone.accent; }
     }
     if root.marked: Rectangle {
-        width: root.down ? 2px : 4px;
-        height: root.seek ? 20px : 26px;
+        width: root.down && !root.seek ? 2px : 4px;
+        height: root.seek ? 16px : 26px;
         x: root.spot - self.width / 2;
         y: root.mid - self.height / 2;
         border-radius: 2px;
@@ -343,7 +343,7 @@ component LlamaBar inherits Bar {
         if root.seek: Rectangle { x: 2px; y: 5px; height: 2px; width: max(0px, root.end - 4px); background: #8a6c1a; }
     }
     if root.thumb || root.seek: Rectangle {
-        property <length> c: root.thumb ? root.at : clamp(root.end, 14px, root.width - 14px);
+        property <length> c: root.at;
         width: root.seek ? 28px : 14px;
         x: self.c - self.width / 2;
         y: root.mid - 5px;
