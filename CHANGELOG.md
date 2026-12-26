@@ -2,6 +2,12 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.5.6 (beta) — Where the song is, in every theme
+
+- **Googol, Eleven Panes, Slide to Unlock, Rolling Hills and Inkpaper always mark where the song is** on the player bar and in the mini player. The marker was only there with the pointer on the bar.
+- **Ulm's volume knob shows in the dark**: it was the same grey as the bar behind it.
+- **Lights Out's line reaches both ends**: it stopped short of them in the full player.
+
 ## Frozen 0.5.5 (beta) — Hearts that say where, thirteen looks, two games
 
 - **A heart says where the like goes**: a small S (Spotify), Y (YouTube Music) or screen (this device) at its foot, the full name when you point at it, and a message with Undo after you press. Right-click it (long-press on a phone) to see every place the song is liked in and switch each one.

@@ -143,13 +143,16 @@ component Bar inherits Rectangle {
     in property <bool> seek;
     in property <float> value;
     out property <length> mid: self.height / 2;
+    // A song's place is always marked, not only under the pointer; `spot` keeps the mark on the bar.
+    out property <bool> marked: root.thumb || root.seek;
+    out property <length> spot: root.thumb ? root.at : clamp(root.end, 10px, max(10px, root.width - 10px));
 }
 
 component PanesBar inherits Bar {
     Rectangle { x: 0; y: root.mid - 2px; height: 4px; border-radius: 2px; background: root.tone.track; }
     Rectangle { x: 0; y: root.mid - 2px; height: 4px; width: root.end; border-radius: 2px; background: root.tone.accent; }
-    if root.thumb: Rectangle {
-        x: root.at - 10px;
+    if root.marked: Rectangle {
+        x: root.spot - 10px;
         y: root.mid - 10px;
         width: 20px;
         height: 20px;
@@ -174,8 +177,8 @@ component PanesBar inherits Bar {
 // A position is a wave as far as it has played, running while the music does; an amount is a
 // thick bar. The thumb is an upright pill with a gap either side.
 component TonalBar inherits Bar {
-    property <length> gap: root.thumb ? 6px : root.seek ? 4px : 0px;
-    property <length> cut: root.thumb ? root.at : root.end;
+    property <length> gap: root.marked ? 6px : 0px;
+    property <length> cut: root.marked ? root.spot : root.end;
     property <length> th: root.seek ? 4px : 14px;
     if root.seek: wave := Rectangle {
         property <float> amp: State.np-playing && !root.down && Motion.full ? 1 : 0;
@@ -227,10 +230,10 @@ component TonalBar inherits Bar {
         background: root.tone.track;
         if self.width > 12px: Rectangle { x: parent.width - self.width - (root.seek ? 0px : 5px); width: 4px; height: 4px; border-radius: 2px; background: root.tone.accent; }
     }
-    if root.thumb: Rectangle {
+    if root.marked: Rectangle {
         width: root.down ? 2px : 4px;
         height: root.seek ? 20px : 26px;
-        x: root.at - self.width / 2;
+        x: root.spot - self.width / 2;
         y: root.mid - self.height / 2;
         border-radius: 2px;
         background: root.tone.accent;
@@ -259,8 +262,8 @@ component GlossBar inherits Bar {
             border-color: #1d3f7a;
         }
     }
-    if root.thumb: Rectangle {
-        x: root.at - 10px;
+    if root.marked: Rectangle {
+        x: root.spot - 10px;
         y: root.mid - 9.5px;
         width: 20px;
         height: 20px;
@@ -304,9 +307,9 @@ component HillsBar inherits Bar {
         border-width: 1px;
         border-color: Theme.dark ? #8c97ab : #9d9c99;
     }
-    if root.thumb: Path {
+    if root.marked: Path {
         property <bool> lit: root.hot || root.down;
-        x: root.at - 5.5px;
+        x: root.spot - 5.5px;
         y: root.mid - 10px;
         width: 11px;
         height: 21px;
@@ -375,7 +378,7 @@ component InkBar inherits Bar {
     if root.seek: Rectangle { x: 0; y: root.mid - 4px; width: 1px; height: 9px; background: root.tone.text; }
     if root.seek: Rectangle { x: parent.width - 1px; y: root.mid - 4px; width: 1px; height: 9px; background: root.tone.text; }
     Rectangle { x: 0; y: root.mid - 1px; height: 3px; width: root.end; background: root.tone.text; }
-    if root.thumb: Rectangle { x: root.at - 7px; y: root.mid - 6.5px; width: 14px; height: 14px; border-radius: 7px; background: root.down ? root.tone.base : root.tone.text; border-width: 2px; border-color: root.tone.text; }
+    if root.marked: Rectangle { x: root.spot - 7px; y: root.mid - 6.5px; width: 14px; height: 14px; border-radius: 7px; background: root.down ? root.tone.base : root.tone.text; border-width: 2px; border-color: root.tone.text; }
 }
 
 component WoodBar inherits Bar {
@@ -441,19 +444,21 @@ component UlmBar inherits Bar {
         background: root.tone.spot;
     }
     if root.thumb && !root.seek: Rectangle {
+        // (Dark: a light knob. The buttons' grey can't be told from the bar.)
+        property <Plate> knob: Theme.dark ? root.tone.lit : root.tone.ctl;
         x: root.at - 8px;
         y: root.mid - 8px;
         width: 16px;
         height: 16px;
         border-radius: 8px;
-        background: @linear-gradient(180deg, root.tone.ctl.top 0%, root.tone.ctl.bottom 100%);
+        background: @linear-gradient(180deg, self.knob.top 0%, self.knob.bottom 100%);
         border-width: 1px;
-        border-color: root.tone.ctl.line-bottom;
+        border-color: self.knob.line-bottom;
         drop-shadow-blur: 4px;
         drop-shadow-offset-y: 1px;
         drop-shadow-color: #0000003d;
         // a turned face
-        Rectangle { x: 4px; y: 4px; width: 8px; height: 8px; border-radius: 4px; background: @linear-gradient(180deg, root.tone.ctl.bottom 0%, root.tone.ctl.top 100%); }
+        Rectangle { x: 4px; y: 4px; width: 8px; height: 8px; border-radius: 4px; background: @linear-gradient(180deg, parent.knob.bottom 0%, parent.knob.top 100%); }
     }
 }
 

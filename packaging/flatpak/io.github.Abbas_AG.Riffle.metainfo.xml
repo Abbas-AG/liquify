@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.6" type="stable" date="2026-12-26">
+      <description><p>Themes always mark where the song is on its bar, and Ulm's volume knob shows in the dark.</p></description>
+    </release>
     <release version="0.5.5" type="stable" date="2026-12-26">
       <description><p>Hearts that say where a like goes, Liked Songs in one list, thirteen new looks, two games and sorting.</p></description>
     </release>

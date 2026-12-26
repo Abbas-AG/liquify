@@ -827,7 +827,8 @@ export component GlassSlider inherits Rectangle {
     // the very edge, so the volume topped out at about 93 %. A bar showing
     // no thumb (a progress bar at rest) fills its whole width; `k` blends
     // the two as the thumb comes and goes, so nothing jumps.
-    property <length> pad: 10px;
+    // (A bare line has no thumb to make room for: it reaches both ends.)
+    property <length> pad: Skin.slider == Face.bare ? 0px : 10px;
     property <length> travel: max(1px, root.width - 2 * root.pad);
     property <float> k: root.show-thumb ? 1 : 0;
     animate k { duration: Motion.fade; }
