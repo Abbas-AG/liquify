@@ -26,8 +26,8 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
-    <release version="0.6.0" type="stable" date="2026-12-26">
-      <description><p>Jam: the same song at the same moment with friends anywhere, or one speaker everyone adds songs to.</p></description>
+    <release version="0.6.0" type="stable" date="2026-12-27">
+      <description><p>Jam: the same song at the same moment with friends anywhere, or one speaker everyone adds songs to. Rolling Hills has its old visualizers.</p></description>
     </release>
     <release version="0.5.6" type="stable" date="2026-12-26">
       <description><p>Themes always mark where the song is on its bar, and Ulm's volume knob shows in the dark.</p></description>

@@ -832,6 +832,53 @@ export component NavFace inherits Rectangle {
     }
 }
 
+// Rolling Hills' taskbar, its lighter end from `tray` on, and an Explorer pane's header.
+export component TaskbarFace inherits Rectangle {
+    in property <length> tray: self.width;
+    background: @linear-gradient(180deg, #1f2f86 0%, #3165c4 3%, #3682e5 6%, #3f8ae6 9%, #2b71e0 14%, #2663da 18%, #235bd6 24%, #2157d6 38%, #245ddb 54%, #2562df 86%, #245fdc 90%, #1d4ec0 95%, #1941a5 100%);
+    if root.tray < root.width: Rectangle {
+        x: root.tray; width: root.width - root.tray;
+        background: @linear-gradient(180deg, #0c59b9 0%, #1380d8 4%, #1a90e4 8%, #1380d8 14%, #0f74cd 30%, #1078d2 60%, #127ed8 86%, #0f6fc2 94%, #0a4f94 100%);
+        Rectangle { x: 0; width: 1px; background: #0b3f86; }
+        Rectangle { x: 1px; width: 1px; background: #5ab4f4; }
+    }
+}
+export component PaneHead inherits Rectangle {
+    in property <string> text;
+    border-top-left-radius: 4px;
+    border-top-right-radius: 4px;
+    background: Theme.dark ? @linear-gradient(90deg, #4a5262 0%, #2f3643 100%) : @linear-gradient(90deg, #ffffff 0%, #ffffff 30%, #c6d3f7 100%);
+    Text { x: 11px; text: root.text; font-size: 12px; font-weight: 700; color: Theme.dark ? #ffffff : #215dc6; vertical-alignment: center; }
+}
+// Explorer's round green Back and Forward.
+export component RoundArrow inherits TouchArea {
+    in property <bool> back;
+    in property <length> size: 32px;
+    width: root.size; height: root.size;
+    accessible-role: button;
+    accessible-label: root.back ? "Back" : "Forward";
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if root.enabled { root.clicked(); } }
+    Rectangle {
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        width: root.back ? root.size - 2px : root.size - 7px; height: self.width;
+        border-radius: self.width / 2;
+        opacity: root.enabled ? 1 : 0.5;
+        background: !root.enabled ? @linear-gradient(180deg, #c9d2e4 0%, #97a5c4 100%)
+            : @radial-gradient(circle, root.pressed ? #2e9a2e : root.has-hover ? #8be68b : #6fd96f 0%, root.pressed ? #1f7a1f : #35a835 60%, #1d7d1d 100%);
+        border-width: 1px;
+        border-color: root.enabled ? #14591a : #7e8cab;
+        Rectangle { x: parent.width * 0.18; y: 2px; width: parent.width * 0.64; height: parent.height * 0.38; border-radius: self.height; background: @linear-gradient(180deg, #ffffffb8 0%, #ffffff10 100%); }
+        Path {
+            width: parent.width * 0.5; height: parent.height * 0.46;
+            x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+            viewbox-width: 16; viewbox-height: 14;
+            fill: #ffffff;
+            commands: root.back ? "M0 7L7 0V4.6H16V9.4H7V14Z" : "M16 7L9 0V4.6H0V9.4H9V14Z";
+        }
+    }
+}
+
 // ------------------------------------------------------------------ Play
 export component PlayFace inherits Rectangle {
     in property <Face> face;
@@ -1009,7 +1056,7 @@ export component TitleFace inherits Rectangle {
     if root.face == Face.hills: Rectangle {
         background: Theme.dark
             ? @linear-gradient(180deg, #6b7486 0%, #434b5b 8%, #2f3541 40%, #282d38 88%, #1a1e26 100%)
-            : @linear-gradient(180deg, #0997ff 0%, #0053ee 8%, #0050ee 40%, #0066ff 88%, #003dd7 100%);
+            : @linear-gradient(180deg, #0958d9 0%, #3a93ff 4%, #288eff 7%, #127dff 10%, #0369fc 14%, #0262ee 18%, #0057e5 25%, #0054e3 40%, #0055eb 56%, #005bf5 66%, #026afe 76%, #0062ef 88%, #0052d6 92%, #0040ab 96%, #003092 100%);
     }
     if root.face == Face.llama: Rectangle {
         PlateView { plate: root.tone.side; flat: true; }
@@ -1100,25 +1147,12 @@ export component SceneFace inherits Rectangle {
             for i in floor((parent.width - 60px) / 14px): Rectangle { x: 30px + i * 14px; y: parent.height - 21px; width: 8px; height: 2px; border-radius: 1px; background: #d9b27cb0; }
         }
     }
-    if root.face == Face.hills && root.stage: Rectangle {
-        clip: true;
-        background: Theme.dark ? @linear-gradient(180deg, #060b1c 0%, #15264d 55%, #2c4670 80%) : @linear-gradient(180deg, #2f6fd6 0%, #6ea6ee 48%, #cfe3fb 78%);
-        if Theme.dark: Rectangle {
-            for i in 46: Rectangle { x: Math.mod(i * 0.6180339 + 0.1, 1) * parent.width; y: Math.mod(i * 0.7548777, 1) * parent.height * 0.55; width: Math.mod(i, 5) == 0 ? 2px : 1.3px; height: self.width; border-radius: 1px; background: #ffffff.with-alpha(0.35 + 0.6 * Math.mod(i * 0.5698, 1)); }
-            Rectangle { x: parent.width * 0.8; y: parent.height * 0.13; width: 54px; height: 54px; border-radius: 27px; background: #f3f1e2; drop-shadow-blur: 44px; drop-shadow-color: #dfe6ff70; }
-        }
-        // clouds: a few soft bodies with one flat light
-        if !Theme.dark: Rectangle {
-            for c in [ { x: 0.05, y: 0.10, s: 0.95, n: 0 }, { x: 0.71, y: 0.05, s: 1.25, n: 1 }, { x: 0.42, y: 0.30, s: 0.6, n: 1 }, { x: 0.85, y: 0.34, s: 0.7, n: 0 } ]: Image {
-                x: parent.width * c.x; y: parent.height * c.y; width: 320px * c.s; height: 130px * c.s;
-                source: c.n == 0 ? @image-url("tex/cloud-6.png") : @image-url("tex/cloud-11.png");
-                image-rendering: smooth;
-            }
-        }
-        Path { x: 0; y: parent.height * 0.56; width: parent.width; height: parent.height * 0.44; viewbox-width: 100; viewbox-height: 44; fit: fill;
-            commands: "M0 17C16 5 32 3 50 11S82 20 100 9V44H0Z"; fill: Theme.dark ? @linear-gradient(180deg, #24452c 0%, #0f2415 100%) : @linear-gradient(180deg, #8fc25a 0%, #4f8f2c 100%); }
-        Path { x: 0; y: parent.height * 0.62; width: parent.width; height: parent.height * 0.38; viewbox-width: 100; viewbox-height: 38; fit: fill;
-            commands: "M0 24C20 26 36 6 62 5S92 13 100 15V38H0Z"; fill: Theme.dark ? @linear-gradient(180deg, #2f5a34 0%, #0c1e11 100%) : @linear-gradient(180deg, #a5d566 0%, #5aa331 55%, #3f8424 100%); }
+    // The hill (painted by dev/themes/hills.py), or the listener's own picture.
+    if root.face == Face.hills && root.stage: Image {
+        width: parent.width; height: parent.height;
+        source: Visual.has-wallpaper ? Visual.wallpaper : Theme.dark ? @image-url("tex/hills-night.jpg") : @image-url("tex/hills-day.jpg");
+        image-fit: cover;
+        image-rendering: smooth;
     }
     if root.face == Face.llama && root.stage: Rectangle { background: #05060a; Tile { width: parent.width; height: parent.height; tex: 9; colorize: #28e828; opacity: 0.07; } }
     if root.face == Face.tube && root.stage: Rectangle { x: 12px; y: 6px; width: parent.width - 24px; height: parent.height - 18px; border-width: 1px; border-color: root.tone.text-3; }
@@ -1294,6 +1328,53 @@ export component MeterFace inherits Rectangle {
 }
 export global Meter {
     out property <bool> any: Skin.meter == Face.wood || Skin.meter == Face.llama || Skin.meter == Face.tube || Skin.meter == Face.dots;
+}
+
+// Rolling Hills has pictures instead, painted from the sound itself (src/ui/visuals.rs).
+export global Visual {
+    in property <image> frame;
+    in property <int> kind;          // 0: the song's cover
+    in property <string> name;
+    callback turn(int);
+    in property <image> wallpaper;   // the listener's own, behind the full player
+    in property <bool> has-wallpaper;
+    // One is to be seen: it gives way to the cover while nothing plays.
+    out property <bool> on: Skin.meter == Face.hills && root.kind > 0 && State.viz-running && Motion.full;
+}
+
+export component VisualPicture inherits Rectangle {
+    background: #000000;
+    clip: true;
+    opacity: Visual.on ? 1 : 0;
+    visible: self.opacity > 0;
+    animate opacity { duration: Motion.fade; }
+    Image { width: parent.width; height: parent.height; source: Visual.frame; image-fit: cover; }
+}
+
+component VisualArrow inherits TouchArea {
+    in property <bool> back;
+    width: self.height * 1.3;
+    mouse-cursor: pointer;
+    accessible-role: button;
+    accessible-label: root.back ? "Previous visualization" : "Next visualization";
+    accessible-action-default => { self.clicked(); }
+    clicked => { Visual.turn(root.back ? -1 : 1); }
+    Path {
+        width: 7px; height: 9px;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        viewbox-width: 7; viewbox-height: 9;
+        commands: root.back ? "M7 0L0 4.5L7 9Z" : "M0 0L7 4.5L0 9Z";
+        fill: parent.has-hover ? #ffffff : #b9cdf5;
+    }
+}
+
+// Under it, what it is, and the arrows to the others.
+export component VisualStrip inherits Rectangle {
+    background: @linear-gradient(180deg, #2c3f6ee6 0%, #0c1530e6 100%);
+    Rectangle { y: 0; height: 1px; background: #7f9bd8; }
+    VisualArrow { x: 0; back: true; }
+    Text { x: parent.height * 1.3; width: parent.width - 2 * self.x; text: Visual.name; font-size: 12px; color: #ffffff; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+    VisualArrow { x: parent.width - self.width; }
 }
 
 // ------------------------------------------------------------------ The picker's pictures

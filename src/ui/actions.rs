@@ -554,6 +554,7 @@ pub(crate) fn wire(ui: &AppWindow) {
             restart_engine_if_premium(c);
         });
     });
+    ui.global::<super::slint_ui::Visual>().on_turn(|by| on(move |c| super::visuals::turn(c, by)));
     s.on_set_toggle(|name, v| {
         on(move |c| {
             update_settings(c, |s| match name.as_str() {
@@ -2373,6 +2374,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     let s = ui.global::<State>();
     s.set_s_normalisation(st.normalisation);
     s.set_s_bass_viz(st.bass_visualizer);
+    super::visuals::show(c);
     show_winter(c);
     s.set_snowfall(st.snowfall);
     s.set_s_close_to_tray(st.close_to_tray);

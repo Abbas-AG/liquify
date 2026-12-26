@@ -2,7 +2,7 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
-## Frozen 0.6.0 (beta) — Jam
+## Frozen 0.6.0 (beta) — Jam, and Rolling Hills with its visualizers
 
 - **Jam: the same song, at the same moment, wherever you are.** Start one from Home or the player and share its code, QR code or link. Everyone who joins hears what you play, when you play it: pausing, skipping and moving through a song carry over.
 - **Close enough to sing along to**: devices are lined up by what comes out of them, not by what the player says, and small gaps close by playing a touch faster or slower instead of jumping. If headphones still lag, each guest can shift their own timing.
@@ -10,6 +10,8 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **Or one speaker and many hands**: in the same room, guests choose "On the host's speaker" and add songs from their phones.
 - **For any account**: Spotify Free, YouTube Music or none. Each device plays the song itself; only your name and picture, the songs and the place in them are sent, never the music. Your own files play for guests from YouTube Music, when it has the song.
 - **Spotify's own Jam too**: start one, or join by its link, from the same place. Spotify's rules apply there: hosting needs Premium.
+- **Rolling Hills has the old visualizers**: Bars, Sea mist, Bonfire, Scope, Drift and Kaleidoscope, painted from the song's own sound, in the full player and the sidebar. The arrows under them go through them, album art included. (A song in Spotify's web player gives only its bass, so there they follow the beat.)
+- **... and looks the part**: a blue taskbar for a player bar, Explorer's panes and round green Back in the sidebar, and a green hill under a summer sky behind the full player, by night in dark. A picture of your own goes there instead as `rolling-hills.jpg` in Liquify's settings folder.
 
 ## Frozen 0.5.6 (beta) — Where the song is, in every theme
 

@@ -18,6 +18,7 @@ mod pages;
 mod themes;
 mod updates;
 pub(crate) mod visualizer;
+mod visuals;
 /// The window's frame on the desktop (ui/app.slint AppWindow `framed`): KWin's shadow around
 /// its round corners unless it's maximized or the mini player, and with the translucent
 /// window on, the blur behind it in its shape. Set when that changes, not on every resize.
@@ -1454,6 +1455,10 @@ fn test_hooks(c: &mut Ctx) {
                             }
                         }
                         // A theme by its id, as a click in the picker (or at once: theme-now).
+                        Some(("visual", n)) => {
+                            let now = ui.global::<slint_ui::Visual>().get_kind();
+                            visuals::turn(c, n.parse().unwrap_or(0) - now);
+                        }
                         Some((how @ ("theme" | "theme-now"), id)) => {
                             let all = ui.global::<slint_ui::Looks>().get_all();
                             let i = all.iter().position(|l| l.id == id).unwrap_or(0);

@@ -404,6 +404,32 @@ pub fn raw_level() -> Option<f32> {
     (at != 0 && clock_ms().saturating_sub(at) < 250).then(|| f32::from_bits(RAW.load(Ordering::Relaxed)))
 }
 
+/// The sound itself, one channel, for pictures drawn from it: the last [`SCOPE`] samples,
+/// written only while they're wanted ([`set_viz_wanted`]).
+// shortcut: two songs in a crossfade take turns in it, tap the mixer if that ever shows.
+pub const SCOPE: usize = 1 << 15;
+static TAP: [AtomicU32; SCOPE] = [const { AtomicU32::new(0) }; SCOPE];
+static TAP_END: AtomicU64 = AtomicU64::new(0);
+static TAP_RATE: AtomicU32 = AtomicU32::new(48_000);
+
+/// How many samples went in so far, and how many a second.
+pub fn scope_end() -> (u64, u32) {
+    (TAP_END.load(Ordering::Acquire), TAP_RATE.load(Ordering::Relaxed))
+}
+
+/// The sound up to sample `end`. False when none has come in for a while.
+pub fn scope(end: u64, out: &mut [f32]) -> bool {
+    let last = TAP_END.load(Ordering::Acquire);
+    let end = end.min(last);
+    let Some(from) = end.checked_sub(out.len() as u64) else { return false };
+    if last - from > SCOPE as u64 || clock_ms().saturating_sub(TAP_AT.load(Ordering::Relaxed)) > 1000 {
+        return false;
+    }
+    out.iter_mut().zip(from..).for_each(|(o, i)| *o = f32::from_bits(TAP[i as usize % SCOPE].load(Ordering::Relaxed)));
+    true
+}
+static TAP_AT: AtomicU64 = AtomicU64::new(0);
+
 /// Turns the raw level into the visualizer's 0…1 pulse: it follows the music's own
 /// loudest bass of the last few seconds (quiet songs pulse as much as loud ones), shows
 /// the beat rather than the hum under it, and rises fast and falls back slower, the way
@@ -452,6 +478,7 @@ struct Meter {
     att: f32,
     rel: f32,
     n: u32,
+    rate: u32,
 }
 
 impl Meter {
@@ -464,6 +491,7 @@ impl Meter {
             att: 1.0 - (-1.0 / (0.004 * fs)).exp(),
             rel: 1.0 - (-1.0 / (0.12 * fs)).exp(),
             n: 0,
+            rate: fs as u32,
         }
     }
 
@@ -471,9 +499,16 @@ impl Meter {
     fn push(&mut self, mono: f32) {
         let y = self.s2.run(&self.lp, self.s1.run(&self.lp, mono)).abs();
         self.env += (y - self.env) * if y > self.env { self.att } else { self.rel };
+        if viz_wanted() {
+            let i = TAP_END.load(Ordering::Relaxed);
+            TAP[i as usize % SCOPE].store(mono.to_bits(), Ordering::Relaxed);
+            TAP_END.store(i + 1, Ordering::Release);
+        }
         self.n += 1;
         if self.n >= 256 {
             self.n = 0;
+            TAP_RATE.store(self.rate, Ordering::Relaxed);
+            TAP_AT.store(clock_ms(), Ordering::Relaxed);
             publish(self.env);
         }
     }

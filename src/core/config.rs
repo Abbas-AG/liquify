@@ -146,6 +146,8 @@ pub struct Settings {
     pub reduce_motion: bool,
     /// The light behind the window and the glass pulse with the music's bass.
     pub bass_visualizer: bool,
+    /// Rolling Hills' picture that moves with the music (0: the song's cover), see ui/visuals.rs.
+    pub visual: usize,
     /// Liquify Frozen's winter look: a winter-night backdrop, frost and snow on the glass,
     /// Christmas lights on Home.
     pub frozen_theme: bool,
@@ -252,6 +254,7 @@ impl Default for Settings {
             // It redraws the whole window with the beat: on a phone that is heat and
             // battery (measured ~45 % of a core and half the GPU), so it's asked for there.
             bass_visualizer: !cfg!(target_os = "android"),
+            visual: 1,
             frozen_theme: true,
             theme: String::new(),
             snowfall: true,

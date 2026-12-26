@@ -435,7 +435,10 @@ export component ToolbarButton inherits Rectangle {
     in property <bool> burst;               // turning on also throws sparks (like)
     in property <bool> spinning;            // what it started is on its way
     in property <int> success;              // ... has started: pop + ring (bumped)
-    in property <color> tint: active ? Theme.accent : Theme.text;
+    // What it's drawn on may ask for others (a dark bar in a light theme).
+    in property <color> ground: Theme.text;
+    in property <color> ground-on: Theme.accent;
+    in property <color> tint: active ? root.ground-on : root.ground;
     in property <length> radius: self.height / 2;
     // Accessible name of an icon-only button.
     in property <string> label;
@@ -444,7 +447,7 @@ export component ToolbarButton inherits Rectangle {
     in property <bool> key: root.size == 38px || (root.icon-size >= 17px && !(State.touch && root.size == 40px));
     property <bool> lit: !Skin.glass && root.active && root.dot;
     property <int> body: Skin.glass || (!root.enabled && Skin.raised < 2) ? 0 : root.lit && Skin.on == 1 ? 1 : (root.key && (Skin.raised == 2 || (Skin.raised == 1 && (ta.has-hover || ta.pressed)))) || (root.lit && Skin.on == 2) ? 2 : 0;
-    property <color> ink: root.body == 1 ? Theme.on-accent : root.tint;
+    property <color> ink: root.body == 1 ? Theme.on-accent : root.body == 2 && root.ground != Theme.text ? (root.active ? Theme.accent : Theme.text) : root.tint;
     out property <bool> hovered: ta.has-hover;
     out property <bool> pressed: ta.pressed;
     callback clicked();

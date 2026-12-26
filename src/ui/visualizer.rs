@@ -36,6 +36,8 @@ struct Viz {
     at: Instant,
     shown: f32,
     running: bool,
+    /// Seconds since the last picture (see visuals.rs): half as many of those do.
+    since: f32,
 }
 
 thread_local! {
@@ -47,7 +49,8 @@ fn wanted(c: &Ctx) -> bool {
     let s = ui.global::<State>();
     // (A theme with nothing that moves with the music has no use for the clock.)
     let skin = ui.global::<super::slint_ui::Skin>();
-    s.get_s_bass_viz() && (skin.get_glass() || skin.get_now().wave) && !s.get_reduce_motion() && s.get_np_playing() && ui.window().is_visible() && FOREGROUND.load(Ordering::Relaxed)
+    let idle = skin.get_meter() == super::slint_ui::Face::Hills && ui.global::<super::slint_ui::Visual>().get_kind() == 0;
+    s.get_s_bass_viz() && !idle && (skin.get_glass() || skin.get_now().wave) && !s.get_reduce_motion() && s.get_np_playing() && ui.window().is_visible() && FOREGROUND.load(Ordering::Relaxed)
 }
 
 /// Start or stop for what's true now (play state, the setting, the window). Cheap:
@@ -61,7 +64,7 @@ pub(crate) fn refresh(c: &mut Ctx) {
     }
     VIZ.with(|v| {
         let mut v = v.borrow_mut();
-        let viz = v.get_or_insert_with(|| Viz { timer: slint::Timer::default(), pulse: dsp::Pulse::default(), at: Instant::now(), shown: 0.0, running: false });
+        let viz = v.get_or_insert_with(|| Viz { timer: slint::Timer::default(), pulse: dsp::Pulse::default(), at: Instant::now(), shown: 0.0, running: false, since: 0.0 });
         if !viz.running {
             viz.running = true;
             viz.at = Instant::now();
@@ -92,6 +95,12 @@ fn tick() {
             // (The snow moves in the same frame.)
             let s = ui.global::<State>();
             s.set_viz_step(s.get_viz_step().wrapping_add(1));
+            viz.since += dt;
+            let kind = ui.global::<super::slint_ui::Visual>().get_kind();
+            if kind > 0 && viz.since > 0.03 && ui.global::<super::slint_ui::Skin>().get_meter() == super::slint_ui::Face::Hills {
+                super::visuals::frame(&ui, kind as usize, out, viz.since.min(0.1));
+                viz.since = 0.0;
+            }
             if !want && out == 0.0 {
                 s.set_viz_running(false);
                 viz.running = false;
