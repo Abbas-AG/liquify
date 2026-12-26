@@ -1442,7 +1442,8 @@ fn test_hooks(c: &mut Ctx) {
                                 "listen:on" => j.invoke_listen(true),
                                 "listen:off" => j.invoke_listen(false),
                                 "leave" => j.invoke_leave(),
-                                "open" => j.set_open(true),
+                                "open" => j.invoke_show(),
+                                "people" | "invite" | "main" => j.set_view(ss(if what == "main" { "" } else { what })),
                                 "allow" => j.invoke_allow(true, true),
                                 "add" => {
                                     if let Some(t) = c.rows("search:tracks").and_then(|(r, _)| r.first().cloned()) {

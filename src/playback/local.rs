@@ -18,9 +18,9 @@
 
 use super::level::Leveller;
 use parking_lot::Mutex;
-use rodio::{Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Source};
+use super::output::{self, Output};
+use rodio::{Decoder, Player, Source};
 use std::io::BufReader;
-use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -103,10 +103,10 @@ fn set_pipewire_target(node: &str) {
 }
 
 /// `lost` hears (once) when the output reports that it's gone.
-fn open_sink(rate: Option<u32>, lost: &Sender<Cmd>) -> Result<MixerDeviceSink, String> {
+fn open_sink(rate: Option<u32>, lost: &Sender<Cmd>) -> Result<Output, String> {
     let _one = OPENING.lock();
     let (lost, told) = (lost.clone(), Arc::new(AtomicBool::new(false)));
-    let builder = DeviceSinkBuilder::from_default_device().map_err(|e| e.to_string())?.with_error_callback(move |e| {
+    let sink = Output::open(rate, move |e: rodio::cpal::Error| {
         use rodio::cpal::ErrorKind;
         // (A late buffer, or a move to another device, plays on by itself.)
         if matches!(e.kind(), ErrorKind::Xrun | ErrorKind::DeviceChanged | ErrorKind::RealtimeDenied) {
@@ -118,17 +118,10 @@ fn open_sink(rate: Option<u32>, lost: &Sender<Cmd>) -> Result<MixerDeviceSink, S
             log::warn!("sound output: {e}");
             let _ = lost.send(Cmd::Lost);
         }
-    });
-    let mut sink = match rate.and_then(NonZero::new) {
-        Some(r) => builder.with_sample_rate(r).open_sink_or_fallback(),
-        None => builder.open_sink_or_fallback(),
-    }
-    .map_err(|e| e.to_string())?;
-    sink.log_on_drop(false);
+    })?;
     // With no real device there yet (PipeWire just started), ALSA's default takes anything
     // and the fallback opens it at its widest (seen: 60 channels at 384 kHz, silent).
-    let c = sink.config();
-    let (channels, rate) = (c.channel_count().get(), c.sample_rate().get());
+    let (channels, rate) = (sink.channels, sink.rate);
     if channels > 8 || !(8_000..=384_000).contains(&rate) || (channels > 2 && rate > 192_000) {
         return Err(format!("no real device yet (offered {channels} channels at {rate} Hz)"));
     }
@@ -294,7 +287,7 @@ struct Engine {
     volume: u8,
     device: String,
     match_rate: bool,
-    sink: Option<(MixerDeviceSink, u32)>, // (sink, requested rate or 0)
+    sink: Option<(Output, u32)>, // (sink, requested rate or 0)
     player: Option<Player>,
     /// The song playing's stream: where in the song it is.
     ctl: Option<Arc<super::dsp::SourceCtl>>,
@@ -406,7 +399,7 @@ impl Engine {
             })?;
             self.sink = Some((s, want));
         }
-        Ok(self.sink.as_ref().unwrap().0.config().sample_rate().get())
+        Ok(self.sink.as_ref().unwrap().0.rate)
     }
 
     /// The song playing ends here.
@@ -418,6 +411,7 @@ impl Engine {
             p.stop();
         }
         (self.ctl, self.appended_ctl) = (None, None);
+        output::follow(None);
         (self.waiting, self.put_down) = (false, false);
         crate::core::youtube::let_go();
     }
@@ -448,6 +442,7 @@ impl Engine {
             let start_ms = if start_ms > 0 && source.try_seek(Duration::from_millis(start_ms)).is_ok() { start_ms } else { 0 };
             let ctl = source.ctl();
             self.level.attach(&path, &ctl);
+            output::follow(Some(ctl.clone()));
             self.ctl = Some(ctl);
             p.append(source);
             if autoplay {
@@ -563,6 +558,7 @@ impl Engine {
             c.fade_out(ms);
         }
         self.fading = self.player.replace(incoming);
+        output::follow(Some(ctl.clone()));
         self.ctl = Some(ctl);
         self.current = Some(next.clone());
         (self.next, self.appended) = (None, None);
@@ -637,6 +633,7 @@ impl Engine {
             self.appended = None;
             self.next = None;
             self.ctl = self.appended_ctl.take();
+            output::follow(self.ctl.clone());
             let pos = self.pos();
             {
                 let mut s = self.state.lock();

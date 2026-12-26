@@ -41,6 +41,14 @@ const c = Date.now(); g.say({ t: "ping", c });
 assert.equal((await g.want("pong")).c, c);
 h.say({ t: "state", state: { pos: 7 } });
 assert.equal((await g.want("state")).state.pos, 7);
+// Pictures only from the accounts' own places; and the host can show someone out.
+const pic = "https://i.scdn.co/image/ab6775700000ee85";
+const q = await join({ id: "q", name: "Q", pic }), z = await join({ id: "z", name: "Z", pic: "https://evil.example/a.png" });
+const seen = (await h.want("people", (m) => m.people.length === 4)).people;
+assert.equal(seen.find((p) => p.id === "q").pic, pic); assert.equal(seen.find((p) => p.id === "z").pic, "");
+q.say({ t: "remove", id: "z" }); h.say({ t: "remove", id: "h" });
+h.say({ t: "remove", id: "q" }); await q.want("removed"); z.close();
+await h.want("people", (m) => m.people.length === 2);
 // The host drops and is back: the Jam goes on.
 h.close(); await g.want("people", (m) => m.people.length === 1);
 const h2 = await join({ id: "h", name: "Host", key });

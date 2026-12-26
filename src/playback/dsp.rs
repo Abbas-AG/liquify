@@ -355,6 +355,14 @@ pub fn speed() -> f32 {
     f32::from_bits(SPEED.load(Ordering::Relaxed))
 }
 
+static PACE: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
+
+/// A Jam's guest catching up: songs Liquify decodes itself go this much faster or slower
+/// (within 1 %: heard as nothing). 1 is off.
+pub fn set_pace(p: f32) {
+    PACE.store(p.clamp(0.99, 1.01).to_bits(), Ordering::Relaxed);
+}
+
 pub fn effects() -> EffectsSettings {
     FX.lock().clone()
 }
@@ -532,7 +540,9 @@ pub struct FxSource<S: Source> {
     ctl: Arc<SourceCtl>,
     /// Frames of the song read from the decoder.
     read: u64,
-    /// Slowed: the speed, the last four frames read and how far between the middle two.
+    /// Slowed + reverb's speed.
+    slow: f64,
+    /// Not at full speed: the speed, the last four frames read and how far between the middle two.
     speed: f64,
     hist: [[f32; MAX_CH]; 4],
     frac: f64,
@@ -570,6 +580,7 @@ impl<S: Source> FxSource<S> {
             meter: Meter::new(rate as f32),
             ctl: Arc::default(),
             read: 0,
+            slow: 1.0,
             speed: 1.0,
             hist: [[0.0; MAX_CH]; 4],
             frac: 0.0,
@@ -623,7 +634,14 @@ impl<S: Source> FxSource<S> {
             let small = self.channels <= MAX_CH;
             self.chain = if IN_APP_EFFECTS && small { Chain::new(&fx, self.rate as f32, self.channels) } else { None };
             self.reverb = if self.channels <= 2 { Reverb::for_settings(&fx, self.rate as f32) } else { None };
-            self.speed = if small { fx.speed() as f64 } else { 1.0 };
+            self.slow = if small { fx.speed() as f64 } else { 1.0 };
+        }
+        #[cfg(test)]
+        let paced = !self.fixed;
+        #[cfg(not(test))]
+        let paced = true;
+        if paced {
+            self.speed = if self.channels <= MAX_CH { self.slow * f32::from_bits(PACE.load(Ordering::Relaxed)) as f64 } else { 1.0 };
         }
         let out = self.ctl.fade_out_ms.swap(0, Ordering::Relaxed);
         if out > 0 {
@@ -654,10 +672,11 @@ impl<S: Source> FxSource<S> {
     fn next_frame(&mut self, n: usize) -> bool {
         // Back to full speed: straight on from the decoder (the two frames read ahead are
         // dropped: 40 µs).
-        if self.speed >= 0.9999 {
+        let full = (self.speed - 1.0).abs() < 1e-5;
+        if full {
             self.primed = false;
         }
-        if !self.primed && self.speed >= 0.9999 {
+        if !self.primed && full {
             let mut f = [0.0; MAX_CH];
             let ok = self.read_frame(n, &mut f);
             self.frame = f;

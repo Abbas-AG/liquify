@@ -2,10 +2,11 @@
 //! host's, and Spotify's own. What is sent and how a guest keeps up is core/jam.rs.
 
 use super::slint_ui::{Jam as UiJam, JamPerson};
-use super::{Ctx, on, ss};
+use super::{Ctx, on, ss, to_image};
 use crate::core::jam::{self, Ask, Clock, Follower, Own, Person, Playing, Step};
-use crate::core::model::Track;
-use crate::playback::{Player, Source};
+use crate::core::model::{Art, Track};
+use crate::core::youtube;
+use crate::playback::{Player, Source, dsp, output};
 use anyhow::{Result, anyhow};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -24,6 +25,8 @@ fn relay() -> String {
 
 struct Room {
     host: bool,
+    /// This person's, to know them among `people`.
+    id: String,
     to: mpsc::UnboundedSender<Value>,
     people: Vec<Person>,
     clock: Clock,
@@ -36,6 +39,12 @@ struct Room {
     /// A song being started: the player isn't judged until it's done.
     starting: bool,
     next_sent: Instant,
+    /// The host's: songs guests added (a song's name, who).
+    added: Vec<(String, String)>,
+    /// The songs shown (the one playing first), and who added each.
+    shown: (Vec<Track>, Vec<String>),
+    /// A guest's own correction (ms), for a speaker that's later than it says.
+    nudge: i64,
 }
 
 thread_local! {
@@ -43,6 +52,8 @@ thread_local! {
     /// Counts Jams: what a former one still reports is dropped.
     static RUN: Cell<u64> = const { Cell::new(0) };
     static TICK: Timer = Timer::default();
+    /// Pictures asked for.
+    static PICS: RefCell<std::collections::HashSet<String>> = RefCell::default();
     static SPOTIFY_ID: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
@@ -94,14 +105,26 @@ pub(crate) fn wire(ui: &super::AppWindow) {
             room(|r| r.to.send(json!({"t": "ask", "ask": a})));
         }
     });
+    j.on_remove(|id| {
+        room(|r| r.to.send(json!({"t": "remove", "id": id.as_str()})));
+    });
+    j.on_set_nudge(|ms| {
+        on(move |c| {
+            let ms = ms.clamp(-1000, 1000);
+            room(|r| r.nudge = ms as i64);
+            if let Some(ui) = c.ui() {
+                ui.global::<UiJam>().set_nudge(ms);
+            }
+        })
+    });
     j.on_spotify_start(|| on(spotify_start));
     j.on_spotify_leave(|| on(spotify_leave));
 }
 
-/// Opened by a link: the Jam window, joining.
+/// Opened by a link: the Jam's panel, joining.
 pub(crate) fn open_link(c: &mut Ctx, link: &str) {
     if let Some(ui) = c.ui() {
-        ui.global::<UiJam>().set_open(true);
+        ui.global::<UiJam>().invoke_show();
     }
     match jam::parse_code(link) {
         Some(code) => enter(c, Some(code)),
@@ -117,8 +140,17 @@ fn say(c: &Ctx, error: &str) {
 
 /// Start a Jam (no code) or join one.
 fn enter(c: &mut Ctx, join: Option<String>) {
-    if room(|_| ()).is_some() {
-        return say(c, "Leave this Jam first.");
+    match room(|r| r.host) {
+        Some(true) => return say(c, "End this Jam first."),
+        // Another Jam's link moves a guest there; this one's again changes nothing.
+        Some(false) => {
+            let here = c.ui().map(|ui| ui.global::<UiJam>().get_code().replace(' ', ""));
+            if join.is_none() || join == here {
+                return;
+            }
+            leave(c, "");
+        }
+        None => {}
     }
     let host = join.is_none();
     let code = join.unwrap_or_else(jam::new_code);
@@ -132,16 +164,21 @@ fn enter(c: &mut Ctx, join: Option<String>) {
     ROOM.with(|r| {
         *r.borrow_mut() = Some(Room {
             host,
+            id: id.clone(),
             to,
             people: vec![],
             clock: Clock::default(),
             now: Playing::default(),
             can_add: true,
             can_control: false,
-            listening: false,
+            // (Someone who joins from elsewhere would hear nothing until they found the switch.)
+            listening: !host,
             follower: Follower::default(),
             starting: false,
             next_sent: Instant::now(),
+            added: vec![],
+            shown: Default::default(),
+            nudge: 0,
         })
     });
     if let Some(ui) = c.ui() {
@@ -154,23 +191,32 @@ fn enter(c: &mut Ctx, join: Option<String>) {
         j.set_link(ss(link));
         j.set_can_add(true);
         j.set_can_control(false);
-        j.set_listening(false);
-        j.set_title(ss(""));
-        j.set_artist(ss(""));
+        j.set_listening(!host);
+        j.set_name(ss("Jam"));
+        j.set_rows(ModelRc::default());
+        j.set_by(ModelRc::default());
+        j.set_sync(ss(""));
+        j.set_nudge(0);
         j.set_people(ModelRc::default());
+        j.set_away(false);
         j.set_stage(ss("connecting"));
     }
     // Tests only: the code, for a scripted guest.
     if let (true, Some(out)) = (host, std::env::var_os("LIQUIFY_TEST_JAM_OUT")) {
         let _ = std::fs::write(out, &code);
     }
-    c.svc.rt.spawn(connection(code, id, name, key, rx, run));
-    TICK.with(|t| t.start(TimerMode::Repeated, Duration::from_millis(500), || on(tick)));
+    let pic = c.me.as_ref().and_then(|m| match &m.avatar {
+        Art::Url(u) => jam::picture(u).map(str::to_string),
+        _ => None,
+    });
+    c.svc.rt.spawn(connection(code, Me { id, name, pic, key }, rx, run));
+    TICK.with(|t| t.start(TimerMode::Repeated, Duration::from_millis(250), || on(tick)));
 }
 
 fn leave(c: &mut Ctx, why: &str) {
     RUN.set(RUN.get() + 1);
     TICK.with(|t| t.stop());
+    dsp::set_pace(1.0);
     let Some(r) = ROOM.with(|r| r.borrow_mut().take()) else { return };
     if r.host {
         let _ = r.to.send(json!({"t": "end"}));
@@ -183,8 +229,15 @@ fn leave(c: &mut Ctx, why: &str) {
     }
 }
 
+struct Me {
+    id: String,
+    name: String,
+    pic: Option<String>,
+    key: Option<String>,
+}
+
 /// The connection, for as long as the Jam: made again when it drops.
-async fn connection(code: String, id: String, name: String, key: Option<String>, mut rx: mpsc::UnboundedReceiver<Value>, run: u64) {
+async fn connection(code: String, me: Me, mut rx: mpsc::UnboundedReceiver<Value>, run: u64) {
     let tell = |ev: Ev| {
         let _ = slint::invoke_from_event_loop(move || on(move |c| event(c, run, ev)));
     };
@@ -192,9 +245,11 @@ async fn connection(code: String, id: String, name: String, key: Option<String>,
         Ok(u) => u,
         Err(e) => return tell(Ev::Refused(e.to_string())),
     };
-    url.query_pairs_mut().append_pair("id", &id).append_pair("name", &name);
-    if let Some(k) = &key {
-        url.query_pairs_mut().append_pair("key", k);
+    url.query_pairs_mut().append_pair("id", &me.id).append_pair("name", &me.name);
+    for (k, v) in [("key", &me.key), ("pic", &me.pic)] {
+        if let Some(v) = v {
+            url.query_pairs_mut().append_pair(k, v);
+        }
     }
     let mut tries = 0u32;
     loop {
@@ -203,7 +258,9 @@ async fn connection(code: String, id: String, name: String, key: Option<String>,
                 tries = 0;
                 let (mut tx, mut from) = ws.split();
                 tell(Ev::Up);
-                let mut beat = tokio::time::interval(Duration::from_secs(5));
+                // (A handful at once first: the clocks agree before the first song starts.)
+                let mut beat = tokio::time::interval(Duration::from_millis(120));
+                let mut beats = 0;
                 let mut heard = Instant::now();
                 loop {
                     let out = tokio::select! {
@@ -218,6 +275,10 @@ async fn connection(code: String, id: String, name: String, key: Option<String>,
                         _ = beat.tick() => {
                             if heard.elapsed() > Duration::from_secs(20) {
                                 break;
+                            }
+                            beats += 1;
+                            if beats == 8 {
+                                beat = tokio::time::interval_at(tokio::time::Instant::now() + Duration::from_secs(5), Duration::from_secs(5));
                             }
                             json!({"t": "ping", "c": now_ms()})
                         }
@@ -294,24 +355,30 @@ fn got(c: &mut Ctx, mut v: Value) {
         }
         "people" => {
             let people: Vec<Person> = serde_json::from_value(v["people"].take()).unwrap_or_default();
-            let rows: Vec<JamPerson> = people.iter().map(|p| JamPerson { name: ss(&p.name), host: p.host, listening: p.listening }).collect();
             room(|r| r.people = people);
-            if let Some(ui) = c.ui() {
-                ui.global::<UiJam>().set_people(ModelRc::new(VecModel::from(rows)));
-            }
+            show_people(c);
         }
         "welcome" | "state" if room(|r| !r.host) == Some(true) => {
             let Ok(mut p) = serde_json::from_value::<Playing>(v["state"].take()) else { return };
             p.track = p.track.and_then(jam::received);
-            p.next = p.next.into_iter().filter_map(jam::received).take(NEXT).collect();
+            // (One that's dropped takes its name in `by` along.)
+            let mut by = p.by.split_off(p.by.len().min(1));
+            by.resize(p.next.len(), String::new());
+            let kept: Vec<(Track, String)> = p.next.into_iter().zip(by).filter_map(|(t, b)| Some((jam::received(t)?, b))).take(NEXT).collect();
+            p.by.resize(1, String::new());
+            let (next, by): (Vec<_>, Vec<_>) = kept.into_iter().unzip();
+            p.next = next;
+            p.by.extend(by);
+            p.by.truncate(NEXT + 1);
             if let Some(ui) = c.ui() {
                 let j = ui.global::<UiJam>();
-                j.set_title(ss(p.track.as_ref().map_or("", |t| &t.title)));
-                j.set_artist(ss(p.track.as_ref().map(Track::artist_names).unwrap_or_default()));
                 j.set_playing(p.playing);
                 j.set_can_add(p.can_add);
                 j.set_can_control(p.can_control);
             }
+            let songs: Vec<Track> = p.track.iter().chain(&p.next).cloned().collect();
+            let by = (0..songs.len()).map(|i| p.by.get(i).map_or(String::new(), |b| b.chars().take(40).collect())).collect();
+            show_songs(c, songs, by);
             room(|r| r.now = p);
             tick(c);
         }
@@ -322,6 +389,7 @@ fn got(c: &mut Ctx, mut v: Value) {
             }
         }
         "over" => leave(c, "The host ended the Jam."),
+        "removed" => leave(c, "The host removed you from the Jam."),
         _ => {}
     }
 }
@@ -334,6 +402,12 @@ fn asked(c: &mut Ctx, who: String, a: Ask) {
         Ask::Add(t) if add => {
             let Some(t) = jam::received(*t) else { return };
             let title = t.title.clone();
+            room(|r| {
+                r.added.push((jam::name_of(&t), who.clone()));
+                if r.added.len() > 200 {
+                    r.added.remove(0);
+                }
+            });
             c.spawn(
                 async move {
                     if p.now().source == Source::None { p.play_index(vec![t], 0, None).await } else { p.add_to_queue(t).await }
@@ -352,6 +426,7 @@ fn asked(c: &mut Ctx, who: String, a: Ask) {
                     Ask::Play => p.play().await,
                     Ask::Pause => p.pause().await,
                     Ask::Next => p.next().await,
+                    Ask::Seek(ms) => p.seek(ms).await,
                     _ => p.prev().await,
                 }
             },
@@ -362,6 +437,82 @@ fn asked(c: &mut Ctx, who: String, a: Ask) {
             },
         ),
     }
+}
+
+/// The player's own buttons, for a guest who listens along: they ask the host, if guests
+/// may. True: taken care of here.
+pub(crate) fn control(c: &mut Ctx, a: Ask) -> bool {
+    let Some(may) = room(|r| (!r.host && r.listening).then_some(r.now.can_control)).flatten() else { return false };
+    if may {
+        room(|r| r.to.send(json!({"t": "ask", "ask": a})));
+    } else if matches!(a, Ask::Play | Ask::Pause) {
+        return false; // (only here)
+    } else {
+        c.toast("The host picks what plays in this Jam.", false);
+    }
+    true
+}
+
+fn show_people(c: &mut Ctx) {
+    let (Some(ui), Some((people, me))) = (c.ui(), room(|r| (r.people.clone(), r.id.clone()))) else { return };
+    let j = ui.global::<UiJam>();
+    let size = super::px(&ui, 48.0);
+    let rows: Vec<JamPerson> = people
+        .iter()
+        .map(|p| {
+            let img = jam::picture(&p.pic).and_then(|u| c.images.get(&(Art::Url(u.into()).key(), size)));
+            JamPerson {
+                id: ss(&p.id),
+                name: ss(&p.name),
+                letter: ss(p.name.chars().next().map(|l| l.to_uppercase().to_string()).unwrap_or_default()),
+                tint: (p.name.bytes().map(u32::from).sum::<u32>() % 6) as i32,
+                host: p.host,
+                me: p.id == me,
+                listening: p.listening,
+                has_image: img.is_some(),
+                image: img.unwrap_or_default(),
+            }
+        })
+        .collect();
+    let host = people.iter().find(|p| p.host);
+    j.set_away(host.is_none());
+    if let Some(h) = host {
+        j.set_name(ss(if h.name == "Host" { "Jam".to_string() } else { format!("{}'s Jam", h.name) }));
+    }
+    let missing: Vec<Art> = people.iter().zip(&rows).filter(|(_, r)| !r.has_image).filter_map(|(p, _)| jam::picture(&p.pic)).map(|u| Art::Url(u.into())).collect();
+    j.set_people(ModelRc::new(VecModel::from(rows)));
+    for art in missing {
+        if PICS.with(|p| !p.borrow_mut().insert(art.key())) {
+            continue; // on its way, or it couldn't be had
+        }
+        let (cache, a) = (c.svc.art.clone(), art.for_px(size));
+        c.spawn(async move { cache.load(&a, size).await }, move |c, r| match r {
+            Ok(p) => {
+                c.images.put((art.key(), size), to_image(&p));
+                show_people(c);
+            }
+            Err(e) => log::debug!("a picture in the jam: {e:#}"),
+        });
+    }
+}
+
+/// The songs everyone sees: the one playing, then what's next.
+fn show_songs(c: &mut Ctx, songs: Vec<Track>, by: Vec<String>) {
+    if room(|r| r.shown.0 == songs && r.shown.1 == by) != Some(false) {
+        return;
+    }
+    let names: Vec<slint::SharedString> = by.iter().map(ss).collect();
+    let rows = c.set_rows("jam", songs.clone(), None);
+    if let Some(ui) = c.ui() {
+        let j = ui.global::<UiJam>();
+        j.set_by(ModelRc::new(VecModel::from(names)));
+        j.set_rows(rows);
+    }
+    for i in 1..songs.len() {
+        c.request_art("jam", i, 44.0);
+    }
+    c.request_art("jam", 0, 72.0);
+    room(|r| r.shown = (songs, by));
 }
 
 /// "Add to queue" while a guest: the song goes to the host's queue. False: not in a Jam.
@@ -389,8 +540,11 @@ fn listen(c: &mut Ctx, yes: bool) {
     }) else {
         return;
     };
+    dsp::set_pace(1.0);
     if let Some(ui) = c.ui() {
-        ui.global::<UiJam>().set_listening(yes);
+        let j = ui.global::<UiJam>();
+        j.set_listening(yes);
+        j.set_sync(ss(""));
     }
     if !yes && playing && c.np.playing {
         let p = c.svc.player.clone();
@@ -410,35 +564,73 @@ fn tick(c: &mut Ctx) {
     }
 }
 
+/// What's heard here now (ms), and how long after it's played sound comes out.
+fn heard(np: &crate::playback::NowPlaying) -> (i64, i64) {
+    match output::heard() {
+        Some(h) if np.source == Source::Local && np.playing && !np.buffering => h,
+        _ => (np.position_now() as i64, 0),
+    }
+}
+
+/// The song as the guests get it: when YouTube Music plays it, the very recording, so that
+/// every line is sung at the same moment.
+fn exact(t: &Track, on_youtube: bool) -> Track {
+    let t = jam::shared(t);
+    match youtube::id_of(&t) {
+        Some(id) if on_youtube && !t.is_local() => Track { uri: format!("ytmusic:track:{id}"), id, ..t },
+        _ => t,
+    }
+}
+
 /// The host's side: says what plays when that isn't what the guests think.
 fn host_tick(c: &mut Ctx) {
     let p = &c.svc.player;
     let np = p.now();
-    let track = (np.active() && !np.ad).then(|| {
-        jam::shared(&Track {
-            uri: if np.source == Source::Local && !crate::core::youtube::is_youtube(&np.target) && !np.target.starts_with("spotify:") { String::new() } else { np.target.clone() },
-            title: np.title.clone(),
-            artists: vec![(np.artist.clone(), String::new())],
-            album: np.album.clone(),
-            duration_ms: np.duration_ms,
-            art: np.art.clone(),
-            playable: true,
-            ..Default::default()
-        })
+    let own = np.source == Source::Local;
+    let track = (np.active() && !np.ad).then(|| Track {
+        uri: if own && !youtube::is_youtube(&np.target) && !np.target.starts_with("spotify:") { String::new() } else { np.target.clone() },
+        title: np.title.clone(),
+        artists: vec![(np.artist.clone(), String::new())],
+        album: np.album.clone(),
+        duration_ms: np.duration_ms,
+        art: np.art.clone(),
+        playable: true,
+        ..Default::default()
     });
-    let next: Vec<Track> = upcoming(p, np.source).iter().map(jam::shared).take(NEXT).collect();
-    room(|r| {
+    let mut next = if track.is_some() { upcoming(p, np.source) } else { vec![] };
+    next.truncate(NEXT);
+    let (pos, _) = heard(&np);
+    let songs: Vec<Track> = track.iter().chain(&next).cloned().collect();
+    let Some(by) = room(|r| {
+        let by: Vec<String> = songs.iter().map(|t| { let n = jam::name_of(t); r.added.iter().rev().find(|(a, _)| *a == n).map_or(String::new(), |(_, w)| w.clone()) }).collect();
         let at = r.clock.relay(now_ms());
-        let s = Playing { track, pos: np.position_now(), at, playing: np.playing && !np.buffering && !np.ad, next, can_add: r.can_add, can_control: r.can_control };
+        let s = Playing {
+            track: track.as_ref().map(|t| exact(t, own)),
+            // (Not out of the speaker yet: it will be at 0 a little later.)
+            pos: pos.max(0) as u64,
+            at: at - pos.min(0),
+            playing: np.playing && !np.buffering && !np.ad,
+            next: next.iter().map(|t| exact(t, own)).collect(),
+            can_add: r.can_add,
+            can_control: r.can_control,
+            by: by.clone(),
+        };
         let same = Playing { pos: s.pos, at: s.at, ..r.now.clone() } == s;
         // (Said again every 15 s: small slips add up.)
-        if same && (s.pos_at(at) as i64 - r.now.pos_at(at) as i64).abs() < 400 && r.next_sent.elapsed() < Duration::from_secs(15) {
-            return;
+        if same && (s.pos_at(at) as i64 - r.now.pos_at(at) as i64).abs() < 15 && r.next_sent.elapsed() < Duration::from_secs(15) {
+            return by;
         }
         r.next_sent = Instant::now();
         let _ = r.to.send(json!({"t": "state", "state": s}));
         r.now = s;
-    });
+        by
+    }) else {
+        return;
+    };
+    if let Some(ui) = c.ui() {
+        ui.global::<UiJam>().set_playing(np.playing);
+    }
+    show_songs(c, songs, by);
 }
 
 fn upcoming(p: &Player, source: Source) -> Vec<Track> {
@@ -455,20 +647,38 @@ fn upcoming(p: &Player, source: Source) -> Vec<Track> {
 /// A listening guest's side: whatever keeps this player beside the host's.
 fn guest_tick(c: &mut Ctx) {
     let np = c.svc.player.now();
-    let own = Own { song: jam::name(&np.title, &np.artist), pos: np.position_now(), playing: np.playing, buffering: np.buffering || np.ad, can_seek: np.can_seek };
+    let (pos, delay) = heard(&np);
+    let nudge = room(|r| r.nudge).unwrap_or(0);
+    let own = Own {
+        song: jam::name(&np.title, &np.artist),
+        pos: pos - nudge,
+        playing: np.playing,
+        buffering: np.buffering || np.ad,
+        can_seek: np.can_seek,
+        can_glide: np.source == Source::Local,
+        delay: delay + nudge,
+    };
+    let mut words = "Catching up";
     let Some((step, host)) = room(|r| {
         if r.starting {
             return None;
         }
         let now = r.clock.relay(now_ms());
         let s = r.follower.step(&r.now, &own, now);
-        log::debug!("jam: {s:?}, apart {} ms (playing {}, “{}”)", own.pos as i64 - r.now.pos_at(now) as i64, own.playing, np.title);
+        let apart = own.pos - r.now.pos_at(now) as i64;
+        log::debug!("jam: {s:?}, apart {apart} ms, pace {:.4}, heard after {} ms (playing {}, “{}”)", r.follower.pace, own.delay, own.playing, np.title);
+        dsp::set_pace(r.follower.pace);
+        let there = own.song == r.now.track.as_ref().map(jam::name_of).unwrap_or_default();
+        words = if !own.playing { "Paused here" } else if there && apart.abs() < 60 { "In sync" } else { "Catching up" };
         r.starting = s == Step::Load;
         Some((s, r.now.clone()))
     })
     .flatten() else {
         return;
     };
+    if let Some(ui) = c.ui() {
+        ui.global::<UiJam>().set_sync(ss(words));
+    }
     let p = c.svc.player.clone();
     match step {
         Step::Nothing => {}
@@ -477,7 +687,7 @@ fn guest_tick(c: &mut Ctx) {
             // (What they just picked plays on.)
             let p = c.svc.player.clone();
             c.svc.rt.spawn(async move { p.play().await });
-            c.toast("You're playing your own music now. Turn “Listen here” on in Jam to come back.", false);
+            c.toast("You're playing your own music now. Press “Listen on this device” in Jam to come back.", false);
         }
         Step::Load => c.spawn(async move { load(&p, host).await }, |c, r| {
             room(|r| r.starting = false);
@@ -567,7 +777,7 @@ fn spotify_start(c: &mut Ctx) {
 
 pub(crate) fn spotify_join(c: &mut Ctx, token: String) {
     if let Some(ui) = c.ui() {
-        ui.global::<UiJam>().set_open(true);
+        ui.global::<UiJam>().invoke_show();
     }
     spotify_set(c, "busy", "", "");
     let ep = format!("/social-connect/v2/sessions/join/{token}?playback_control=listen_and_control&join_type=deeplinking");

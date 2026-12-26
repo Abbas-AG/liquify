@@ -984,7 +984,10 @@ fn the_player_bar_keeps_its_buttons_inside_at_every_width() {
     s.set_np_title("Song".into());
     s.set_np_can_like(true);
     s.set_np_places(1);
-    for w in (780..=1400).step_by(20) {
+    let three = || (0..3).map(|i| crate::ui::slint_ui::JamPerson { name: "A".into(), tint: i, ..Default::default() }).collect::<Vec<_>>();
+    ui.global::<crate::ui::slint_ui::Jam>().set_people(ModelRc::new(VecModel::from(three())));
+    for (jam, w) in [("", 780..=1400), ("on", 780..=1400)].into_iter().flat_map(|(j, r)| r.step_by(20).map(move |w| (j, w))) {
+        ui.global::<crate::ui::slint_ui::Jam>().set_stage(jam.into());
         let w = w as f32;
         ui.window().set_size(slint::LogicalSize::new(w, 820.0));
         settle();

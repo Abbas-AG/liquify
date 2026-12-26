@@ -36,6 +36,8 @@ pub struct Playing {
     /// Guests may add songs; guests may pause and skip.
     pub can_add: bool,
     pub can_control: bool,
+    /// Who added `track`, then each of `next` (empty: the host's own list).
+    pub by: Vec<String>,
 }
 
 impl Playing {
@@ -54,6 +56,7 @@ pub enum Ask {
     Pause,
     Next,
     Prev,
+    Seek(u64),
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
@@ -63,6 +66,17 @@ pub struct Person {
     pub name: String,
     pub host: bool,
     pub listening: bool,
+    /// Their account's picture (an address), if it has one.
+    pub pic: String,
+}
+
+/// A picture's address, if it's one of Spotify's or Google's: an address of someone's own
+/// would tell them who looks.
+pub fn picture(url: &str) -> Option<&str> {
+    let host = url.strip_prefix("https://")?.split('/').next()?;
+    let plain = host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
+    let theirs = [".scdn.co", ".spotifycdn.com", ".googleusercontent.com", ".ggpht.com", ".ytimg.com"].iter().any(|h| host.ends_with(h));
+    (url.len() < 500 && plain && theirs).then_some(url)
 }
 
 /// A song as others may see it: nothing of this computer's folders.
@@ -74,7 +88,7 @@ pub fn shared(t: &Track) -> Track {
 pub fn received(t: Track) -> Option<Track> {
     let known = t.uri.is_empty() || t.uri.starts_with("spotify:track:") || super::youtube::is_youtube(&t.uri);
     let art = match &t.art {
-        Art::Url(u) if u.starts_with("https://") => t.art.clone(),
+        Art::Url(u) if picture(u).is_some() => t.art.clone(),
         _ => Art::None,
     };
     (known && !t.title.is_empty() && t.title.len() < 1000).then(|| Track { path: String::new(), art, playable: true, ..t })
@@ -110,14 +124,22 @@ pub enum Step {
     Astray,
 }
 
-/// How far apart two rooms may be before a guest jumps: a jump is heard, this hardly.
-const APART: i64 = 500;
-/// The same while a song only just starts here, when a jump isn't noticed.
-const APART_AT_FIRST: i64 = 120;
+// How far apart (ms) two rooms may be. A jump is heard, and a player going up to 1 % faster
+// or slower isn't: a guest jumps while a song only just starts, then glides the rest.
+/// While a song starts, for a player that can glide, and one that can't.
+const AT_FIRST: (i64, i64) = (50, 150);
+/// Later on.
+const APART: (i64, i64) = (400, 300);
 /// Further apart than any slow player: the host jumped.
 const JUMPED: i64 = 3000;
-/// After a jump the player gets this long to settle before it's judged again.
+/// So many jumps while a song starts.
+const TRIES: u32 = 3;
+/// A jump's outcome shows after this long,
+const LANDS: (i64, i64) = (700, 1500);
+/// and a player that did something else is left alone this long.
 const SETTLE: i64 = 6000;
+/// What's apart is made up for over this long (never faster than 1 %: a sixth of a semitone).
+const GLIDE: f64 = 4000.0;
 
 /// Keeps one guest beside the host.
 #[derive(Debug, Default)]
@@ -126,7 +148,12 @@ pub struct Follower {
     jumped: i64,
     /// How late this player starts after a jump: the next one aims that much ahead.
     lead: i64,
-    judged: bool,
+    /// Jumps since the song (or the host's own jump) began here.
+    tries: u32,
+    /// How late it is, evened out.
+    late: Option<f64>,
+    /// The speed to play at until the next step (1 is the song's own).
+    pub pace: f32,
     /// The host was paused: this player starts again with them.
     waiting: bool,
     /// The guest paused here: nothing starts until they play again.
@@ -138,10 +165,15 @@ pub struct Follower {
 pub struct Own {
     /// [`name`] of the song.
     pub song: String,
-    pub pos: u64,
+    /// What's heard (ms).
+    pub pos: i64,
     pub playing: bool,
     pub buffering: bool,
     pub can_seek: bool,
+    /// The speed can be changed a little.
+    pub can_glide: bool,
+    /// After a jump, sound takes this long (ms) to come out.
+    pub delay: i64,
 }
 
 /// A song by its name: its address differs between accounts and engines (relinked, found
@@ -150,12 +182,13 @@ pub fn name(title: &str, artists: &str) -> String {
     let first = artists.split(", ").next().unwrap_or("");
     format!("{title}\u{1f}{first}").to_lowercase()
 }
-fn name_of(t: &Track) -> String {
+pub fn name_of(t: &Track) -> String {
     name(&t.title, &t.artist_names())
 }
 
 impl Follower {
     pub fn step(&mut self, host: &Playing, own: &Own, now: i64) -> Step {
+        self.pace = 1.0;
         let ours = self.loaded.is_some();
         let Some(t) = &host.track else { return if own.playing && ours { Step::Pause } else { Step::Nothing } };
         let k = name_of(t);
@@ -172,8 +205,7 @@ impl Follower {
             let there = ours && own.playing && own.song == k;
             self.loaded = Some(k);
             self.waiting = false;
-            self.jumped = now;
-            self.judged = true; // (the start's delay is the network's, not the player's)
+            self.started(now);
             return if there { Step::Nothing } else { Step::Load };
         }
         if own.playing && !own.buffering && own.song != k && now - self.jumped > SETTLE {
@@ -196,27 +228,43 @@ impl Follower {
                 self.paused = true;
                 return Step::Nothing;
             }
-            self.jumped = now;
+            self.started(now);
             return Step::Play;
         }
         self.waiting = false;
-        let late = want as i64 - own.pos as i64;
-        // The song only just began here: straight to the host's place. Else after it settled,
-        // or at once when the host jumped.
-        let first = self.judged;
-        if !own.can_seek || late.abs() <= if first { APART_AT_FIRST } else { APART } {
+        let late = want as i64 - own.pos;
+        let of = |(glides, jumps): (i64, i64)| if own.can_glide { glides } else { jumps };
+        let since = now - self.jumped;
+        if since < of(LANDS) {
             return Step::Nothing;
         }
-        let jumped = late.abs() >= JUMPED;
-        if now - self.jumped < if first { 500 } else if jumped { 2000 } else { SETTLE } {
-            return Step::Nothing;
+        let far = late.abs() >= JUMPED;
+        if far {
+            self.tries = 0;
         }
-        if !first && !jumped {
-            self.lead = (self.lead + late).clamp(0, JUMPED);
+        let first = far || (self.tries < TRIES && since < SETTLE);
+        if own.can_seek && late.abs() > of(if first { AT_FIRST } else { APART }) && (first || since >= SETTLE) {
+            // (The first jump's error is the network's or the host's, not this player's.)
+            if self.tries > 0 {
+                // (With a player that glides, part of it is luck: when the output next asked.)
+                self.lead = (self.lead + if own.can_glide { late / 2 } else { late }).clamp(-1000, JUMPED);
+            }
+            (self.tries, self.jumped, self.late) = (self.tries + 1, now, None);
+            return Step::Seek((want as i64 + own.delay + self.lead).max(0) as u64);
         }
-        self.judged = false;
-        self.jumped = now;
-        Step::Seek((want as i64 + self.lead).max(0) as u64)
+        if own.can_glide {
+            let l = self.late.map_or(late as f64, |l| l + (late as f64 - l) * 0.3);
+            self.late = Some(l);
+            if l.abs() > 3.0 {
+                self.pace = (1.0 + (l / GLIDE).clamp(-0.01, 0.01)) as f32;
+            }
+        }
+        Step::Nothing
+    }
+
+    /// Something starts here now: it may jump again to land beside the host.
+    fn started(&mut self, now: i64) {
+        (self.jumped, self.tries, self.late) = (now, 0, None);
     }
 }
 
@@ -267,14 +315,14 @@ mod tests {
         let mut f = Follower::default();
         let h = host(30_000, 0, true);
         let song_a = name("A", "");
-        let own = |pos, playing| Own { song: song_a.clone(), pos, playing, buffering: false, can_seek: true };
+        let own = |pos, playing| Own { song: song_a.clone(), pos, playing, can_seek: true, ..Default::default() };
         assert_eq!(f.step(&h, &own(0, false), 0), Step::Load);
         assert_eq!(f.step(&h, &own(0, false), 1000), Step::Nothing); // still starting
         assert_eq!(f.step(&h, &own(200, true), 2000), Step::Seek(32_000));
-        // The player took 1.2 s to jump: left to settle, then aimed that much ahead.
-        assert_eq!(f.step(&h, &own(32_800, true), 4000), Step::Nothing);
-        assert_eq!(f.step(&h, &own(38_800, true), 10_000), Step::Seek(41_200));
-        assert_eq!(f.step(&h, &own(46_900, true), 17_000), Step::Nothing);
+        // The player took 1.2 s to jump: the next one aims that much ahead.
+        assert_eq!(f.step(&h, &own(31_800, true), 3000), Step::Nothing);
+        assert_eq!(f.step(&h, &own(32_800, true), 4000), Step::Seek(35_200));
+        assert_eq!(f.step(&h, &own(39_950, true), 10_000), Step::Nothing);
         // The host jumps: straight there, and nothing learned from it.
         let far = host(100_000, 17_500, true);
         assert_eq!(f.step(&far, &own(47_400, true), 17_500), Step::Seek(101_200));
@@ -290,10 +338,47 @@ mod tests {
         assert_eq!(f.step(&n, &own(9000, true), 39_000), Step::Astray);
     }
 
+    /// A player as real ones are: 180 ms from mixed to heard, 90 ms late after a jump, a
+    /// crystal a little slow, its place read a few ms off. It ends up within 10 ms, by ear.
+    #[test]
+    fn a_guest_glides_beside_the_host() {
+        let (mut f, h) = (Follower::default(), host(30_000, 0, true));
+        assert_eq!(f.step(&h, &Own::default(), 0), Step::Load);
+        let (mut pos, mut jumps, mut worst) = (-180.0f64, 0, 0.0f64);
+        for i in 1..=160 {
+            let now = i * 250;
+            pos += 250.0 * 0.9999 * f.pace as f64;
+            let read = pos + [0.0, 6.0, -5.0, 3.0][i as usize % 4];
+            match f.step(&h, &Own { song: name("A", ""), pos: read as i64, playing: true, can_seek: true, can_glide: true, delay: 180, ..Default::default() }, now) {
+                Step::Seek(to) => {
+                    jumps += 1;
+                    pos = to as f64 - 180.0 - 90.0;
+                }
+                s => assert_eq!(s, Step::Nothing),
+            }
+            assert!((0.989..=1.011).contains(&f.pace));
+            if now > 15_000 {
+                worst = worst.max((30_000.0 + now as f64 - pos).abs());
+            }
+        }
+        assert!(jumps <= 3 && worst < 10.0, "{jumps} jumps, {worst} ms");
+    }
+
+    #[test]
+    fn pictures_come_from_accounts_only() {
+        assert!(picture("https://i.scdn.co/image/ab67").is_some());
+        assert!(picture("https://lh3.googleusercontent.com/a/x=s88").is_some());
+        assert!(picture("https://i.ytimg.com/vi/x/hq720.jpg").is_some());
+        for u in ["https://evil.example/i.scdn.co/a.png", "https://evil.example?x.scdn.co/a", "https://evil.example#x.scdn.co/a", "https://evil.example\\@x.scdn.co/a", "https://evil.example:1@x.scdn.co/a", "http://i.scdn.co/a"] {
+            assert!(picture(u).is_none(), "{u}");
+        }
+        assert!(picture("http://i.scdn.co/image/ab67").is_none());
+    }
+
     #[test]
     fn a_guests_own_pause_stays() {
         let mut f = Follower::default();
-        let on = |pos, playing| Own { song: name("A", ""), pos, playing, buffering: false, can_seek: true };
+        let on = |pos, playing| Own { song: name("A", ""), pos, playing, can_seek: true, ..Default::default() };
         let h = host(0, 0, true);
         assert_eq!(f.step(&h, &Own::default(), 0), Step::Load);
         assert_eq!(f.step(&h, &on(10_000, true), 10_000), Step::Nothing);
@@ -309,7 +394,7 @@ mod tests {
         let b = Track { title: "B".into(), ..song("spotify:track:b") };
         let h = Playing { next: vec![b.clone()], ..host(0, 0, true) };
         assert_eq!(f.step(&h, &Own::default(), 0), Step::Load);
-        let on_b = Own { song: name("B", ""), pos: 300, playing: true, buffering: false, can_seek: true };
+        let on_b = Own { song: name("B", ""), pos: 300, playing: true, can_seek: true, ..Default::default() };
         assert_eq!(f.step(&h, &on_b, 190_000), Step::Nothing); // sooner than the host
         assert_eq!(f.step(&Playing { track: Some(b), ..host(0, 200_000, true) }, &on_b, 200_300), Step::Nothing);
     }

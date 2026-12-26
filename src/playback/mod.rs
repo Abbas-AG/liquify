@@ -13,6 +13,7 @@ pub mod effects;
 pub mod elsewhere;
 pub mod level;
 pub mod local;
+pub mod output;
 pub mod queue;
 #[cfg(not(target_os = "linux"))]
 pub mod android_sink;

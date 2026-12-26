@@ -4,6 +4,7 @@ use super::slint_ui::{Card as UiCard, State};
 use super::nowplaying;
 use super::pages;
 use super::{AppWindow, Ctx, Page, PromptFor, icons, interaction, menu_choice, menu_entry, on, ss, with};
+use crate::core::jam::Ask;
 use crate::playback::Repeat;
 use std::time::Instant;
 use crate::core::catalog;
@@ -310,12 +311,18 @@ pub(crate) fn wire(ui: &AppWindow) {
     });
     s.on_next(|| {
         on(move |c| {
+            if super::jam::control(c, Ask::Next) {
+                return;
+            }
             c.np_dir = (1, Some(Instant::now()));
             player_cmd!(c, |p| p.next())
         })
     });
     s.on_prev(|| {
         on(move |c| {
+            if super::jam::control(c, Ask::Prev) {
+                return;
+            }
             c.np_dir = (-1, Some(Instant::now()));
             player_cmd!(c, |p| p.prev())
         })
@@ -1039,6 +1046,9 @@ pub(crate) fn toggle_play(c: &mut Ctx) {
         return;
     }
     let want = !s.get_np_playing();
+    if super::jam::control(c, if want { Ask::Play } else { Ask::Pause }) {
+        return;
+    }
     log::debug!("play/pause pressed: {}", if want { "play" } else { "pause" });
     c.intents.want_playing(want, Instant::now());
     s.set_np_playing(want);
@@ -1055,6 +1065,9 @@ pub(crate) fn seek_to(c: &mut Ctx, ms: u64) {
     let s = ui.global::<State>();
     let dur = s.get_np_duration_ms().max(0) as u64;
     let ms = if dur > 0 { ms.min(dur) } else { ms };
+    if super::jam::control(c, Ask::Seek(ms)) {
+        return;
+    }
     c.intents.want_seek(ms, Instant::now());
     super::nowplaying::set_position(&s, ms);
     player_cmd!(c, |p| p.seek(ms));

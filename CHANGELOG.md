@@ -4,10 +4,12 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 ## Frozen 0.6.0 (beta) — Jam
 
-- **Jam: the same song, at the same moment, wherever you are.** Start one on Home or in the full player and share its code, QR code or link. Everyone who joins hears what you play, when you play it: pausing, skipping and moving through a song carry over.
-- **Or one speaker and many hands**: guests leave "Listen here" off, and "Add to queue" on their phone puts songs in the host's queue. The host decides whether they may add, and whether they may pause and skip.
-- **For any account**: Spotify Free, YouTube Music or none. Each device plays the song itself; only its name and the place in it are sent, never the music. Your own files play for guests from YouTube Music, when it has the song.
-- **Spotify's own Jam too**: start one, or join by its link, from the same window. Spotify's rules apply there: hosting needs Premium.
+- **Jam: the same song, at the same moment, wherever you are.** Start one from Home or the player and share its code, QR code or link. Everyone who joins hears what you play, when you play it: pausing, skipping and moving through a song carry over.
+- **Close enough to sing along to**: devices are lined up by what comes out of them, not by what the player says, and small gaps close by playing a touch faster or slower instead of jumping. If headphones still lag, each guest can shift their own timing.
+- **One queue for everyone**: a panel beside the page (a sheet on a phone) shows who's here, what plays, and what's next with the name of whoever added it. The host decides whether guests may add songs, and whether they may pause and skip, and can remove someone.
+- **Or one speaker and many hands**: in the same room, guests choose "On the host's speaker" and add songs from their phones.
+- **For any account**: Spotify Free, YouTube Music or none. Each device plays the song itself; only your name and picture, the songs and the place in them are sent, never the music. Your own files play for guests from YouTube Music, when it has the song.
+- **Spotify's own Jam too**: start one, or join by its link, from the same place. Spotify's rules apply there: hosting needs Premium.
 
 ## Frozen 0.5.6 (beta) — Where the song is, in every theme
 

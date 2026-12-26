@@ -15,7 +15,7 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     const [, kind, code] = url.pathname.split("/");
-    if (req.method !== "GET" || req.url.length > 500) return reply(400, "No");
+    if (req.method !== "GET" || req.url.length > 900) return reply(400, "No");
     if (kind === "room" && CODE.test(code ?? "")) {
       if (req.headers.get("upgrade")?.toLowerCase() !== "websocket") return reply(426, "WebSocket only");
       // Liquify sends no Origin; every browser does: no web page can use its visitors to join.
@@ -45,6 +45,7 @@ export class Room extends DurableObject {
     const id = (q.get("id") ?? "").slice(0, 40);
     const name = (q.get("name") ?? "").trim().slice(0, 40) || "Someone";
     const key = q.get("key") ?? "";
+    const pic = /^https:\/\/(i\.scdn\.co|[a-z0-9-]+\.(googleusercontent|ggpht)\.com)\/[\w\-./=]{1,250}$/.test(q.get("pic") ?? "") ? q.get("pic") : "";
     let hostKey = await this.ctx.storage.get("key");
     if (!hostKey) {
       // Only a host opens a room: a wrong code finds nothing.
@@ -64,7 +65,7 @@ export class Room extends DurableObject {
     const here = this.live().map((ws) => ws.deserializeAttachment());
     if (!host && (here.length >= MAX_PEOPLE || here.filter((p) => p.ip === from).length >= MAX_PER_ADDRESS)) return reply(403, "This Jam is full");
     const [client, server] = Object.values(new WebSocketPair());
-    server.serializeAttachment({ id, name, host, listening: host, ip: from, from: Date.now(), n: 0, bytes: 0 });
+    server.serializeAttachment({ id, name, pic, host, listening: host, ip: from, from: Date.now(), n: 0, bytes: 0 });
     this.ctx.acceptWebSocket(server);
     if (host) await this.ctx.storage.setAlarm(await this.ctx.storage.get("until"));
     server.send(JSON.stringify({ t: "welcome", now: Date.now(), state: (await this.ctx.storage.get("state")) ?? null }));
@@ -73,7 +74,7 @@ export class Room extends DurableObject {
   }
 
   live() { return this.ctx.getWebSockets().filter((ws) => ws.readyState === 1 && !ws.deserializeAttachment().gone); }
-  people() { return this.live().map((ws) => { const { id, name, host, listening } = ws.deserializeAttachment(); return { id, name, host, listening }; }); }
+  people() { return this.live().map((ws) => { const { id, name, pic, host, listening } = ws.deserializeAttachment(); return { id, name, pic, host, listening }; }); }
   drop(ws, code, why) { ws.serializeAttachment({ ...ws.deserializeAttachment(), gone: true }); try { ws.close(code, why); } catch {} }
   all(m, to = () => true) {
     const s = JSON.stringify(m);
@@ -101,6 +102,14 @@ export class Room extends DurableObject {
       this.all({ t: "asked", id: p.id, name: p.name, ask: m.ask }, (q) => q.host);
     } else if (m?.t === "listening" && !p.host) {
       ws.serializeAttachment({ ...p, listening: m.on === true });
+      this.tell_people();
+    } else if (m?.t === "remove" && p.host) {
+      for (const o of this.live()) {
+        const q = o.deserializeAttachment();
+        if (q.id !== m.id || q.host) continue;
+        try { o.send(JSON.stringify({ t: "removed" })); } catch {}
+        this.drop(o, 4003, "Removed");
+      }
       this.tell_people();
     } else if (m?.t === "end" && p.host) await this.over();
   }
