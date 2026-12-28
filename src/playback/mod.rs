@@ -825,12 +825,12 @@ impl Player {
         if on_soundcloud && !youtube::video_id(&t.uri).is_some_and(soundcloud::is_protected) {
             return self.skip_unplayable(&t, "is only a preview on SoundCloud");
         }
-        if webplayer::AVAILABLE {
+        if webplayer::AVAILABLE && (on_soundcloud || !youtube::is_away()) {
             let (tracks, index) = {
                 let g = self.inner.lock();
                 (g.queue.list().to_vec(), g.queue.place_of(&t.uri))
             };
-            let id = if on_soundcloud { youtube::video_id(&t.uri).map(str::to_string) } else { youtube::id_of(&t) };
+            let id = if on_soundcloud { youtube::video_id(&t.uri).map(str::to_string) } else { youtube::id_of(&t).filter(|id| soundcloud::number(id).is_none()) };
             if let Some(id) = id {
                 self.ytm.know(&t.uri, &id);
             }

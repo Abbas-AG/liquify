@@ -2,6 +2,17 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.7.0 (beta) — SoundCloud, and songs that just play
+
+- **SoundCloud, built in.** No account: search, Home, artists, sets, radio and pasted links, beside Spotify and YouTube in Search. Songs play on Liquify's own engine, download and save as MP3 like YouTube Music's. The few SoundCloud only hands out encrypted come from YouTube Music when the same recording is there, else they play in SoundCloud's own player, hidden inside Liquify.
+- **Songs start sooner**: about half a second for one never played before, and about a third of the time it took on a slow connection. The song you want gets the network first; the one after it waits.
+- **A song no longer repeats its first second and stops.** The sound is decoded ahead on a thread of its own, so a slow download or a busy computer can't stutter it. A song that runs dry waits and goes on, and a broken one is fetched again, then skipped.
+- **A connection that drops is waited out**: Liquify keeps the song's place for up to three minutes and goes on about two seconds after the network is back. Moving from Wi-Fi to mobile data in the middle of a song works too.
+- **The cover belongs to the song.** With Spotify's player, the last song's cover could stay up, or come back for a moment, under the new title.
+- **More ways to play each song**: a video YouTube took down gives way to another one of the same song, then to SoundCloud when the very same recording is there (never a remix or a cover), then to Spotify's player. Only then is it skipped, and Liquify says so.
+- **Jump anywhere at once**, also in a song that's still coming in. In an hour's mix, only what you listen to and some minutes ahead is downloaded.
+- **Times over an hour** read 1:21:05 on the player bar.
+
 ## Frozen 0.6.1 (beta) — A timeline that behaves
 
 - **Pointing at the timeline no longer moves the song's marker.** It slid by up to 10 pixels, most near the start and the end of a song, in Liquid Glass and the themes.

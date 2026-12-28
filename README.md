@@ -4,10 +4,10 @@
 
 # Liquify Frozen ❄️
 
-### Your music, Spotify and YouTube Music, in liquid glass. 🫧🎧
+### Your music, Spotify, YouTube Music and SoundCloud, in liquid glass. 🫧🎧
 
 A native music player for Linux, Android and Windows that feels like jelly and runs like a rocket.<br>
-Your own files, Spotify (Premium *and* Free) and YouTube Music (with your account, or with none), in one buttery-smooth app.
+Your own files, Spotify (Premium *and* Free), YouTube Music (with your account, or with none) and SoundCloud, in one buttery-smooth app.
 
 [![Download](https://img.shields.io/github/v/release/Abbas-AG/liquify?label=download&color=8b5cf6&style=for-the-badge)](https://github.com/Abbas-AG/liquify/releases/latest)
 ![Linux](https://img.shields.io/badge/Linux-any%20distro-1793d1?style=for-the-badge&logo=linux&logoColor=white)
@@ -74,6 +74,7 @@ And from 0.2.1:
 And from 0.2.0:
 
 - 🟥 **YouTube Music, built in.** No account. Home, search, albums, playlists, artists, radio and lyrics, played by Liquify's own engine.
+- 🟧 **SoundCloud, built in.** No account. Search, Home, artists, sets, radio and pasted links, on the same engine.
 - 🪶 **Spotify songs from YouTube Music too**: same lists, same covers, same hearts, and about 510 MB less memory on a computer.
 - 📱 **Two ways to sign in on your phone**: Spotify's page, or scan a code from your computer.
 - ⚡ **Quicker everywhere**: you're in a second after signing in, and Spotify songs start in about 2 s.
@@ -145,7 +146,7 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 
 ## 🔑 Signing in
 
-Nothing needs an account except Spotify. Local music and YouTube Music work without one.
+Nothing needs an account except Spotify. Local music, YouTube Music and SoundCloud work without one.
 
 ### Spotify
 

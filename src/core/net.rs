@@ -28,6 +28,13 @@ pub fn renew(n: u32) -> reqwest::Client {
     g.1.clone()
 }
 
+/// When a download last got anything.
+static HEARD: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+
+pub fn heard() {
+    *HEARD.lock() = Some(std::time::Instant::now());
+}
+
 /// Sends `req` (one that may be asked twice), and once more over a new connection when nothing
 /// has come after [`SLOW`]: the first answer counts.
 pub async fn send(req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Response> {
@@ -38,6 +45,10 @@ pub async fn send(req: reqwest::RequestBuilder) -> reqwest::Result<reqwest::Resp
     tokio::pin!(first);
     let Some(again) = again else { return first.await };
     if let Ok(r) = tokio::time::timeout(SLOW, &mut first).await {
+        return r;
+    }
+    // (A slow network that brings something else meanwhile: asking twice makes it slower.)
+    if HEARD.lock().is_some_and(|at| at.elapsed() < SLOW) && let Ok(r) = tokio::time::timeout(SLOW, &mut first).await {
         return r;
     }
     let second = renew(n).execute(again);

@@ -315,12 +315,24 @@ pub fn offline(e: &anyhow::Error) -> bool {
     e.contains("Couldn't reach") || e.contains("cut off")
 }
 
+/// YouTube Music can't be reached, though the network is there.
+pub fn is_away() -> bool {
+    AWAY_AT.lock().is_some_and(|at| at.elapsed() < AWAY_FOR)
+}
+
 /// Said when YouTube Music refused a search (too many came from this network).
 const BUSY: &str = "isn't answering searches right now";
 /// Refused for asking too much, it's left alone for this long (asking on keeps it closed).
 const BUSY_FOR: Duration = Duration::from_secs(10 * 60);
-/// How long YouTube Music's search for a song is waited for before SoundCloud is asked too.
-const SEARCH_WAIT: Duration = Duration::from_secs(5);
+/// How long YouTube Music may send nothing of a song before SoundCloud is asked too.
+const TUBE_WAIT: Duration = Duration::from_secs(5);
+/// When anything last came from YouTube Music.
+static HEARD_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+/// When SoundCloud last answered where YouTube Music didn't, and how long that's kept in mind.
+static AWAY_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+const AWAY_FOR: Duration = Duration::from_secs(3 * 60);
+/// Songs SoundCloud didn't have (asked once a run).
+static WITHOUT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 /// When it last refused a search.
 static REFUSED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
@@ -530,6 +542,7 @@ impl YouTube {
             let reads = matches!(endpoint, "player" | "search" | "browse" | "next");
             match if reads { net::send(req).await } else { req.send().await } {
                 Ok(r) if r.status().is_success() => {
+                    *HEARD_AT.lock() = Some(std::time::Instant::now());
                     if account.is_some() {
                         self.renew(r.headers());
                     }
@@ -885,23 +898,57 @@ impl YouTube {
     /// YouTube Music, else from SoundCloud when the very recording is there. None: neither
     /// has the song in a way Liquify can play.
     pub async fn song_audio(&self, t: &Track, from: Option<u64>) -> Result<Option<PathBuf>> {
-        // (A search that drags on isn't waited for when SoundCloud answers meanwhile. It goes
-        // on, and what it finds is remembered.)
+        let asked = std::time::Instant::now();
+        // (Its search already goes before the other downloads.)
+        let _first = matches!(from, Some(ms) if ms != AS_NEXT).then(|| {
+            let key = id_of(t).unwrap_or_else(|| t.uri.clone());
+            *FIRST.lock() = Some(key.clone());
+            Wanted(key)
+        });
         let (me, song) = (self.clone(), t.clone());
-        let mut search = tokio::spawn(async move { me.match_song(&song).await });
-        let found = match tokio::time::timeout(SEARCH_WAIT, &mut search).await {
+        let mut tube = tokio::spawn(async move {
+            let id = me.match_song(&song).await?;
+            me.playing_video(&song, id, from).await
+        });
+        // Nothing of it for some seconds: SoundCloud is asked meanwhile. (Some networks keep
+        // YouTube away, with or without a word.) The song after this one is in no hurry.
+        let away = is_away();
+        let wait = if away { Duration::from_millis(1500) } else { TUBE_WAIT };
+        let r = match tokio::time::timeout(wait, &mut tube).await {
             Ok(r) => r?,
-            Err(_) => match self.from_soundcloud(t, from).await {
-                Some(p) => return Ok(Some(p)),
-                None => search.await?,
-            },
-        };
-        let r = match found {
-            Ok(id) => self.playing_video(t, id, from).await,
-            Err(e) => Err(e),
+            Err(_) => {
+                let coming = HEARD_AT.lock().is_some_and(|at| at > asked);
+                if !coming && (away || from != Some(AS_NEXT)) && let Some(p) = self.from_soundcloud(t, from).await {
+                    // (Late, it would put its own match in this one's place.)
+                    tube.abort();
+                    *AWAY_AT.lock() = Some(std::time::Instant::now());
+                    return Ok(Some(p));
+                }
+                tube.await?
+            }
         };
         match r {
-            Ok(Some(p)) => Ok(Some(p)),
+            Ok(Some(p)) => {
+                *AWAY_AT.lock() = None;
+                Ok(Some(p))
+            }
+            Err(e) if offline(&e) && !soundcloud::is_soundcloud(&t.uri) => {
+                let known = WITHOUT.lock().contains(&t.uri);
+                // (Without any network this fails at once.)
+                match tokio::time::timeout(Duration::from_secs(4), self.from_soundcloud(t, from)).await {
+                    Ok(Some(p)) => {
+                        *AWAY_AT.lock() = Some(std::time::Instant::now());
+                        Ok(Some(p))
+                    }
+                    // Asked for a second time, not on SoundCloud, and that one answers: the
+                    // network is there, waiting for it won't help.
+                    Ok(None) if known && soundcloud::find(&self.0.http, t).await.is_ok() => {
+                        *AWAY_AT.lock() = Some(std::time::Instant::now());
+                        bail!("YouTube Music can't be reached from this network")
+                    }
+                    _ => Err(e),
+                }
+            }
             Err(e) if offline(&e) => Err(e),
             r => match self.from_soundcloud(t, from).await {
                 Some(p) => Ok(Some(p)),
@@ -927,8 +974,6 @@ impl YouTube {
 
     /// `t`'s audio from SoundCloud, remembered as its match.
     async fn from_soundcloud(&self, t: &Track, from: Option<u64>) -> Option<PathBuf> {
-        /// Songs it didn't have (asked once a run).
-        static WITHOUT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
         if soundcloud::is_soundcloud(&t.uri) || WITHOUT.lock().contains(&t.uri) {
             return None;
         }
@@ -967,7 +1012,11 @@ impl YouTube {
                     if gone.len() > 4 {
                         return Ok(None);
                     }
-                    found = self.match_another(t, &gone).await?;
+                    found = match self.match_another(t, &gone).await {
+                        // (SoundCloud's own player still can.)
+                        Err(_) if soundcloud::is_soundcloud(&t.uri) => return Err(e),
+                        r => r?,
+                    };
                 }
                 r => return r.map(Some),
             }
@@ -1275,7 +1324,7 @@ impl YouTube {
     /// before the place wanted.)
     pub(crate) async fn audio_past(&self, id: &str, ms: u64) -> Result<PathBuf> {
         let (at, place) = if soundcloud::number(id).is_some() {
-            let audio = soundcloud::audio(&self.0.http, id).await?;
+            let audio = soundcloud::audio_kept(&self.0.http, id).await?;
             let i = audio.starts.partition_point(|s| *s <= ms).saturating_sub(1);
             (audio.starts[i], Place::Cloud(audio, i))
         } else {
@@ -1417,7 +1466,7 @@ impl YouTube {
                 return self.downloaded(video_id, t0, r);
             }
             None if soundcloud::number(video_id).is_some() => {
-                let audio = soundcloud::audio(&self.0.http, video_id).await?;
+                let audio = soundcloud::audio_kept(&self.0.http, video_id).await?;
                 let r = self.fetch_pieces(video_id, audio, 0).await;
                 return self.downloaded(video_id, t0, r);
             }
@@ -1468,7 +1517,7 @@ impl YouTube {
 
     /// A SoundCloud song's pieces from the one numbered `first` on into its file (`name`), one
     /// after the other: the first as it comes, then a few at once.
-    async fn fetch_pieces(&self, name: &str, audio: soundcloud::Audio, first: usize) -> Result<PathBuf> {
+    async fn fetch_pieces(&self, name: &str, mut audio: soundcloud::Audio, first: usize) -> Result<PathBuf> {
         let http = &self.0.http;
         let id = split_name(name).0;
         // (The first piece is asked for with it: a round trip less.)
@@ -1477,7 +1526,18 @@ impl YouTube {
             async move { soundcloud::piece(&http, &url).await }
         });
         let mut early = Some(early);
-        let mut head = soundcloud::piece(http, &audio.init).await?.bytes().await.map_err(unreachable)?.to_vec();
+        let head = match soundcloud::piece(http, &audio.init).await {
+            // (Its addresses were kept too long.)
+            Err(e) if format!("{e:#}").contains("403") => {
+                audio = soundcloud::audio(http, id).await?;
+                if first >= audio.pieces.len() {
+                    return Err(e);
+                }
+                soundcloud::piece(http, &audio.init).await?
+            }
+            r => r?,
+        };
+        let mut head = head.bytes().await.map_err(unreachable)?.to_vec();
         soundcloud::set_length(&mut head, audio.duration_ms);
         std::fs::create_dir_all(dir())?;
         let path = audio_path(name);
@@ -1499,6 +1559,10 @@ impl YouTube {
                 let (mut tries, mut news) = (0, std::time::Instant::now());
                 while let Some(wait) = part_wait(tries, news.elapsed(), partial.available() >= START_BYTES) {
                     tokio::time::sleep(wait).await;
+                    if others_first(name) {
+                        after_the_wanted(name).await;
+                        news = std::time::Instant::now();
+                    }
                     tries += 1;
                     let url = addresses.lock().await[i].clone();
                     let ask = async {
@@ -1536,15 +1600,18 @@ impl YouTube {
                                 got.extend_from_slice(fresh);
                                 if new > 0 {
                                     (tries, news) = (0, std::time::Instant::now());
+                                    net::heard();
                                 }
                                 at += b.len();
                                 if i == first && new > 0 {
                                     write_at(file, fresh, partial.done(0))?;
                                     partial.add(0, new as u64);
                                 }
-                                after_the_wanted(name).await;
                                 #[cfg(test)]
                                 slow_network(b.len() as u64).await;
+                                if others_first(name) {
+                                    break;
+                                }
                             }
                             Ok(Ok(None)) => return Ok(got),
                             Ok(Err(e)) => {
@@ -1613,6 +1680,10 @@ impl YouTube {
                         return Ok(());
                     }
                     tokio::time::sleep(wait).await;
+                    if others_first(name) {
+                        after_the_wanted(name).await;
+                        news = std::time::Instant::now();
+                    }
                     tries += 1;
                     let (url, renewed) = address.lock().await.clone();
                     // (Tests: the network changed after the first part.)
@@ -1637,9 +1708,13 @@ impl YouTube {
                                     write_at(&file, &bytes[..n], at)?;
                                     partial.add(i, n as u64);
                                     (tries, news) = (0, std::time::Instant::now());
-                                    after_the_wanted(name).await;
+                                    *HEARD_AT.lock() = Some(news);
+                                    net::heard();
                                     #[cfg(test)]
                                     slow_network(n as u64).await;
+                                    if others_first(name) {
+                                        break;
+                                    }
                                 }
                                 Ok(Ok(None)) => break,
                                 Ok(Err(e)) => {
@@ -1714,7 +1789,7 @@ impl YouTube {
         }
         let me = self.clone();
         if soundcloud::number(&id).is_some() {
-            tokio::spawn(async move { soundcloud::look_ahead(&me.0.http, &id).await });
+            tokio::spawn(async move { soundcloud::audio_kept(&me.0.http, &id).await });
             return;
         }
         tokio::spawn(async move {
@@ -1887,13 +1962,30 @@ fn index_of(b: &[u8]) -> Option<(usize, Vec<(u64, u64)>, u64)> {
 /// the first fragments; one that runs dry waits without a stutter, see playback/ahead.rs).
 const START_BYTES: u64 = 64 * 1024;
 
+/// A song (its ID, or its URI until that's known) being looked for: found with nothing left
+/// to download, or not found, it no longer holds the others up.
+struct Wanted(String);
+impl Drop for Wanted {
+    fn drop(&mut self) {
+        if !downloading(&audio_path(&self.0)) {
+            FIRST.lock().take_if(|f| *f == self.0);
+        }
+    }
+}
+
 /// The song someone waits for or listens to: until it's in, the other downloads (the song
 /// left, the one after it) leave it the network. (Skipping on a slow one, each song left
 /// kept coming in, and the wanted one took 14 s to start.)
 static FIRST: Mutex<Option<String>> = Mutex::new(None);
 
+fn others_first(id: &str) -> bool {
+    FIRST.lock().as_deref().is_some_and(|f| f != id)
+}
+
+/// (Hung up on meanwhile: a connection only left unread kept filling up, on a slow network
+/// for seconds.)
 async fn after_the_wanted(id: &str) {
-    while FIRST.lock().as_deref().is_some_and(|f| f != id) {
+    while others_first(id) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }

@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.7.0" type="stable" date="2026-12-28">
+      <description><p>SoundCloud, built in and without an account. Songs start sooner, wait out a connection that drops instead of stopping, and find another way to play when one is closed.</p></description>
+    </release>
     <release version="0.6.1" type="stable" date="2026-12-27">
       <description><p>The song's marker glides, and stays put when you point at the timeline. Googol's line is Android's own.</p></description>
     </release>

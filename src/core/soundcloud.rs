@@ -326,11 +326,9 @@ pub async fn find(http: &reqwest::Client, t: &Track) -> Result<Option<String>> {
     Ok(fits.into_iter().next().map(|f| f.1))
 }
 
-/// Where `id`'s audio is.
+/// Where `id`'s audio is. (What was kept of it is over then: asked again, it's looked up anew.)
 pub async fn audio(http: &reqwest::Client, id: &str) -> Result<Audio> {
-    if let Some((_, a)) = AHEAD.lock().remove(id).filter(|(at, _)| at.elapsed() < FRESH) {
-        return Ok(a);
-    }
+    AHEAD.lock().remove(id);
     let seen = SEEN.lock().remove(id);
     if let Some(v) = seen {
         match audio_in(http, id, &v).await {
@@ -362,16 +360,16 @@ async fn audio_in(http: &reqwest::Client, id: &str, v: &Value) -> Result<Audio> 
     Ok(Audio { init, pieces, starts, duration_ms: v["full_duration"].as_u64().or(v["duration"].as_u64()).unwrap_or(0) })
 }
 
-/// Looks `id`'s audio up ahead of a click on it.
-pub async fn look_ahead(http: &reqwest::Client, id: &str) {
-    if AHEAD.lock().get(id).is_some_and(|(at, _)| at.elapsed() < FRESH) {
-        return;
+/// [`audio`], kept for a while: for a click that's likely, for the next jump in the song.
+pub async fn audio_kept(http: &reqwest::Client, id: &str) -> Result<Audio> {
+    if let Some((_, a)) = AHEAD.lock().get(id).filter(|(at, _)| at.elapsed() < FRESH) {
+        return Ok(a.clone());
     }
-    if let Ok(a) = audio(http, id).await {
-        let mut g = AHEAD.lock();
-        g.retain(|_, (at, _)| at.elapsed() < FRESH);
-        g.insert(id.to_string(), (Instant::now(), a));
-    }
+    let a = audio(http, id).await?;
+    let mut g = AHEAD.lock();
+    g.retain(|_, (at, _)| at.elapsed() < FRESH);
+    g.insert(id.to_string(), (Instant::now(), a.clone()));
+    Ok(a)
 }
 
 /// An HLS list's header and pieces, as whole addresses.
