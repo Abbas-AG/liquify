@@ -340,6 +340,8 @@ static AWAY_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 const AWAY_FOR: Duration = Duration::from_secs(3 * 60);
 /// Songs SoundCloud didn't have (asked once a run).
 static WITHOUT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+/// The songs being looked for.
+static LOOKING: std::sync::LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = std::sync::LazyLock::new(Default::default);
 /// When it last refused a search.
 static REFUSED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
@@ -782,23 +784,28 @@ impl YouTube {
     /// Songs first (the song search), then the top result, artists, albums and playlists
     /// (the mixed search), both asked at once.
     pub async fn search(&self, q: &str) -> Result<SearchResults> {
-        let key = q.trim().to_lowercase();
+        self.search_as(q, true).await
+    }
+
+    /// Without `albums`: only its songs count (a match for one), a request less.
+    async fn search_as(&self, q: &str, albums: bool) -> Result<SearchResults> {
+        let key = format!("{}{}", if albums { "" } else { "songs:" }, q.trim().to_lowercase());
         if let Some((at, r)) = self.0.searches.lock().get(&key)
             && at.elapsed() < Duration::from_secs(300)
         {
             return Ok(r.clone());
         }
-        let r = self.search_now(q).await?;
+        let r = self.search_now(q, albums).await?;
         let mut searches = self.0.searches.lock();
         searches.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
         searches.insert(key, (std::time::Instant::now(), r.clone()));
         Ok(r)
     }
 
-    async fn search_now(&self, q: &str) -> Result<SearchResults> {
+    async fn search_now(&self, q: &str, with_albums: bool) -> Result<SearchResults> {
         let (songs, albums, all) = tokio::join!(
             self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_SONGS})),
-            self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_ALBUMS})),
+            async { if with_albums { self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_ALBUMS})).await } else { Ok(Value::Null) } },
             self.call(&WEB_REMIX, "search", json!({"query": q})),
         );
         let all = all?;
@@ -873,6 +880,16 @@ impl YouTube {
         if let Some(known) = known_match(&t.uri) {
             return Ok(known);
         }
+        // Its row was pointed at, its list opened, and now it's wanted: one search for all.
+        let looking = {
+            let mut g = LOOKING.lock();
+            g.retain(|_, l| Arc::strong_count(l) > 1);
+            g.entry(t.uri.clone()).or_default().clone()
+        };
+        let _one = looking.lock().await;
+        if let Some(known) = known_match(&t.uri) {
+            return Ok(known);
+        }
         let found = match self.find_song(t).await? {
             Some(c) => Some(c),
             None => self.find_anywhere(t).await?,
@@ -885,7 +902,7 @@ impl YouTube {
     /// Another video for a song whose matches so far (`gone`) YouTube Music doesn't play (taken
     /// down, blocked here), remembered in their place. None: nothing else is that song.
     async fn match_another(&self, t: &Track, gone: &[String]) -> Result<Option<String>> {
-        let r = self.search(&super::super::playback::elsewhere::song_query(t)).await?;
+        let r = self.search_as(&super::super::playback::elsewhere::song_query(t), false).await?;
         let id = r.tracks.iter().filter(|c| if soundcloud::is_soundcloud(&t.uri) { same_recording(t, c) } else { same_song(t, c, 12_000) }).filter_map(|c| video_id(&c.uri)).find(|id| !gone.iter().any(|g| g == id)).unwrap_or_default().to_string();
         if !id.is_empty() || !is_streamed(&t.uri) {
             remember_match(&t.uri, &id);
@@ -1046,7 +1063,7 @@ impl YouTube {
         let core = first.strip_suffix(t.artists.first().map_or("", |a| a.0.as_str())).unwrap_or(&first).trim().to_string();
         let queries = std::iter::once(first.clone()).chain(t.artists.iter().skip(1).take(2).map(|(a, _)| format!("{core} {a}")));
         for q in queries {
-            let r = self.search(&q).await?;
+            let r = self.search_as(&q, false).await?;
             // (Last, the same song in another edit: a shorter or longer one beats none.)
             let at = r.tracks.iter().position(|c| same_song(t, c, 12_000)).or_else(|| r.tracks.iter().position(|c| named(c) && same_song(t, c, 75_000)));
             if let Some(i) = at {
