@@ -9,6 +9,7 @@
 //! Approach checked against Limusic (github.com/SimoHypers/limusic), written anew here.
 
 use super::{net, soundcloud};
+use std::sync::atomic::Ordering::Relaxed;
 use super::catalog::{Header, SearchResults};
 use super::model::{Art, Card, CardKind, Track};
 use super::ytaccount::Account;
@@ -307,6 +308,12 @@ pub fn touch(path: &std::path::Path) {
 /// problem reports.)
 fn unreachable(e: reqwest::Error) -> anyhow::Error {
     anyhow!("Couldn't reach YouTube Music ({})", e.without_url())
+}
+
+/// Its download ended because something else was wanted meanwhile: wanted again, it's asked for
+/// again.
+pub fn overtaken(e: &anyhow::Error) -> bool {
+    e.to_string().contains(OVERTAKEN)
 }
 
 /// The network is away (not an answer Liquify didn't like): worth waiting for.
@@ -901,9 +908,11 @@ impl YouTube {
         let asked = std::time::Instant::now();
         // (Its search already goes before the other downloads.)
         let _first = matches!(from, Some(ms) if ms != AS_NEXT).then(|| {
-            let key = id_of(t).unwrap_or_else(|| t.uri.clone());
-            *FIRST.lock() = Some(key.clone());
-            Wanted(key)
+            let id = id_of(t);
+            leave_others(id.as_deref());
+            PLACE.store(from.unwrap_or(0), Relaxed);
+            *FIRST.lock() = Some(id.unwrap_or_else(|| t.uri.clone()));
+            Wanted(t.clone())
         });
         let (me, song) = (self.clone(), t.clone());
         let mut tube = tokio::spawn(async move {
@@ -949,7 +958,7 @@ impl YouTube {
                     _ => Err(e),
                 }
             }
-            Err(e) if offline(&e) => Err(e),
+            Err(e) if offline(&e) || overtaken(&e) => Err(e),
             r => match self.from_soundcloud(t, from).await {
                 Some(p) => Ok(Some(p)),
                 None => r,
@@ -979,6 +988,7 @@ impl YouTube {
         }
         let r = async {
             let Some(id) = soundcloud::find(&self.0.http, t).await? else { return Ok(None) };
+            first_as(&[&t.uri, &id_of(t).unwrap_or_default()], &id);
             Ok(Some((self.audio_of(&id, t.duration_ms, from).await?, id)))
         };
         let r: Result<_> = r.await;
@@ -1004,6 +1014,7 @@ impl YouTube {
     async fn playing_video(&self, t: &Track, mut found: Option<String>, from: Option<u64>) -> Result<Option<PathBuf>> {
         let mut gone: Vec<String> = vec![];
         while let Some(id) = found {
+            first_as(&[&t.uri, gone.last().map_or("", |g| g)], &id);
             let r = self.audio_of(&id, t.duration_ms, from).await;
             match r {
                 Err(e) if refused(&e) => {
@@ -1296,6 +1307,7 @@ impl YouTube {
     /// The song's audio for later, behind any wanted now: all of it, or of a long one as much
     /// as is fetched ahead.
     async fn audio_ahead(&self, id: &str) -> Result<PathBuf> {
+        *NEXT.lock() = Some(id.to_string());
         let path = audio_path(id);
         if path.metadata().is_ok_and(|m| m.len() > 0) {
             return self.audio_file(id).await;
@@ -1316,7 +1328,7 @@ impl YouTube {
     /// A file that has song `id` from `ms` on, or will have in a moment, from an earlier jump.
     fn have_from(id: &str, ms: u64, dur: u64) -> Option<PathBuf> {
         let fits = |p: &std::path::Path| song_in(p) == Some(id) && p.extension().is_some_and(|x| x == "m4a") && begins_at(p) > 0 && begins_at(p) <= ms;
-        let coming = PARTIALS.lock().iter().filter(|(p, d)| fits(p) && !d.dropped.load(std::sync::atomic::Ordering::Relaxed) && d.available() >= d.needed(ms - begins_at(p), dur.saturating_sub(begins_at(p)))).map(|(p, _)| p.clone()).next();
+        let coming = PARTIALS.lock().iter().filter(|(p, d)| fits(p) && !d.dropped.load(Relaxed) && d.available() >= d.needed(ms - begins_at(p), dur.saturating_sub(begins_at(p)))).map(|(p, _)| p.clone()).next();
         coming.or_else(|| std::fs::read_dir(dir()).ok()?.flatten().map(|e| e.path()).find(|p| fits(p)))
     }
 
@@ -1354,9 +1366,9 @@ impl YouTube {
         }
         let name = format!("{id}@{at}");
         let path = dir().join(format!("{name}.m4a"));
-        *FIRST.lock() = Some(name.clone());
+        stay_first(&name);
         // (Jumping about in a long song: the earlier ones are over.)
-        PARTIALS.lock().iter().filter(|(p, _)| begins_at(p) > 0).for_each(|(p, d)| d.dropped.store(*p != path, std::sync::atomic::Ordering::Relaxed));
+        PARTIALS.lock().iter().filter(|(p, _)| begins_at(p) > 0).for_each(|(p, d)| d.dropped.store(*p != path, Relaxed));
         self.0.places.lock().insert(name.clone(), place);
         let mut done = self.download_task(&name);
         loop {
@@ -1395,26 +1407,30 @@ impl YouTube {
         if far && !jumped {
             jumped = true;
             match self.audio_past(video_id, ms).await {
-                Err(e) if !offline(&e) => log::info!("{video_id} from {} s: {e:#}; its start comes first", ms / 1000),
+                Err(e) if !offline(&e) && !overtaken(&e) => log::info!("{video_id} from {} s: {e:#}; its start comes first", ms / 1000),
                 r => return r,
             }
         }
-        *FIRST.lock() = Some(video_id.to_string());
+        stay_first(video_id);
         let patience = tokio::time::sleep(Duration::from_millis(1500));
         tokio::pin!(patience);
         let mut done = self.download_task(video_id);
         loop {
             tokio::select! {
-                _ = &mut patience, if !jumped => {
+                _ = &mut patience, if !jumped && PLACE.load(Relaxed) == ms => {
                     jumped = true;
                     match self.audio_past(video_id, ms).await {
                         Ok(p) => return Ok(p),
+                        Err(e) if overtaken(&e) => return Err(e),
                         Err(e) => log::info!("{video_id} from {} s: {e:#}; its start comes first", ms / 1000),
                     }
-                    *FIRST.lock() = Some(video_id.to_string());
+                    stay_first(video_id);
                 }
                 r = &mut done => return r.map_err(|e| anyhow!(e)),
                 _ = tokio::time::sleep(Duration::from_millis(5)) => {
+                    if ms > 0 && PLACE.load(Relaxed) != ms {
+                        bail!(OVERTAKEN);
+                    }
                     if PARTIALS.lock().get(&path).is_some_and(|p| p.available() >= p.needed(ms, dur)) {
                         return Ok(path);
                     }
@@ -1560,8 +1576,11 @@ impl YouTube {
                 while let Some(wait) = part_wait(tries, news.elapsed(), partial.available() >= START_BYTES) {
                     tokio::time::sleep(wait).await;
                     if others_first(name) {
-                        after_the_wanted(name).await;
+                        after_the_wanted(name, &partial).await;
                         news = std::time::Instant::now();
+                    }
+                    if partial.dropped.load(Relaxed) {
+                        bail!(OVERTAKEN);
                     }
                     tries += 1;
                     let url = addresses.lock().await[i].clone();
@@ -1609,7 +1628,7 @@ impl YouTube {
                                 }
                                 #[cfg(test)]
                                 slow_network(b.len() as u64).await;
-                                if others_first(name) {
+                                if others_first(name) || partial.dropped.load(Relaxed) {
                                     break;
                                 }
                             }
@@ -1681,8 +1700,11 @@ impl YouTube {
                     }
                     tokio::time::sleep(wait).await;
                     if others_first(name) {
-                        after_the_wanted(name).await;
+                        after_the_wanted(name, &partial).await;
                         news = std::time::Instant::now();
+                    }
+                    if partial.dropped.load(Relaxed) {
+                        bail!(OVERTAKEN);
                     }
                     tries += 1;
                     let (url, renewed) = address.lock().await.clone();
@@ -1712,7 +1734,7 @@ impl YouTube {
                                     net::heard();
                                     #[cfg(test)]
                                     slow_network(n as u64).await;
-                                    if others_first(name) {
+                                    if others_first(name) || partial.dropped.load(Relaxed) {
                                         break;
                                     }
                                 }
@@ -1962,14 +1984,40 @@ fn index_of(b: &[u8]) -> Option<(usize, Vec<(u64, u64)>, u64)> {
 /// the first fragments; one that runs dry waits without a stutter, see playback/ahead.rs).
 const START_BYTES: u64 = 64 * 1024;
 
-/// A song (its ID, or its URI until that's known) being looked for: found with nothing left
-/// to download, or not found, it no longer holds the others up.
-struct Wanted(String);
+/// A song being looked for: found with nothing left to download, or not found, it no longer
+/// holds the others up.
+struct Wanted(Track);
 impl Drop for Wanted {
     fn drop(&mut self) {
-        if !downloading(&audio_path(&self.0)) {
-            FIRST.lock().take_if(|f| *f == self.0);
-        }
+        let id = id_of(&self.0);
+        FIRST.lock().take_if(|f| (*f == self.0.uri || id.as_deref() == Some(split_name(f).0)) && !downloading(&audio_path(f)));
+    }
+}
+
+/// `name` is the first now if its song was, or none was: a request overtaken by another song
+/// doesn't take the network back from it (that one never started then).
+fn stay_first(name: &str) {
+    let mut g = FIRST.lock();
+    if g.as_deref().is_none_or(|f| split_name(f).0 == split_name(name).0) {
+        *g = Some(name.to_string());
+    }
+}
+
+/// Another song is wanted now (its ID, when that's known): the ones skipped meanwhile end, but
+/// the next in line and what's to be kept. (Left waiting, they all went on at once later.)
+fn leave_others(id: Option<&str>) {
+    let next = NEXT.lock().clone();
+    for (p, d) in PARTIALS.lock().iter() {
+        let Some(song) = song_in(p) else { continue };
+        d.dropped.store(Some(song) != id && Some(song) != next.as_deref() && !WHOLE.lock().contains(song), Relaxed);
+    }
+}
+
+/// The song wanted, known by `was` until now, comes as `id`.
+fn first_as(was: &[&str], id: &str) {
+    let mut g = FIRST.lock();
+    if g.as_deref().is_some_and(|f| was.contains(&split_name(f).0)) {
+        *g = Some(id.to_string());
     }
 }
 
@@ -1977,6 +2025,10 @@ impl Drop for Wanted {
 /// left, the one after it) leave it the network. (Skipping on a slow one, each song left
 /// kept coming in, and the wanted one took 14 s to start.)
 static FIRST: Mutex<Option<String>> = Mutex::new(None);
+/// Where in it (ms): an older jump in the same song gives way to the last one.
+static PLACE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// The song after it.
+static NEXT: Mutex<Option<String>> = Mutex::new(None);
 
 fn others_first(id: &str) -> bool {
     FIRST.lock().as_deref().is_some_and(|f| f != id)
@@ -1984,12 +2036,14 @@ fn others_first(id: &str) -> bool {
 
 /// (Hung up on meanwhile: a connection only left unread kept filling up, on a slow network
 /// for seconds.)
-async fn after_the_wanted(id: &str) {
-    while others_first(id) {
+async fn after_the_wanted(id: &str, d: &Partial) {
+    while others_first(id) && !d.dropped.load(Relaxed) {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
 }
 
+/// Why a jump's download ended: the listener is somewhere else by now.
+const OVERTAKEN: &str = "something else was asked for meanwhile";
 /// How far a download runs ahead of what's played (~8 min): most songs are smaller, and an
 /// hour's mix isn't fetched whole for its first minutes.
 const AHEAD: u64 = 8 * 1024 * 1024;
@@ -2043,8 +2097,8 @@ fn part_starts(len: u64) -> Vec<u64> {
 impl Partial {
     /// Waits while `at` is further ahead of what's played than [`AHEAD`].
     async fn its_turn(&self, name: &str, at: u64) -> Result<()> {
-        let heard = || self.heard.load(std::sync::atomic::Ordering::Relaxed);
-        let dropped = || self.dropped.load(std::sync::atomic::Ordering::Relaxed);
+        let heard = || self.heard.load(Relaxed);
+        let dropped = || self.dropped.load(Relaxed);
         let (mut last, mut since) = (heard(), std::time::Instant::now());
         while at > heard() + AHEAD && !WHOLE.lock().contains(name) {
             // (Others may have the network meanwhile.)
@@ -2059,7 +2113,7 @@ impl Partial {
                 break;
             }
         }
-        if dropped() { Err(anyhow!("another jump took its place")) } else { Ok(()) }
+        if dropped() { Err(anyhow!(OVERTAKEN)) } else { Ok(()) }
     }
     fn done(&self, i: u64) -> u64 {
         self.state.lock().map(|g| g.0[i as usize]).unwrap_or(0)
@@ -2173,7 +2227,7 @@ impl std::io::Read for Growing {
         if self.pos >= self.partial.len || buf.is_empty() {
             return Ok(0);
         }
-        self.partial.heard.fetch_max(self.pos, std::sync::atomic::Ordering::Relaxed);
+        self.partial.heard.fetch_max(self.pos, Relaxed);
         let avail = self.partial.wait_past(self.pos, self.reader)?;
         if avail <= self.pos {
             return Ok(0);

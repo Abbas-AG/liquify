@@ -705,7 +705,7 @@ impl Player {
                 }
             }
             let at = Instant::now();
-            let mut tries = 0u32;
+            let (mut tries, mut again) = (0u32, 0);
             loop {
                 let r = me.youtube.song_audio(&t, Some(from)).await;
                 // Still the song wanted.
@@ -722,6 +722,12 @@ impl Player {
                     Ok(None) => return me.not_on_youtube(t, turn).await,
                     Err(e) => e,
                 };
+                if youtube::overtaken(&e) && again < 5 {
+                    // (Left a moment ago, wanted again by now.)
+                    again += 1;
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    continue;
+                }
                 if youtube::offline(&e) {
                     tries += 1;
                     log::info!("YouTube Music audio for “{}”: {e:#} (try {tries})", t.title);
