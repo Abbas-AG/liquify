@@ -203,4 +203,5 @@ loop and Liquify was gone, at start or in the middle of a song.
 - `android-activity` 0.6.1 (`native_activity/glue.rs`): `onNativeWindowRedrawNeeded` returns
   once the app has drawn (1.5 s at most), as its documentation asks. Android puts the splash
   screen away then: it showed a black window for ~0.4 s before the first frame.
-- `i-slint-backend-android-activity`: `frame_period_ms`; the Java helper keeps phones upright.
+- `i-slint-backend-android-activity`: `frame_period_ms`; the Java helper keeps phones upright;
+  the screen's scale is known before the interface is built.

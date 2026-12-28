@@ -158,7 +158,7 @@ component Sheet inherits Rectangle {
         height: root.h + 30px;
         Rectangle {
             border-radius: Skin.glass ? 26px : Skin.r-menu;
-            background: Skin.glass ? (Theme.dark ? Ground.top.mix(#ffffff, 0.94) : #ffffff) : Theme.paper;
+            background: Skin.glass ? Ground.sheet : Theme.paper;
         }
         if !Skin.glass: PlateView { plate: Skin.tone.fly; radius: Skin.r-menu; flat: true; }
         TouchArea {

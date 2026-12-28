@@ -4,7 +4,7 @@ import { State, Row } from "state.slint";
 import { Skin, Part } from "looks.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { GlassSurface, GlassField, GlassSwitch, GlassTabs, ToolbarButton, BusyRing, Tap } from "glass.slint";
-import { ActionButton, Artwork, Icon } from "components.slint";
+import { ActionButton, Artwork, Icon, Ground } from "components.slint";
 
 export struct JamPerson { id: string, name: string, letter: string, tint: int, host: bool, me: bool, listening: bool, image: image, has-image: bool }
 
@@ -206,7 +206,7 @@ export component JamSheet inherits Rectangle {
     property <length> above: State.phone ? State.safe-top + 28px : 78px;
     init => { self.shown = true; }
     if !root.side: Rectangle {
-        background: root.shown ? Theme.scrim : transparent;
+        background: !root.shown ? transparent : State.phone ? #0000008c : Theme.scrim;
         animate background { duration: Motion.fade; }
         TouchArea { clicked => { Jam.open = false; } }
     }
@@ -217,12 +217,12 @@ export component JamSheet inherits Rectangle {
         y: root.side ? 78px : (root.shown ? parent.height - self.height + 32px : parent.height) + root.drag;
         animate x { duration: Motion.sheet; easing: spring(0.14); }
         animate y { duration: grab.pressed ? 0ms : Motion.sheet; easing: spring(0.1); }
-        radius: Theme.r-xl;
-        material: 2;
+        radius: State.phone ? 26px : Theme.r-xl;
+        material: State.phone ? 0 : 2;
         part: Part.fly;
         elevated: true;
-        // (Words over covers need a calmer ground.)
-        if Skin.glass: Rectangle { border-radius: Theme.r-xl; background: Theme.paper.with-alpha(0.72); }
+        // (Words over covers need a calmer ground; a phone's sheets are solid, all alike.)
+        if Skin.glass: Rectangle { border-radius: panel.radius; background: State.phone ? Ground.sheet : Theme.paper.with-alpha(0.72); }
 
         VerticalLayout {
             padding-left: 20px;

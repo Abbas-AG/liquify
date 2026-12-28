@@ -1077,8 +1077,8 @@ pub(crate) const SPOTIFY_PLAYER_SIGNIN: &str = "liquify:spotify-player-signin";
 /// wouldn't let them through in Liquify's window).
 pub(crate) const SPOTIFY_BROWSER_SIGNIN: &str = "liquify:spotify-browser-signin";
 
-/// Cover for "Liked Songs": Liquify's violet gradient with a white heart (as Spotify's
-/// apps show it), drawn at 256 px so it stays sharp on the phone's big tiles.
+/// Cover for "Liked Songs": a white heart on one plain red, drawn at 256 px so it stays
+/// sharp on the phone's big tiles.
 fn liked_cover() -> slint::Image {
     thread_local! {
         // Drawn once: every card list built afterwards shares it.
@@ -1102,8 +1102,7 @@ fn draw_liked_cover() -> slint::Image {
     const SS: u32 = 4; // 4×4 samples a pixel: a smooth edge
     for (i, px) in buf.make_mut_slice().iter_mut().enumerate() {
         let (ix, iy) = (i as u32 % n, i as u32 / n);
-        let t = (ix as f32 / nf + iy as f32 / nf) / 2.0;
-        let bg = [90.0 + 60.0 * t, 70.0 + 30.0 * (1.0 - t), 235.0 - 40.0 * t];
+        let bg = [214.0, 58.0, 72.0];
         let mut cover = 0u32;
         for sy in 0..SS {
             for sx in 0..SS {

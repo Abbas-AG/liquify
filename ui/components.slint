@@ -24,6 +24,8 @@ export global Ground {
     out property <color> top: !Skin.glass ? Theme.base : Theme.dark
         ? (State.bg-has-art ? State.base.mix(#0a0b0e, 0.86) : State.frozen ? #13233b : #191b22)
         : (State.bg-has-art ? State.base.mix(#f7f7f9, 0.16) : State.frozen ? #e4eefa : #eeeef3);
+    // A phone's sheets (Liquid Glass).
+    out property <color> sheet: Theme.dark ? root.top.mix(#ffffff, 0.94) : #ffffff;
 }
 
 export component Icon inherits Image {

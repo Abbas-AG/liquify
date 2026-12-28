@@ -208,7 +208,8 @@ impl AndroidWindowAdapter {
 
     pub fn new(app: AndroidApp) -> Rc<Self> {
         let java_helper = JavaHelper::new(&app).unwrap_or_else(|e| print_jni_error(&app, e));
-        Rc::<Self>::new_cyclic(|w| Self {
+        let density = app.config().density();
+        let this = Rc::<Self>::new_cyclic(|w| Self {
             app,
             window: Window::new(w.clone()),
             renderer: FemtoVGOpenGLRenderer::new_suspended(),
@@ -224,7 +225,13 @@ impl AndroidWindowAdapter {
             show_menu_on_release: Cell::new(false),
             last_pressed_state: Cell::new(ButtonState(0)),
             pending_dead_key: Cell::new(None),
-        })
+        });
+        // Liquify patch: known before the interface is built. It was 1 until the window came,
+        // so the first covers were decoded for a 1x screen: blurred, and read again.
+        if let Some(dpi) = density {
+            this.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: dpi as f32 / 160.0 });
+        }
+        this
     }
 
     pub fn process_event(&self, event: &PollEvent<'_>) -> Result<ControlFlow<()>, PlatformError> {
