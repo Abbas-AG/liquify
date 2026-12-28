@@ -194,7 +194,20 @@ pub fn other_sizes(url: &str) -> Vec<String> {
         let tail: String = url[eq + 1..].split('-').skip(2).map(|p| format!("-{p}")).collect();
         return [544, 360, 226, 120, 60].iter().map(|s| format!("{}=w{s}-h{s}{tail}", &url[..eq])).filter(|u| u != url).collect();
     }
+    if let Some((base, size, ext)) = soundcloud_size(url) {
+        return SOUNDCLOUD.iter().filter(|s| s.0 != size).map(|s| format!("{base}-{}.{ext}", s.0)).collect();
+    }
     vec![]
+}
+
+/// The sizes SoundCloud keeps its pictures in, the sharpest first.
+const SOUNDCLOUD: [(&str, u32); 3] = [("t500x500", 500), ("t300x300", 300), ("large", 100)];
+
+/// `https://i1.sndcdn.com/artworks-…-large.jpg` → (before the size, the size, the extension).
+fn soundcloud_size(url: &str) -> Option<(&str, &str, &str)> {
+    let (base, tail) = url.starts_with("https://i1.sndcdn.com/").then(|| url.rsplit_once('-'))??;
+    let (size, ext) = tail.split_once('.')?;
+    SOUNDCLOUD.iter().any(|s| s.0 == size).then_some((base, size, ext))
 }
 
 /// A sharper rendition of a Spotify CDN image when one is known: the same
@@ -236,6 +249,12 @@ pub fn sharper_url(url: &str, min_px: u32) -> String {
             }
         }
         return url.to_string();
+    }
+    // SoundCloud's carry theirs before the extension: `-large.jpg` is 100 px.
+    if let Some((base, size, ext)) = soundcloud_size(url) {
+        let px = |n: &str| SOUNDCLOUD.iter().find(|s| s.0 == n).map_or(0, |s| s.1);
+        let want = SOUNDCLOUD.iter().rev().find(|s| s.1 >= min_px).unwrap_or(&SOUNDCLOUD[0]);
+        return if want.1 > px(size) { format!("{base}-{}.{ext}", want.0) } else { url.to_string() };
     }
     // Mosaics carry their size in the path: mosaic.scdn.co/<size>/…
     if let Some(rest) = url.strip_prefix("https://mosaic.scdn.co/")
@@ -544,6 +563,11 @@ mod tests {
         assert_eq!(sharper_url(artist, 400), "https://i.scdn.co/image/ab6761610000e5ebd3aa7cc0e419b6c459b08e8e");
         assert_eq!(sharper_url("https://mosaic.scdn.co/300/abc", 600), "https://mosaic.scdn.co/640/abc");
         assert_eq!(sharper_url("https://example.com/x.jpg", 600), "https://example.com/x.jpg");
+        let sc = |s: &str| format!("https://i1.sndcdn.com/artworks-gNN7-Fr7suQ-{s}.jpg");
+        assert_eq!((sharper_url(&sc("large"), 84), sharper_url(&sc("large"), 200), sharper_url(&sc("large"), 900)), (sc("large"), sc("t300x300"), sc("t500x500")));
+        assert_eq!(sharper_url(&sc("t500x500"), 84), sc("t500x500"));
+        assert_eq!(other_sizes(&sc("t500x500")), [sc("t300x300"), sc("large")]);
+        assert_eq!(other_sizes("https://i.scdn.co/image/ab67616d0000b2734c4af9f49f2c276dca687ced"), ["https://i.scdn.co/image/ab67616d00001e024c4af9f49f2c276dca687ced", "https://i.scdn.co/image/ab67616d000048514c4af9f49f2c276dca687ced"]);
         // Size codes of Spotify's newer lists (72 px rows, 100 px artists).
         assert_eq!(sharper_url("https://i.scdn.co/image/ab67616d0000e1a34c4af9f49f2c276dca687ced", 96), "https://i.scdn.co/image/ab67616d00001e024c4af9f49f2c276dca687ced");
         assert_eq!(sharper_url("https://i.scdn.co/image/ab6761610000101fe412a782245eb20d9626c601", 400), "https://i.scdn.co/image/ab6761610000e5ebe412a782245eb20d9626c601");

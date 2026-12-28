@@ -118,8 +118,7 @@ async fn get(http: &reqwest::Client, path: &str, query: &[(&str, &str)]) -> Resu
 
 fn art(v: &Value) -> Art {
     let u = v["artwork_url"].as_str().or(v["avatar_url"].as_str()).or(v["calculated_artwork_url"].as_str()).or(v["user"]["avatar_url"].as_str());
-    // ("-large" is 100 px; the sharper ones by name.)
-    u.map_or(Art::None, |u| Art::Url(u.replace("-large.", "-t500x500.")))
+    u.map_or(Art::None, |u| Art::Url(u.to_string()))
 }
 
 fn track(v: &Value) -> Option<Track> {

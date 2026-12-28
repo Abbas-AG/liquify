@@ -59,7 +59,7 @@ component SourceSwitch inherits HorizontalLayout {
     alignment: start;
     GlassTabs {
         width: min(root.accounts ? 330px : 420px, root.width);
-        item-min: root.compact ? 90px : root.accounts ? 120px : State.phone ? 90px : 120px;
+        item-min: root.compact ? 96px : root.accounts ? 120px : State.phone ? 90px : 120px;
         labels: root.accounts ? ["Spotify", "YouTube Music"] : ["Spotify", root.compact || State.phone ? "YouTube" : "YouTube Music", "SoundCloud"];
         values: root.accounts ? ["spotify", "youtube"] : ["spotify", "youtube", "soundcloud"];
         current: root.accounts && State.music-source == "soundcloud" ? "spotify" : State.music-source;
@@ -823,7 +823,7 @@ export component SearchPage inherits Rectangle {
             padding-bottom: Page.bottom;
             spacing: 22px;
             alignment: start;
-            PageHeader { title: "Search"; VerticalLayout { alignment: center; SourceSwitch { compact: true; width: 286px; } } }
+            PageHeader { title: "Search"; VerticalLayout { alignment: center; SourceSwitch { compact: true; width: 316px; } } }
             field := GlassField {
                 icon: Icons.search;
                 placeholder: State.music-source == "soundcloud" ? (State.phone ? "Search SoundCloud" : "Songs, artists and playlists on SoundCloud, a link to one, and your local files") : State.music-source == "youtube" ? (State.phone ? "Search YouTube Music" : "Songs, artists, albums and playlists on YouTube Music, and your local files") : State.phone ? "Songs, artists, albums and more" : "Songs, artists, albums, playlists and your local files";
