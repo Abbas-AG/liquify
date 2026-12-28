@@ -8,6 +8,7 @@
 //! `tokio::sync::watch` channel (UI, MPRIS and notifications subscribe) and
 //! side-band [`Notice`]s (errors, engine status, window requests).
 
+pub mod ahead;
 pub mod dsp;
 pub mod effects;
 pub mod elsewhere;
@@ -213,6 +214,12 @@ struct Inner {
     /// much, and since when it plays (see [`Player::count_heard`]).
     heard: std::time::Duration,
     playing_since: Option<Instant>,
+    /// How often the song playing was cut off without getting on, and where last.
+    cuts: (u32, u64),
+    /// The report Spotify's player last made while the song asked for wasn't seen playing yet,
+    /// and the songs asked of it last (see [`Player::watch_start`]).
+    held: Option<Value>,
+    asked: Vec<String>,
     /// When a song was last asked for that had to be downloaded.
     last_load: Option<Instant>,
 }
@@ -352,6 +359,12 @@ fn media_path(t: &Track) -> PathBuf {
     if t.is_local() { PathBuf::from(&t.path) } else { youtube::id_of(t).map(|id| youtube::audio_path(&id)).unwrap_or_default() }
 }
 
+/// `path` is `t`'s file: a YouTube Music song's by its video, wherever it is (a download made
+/// or removed meanwhile moves it, and the song playing was taken for another one).
+fn plays_from(t: &Track, path: &Path) -> bool {
+    media_path(t) == path || (!t.is_local() && youtube::is_audio_file(path) && youtube::id_of(t).is_some_and(|id| path.file_stem().is_some_and(|s| *s == *id)))
+}
+
 /// Where `target` (a song's ID, or one Spotify plays it under) is in `tracks`.
 fn row_of(tracks: &[Track], target: &str) -> Option<usize> {
     if target.is_empty() {
@@ -375,6 +388,9 @@ const PENDING_START: std::time::Duration = std::time::Duration::from_secs(8);
 /// The same for play when Spotify's player first starts again (it was
 /// stopped while idle): its page boots before the song goes on.
 const PENDING_WAKE: std::time::Duration = std::time::Duration::from_secs(16);
+
+/// How long a search on YouTube Music is waited for, when Spotify's player can play the song.
+const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// How long a song waits for the network to come back.
 const OFFLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
@@ -519,7 +535,7 @@ impl Player {
             effects: fx,
             local,
             level,
-            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, last_load: None })),
+            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None })),
             turn: Default::default(),
             np_tx: Arc::new(np_tx),
             notice_tx,
@@ -676,20 +692,19 @@ impl Player {
             self.publish();
         }
         // Skipping quickly: only the song stopped at is downloaded.
-        let quick = self.inner.lock().last_load.replace(Instant::now()).is_some_and(|a| a.elapsed() < std::time::Duration::from_millis(700));
+        let quick = self.inner.lock().last_load.replace(Instant::now()).is_some_and(|a| a.elapsed() < std::time::Duration::from_millis(400));
         let (me, t) = (self.clone(), t.clone());
         tokio::spawn(async move {
             if quick {
-                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                 if !me.wanted(turn, &t) {
                     return;
                 }
             }
             let at = Instant::now();
             let mut tries = 0u32;
-            let mut gone = None;
             loop {
-                let (id, r) = me.fetch_own(&t, from).await;
+                let r = me.fetch_own(&t, from).await;
                 // Still the song wanted.
                 if !me.wanted(turn, &t) {
                     return;
@@ -732,17 +747,8 @@ impl Player {
                     }
                     continue;
                 }
-                // Its video was taken down or is blocked here: another one of the song, once.
-                if youtube::refused(&e) && gone.is_none() {
-                    log::info!("YouTube Music audio for {id}: {e:#}; looking for another video of “{}”", t.title);
-                    let another = me.youtube.match_another(&t, &id).await;
-                    gone = Some(id);
-                    if matches!(another, Ok(Some(_))) && me.wanted(turn, &t) {
-                        continue;
-                    }
-                }
                 log::warn!("YouTube Music audio for “{}”: {e:#}", t.title);
-                return me.play_own_elsewhere(t, gone, turn).await;
+                return me.play_own_elsewhere(t, turn).await;
             }
         });
     }
@@ -758,28 +764,84 @@ impl Player {
         self.turn.load(std::sync::atomic::Ordering::Relaxed) == turn && g.np.source == Source::Local && g.queue.current().is_some_and(|c| c.uri == t.uri)
     }
 
-    /// `t`'s video and its audio: startable as soon as its first part is in (the rest comes
-    /// while it plays), or all of it when it goes on from the middle. None: not there.
-    async fn fetch_own(&self, t: &Track, from: u64) -> (String, Result<Option<PathBuf>>) {
-        // A Spotify song: its match on YouTube Music first (~0.5 s, remembered).
-        let id = match self.youtube.match_song(t).await {
-            Ok(Some(id)) => id,
-            Ok(None) => return (String::new(), Ok(None)),
-            Err(e) => return (String::new(), Err(e)),
+    /// `t`'s audio: startable as soon as its first part is in (the rest comes while it plays),
+    /// or all of it when it goes on from the middle. None: YouTube Music doesn't have it.
+    async fn fetch_own(&self, t: &Track, from: u64) -> Result<Option<PathBuf>> {
+        let r = async {
+            // A search that takes this long isn't waited for when Spotify can play the song
+            // (it goes on, and is remembered for the next time).
+            if self.spotify_can(t) && !youtube::looked_up(&t.uri) {
+                let (yt, song) = (self.youtube.clone(), t.clone());
+                let found = tokio::spawn(async move { yt.match_song(&song).await });
+                match tokio::time::timeout(SEARCH_WAIT, found).await {
+                    Ok(r) => drop(r.map_err(|e| anyhow!(e))??),
+                    Err(_) => return Err(anyhow!("its search takes too long")),
+                }
+            }
+            self.youtube.song_audio(t, from > 0).await
         };
-        let r = if from > 0 { self.youtube.audio_file(&id).await } else { self.youtube.audio_start(&id).await };
-        (id, r.map(Some))
+        r.await
     }
 
-    /// `t`, whose audio YouTube Music doesn't hand out: its web player plays it, else it's
-    /// skipped.
-    async fn play_own_elsewhere(&self, t: Track, video: Option<String>, turn: u64) {
+    /// Spotify's own player can play `t` in YouTube Music's place.
+    fn spotify_can(&self, t: &Track) -> bool {
+        let st = self.engine.status();
+        is_spotify_song(&t.uri) && (st.has_credentials || st.connected) && self.engine.can_play()
+    }
+
+    /// `t`, the queue's current song, plays in Spotify's player, and the queue goes on after
+    /// it. False when it can't (`t` shows as Liquify's own again).
+    async fn on_spotify_instead(&self, t: &Track, turn: u64, why: &str) -> bool {
+        if !self.spotify_can(t) {
+            return false;
+        }
+        // (One Spotify keeps from this country: another release of it that plays here.)
+        let alt = match self.elsewhere.get() {
+            _ if t.playable => t.clone(),
+            Some(el) => match el.resolve(t, true).await {
+                elsewhere::Resolved::Spotify(a) => a,
+                _ => return false,
+            },
+            None => return false,
+        };
+        if !self.wanted(turn, t) {
+            return true; // something else meanwhile
+        }
+        let mut rest = vec![t.clone()];
+        rest.extend(self.inner.lock().queue.upcoming(500).into_iter().cloned());
+        self.notice(Notice::Info(format!("“{}” {why}: Spotify's player plays this one", t.title)));
+        let (uri, title) = (alt.uri.clone(), alt.title.clone());
+        let r = self.play_on_spotify(vec![alt], 0, None).await;
+        let mut g = self.inner.lock();
+        match r {
+            Ok(()) => {
+                g.list = Some(ListPlay { tracks: rest.clone(), context: None });
+                g.stand_in = Some(StandIn { uri, title, seen: false, tracks: rest, next: 1, context: None });
+                true
+            }
+            Err(e) => {
+                log::warn!("Spotify's player: {e:#}");
+                if g.np.target != uri || self.turn.load(std::sync::atomic::Ordering::Relaxed) > turn + 1 {
+                    return true;
+                }
+                g.np.source = Source::Local;
+                false
+            }
+        }
+    }
+
+    /// `t`, whose audio YouTube Music doesn't hand out: Spotify's player plays it, else YouTube
+    /// Music's own web player, else it's skipped.
+    async fn play_own_elsewhere(&self, t: Track, turn: u64) {
+        if self.on_spotify_instead(&t, turn, "doesn't come from YouTube Music right now").await {
+            return;
+        }
         if webplayer::AVAILABLE {
             let (tracks, index) = {
                 let g = self.inner.lock();
                 (g.queue.list().to_vec(), g.queue.place_of(&t.uri))
             };
-            if let Some(id) = youtube::id_of(&t).filter(|id| Some(id) != video.as_ref()) {
+            if let Some(id) = youtube::id_of(&t) {
                 self.ytm.know(&t.uri, &id);
             }
             let (tracks, index) = index.map_or_else(|| (vec![t.clone()], 0), |i| (tracks, i));
@@ -787,7 +849,7 @@ impl Player {
                 return;
             }
             let mut g = self.inner.lock();
-            if self.turn.load(std::sync::atomic::Ordering::Relaxed) != turn || g.np.target != t.uri || g.np.source != Source::YouTube {
+            if g.np.target != t.uri || g.np.source != Source::YouTube {
                 return; // something else meanwhile
             }
             g.np.source = Source::Local;
@@ -809,6 +871,11 @@ impl Player {
                 self.notice(Notice::Info(format!("“{}” {why}: skipped", t.title)));
                 self.load_own(&n);
                 self.notice(Notice::QueueChanged);
+            }
+            // In place of a Spotify song: its list goes on.
+            None if self.inner.lock().stand_in.is_some() && self.inner.lock().broken.0 <= 4 => {
+                self.notice(Notice::Info(format!("“{}” {why}: skipped", t.title)));
+                self.stand_in_over();
             }
             None => self.stop_here(format!("“{}” {why}", t.title)),
         }
@@ -832,7 +899,6 @@ impl Player {
     /// it's skipped.
     async fn not_on_youtube(&self, t: Track, turn: u64) {
         log::info!("YouTube Music doesn't have “{}”", t.title);
-        let st = self.engine.status();
         // (A song that was starting counts as playing: one tapped just now goes to Spotify too.)
         let wanted = {
             let g = self.inner.lock();
@@ -841,30 +907,9 @@ impl Player {
         if !wanted {
             return self.stop_here(format!("“{}” isn't on YouTube Music", t.title));
         }
-        if t.playable && is_spotify_song(&t.uri) && (st.has_credentials || st.connected) && self.engine.can_play() {
-            let mut rest = vec![t.clone()];
-            rest.extend(self.inner.lock().queue.upcoming(500).into_iter().cloned());
-            self.notice(Notice::Info(format!("“{}” isn't on YouTube Music: Spotify's player plays this one", t.title)));
-            let (uri, title) = (t.uri.clone(), t.title.clone());
-            match self.play_on_spotify(vec![t.clone()], 0, None).await {
-                Ok(()) => {
-                    let mut g = self.inner.lock();
-                    g.list = Some(ListPlay { tracks: rest.clone(), context: None });
-                    g.stand_in = Some(StandIn { uri, title, seen: false, tracks: rest, next: 1, context: None });
-                    return;
-                }
-                // (The queue goes on without it.)
-                Err(e) => {
-                    log::warn!("Spotify's player: {e:#}");
-                    let mut g = self.inner.lock();
-                    if g.np.target != t.uri || self.turn.load(std::sync::atomic::Ordering::Relaxed) > turn + 1 {
-                        return;
-                    }
-                    g.np.source = Source::Local;
-                }
-            }
+        if !self.on_spotify_instead(&t, turn, "isn't on YouTube Music").await {
+            self.skip_unplayable(&t, "isn't on YouTube Music");
         }
-        self.skip_unplayable(&t, "isn't on YouTube Music");
     }
 
     /// Spotify's player couldn't load `uri`: it plays from YouTube Music in its place (Spotify
@@ -1031,17 +1076,15 @@ impl Player {
         }
         self.local.set_next(None);
         let (me, t) = (self.clone(), t.clone());
+        // Its address at once (one small request): a quick Next has no more to wait for.
+        self.warm(&t);
         tokio::spawn(async move {
             // (Skipping through songs doesn't download each one's next.)
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             if me.inner.lock().queue.peek_next().is_none_or(|n| n.uri != t.uri) {
                 return;
             }
-            let file = async {
-                let id = me.youtube.match_song(&t).await?.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))?;
-                me.youtube.audio_file(&id).await
-            };
-            match file.await {
+            match me.youtube.song_audio(&t, true).await.and_then(|p| p.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))) {
                 Ok(p) => {
                     let after = {
                         let g = me.inner.lock();
@@ -1130,7 +1173,7 @@ impl Player {
             // (its end would move the queue on) is past.
             if inner.loading {
                 match &e {
-                    LocalEvent::Started { path, gapless: false, .. } if inner.queue.current().is_none_or(|t| media_path(t) == *path) => inner.loading = false,
+                    LocalEvent::Started { path, gapless: false, .. } if inner.queue.current().is_none_or(|t| plays_from(t, path)) => inner.loading = false,
                     LocalEvent::Error(_) => inner.loading = false,
                     _ => return,
                 }
@@ -1141,20 +1184,23 @@ impl Player {
                         inner.queue.next(true);
                         inner.resuming = false;
                         // The queue changed as that one started: its own next song plays.
-                        if let Some(t) = inner.queue.current().cloned().filter(|t| media_path(t) != path) {
+                        if let Some(t) = inner.queue.current().cloned().filter(|t| !plays_from(t, &path)) {
                             drop(g);
                             log::info!("the queue changed at the last moment; “{}” plays", t.title);
                             return self.load_own(&t);
                         }
                         youtube::touch(&path);
                     }
-                    let t = inner.queue.current().cloned().filter(|t| media_path(t) == path).unwrap_or_else(|| Track {
+                    let t = inner.queue.current().cloned().filter(|t| plays_from(t, &path)).unwrap_or_else(|| Track {
                         title: path.file_stem().unwrap_or_default().to_string_lossy().into(),
                         path: path.to_string_lossy().into(),
                         ..Default::default()
                     });
                     show_own(inner, &t, duration_ms);
                     inner.np.restored = false;
+                    if !inner.resuming {
+                        inner.cuts = (0, 0);
+                    }
                     let next = inner.queue.peek_next().cloned();
                     self.level.set_albums(inner.queue.albums());
                     self.set_next_own(next.as_ref());
@@ -1174,6 +1220,13 @@ impl Player {
                 LocalEvent::Position(ms) => {
                     inner.np.position_ms = ms;
                     inner.np.position_at = Instant::now();
+                    // The next song is one only Spotify's player has, and that takes ~8 s to
+                    // start: it gets ready now.
+                    let close = inner.np.playing && ms + 30_000 > inner.np.duration_ms;
+                    if close && inner.queue.peek_next().is_some_and(|n| youtube::looked_up(&n.uri) && youtube::id_of(n).is_none() && self.spotify_can(n)) && self.engine.web_cold() {
+                        let engine = self.engine.clone();
+                        tokio::spawn(async move { engine.prewarm_if(true).await });
+                    }
                 }
                 LocalEvent::Waiting(w) => {
                     inner.np.buffering = w && inner.np.playing;
@@ -1213,7 +1266,16 @@ impl Player {
                 }
                 LocalEvent::Cut(ms) => {
                     let Some(t) = inner.queue.current().cloned() else { return };
+                    // Cut off again and again at the same place, it isn't the network: the file
+                    // is fetched anew once, then the song is left (it played its first second
+                    // over and over).
+                    let (n, at) = inner.cuts;
+                    inner.cuts = (if ms > at + 10_000 { 1 } else { n + 1 }, ms);
+                    let n = inner.cuts.0;
                     drop(g);
+                    if n > 3 || (n > 1 && media_path(&t).exists() && (youtube::is_downloaded(&t.uri) || !inner_retry(&t))) {
+                        return self.skip_unplayable(&t, "stops before its end");
+                    }
                     return self.load_own_from(&t, ms.max(1));
                 }
                 LocalEvent::Error(msg) => {
@@ -1392,10 +1454,17 @@ impl Player {
                 // The clicked song shown paused is still the state before
                 // the start when it was the song loaded (Spotify resumes it
                 // a few seconds later, seen live after a session restore).
-                let same = same_title(title, want);
-                if Instant::now() > *until || v["ad"] == true || (same && v["status"] == "playing") {
+                // (By its ID too: its player can word a title another way than the list.)
+                let uri = v["item"]["uri"].as_str().unwrap_or("");
+                let same = same_title(title, want) || (!uri.is_empty() && uri == g.np.target);
+                // (One still watched for isn't given up yet: the song before came back on screen
+                // for a moment, cover and all.)
+                let late = Instant::now() > *until && !matches!(g.start_watch, Some((_, _, None)));
+                if late || v["ad"] == true || (same && v["status"] == "playing") {
                     g.pending_start = None;
+                    g.held = None;
                 } else {
+                    g.held = Some(v.clone());
                     return;
                 }
             }
@@ -1407,8 +1476,9 @@ impl Player {
             // The watched start plays (see watch_start).
             if kind == "playback_state" && v["status"] == "playing" {
                 let title = v["item"]["decorations"]["identity"]["name"].as_str().unwrap_or("");
+                let it = v["item"]["uri"].as_str().is_some_and(|u| !u.is_empty() && u == g.np.target);
                 if let Some((_, want, seen @ None)) = g.start_watch.as_mut()
-                    && same_title(title, want)
+                    && (it || same_title(title, want))
                 {
                     *seen = Some(Instant::now());
                 }
@@ -1424,6 +1494,11 @@ impl Player {
                     return;
                 }
             }
+            // The cover its list has for it, for a report that comes without one.
+            let listed = v["item"]["uri"].as_str().filter(|u| !u.is_empty()).and_then(|u| {
+                let find = |l: &[Track]| row_of(l, u).map(|i| l[i].art.for_px(640));
+                find(&g.web_list).or_else(|| find(&g.list.as_ref()?.tracks))
+            });
             let np = &mut g.np;
             np.full_control = !web;
             let apply_item = |item: &Value, np: &mut NowPlaying| {
@@ -1435,6 +1510,9 @@ impl Player {
                     np.album = album;
                     if !art.is_none() {
                         np.art = art;
+                    } else if changed {
+                        // (Never the cover of the song before.)
+                        np.art = listed.clone().unwrap_or_default();
                     }
                     // Spotify Free names the track when it can; an unknown one
                     // must not keep the previous track's identity.
@@ -1630,6 +1708,10 @@ impl Player {
             g.start_gen += 1;
             let title = g.np.title.clone();
             g.start_watch = Some((g.start_gen, title.clone(), None));
+            g.held = None;
+            g.asked.push(title.clone());
+            let old = g.asked.len().saturating_sub(4);
+            g.asked.drain(..old);
             (g.start_gen, title)
         };
         if title.is_empty() {
@@ -1644,8 +1726,32 @@ impl Player {
             // A start that works plays in 1.5–2.5 s (measured on the phone, Dec 2026). A
             // player that boots first needs ~5 s for its page and ~4 s for Spotify's own
             // session restore (bridge.js `settled`) before that.
+            // It plays a song that's neither the one before nor another one asked for lately: it's
+            // this one, under a title worded another way (a translation, seen as a start that
+            // never came: the song started over and over, then stopped).
+            let renamed = |me: &Player| {
+                let report = {
+                    let mut g = me.inner.lock();
+                    let Some(v) = g.held.as_ref().filter(|v| v["status"] == "playing") else { return false };
+                    let t = v["item"]["decorations"]["identity"]["name"].as_str().unwrap_or("");
+                    if t.is_empty() || same_title(t, &g.reported_title) || g.asked.iter().any(|a| same_title(t, a)) {
+                        return false;
+                    }
+                    let mut v = g.held.take().unwrap();
+                    if v["item"]["uri"].as_str().is_none_or(str::is_empty) {
+                        v["item"]["uri"] = json!(g.np.target);
+                    }
+                    g.pending_start = None;
+                    if let Some((_, _, seen)) = g.start_watch.as_mut() {
+                        *seen = Some(Instant::now());
+                    }
+                    v
+                };
+                me.on_engine_json(&report);
+                true
+            };
             tokio::time::sleep(std::time::Duration::from_secs(if cold { 12 } else { 4 })).await;
-            if !stuck(&me) {
+            if !stuck(&me) || renamed(&me) {
                 return;
             }
             // First the cheap way (well under a second): play, when the song is the one
@@ -1657,7 +1763,7 @@ impl Player {
                 let again = if loaded { json!({"command": "play"}) } else { cmd.clone() };
                 let _ = me.engine.send(again).await;
                 tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                if !stuck(&me) {
+                if !stuck(&me) || renamed(&me) {
                     return;
                 }
             }
@@ -1671,9 +1777,10 @@ impl Player {
                 };
                 if config::load_settings().youtube_fallback
                     && let Some((tracks, i, context)) = row
-                    && let Ok(Some(alt)) = me.youtube.find_song(&tracks[i]).await
+                    && let Ok(Some(id)) = me.youtube.match_song(&tracks[i]).await
                     && stuck(&me)
                 {
+                    let alt = Track { uri: format!("ytmusic:track:{id}"), ..tracks[i].clone() };
                     me.notice(Notice::Info(format!("Spotify's player didn't start “{title}”: it plays from YouTube Music")));
                     if me.play_stand_in(tracks, i, context, alt).await.is_ok() {
                         return;
@@ -1686,7 +1793,19 @@ impl Player {
                     g.np.buffering = false;
                 }
                 me.publish();
-                me.notice(Notice::Error(format!("Spotify's player didn't start “{title}”. Try again in a moment.")));
+                // On to the next song (a few in a row: then something else is wrong).
+                let go_on = {
+                    let mut g = me.inner.lock();
+                    let recent = g.broken.1.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(180));
+                    g.broken = (if recent { g.broken.0 + 1 } else { 1 }, Some(Instant::now()));
+                    g.broken.0 <= 2 && Player::list_row(&g, 1).is_some()
+                };
+                if go_on {
+                    me.notice(Notice::Info(format!("Spotify's player didn't start “{title}”: skipped")));
+                    let _ = me.next().await;
+                } else {
+                    me.notice(Notice::Error(format!("Spotify's player didn't start “{title}”. Try again in a moment.")));
+                }
                 return;
             }
             // Then afresh: Spotify's player starts again (~5 s) and gets the start.
@@ -2221,7 +2340,6 @@ impl Player {
             // The list's thumbnail, as the sharp rendition Now Playing needs.
             match &t.art {
                 Art::Url(u) => np.art = Art::Url(crate::core::model::sharper_url(u, 640)),
-                Art::None => {}
                 a => np.art = a.clone(),
             }
             np.target = t.uri.clone();
@@ -3231,6 +3349,70 @@ mod tests {
         np.position_at = Instant::now() - std::time::Duration::from_secs(60);
         assert_eq!(np.position_now(), 10_000, "clamped to duration");
         assert_eq!(repeat_of(Some("track")), Repeat::One);
+    }
+
+    /// Real songs over the real network, in a sealed sound box: how soon each is heard, and
+    /// that none goes back, stands still or is given up. LIQUIFY_TEST_LIST=<queue.json>,
+    /// LIQUIFY_TEST_KBPS (a slow network), LIQUIFY_TEST_COUNT, LIQUIFY_TEST_HOLD (s a song).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn songs_start_and_go_on() {
+        assert!(std::fs::read_dir("/dev/snd").map_or(true, |mut d| d.next().is_none()), "only in the sealed sound box");
+        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("liquify=info")).format_timestamp_millis().try_init();
+        let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let q: SavedQueue = serde_json::from_slice(&std::fs::read(std::env::var("LIQUIFY_TEST_LIST").unwrap()).unwrap()).unwrap();
+        let (p, _np, mut notices) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+        p.youtube_all.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(m) = std::env::var("LIQUIFY_TEST_MATCHES") {
+            youtube::pretend_matched(&std::fs::read(m).unwrap());
+        }
+        let (count, hold) = (env("LIQUIFY_TEST_COUNT", 8) as usize, std::time::Duration::from_secs(env("LIQUIFY_TEST_HOLD", 4)));
+        let mut waits = vec![];
+        let mut faults = vec![];
+        for k in 0..count {
+            let i = (env("LIQUIFY_TEST_SEED", 0) as usize + k * 37) % q.list.len();
+            let t = q.list[i].clone();
+            output::LONGEST.store(0, std::sync::atomic::Ordering::Relaxed);
+            let at = Instant::now();
+            p.play_index(q.list.clone(), i, None).await.unwrap();
+            let (mut heard, mut last, mut back, mut still, mut moved) = (None, 0, 0, std::time::Duration::ZERO, Instant::now());
+            while heard.is_none_or(|h: Instant| h.elapsed() < hold) && at.elapsed() < hold + std::time::Duration::from_secs(25) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                let pos = p.local.position();
+                if p.now().target != t.uri || pos == 0 && heard.is_none() {
+                    continue;
+                }
+                if heard.is_none() {
+                    (heard, moved) = (Some(Instant::now()), Instant::now());
+                }
+                if pos + 50 < last {
+                    back += 1;
+                }
+                if pos != last {
+                    (last, moved) = (pos, Instant::now());
+                }
+                still = still.max(moved.elapsed());
+            }
+            let wait = heard.map(|h| h.duration_since(at).as_millis());
+            let block = output::LONGEST.load(std::sync::atomic::Ordering::Relaxed);
+            println!("{:>6} ms  back {back}  still {:>5} ms  callback {block:>5} ms  {}", wait.map_or("never".into(), |w| w.to_string()), still.as_millis(), t.title);
+            if wait.is_none() {
+                let n = p.now();
+                println!("       {:?} playing {} buffering {} at {} ms, engine {:?}", n.source, n.playing, n.buffering, n.position_ms, p.local.state());
+            }
+            waits.push(wait.unwrap_or(99_999));
+            if wait.is_none() || back > 0 || block > 100 {
+                faults.push(t.title.clone());
+            }
+        }
+        waits.sort();
+        println!("{count} songs: median {} ms, slowest {} ms; {} with faults", waits[count / 2], waits[count - 1], faults.len());
+        while let Ok(n) = notices.try_recv() {
+            if let Notice::Error(m) | Notice::Info(m) = n {
+                println!("said: {m}");
+            }
+        }
+        assert!(faults.is_empty(), "{faults:?}");
     }
 
     /// Live bug (5.1 testing): a Spotify row was still starting when the

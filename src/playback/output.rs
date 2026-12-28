@@ -60,10 +60,16 @@ impl Output {
     }
 }
 
+/// Tests: the longest the device waited for its sound (ms); past a buffer's length it's heard.
+#[cfg(test)]
+pub static LONGEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn feed<T: SizedSample + FromSample<f32>>(mut source: MixerSource, channels: u16, rate: u32) -> impl FnMut(&mut [T], &OutputCallbackInfo) + Send + 'static {
     move |data, info| {
         let asked = Instant::now();
         data.iter_mut().for_each(|d| *d = source.next().map_or(T::EQUILIBRIUM, T::from_sample));
+        #[cfg(test)]
+        LONGEST.fetch_max(asked.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
         let t = info.timestamp();
         let ahead = t.playback.saturating_duration_since(t.callback).min(Duration::from_secs(2));
         let long = Duration::from_secs_f64(data.len() as f64 / (channels as f64 * rate as f64));
@@ -102,6 +108,11 @@ impl Followed {
 pub fn follow(song: Option<Arc<SourceCtl>>) {
     let mut f = FOLLOWED.lock();
     (f.song, f.mixed) = (song, None);
+}
+
+#[cfg(test)]
+pub fn followed_ms() -> u64 {
+    FOLLOWED.lock().song.as_ref().map_or(0, |s| s.pos_ms())
 }
 
 /// Where the song playing is to the ear (ms; below 0 when it hasn't come out yet), and how

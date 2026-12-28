@@ -174,7 +174,8 @@ impl Leveller {
             return Some(*k);
         }
         let (key, stamp) = key(path);
-        let kept = self.library.lock().loudness_get(&key, stamp).ok().flatten().map(|(lufs, peak, secs)| Known { song: Loudness { lufs, peak, secs }, album: None });
+        // (The song's start waits for this: not for a library that's busy with something long.)
+        let kept = self.library.try_lock_for(std::time::Duration::from_millis(50)).and_then(|l| l.loudness_get(&key, stamp).ok().flatten()).map(|(lufs, peak, secs)| Known { song: Loudness { lufs, peak, secs }, album: None });
         // (Only songs of the user's own carry ReplayGain; it goes before what was measured.)
         let k = (open && !youtube::is_audio_file(path)).then(|| tagged(path)).flatten().or(kept)?;
         self.inner.lock().known.insert(path.into(), k);

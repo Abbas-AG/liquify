@@ -525,11 +525,18 @@ pub struct SourceCtl {
     fade_out_ms: AtomicU32,
     /// The song's gain in dB (f32 bits; 0 = as it is), see level.rs.
     level: AtomicU32,
+    /// Frames handed out, the silence of a song that waits for its download included: they
+    /// go up as long as the output takes sound.
+    taken: AtomicU64,
 }
 
 impl SourceCtl {
     pub fn pos_ms(&self) -> u64 {
         self.pos_ms.load(Ordering::Relaxed)
+    }
+
+    pub fn taken(&self) -> u64 {
+        self.taken.load(Ordering::Relaxed)
     }
 
     pub fn set_level_db(&self, db: f32) {
@@ -573,8 +580,10 @@ pub struct FxSource<S: Source> {
     reverb: Option<Reverb>,
     meter: Meter,
     ctl: Arc<SourceCtl>,
-    /// Frames of the song read from the decoder.
+    /// Frames of the song read from the decoder, and how many of them were silence while it
+    /// wasn't in yet (see ahead.rs).
     read: u64,
+    silent: Arc<AtomicU64>,
     /// Slowed + reverb's speed.
     slow: f64,
     /// Not at full speed: the speed, the last four frames read and how far between the middle two.
@@ -599,7 +608,7 @@ pub struct FxSource<S: Source> {
 }
 
 /// Frames with more channels than this pass through untouched (only metered).
-const MAX_CH: usize = 8;
+pub(super) const MAX_CH: usize = 8;
 
 impl<S: Source> FxSource<S> {
     pub fn new(inner: S) -> Self {
@@ -615,6 +624,7 @@ impl<S: Source> FxSource<S> {
             meter: Meter::new(rate as f32),
             ctl: Arc::default(),
             read: 0,
+            silent: Arc::default(),
             slow: 1.0,
             speed: 1.0,
             hist: [[0.0; MAX_CH]; 4],
@@ -633,6 +643,14 @@ impl<S: Source> FxSource<S> {
         };
         me.refresh();
         me
+    }
+
+    /// The song goes on from `ms`; `silent`: frames that aren't the song's (see ahead.rs).
+    pub fn from(mut self, ms: u64, silent: Arc<AtomicU64>) -> Self {
+        self.read = ms * self.rate as u64 / 1000;
+        self.silent = silent;
+        self.ctl.pos_ms.store(ms, Ordering::Relaxed);
+        self
     }
 
     /// Comes in from silence over `ms` (a crossfade's second song).
@@ -686,7 +704,9 @@ impl<S: Source> FxSource<S> {
         if self.frames == 0 {
             self.level = self.level_to;
         }
-        self.ctl.pos_ms.store(self.read * 1000 / self.rate.max(1) as u64, Ordering::Relaxed);
+        let song = self.read.saturating_sub(self.silent.load(Ordering::Relaxed));
+        self.ctl.pos_ms.store(song * 1000 / self.rate.max(1) as u64, Ordering::Relaxed);
+        self.ctl.taken.store(self.read, Ordering::Relaxed);
     }
 
     /// The next frame of the song into `out`; false at its end.

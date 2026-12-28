@@ -16,6 +16,7 @@
 //!   seconds before the end, fading in while the song ending fades out, each
 //!   inside its own stream, sample by sample (dsp::FxSource).
 
+use super::ahead::Ahead;
 use super::level::Leveller;
 use parking_lot::Mutex;
 use super::output::{self, Output};
@@ -181,6 +182,15 @@ impl<S: Source> Source for Guard<S> {
     }
 }
 
+/// `o`'s song from `ms` in, decoded ahead of its sound, and where it starts (0 when it can't
+/// be sought).
+fn stream(path: &Path, mut o: Opened, ms: u64) -> (super::dsp::FxSource<Ahead>, u64) {
+    let ms = if ms > 0 && o.dec.try_seek(Duration::from_millis(ms)).is_ok() { ms } else { 0 };
+    let song = Ahead::new(o.dec, crate::core::youtube::is_audio_file(path));
+    let silent = song.silent();
+    (super::dsp::FxSource::new(song).from(ms, silent), ms)
+}
+
 struct Opened {
     dec: Guard<Decoder<BufReader<Box<dyn Media>>>>,
     rate: u32,
@@ -243,6 +253,11 @@ impl LocalAudio {
     #[cfg(test)]
     pub fn state(&self) -> LocalState {
         self.state.lock().clone()
+    }
+    /// Tests: where the song is, as it's mixed.
+    #[cfg(test)]
+    pub fn position(&self) -> u64 {
+        output::followed_ms()
     }
     pub fn load(&self, path: PathBuf, start_ms: u64, autoplay: bool) {
         let _ = self.tx.send(Cmd::Load { path, start_ms, autoplay });
@@ -307,6 +322,9 @@ struct Engine {
     /// The position last seen moving, and when: one that stands still while playing means
     /// the sound output is gone (PipeWire restarted, a USB headset pulled out).
     moved: (u64, Instant),
+    /// The same for the frames the output took: a song that waits for its download stands
+    /// still, but its silence is taken.
+    taken: (u64, Instant),
     /// The song stands still until its next part is in (told with `Waiting`).
     waiting: bool,
     /// Opening the output again after that, so many times by now.
@@ -357,6 +375,7 @@ impl Engine {
             appended: None,
             last_pos_emit: Instant::now(),
             moved: (0, Instant::now()),
+            taken: (0, Instant::now()),
             waiting: false,
             revived: 0,
             lost,
@@ -435,11 +454,11 @@ impl Engine {
             let p = Player::connect_new(self.sink.as_ref().unwrap().0.mixer());
             p.pause();
             p.set_volume(gain(self.volume));
-            let mut source = super::dsp::FxSource::new(o.dec);
-            // (Before it joins the output: the player's own seek waits for the output to
-            // carry it out, for good when that has died, and no song played after that
+            let (duration_ms, rate, channels) = (o.duration_ms, o.rate, o.channels);
+            // (Sought before it joins the output: the player's own seek waits for the output
+            // to carry it out, for good when that has died, and no song played after that
             // until Liquify was restarted.)
-            let start_ms = if start_ms > 0 && source.try_seek(Duration::from_millis(start_ms)).is_ok() { start_ms } else { 0 };
+            let (source, start_ms) = stream(&path, o, start_ms);
             let ctl = source.ctl();
             self.level.attach(&path, &ctl);
             output::follow(Some(ctl.clone()));
@@ -451,19 +470,20 @@ impl Engine {
             self.player = Some(p);
             self.playing = autoplay;
             self.moved = (start_ms, Instant::now());
+            self.taken = (0, Instant::now());
             self.current = Some(path.clone());
             *self.state.lock() = LocalState {
                 path: Some(path.clone()),
                 playing: autoplay,
                 position_ms: start_ms,
-                duration_ms: o.duration_ms,
-                sample_rate: o.rate,
-                channels: o.channels,
+                duration_ms,
+                sample_rate: rate,
+                channels,
                 output_rate: out_rate,
                 volume: self.volume,
             };
             if announce {
-                self.emit(LocalEvent::Started { path: path.clone(), duration_ms: o.duration_ms, gapless: false });
+                self.emit(LocalEvent::Started { path: path.clone(), duration_ms, gapless: false });
             }
             self.emit(LocalEvent::Position(start_ms));
             self.emit(LocalEvent::Playing(autoplay));
@@ -523,12 +543,13 @@ impl Engine {
                 match blend {
                     Some(ms) => self.blend_into(next, o, ms as u32),
                     None => {
-                        let source = super::dsp::FxSource::new(o.dec);
+                        let duration_ms = o.duration_ms;
+                        let (source, _) = stream(&next, o, 0);
                         let ctl = source.ctl();
                         self.level.attach(&next, &ctl);
                         self.appended_ctl = Some(ctl);
                         p.append(source);
-                        self.appended = Some((next, o.duration_ms));
+                        self.appended = Some((next, duration_ms));
                     }
                 }
             }
@@ -545,7 +566,8 @@ impl Engine {
         let Some((sink, _)) = &self.sink else { return };
         let incoming = Player::connect_new(sink.mixer());
         incoming.set_volume(gain(self.volume));
-        let source = super::dsp::FxSource::new(o.dec).fading_in(ms);
+        let duration_ms = o.duration_ms;
+        let source = stream(&next, o, 0).0.fading_in(ms);
         let ctl = source.ctl();
         self.level.attach(&next, &ctl);
         incoming.append(source);
@@ -566,10 +588,10 @@ impl Engine {
         {
             let mut s = self.state.lock();
             s.path = Some(next.clone());
-            s.duration_ms = o.duration_ms;
+            s.duration_ms = duration_ms;
             s.position_ms = 0;
         }
-        self.emit(LocalEvent::Started { path: next, duration_ms: o.duration_ms, gapless: true });
+        self.emit(LocalEvent::Started { path: next, duration_ms, gapless: true });
         self.emit(LocalEvent::Position(0));
         self.last_pos_emit = Instant::now();
     }
@@ -605,6 +627,10 @@ impl Engine {
         let count = p.len();
         let before = std::mem::replace(&mut self.state.lock().position_ms, pos);
         if self.playing && !p.empty() {
+            let taken = self.ctl.as_ref().map_or(0, |c| c.taken());
+            if taken != self.taken.0 {
+                self.taken = (taken, Instant::now());
+            }
             if pos != self.moved.0 {
                 self.moved = (pos, Instant::now());
                 self.revived = 0;
@@ -612,14 +638,11 @@ impl Engine {
                     self.emit(LocalEvent::Position(pos));
                     self.emit(LocalEvent::Waiting(false));
                 }
-            } else if !self.waiting && self.moved.1.elapsed() >= Duration::from_millis(700) && self.current.as_ref().is_some_and(|c| crate::core::youtube::downloading(c)) {
+            } else if !self.waiting && self.moved.1.elapsed() >= Duration::from_millis(400) && self.taken.1.elapsed() < Duration::from_millis(400) {
                 self.waiting = true;
                 self.emit(LocalEvent::Position(pos));
                 self.emit(LocalEvent::Waiting(true));
-            } else if self.moved.1.elapsed() >= STUCK
-                // (A song waiting for its next part stands still too.)
-                && self.current.as_ref().is_none_or(|c| !crate::core::youtube::downloading(c))
-            {
+            } else if self.moved.1.elapsed() >= STUCK && self.taken.1.elapsed() >= STUCK {
                 return self.revive();
             }
         }
@@ -730,7 +753,7 @@ impl Engine {
                     if let Some(p) = &self.player {
                         p.play();
                         self.playing = true;
-                        self.moved.1 = Instant::now();
+                        (self.moved.1, self.taken.1) = (Instant::now(), Instant::now());
                         self.state.lock().playing = true;
                         self.emit(LocalEvent::Playing(true));
                     } else if let Some(path) = self.current.clone() {
@@ -847,6 +870,46 @@ pub(super) mod tests {
         let mut g = Guard { dec: Bad(0), broken: false };
         assert_eq!(g.by_ref().count(), 3);
         assert_eq!((g.next(), g.current_span_len()), (None, Some(0)));
+    }
+
+    /// `LIQUIFY_TEST_SONGS=<folder of songs> cargo test --release -- --ignored --nocapture songs_decode`:
+    /// each one decodes to its end, and from its middle (what a cut-off song needs).
+    #[test]
+    #[ignore]
+    fn songs_decode_to_their_end() {
+        let dir = std::env::var("LIQUIFY_TEST_SONGS").expect("LIQUIFY_TEST_SONGS");
+        let files: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x != "json" && x != "part")).collect();
+        let (n, next, bad) = (files.len(), std::sync::atomic::AtomicUsize::new(0), Mutex::new(vec![]));
+        std::thread::scope(|s| {
+            for _ in 0..6 {
+                s.spawn(|| while let Some(p) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                    let long = |d: &mut Guard<Decoder<BufReader<Box<dyn Media>>>>| {
+                        let per = d.sample_rate().get() as u64 * d.channels().get() as u64;
+                        d.by_ref().count() as u64 * 1000 / per
+                    };
+                    let said = match open_file(p) {
+                        Err(e) => { bad.lock().push(format!("{name}: {e}")); continue }
+                        Ok(mut o) => {
+                            let got = long(&mut o.dec);
+                            if o.duration_ms == 0 || got.abs_diff(o.duration_ms) > 1500 {
+                                bad.lock().push(format!("{name}: {got} ms of {} ms, {} Hz", o.duration_ms, o.rate));
+                            }
+                            o.duration_ms
+                        }
+                    };
+                    let mut o = open_file(p).unwrap();
+                    let mid = said / 2;
+                    match o.dec.try_seek(Duration::from_millis(mid)) {
+                        Err(e) => bad.lock().push(format!("{name}: seek to {mid}: {e}")),
+                        Ok(()) => { let left = long(&mut o.dec); if left.abs_diff(said - mid) > 1500 { bad.lock().push(format!("{name}: {left} ms after {mid} of {said}")); } }
+                    }
+                });
+            }
+        });
+        let bad = bad.into_inner();
+        println!("{n} songs, {} bad\n{}", bad.len(), bad.join("\n"));
+        assert!(bad.is_empty());
     }
 
     /// `LIQUIFY_TEST_BROKEN=<folder of small songs> cargo test --release -- --ignored broken_files`:
