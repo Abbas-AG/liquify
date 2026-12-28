@@ -707,7 +707,7 @@ impl Player {
             let at = Instant::now();
             let mut tries = 0u32;
             loop {
-                let r = me.youtube.song_audio(&t, from > 0).await;
+                let r = me.youtube.song_audio(&t, Some(from)).await;
                 // Still the song wanted.
                 if !me.wanted(turn, &t) {
                     return;
@@ -1076,7 +1076,7 @@ impl Player {
             if me.inner.lock().queue.peek_next().is_none_or(|n| n.uri != t.uri) {
                 return;
             }
-            match me.youtube.song_audio(&t, true).await.and_then(|p| p.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))) {
+            match me.youtube.song_audio(&t, None).await.and_then(|p| p.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))) {
                 Ok(p) => {
                     let after = {
                         let g = me.inner.lock();
@@ -1226,6 +1226,17 @@ impl Player {
                 }
                 LocalEvent::Waiting(w) => {
                     inner.np.buffering = w && inner.np.playing;
+                    if inner.np.buffering {
+                        // (Said when it lasts: the network is away.)
+                        let (me, song, at) = (self.clone(), inner.np.target.clone(), inner.np.position_ms);
+                        tokio::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(8)).await;
+                            let n = me.now();
+                            if n.buffering && n.playing && n.target == song && n.position_ms == at {
+                                me.notice(Notice::Info(format!("The connection is away: “{}” goes on as soon as it's back", n.title)));
+                            }
+                        });
+                    }
                 }
                 LocalEvent::Ended => {
                     let last = inner.queue.current().cloned();
@@ -3417,7 +3428,7 @@ mod tests {
             output::LONGEST.store(0, std::sync::atomic::Ordering::Relaxed);
             let at = Instant::now();
             p.play_index(q.list.clone(), i, None).await.unwrap();
-            let (mut heard, mut last, mut back, mut still, mut moved) = (None, 0, 0, std::time::Duration::ZERO, Instant::now());
+            let (mut heard, mut last, mut back, mut still, mut moved, mut traced) = (None, 0, 0, std::time::Duration::ZERO, Instant::now(), 0);
             while heard.is_none_or(|h: Instant| h.elapsed() < hold) && at.elapsed() < hold + std::time::Duration::from_secs(25) {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 let pos = p.local.position();
@@ -3430,10 +3441,14 @@ mod tests {
                 if pos + 50 < last {
                     back += 1;
                 }
-                if pos != last {
+                if pos.abs_diff(last) > 20 {
                     (last, moved) = (pos, Instant::now());
                 }
                 still = still.max(moved.elapsed());
+                if std::env::var("LIQUIFY_TEST_TRACE").is_ok() && at.elapsed().as_secs() / 4 != traced {
+                    traced = at.elapsed().as_secs() / 4;
+                    println!("trace ms  {:>3} s: at {pos} ms, buffering {}", at.elapsed().as_secs(), p.now().buffering);
+                }
             }
             let wait = heard.map(|h| h.duration_since(at).as_millis());
             let block = output::LONGEST.load(std::sync::atomic::Ordering::Relaxed);

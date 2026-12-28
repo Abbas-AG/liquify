@@ -631,7 +631,8 @@ impl Engine {
             if taken != self.taken.0 {
                 self.taken = (taken, Instant::now());
             }
-            if pos != self.moved.0 {
+            // (One that waits trembles by the few ms its silence comes in.)
+            if pos.abs_diff(self.moved.0) > 20 {
                 self.moved = (pos, Instant::now());
                 self.revived = 0;
                 if std::mem::take(&mut self.waiting) {

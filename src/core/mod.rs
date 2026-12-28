@@ -16,6 +16,7 @@ pub mod model;
 pub mod m3u;
 pub mod mp3;
 pub mod native;
+pub mod net;
 pub mod pairing;
 pub mod puzzle;
 pub mod recommend;

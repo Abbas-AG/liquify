@@ -67,7 +67,7 @@ fn away(e: reqwest::Error) -> anyhow::Error {
 }
 
 async fn fetch(http: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
-    let ask = || http.get(url).header("user-agent", UA).timeout(Duration::from_secs(10)).send();
+    let ask = || super::net::send(http.get(url).header("user-agent", UA).timeout(Duration::from_secs(10)));
     match ask().await {
         Ok(r) if !r.status().is_server_error() => Ok(r),
         // (Once more: a connection kept too long, a server that stumbled.)
@@ -387,7 +387,7 @@ fn playlist_of(base: &str, m3u8: &str) -> Option<(String, Vec<String>)> {
 
 /// One piece of a song's audio, whole.
 pub async fn piece(http: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
-    let r = http.get(url).header("user-agent", UA).timeout(Duration::from_secs(120)).send().await.map_err(away)?;
+    let r = super::net::send(http.get(url).header("user-agent", UA).timeout(Duration::from_secs(120))).await.map_err(away)?;
     if !r.status().is_success() {
         bail!("SoundCloud's audio answered {}", r.status());
     }
