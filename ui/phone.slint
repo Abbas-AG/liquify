@@ -1,0 +1,582 @@
+import { State, Row, LyricLine, MenuEntry } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Part, Face } from "looks.slint";
+import { PlateView, PageFace, VisualPicture, VisualStrip, Bow } from "skins.slint";
+import { GlassSurface, ToolbarButton, GlassTabs, GlassSlider, Tap, BusyRing } from "glass.slint";
+import { Icon, PlayButton, ActionButton, RoundIcon } from "components.slint";
+import { Rail, CoverNow, CoverRail, CoverSwipe } from "covers.slint";
+import { BassLight, Snowfall, Backdrop } from "scene.slint";
+import { Fmt, NowHeart, LyricsPanel, QueuePanel } from "panels.slint";
+import { SettingsPage, WrappedPage } from "pages.slint";
+import { GamesPage } from "games.slint";
+import { Jam } from "jam.slint";
+import { Phone, Ground, PhoneHome, PhoneSearch, PhoneLibrary, PhoneDetail } from "phone-pages.slint";
+
+
+// Play and pause turning into each other; a ring while the song is on its way.
+component PlayKey inherits Tap {
+    in property <length> size: 24px;
+    in property <color> ink: Theme.text;
+    accessible-label: State.np-playing ? "Pause" : "Play";
+    clicked => { State.haptic(2); State.toggle-play(); }
+    transform-scale: self.pressed ? 0.86 : 1;
+    animate transform-scale { duration: self.pressed ? Motion.press : Motion.release; easing: spring(0.4); }
+    for shown[i] in [!State.np-playing, State.np-playing]: Image {
+        source: i == 0 ? Icons.play : Icons.pause;
+        width: root.size;
+        height: root.size;
+        property <float> k: shown && !State.np-buffering ? 1 : 0;
+        animate k { duration: Motion.fade; }
+        colorize: root.ink.with-alpha(self.k);
+        visible: self.k > 0.01;
+        transform-scale: 0.6 + 0.4 * self.k;
+    }
+    if State.np-buffering: BusyRing { width: root.size - 2px; height: self.width; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; ink: root.ink; }
+}
+
+component StepKey inherits Tap {
+    in property <image> icon;
+    in property <length> size: 24px;
+    transform-scale: self.pressed ? 0.86 : 1;
+    animate transform-scale { duration: self.pressed ? Motion.press : Motion.release; easing: spring(0.4); }
+    Icon { source: root.icon; width: root.size; height: root.size; tint: root.active ? Theme.text : Theme.text-4; }
+}
+// ================================================================== A phone's window
+// The pages, the dock over them, and the full player, which comes up out of the dock.
+// Everything that isn't moving is still: one flat page, one floating body.
+
+// ------------------------------------------------------------------ The dock
+// The song (its cover and name follow a finger sideways to the next one; up, the full player
+// comes along) over the three places. Without a song it's only the places.
+component Dock inherits Rectangle {
+    in property <float> up;             // how far the full player is out (0 … 1)
+    in property <string> place;
+    callback go(string);
+    property <bool> flat: !Skin.glass && Skin.docked;
+    out property <length> gap: root.flat ? 0px : 10px;
+    out property <length> below: root.flat ? 0px : max(State.safe-bottom + 2px, 12px);
+    property <length> foot: root.flat ? State.safe-bottom : 0px;
+    property <length> tabs-h: 58px;
+    property <length> song-h: State.np-active ? 60px : 0px;
+    animate song-h { duration: Motion.sheet; easing: cubic-bezier(0.3, 0.9, 0.3, 1); }
+    property <length> stands: (State.np-active ? 60px : 0px) + root.tabs-h + root.foot + root.below;
+    init => { State.dock = root.stands; }
+    changed stands => { State.dock = root.stands; }
+    out property <length> cover-x: self.x + 8px;
+    out property <length> cover-y: self.y + 8px;
+    height: root.song-h + root.tabs-h + root.foot;
+
+    GlassSurface { part: Part.bar; material: 2; radius: 26px; elevated: true; interactive: false; }
+    if root.song-h > 0.5px: Rectangle {
+        y: 0;
+        height: root.song-h;
+        clip: true;
+        CoverNow { x: 8px; y: 8px; width: 44px; height: 44px; radius: 18px; visible: root.up < 0.001; }
+        strip := Rectangle {
+            property <length> step: self.width + 24px;
+            x: 64px;
+            y: 0;
+            width: keys.x - self.x - 6px;
+            height: 60px;
+            clip: true;
+            for t in State.covers: Rectangle {
+                property <float> off: t.at - Rail.pos;
+                x: self.off * strip.step;
+                visible: abs(self.off) < 1;
+                Text { y: 11px; height: 20px; text: t.title; font-size: 14.5px; font-weight: 600; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                Text {
+                    y: 31px;
+                    height: 17px;
+                    text: Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : t.artist;
+                    font-size: 12.5px;
+                    color: Jam.stage != "" ? Theme.accent : Theme.text-2;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+        CoverSwipe {
+            accessible-role: button;
+            accessible-label: "Open the player: " + State.np-title;
+            accessible-action-default => { State.np-expanded = true; }
+            width: keys.x;
+            pitch: strip.step;
+            down: false;
+            up: true;
+            tapped => { State.haptic(0); State.np-expanded = true; }
+        }
+        keys := HorizontalLayout {
+            x: parent.width - self.width - 6px;
+            y: 0;
+            width: self.preferred-width;
+            height: 60px;
+            PlayKey { width: 48px; }
+            StepKey { width: 44px; accessible-label: "Next"; icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+        }
+        // How far the song is: the line between it and the places.
+        Rectangle { x: 16px; y: 58px; width: parent.width - 32px; height: 2px; border-radius: 1px; background: Theme.text.with-alpha(0.1); init => { State.bar-progress-width = self.width; } changed width => { State.bar-progress-width = self.width; } }
+        Rectangle { x: 16px; y: 58px; width: (parent.width - 32px) * clamp(State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0, 0, 1); height: 2px; border-radius: 1px; background: Skin.glass ? Theme.text.with-alpha(0.75) : Theme.accent; }
+    }
+    GlassTabs {
+        x: root.flat ? 0px : 4px;
+        y: root.song-h + (root.flat ? 0px : 1px);
+        width: parent.width - 2 * self.x;
+        height: root.tabs-h - (root.flat ? 0px : 2px);
+        bare: true;
+        captions: true;
+        icon-size: 23px;
+        labels: ["Home", "Search", "Library"];
+        values: ["home", "search", "library"];
+        icons: [Icons.home, Icons.search, Icons.library];
+        current: root.place;
+        picked(v) => { root.go(v); }
+        repicked(v) => { root.go(v); }
+    }
+}
+
+// ------------------------------------------------------------------ The sheet
+// What a menu is on a phone: from the foot, large enough to hit, under what it's for. A tap
+// beside it, a pull down or Back closes it.
+component Sheet inherits Rectangle {
+    in property <float> up;             // 0 … 1, moving
+    property <length> pull;
+    property <bool> pulling;
+    animate pull { duration: root.pulling ? 0ms : Motion.layout; easing: cubic-bezier(0.25, 1, 0.5, 1); }
+    property <length> line: 54px;
+    property <length> head: State.menu-title != "" ? 88px : 26px;
+    property <length> all: State.menu-entries.length * root.line;
+    property <length> foot: State.safe-bottom + 10px;
+    property <length> h: min(root.head + root.all + root.foot, root.height * 0.8);
+    function close() { State.menu-open = false; }
+    Rectangle { background: #000000.with-alpha(0.55 * root.up); }
+    TouchArea { accessible-role: button; accessible-label: "Close"; clicked => { root.close(); } }
+    panel := Rectangle {
+        y: root.height - root.h * root.up + max(0px, root.pull);
+        height: root.h + 30px;
+        Rectangle {
+            border-radius: Skin.glass ? 26px : Skin.r-menu;
+            background: Skin.glass ? (Theme.dark ? Ground.top.mix(#ffffff, 0.94) : #ffffff) : Theme.paper;
+        }
+        if !Skin.glass: PlateView { plate: Skin.tone.fly; radius: Skin.r-menu; flat: true; }
+        TouchArea {
+            y: 0;
+            height: root.head;
+            property <length> from;
+            moved => {
+                root.pulling = true;
+                root.pull = self.absolute-position.y + self.mouse-y - self.from;
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down { self.from = self.absolute-position.y + self.mouse-y; }
+                else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                    root.pulling = false;
+                    if e.kind == PointerEventKind.up && root.pull > 70px { State.haptic(0); root.close(); }
+                    root.pull = 0px;
+                }
+            }
+        }
+        Rectangle { y: 9px; width: 36px; height: 4px; border-radius: 2px; background: Theme.text-4; }
+        if State.menu-title != "": Rectangle {
+            y: 22px;
+            height: 58px;
+            if State.menu-has-image: Rectangle { x: 20px; y: 5px; width: 48px; height: 48px; border-radius: Skin.glass ? 9px : min(Skin.r-art, 9px); clip: true; Image { width: 100%; height: 100%; source: State.menu-image; image-fit: cover; } }
+            Text { x: State.menu-has-image ? 82px : 22px; y: State.menu-sub == "" ? 18px : 8px; width: parent.width - self.x - 20px; height: 22px; text: State.menu-title; font-size: 16.5px; font-weight: 660; color: Theme.text; vertical-alignment: center; overflow: elide; }
+            Text { x: State.menu-has-image ? 82px : 22px; y: 31px; width: parent.width - self.x - 20px; height: 18px; text: State.menu-sub; font-size: 13.5px; color: Theme.text-3; vertical-alignment: center; overflow: elide; }
+        }
+        list := Flickable {
+            y: root.head;
+            height: root.h - root.head;
+            content-height: root.all + root.foot;
+            interactive: root.all + root.foot > self.height + 1px;
+            for m[i] in State.menu-entries: item := Tap {
+                y: i * root.line;
+                height: root.line;
+                accessible-label: m.label;
+                clicked => { State.haptic(0); State.menu-open = false; State.menu-pick(m.id); }
+                Rectangle { background: Theme.fill-2; visible: item.pressed; }
+                Icon { x: 24px; width: 22px; height: 22px; source: m.icon; tint: m.danger ? Theme.danger : Theme.text-2; }
+                Text { x: 64px; width: parent.width - self.x - (m.checked ? 60px : 20px); height: parent.height; text: m.label; font-size: 16px; font-weight: 480; color: m.danger ? Theme.danger : Theme.text; vertical-alignment: center; overflow: elide; }
+                if m.checked: Icon { x: parent.width - self.width - 24px; width: 19px; height: 19px; source: Icons.check; tint: Theme.accent; }
+            }
+        }
+    }
+}
+
+// Shuffle, repeat, lyrics, queue: a quiet icon, in the cover's colour with a dot while it's on.
+component Mode inherits Tap {
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> on;
+    width: 50px;
+    accessible-label: root.label;
+    Icon {
+        source: root.icon;
+        width: 22px;
+        height: 22px;
+        tint: root.on ? Theme.accent : root.active ? Theme.text-2 : Theme.text-4;
+        transform-scale: root.pressed ? 0.84 : 1;
+        animate transform-scale { duration: root.pressed ? Motion.press : Motion.release; easing: spring(0.4); }
+    }
+    Rectangle { y: parent.height / 2 + 16px; width: 4px; height: 4px; border-radius: 2px; background: Theme.accent; visible: root.on; }
+}
+
+// ------------------------------------------------------------------ The full player
+// The dock's cover grows into the large one as the page comes up; the lyrics and the queue
+// put it back to small, at the top.
+component Player inherits Rectangle {
+    in property <float> open;           // 0 … 1
+    in property <length> from-x;        // the dock's cover, in the window
+    in property <length> from-y;
+    property <bool> panel: State.np-panel != "";
+    property <float> q: root.panel ? 1 : 0;
+    animate q { duration: Motion.sheet; easing: cubic-bezier(0.3, 0.9, 0.3, 1); }
+    property <float> big: clamp(1 - 2.2 * root.q, 0, 1);        // what only the large cover has
+    property <float> small: clamp(2.2 * root.q - 1.2, 0, 1);    // ... and only the small one
+
+    property <length> top: State.safe-top + 6px;
+    property <length> side: 26px;
+    // From the foot up; a tall phone has room between them.
+    property <length> art: max(120px, min(self.width - 2 * root.side, self.height - root.top - 48px - 306px - max(State.safe-bottom, 10px)));
+    property <length> air: clamp((self.height - root.top - 48px - 306px - max(State.safe-bottom, 10px) - root.art) / 7, 0px, 16px);
+    property <length> foot-y: self.height - max(State.safe-bottom, 10px) - 52px;
+    property <length> keys-y: root.foot-y - 78px - root.air;
+    property <length> bar-y: root.keys-y - 50px - root.air;
+    property <length> name-y: root.bar-y - 62px - root.air;
+    property <length> art-y: root.top + 48px + max(6px, (root.name-y - root.top - 48px - root.art) / 2);
+    // Where the cover is: in the dock, large, or small over the lyrics.
+    property <float> rest: State.np-playing || State.np-buffering ? 1 : 0.9;
+    animate rest { duration: Motion.full ? 600ms : 0ms; easing: spring(0.2); }
+    property <length> fs: root.art * root.rest * (1 - root.q) + 52px * root.q;
+    property <length> fx: (self.width - root.fs) / 2 * (1 - root.q) + root.side * root.q;
+    property <length> fy: (root.art-y + (root.art - root.art * root.rest) / 2) * (1 - root.q) + (root.top + 52px) * root.q;
+    property <length> cs: 44px + (root.fs - 44px) * root.open;
+    property <length> cx: root.from-x + (root.fx - root.from-x) * root.open;
+    property <length> cy: root.from-y + (root.fy - root.from-y) * root.open;
+    property <bool> settled: root.open > 0.999 && root.q < 0.001;
+
+    Backdrop { stage: true; }
+    BassLight { cx: parent.width / 2; cy: root.art-y + root.art / 2; size: root.art * 2.2; strength: 1.1; }
+    // Anywhere on the page: sideways for the next song, down to close.
+    CoverSwipe {
+        height: root.panel ? root.top + 112px : root.bar-y;
+        pitch: rail.pitch;
+        sideways: !root.panel;
+        tapped => { if root.panel && self.mouse-y > root.top + 48px { State.np-panel = ""; } }
+    }
+
+    RoundIcon { x: 12px; y: root.top + 2px; label: "Close the player"; icon: Icons.chevron-down; size: 24px; tint: Skin.glass ? Theme.text : Skin.stage-ink; clicked => { State.haptic(0); State.np-expanded = false; } }
+    Text {
+        x: 66px;
+        y: root.top + 2px;
+        width: parent.width - 132px;
+        height: 44px;
+        text: State.np-ad ? "Advertisement" : State.np-album != "" ? State.np-album : State.np-youtube ? State.np-service : "";
+        font-size: 13.5px;
+        font-weight: 600;
+        color: Skin.glass ? Theme.text-2 : Skin.stage-ink;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    RoundIcon { x: parent.width - self.width - 12px; y: root.top + 2px; label: "More"; icon: Icons.more; tint: Skin.glass ? Theme.text : Skin.stage-ink; clicked => { State.haptic(0); State.np-menu(); } }
+
+    // Another theme's controls lie on a body of their own.
+    if !Skin.glass: GlassSurface { x: 12px; y: root.name-y - 8px + (root.bar-y - root.name-y) * root.q; width: parent.width - 24px; height: root.foot-y + 54px - self.y; part: Part.deck; }
+
+    // The song's name: each cover's own, so it's never the other one's.
+    for t in State.covers: Rectangle {
+        property <float> near: Rail.near(t.at);
+        x: root.side + (t.at - Rail.pos) * 40px;
+        y: root.name-y;
+        width: heart.x - root.side - 8px;
+        height: 58px;
+        visible: self.near * root.big > 0.01;
+        Text { y: 2px; height: 31px; text: t.title; font-family: Theme.display-font; font-size: t.title.character-count > 26 ? 20px : 23px; font-weight: Skin.glass ? 740 : Skin.type.section-weight; letter-spacing: -0.3px; color: Theme.text.with-alpha(parent.near * root.big); vertical-alignment: center; overflow: elide; }
+        Text { y: 34px; height: 21px; text: t.artist; font-size: 16px; color: Theme.text.with-alpha(0.66 * parent.near * root.big); vertical-alignment: center; overflow: elide; }
+    }
+    Tap {
+        x: root.side;
+        y: root.name-y + 32px;
+        width: min(heart.x - root.side - 8px, 260px);
+        height: 28px;
+        active: State.np-has-artist && !root.panel;
+        accessible-label: "Go to " + State.np-artist;
+        clicked => { State.np-expanded = false; State.open-np-artist(); }
+    }
+    heart := Rectangle {
+        x: parent.width - self.width - root.side + 13px;
+        y: root.name-y + 4px;
+        width: 48px;
+        height: 48px;
+        if State.np-can-like && root.q < 0.4: NowHeart { size: 48px; icon-size: 24px; idle: Theme.text; quiet: true; }
+    }
+    // ... beside the small cover.
+    if root.small > 0.01: Rectangle {
+        x: root.side + 66px;
+        y: root.top + 52px;
+        width: parent.width - self.x - root.side;
+        height: 52px;
+        Text { y: 4px; height: 23px; text: State.np-title; font-size: 16px; font-weight: 660; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(root.small); vertical-alignment: center; overflow: elide; }
+        Text { y: 27px; height: 19px; text: State.np-artist; font-size: 13.5px; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(0.66 * root.small); vertical-alignment: center; overflow: elide; }
+    }
+    // The lyrics or the queue, between the small cover and the controls.
+    if root.q > 0.01: Rectangle {
+        y: root.top + 116px;
+        height: root.bar-y - self.y - 6px;
+        clip: true;
+        if !Skin.glass: GlassSurface { x: 12px; width: parent.width - 24px; height: parent.height - 6px; part: Part.panel; }
+        Rectangle {
+            x: State.np-panel == "queue" && Skin.glass ? 0px : root.side;
+            width: parent.width - 2 * self.x;
+            y: (1 - root.q) * 80px;
+            height: parent.height;
+            if State.np-panel == "lyrics": LyricsPanel { }
+            if State.np-panel == "queue": QueuePanel { }
+        }
+    }
+
+    pbar := GlassSlider {
+        x: root.side;
+        y: root.bar-y;
+        width: parent.width - 2 * root.side;
+        progress-slot: 2;
+        track-height: 5px;
+        value: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+        interactive: State.np-active && State.np-duration-ms > 0 && State.np-can-seek;
+        thumb-always: !Skin.glass;
+        fill: Theme.text;
+        changed(v) => { State.seek(v * State.np-duration-ms); }
+    }
+    Text { x: root.side; y: root.bar-y + 28px; height: 16px; font-family: Theme.digit-font; text: Fmt.time(pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.digit-ink; font-size: 12px; }
+    Text { x: parent.width - self.width - root.side; y: root.bar-y + 28px; height: 16px; font-family: Theme.digit-font; text: "-" + Fmt.time(State.np-duration-ms - (pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000)); color: Theme.digit-ink; font-size: 12px; }
+
+    HorizontalLayout {
+        x: root.side - 14px;
+        y: root.keys-y;
+        width: parent.width - 2 * self.x;
+        height: 78px;
+        alignment: space-between;
+        Mode { label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; on: State.shuffle; active: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
+        StepKey { width: 64px; size: 32px; accessible-label: "Previous"; icon: Icons.prev; active: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
+        VerticalLayout { alignment: center; PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
+        StepKey { width: 64px; size: 32px; accessible-label: "Next"; icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+        Mode { label: State.repeat == "one" ? "Repeat one" : State.repeat == "all" ? "Repeat (on)" : "Repeat"; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; on: State.repeat != "off"; active: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
+    }
+
+    Mode { x: root.side - 14px; y: root.foot-y; height: 52px; label: "Lyrics"; icon: Icons.lyrics; on: State.np-panel == "lyrics"; clicked => { State.haptic(0); State.set-panel("lyrics"); } }
+    Text {
+        x: 80px;
+        y: root.foot-y;
+        width: parent.width - 160px;
+        height: 52px;
+        text: Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : State.sleep-at != "" ? "Pauses at " + State.sleep-at : State.np-quality;
+        font-size: 12.5px;
+        color: Jam.stage != "" || State.sleep-at != "" ? Theme.accent : Theme.text-3;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Mode { x: parent.width - self.width - root.side + 14px; y: root.foot-y; height: 52px; label: "Queue"; icon: Icons.queue; on: State.np-panel == "queue"; clicked => { State.haptic(0); State.set-panel("queue"); } }
+
+    // Last, over the page and the dock: the cover on its way between them.
+    rail := CoverRail {
+        x: root.cx + root.cs / 2 - self.width / 2;
+        y: root.cy - root.y;
+        width: parent.width;
+        height: root.cs;
+        size: root.cs;
+        pitch: root.art + 28px;
+        side-by-side: root.settled;
+        drift: 0px;
+        // (Concentric with the dock's corner, then the large cover's own.)
+        radius: !Skin.glass ? min(Skin.r-art, root.cs * 0.12) : 18px * (1 - root.open) + root.open * (22px * (1 - root.q) + 10px * root.q);
+        shade: Skin.glass ? 44px * root.open * (1 - root.q) : 14px;
+    }
+    if Skin.meter == Face.hills && root.settled && rail.resting && State.np-active: Rectangle {
+        x: root.fx; y: root.fy; width: root.fs; height: root.fs;
+        VisualPicture { border-radius: rail.radius; }
+        VisualStrip { y: parent.height - self.height; height: 40px; }
+    }
+    if Skin.now.face == Face.apples && root.settled && rail.resting && State.np-active: Bow { width: 110px; x: root.fx + root.fs - self.width * 0.68; y: root.fy - self.height * 0.42; pen: 3px; transform-rotation: 20deg; }
+}
+
+// The page itself: one deep colour of the cover, lighter towards the top.
+component GroundFace inherits Rectangle {
+    background: Skin.glass ? Ground.base : transparent;
+    animate background { duration: Motion.slow-fade; }
+    if !Skin.glass: Backdrop { }
+    if !Skin.glass: PageFace { face: Skin.scene; tone: Skin.tone; clip: true; }
+    if Skin.glass: Rectangle {
+        y: 0;
+        height: min(parent.height, 420px);
+        property <color> c: Ground.top;
+        animate c { duration: Motion.slow-fade; }
+        background: @linear-gradient(180deg, self.c 0%, self.c.with-alpha(0.55) 45%, self.c.with-alpha(0) 100%);
+    }
+}
+
+component NoteFace inherits Rectangle {
+    if Skin.glass: Rectangle { border-radius: 18px; background: Theme.dark ? Ground.top.mix(#ffffff, 0.86) : #ffffff; drop-shadow-blur: 18px; drop-shadow-offset-y: 6px; drop-shadow-color: #00000059; }
+    if !Skin.glass: PlateView { plate: Skin.tone.note; radius: min(18px, Skin.shape.menu); flat: true; }
+}
+
+component Pill inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <float> done: -1;
+    in property <bool> stop;
+    callback clicked <=> ta.clicked;
+    callback stopped();
+    height: 38px;
+    width: min(row.preferred-width, 340px);
+    NoteFace { }
+    ta := TouchArea { }
+    row := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: root.stop ? 0px : 16px;
+        spacing: 9px;
+        Icon { y: (parent.height - self.height) / 2; source: root.icon; width: 16px; height: 16px; tint: Theme.accent; }
+        Text { text: root.text; font-size: 13px; color: Skin.glass ? Theme.text-2 : Theme.note-ink; vertical-alignment: center; overflow: elide; }
+        if root.stop: Tap { width: 40px; accessible-label: "Stop"; clicked => { root.stopped(); } Icon { source: Icons.close; width: 12px; height: 12px; tint: Theme.text-2; } }
+    }
+    if root.done >= 0: Rectangle { x: 14px; y: parent.height - 3px; height: 2px; width: (parent.width - 28px) * root.done; border-radius: 1px; background: Theme.accent; }
+}
+
+// What Liquify has to say: over the dock, or at the top while the full player is open.
+component Notes inherits Rectangle {
+    in property <bool> over;
+    in property <length> dock-y;
+    property <float> k: State.toast-visible ? 1 : 0;
+    animate k { duration: Motion.full ? 280ms : 0ms; easing: cubic-bezier(0.25, 1, 0.5, 1); }
+    if root.k > 0.01: Rectangle {
+        x: 14px;
+        width: parent.width - 28px;
+        height: max(50px, words.preferred-height + 24px);
+        y: root.over ? State.safe-top + 8px - (1 - root.k) * (self.height + State.safe-top + 16px) : root.dock-y - 10px - self.height + (1 - root.k) * (parent.height - root.dock-y + self.height + 20px);
+        NoteFace { }
+        Rectangle { x: 17px; width: 7px; height: 7px; border-radius: 3.5px; background: State.toast-error ? Theme.danger : Theme.accent; }
+        words := Text { x: 36px; width: act.x - self.x - 8px; text: State.toast; color: Skin.glass ? Theme.text : Theme.note-ink; font-size: 14px; wrap: word-wrap; vertical-alignment: center; }
+        act := HorizontalLayout {
+            x: parent.width - self.width - 6px;
+            y: 0;
+            width: self.preferred-width;
+            height: parent.height;
+            if State.toast-action != "": VerticalLayout { alignment: center; ActionButton { text: State.toast-action; primary: true; clicked => { State.toast-act(); } } }
+            VerticalLayout { alignment: center; RoundIcon { label: "Close"; icon: Icons.close; size: 13px; tint: Skin.glass ? Theme.text-2 : Theme.note-ink; clicked => { State.dismiss-toast(); } } }
+        }
+    }
+    // The network, and what's downloading: a line each above it.
+    VerticalLayout {
+        y: root.dock-y - self.height - 10px - (root.over ? 0px : root.k * 60px);
+        width: parent.width;
+        height: self.preferred-height;
+        visible: !root.over;
+        spacing: 8px;
+        if State.dl-visible: HorizontalLayout {
+            alignment: center;
+            Pill {
+                icon: Icons.import; text: State.dl-text; done: State.dl-progress; stop: true;
+                clicked => { State.navigate("downloads"); }
+                stopped => { State.dl-stop(); }
+            }
+        }
+        if State.net-visible: HorizontalLayout {
+            alignment: center;
+            Pill { icon: State.net-kind == "offline" ? Icons.cloud-off : Icons.hourglass; text: State.net-text + (State.net-countdown > 0 ? " · again in " + State.net-countdown + " s" : ""); }
+        }
+    }
+}
+
+// ------------------------------------------------------------------ The window
+export component PhoneShell inherits Rectangle {
+    // Which of the three places this is, and whether something opened from it lies over it.
+    property <string> page: State.page;
+    property <string> place: "home";
+    property <bool> over: root.page != "home" && root.page != "search" && root.page != "library" && root.page != "local" && root.page != "downloads";
+    function look() {
+        if root.page == "home" || root.page == "search" { root.place = root.page; }
+        else if !root.over { root.place = "library"; }
+        if root.page == "search" { root.kept-search = true; }
+        if !root.over && root.place == "library" { root.kept-library = true; }
+        if root.over { root.top = root.page; }
+        if root.page == "detail" { root.kept-detail = true; }
+    }
+    changed page => { root.look(); }
+    init => { root.look(); }
+    property <bool> kept-search;
+    property <bool> kept-library;
+    property <bool> kept-detail;
+    property <string> top;      // the page over the place (kept while it slides away)
+
+    // The full player, 0 (in the dock) … 1.
+    property <float> open: State.np-expanded ? 1 - State.np-drag / max(1px, self.height) : clamp(State.np-lift / max(1px, self.height - 160px), 0, 1);
+    animate open { duration: State.np-dragging ? 0ms : Motion.sheet; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
+    out property <bool> covered: root.open > 0.999;
+
+    // How far the opened page is in: it comes from the right, the place gives way a little.
+    property <float> in: root.over ? 1 : 0;
+    animate in { duration: Motion.full ? 340ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
+
+    pages := Rectangle {
+        visible: !root.covered;
+        GroundFace { }
+        if State.snowfall && State.frozen: Snowfall { covered: root.covered; }
+        under := Rectangle {
+            x: -root.in * parent.width * 0.22;
+            visible: root.in < 0.999;
+            clip: true;
+            PhoneHome { visible: root.place == "home"; }
+            if root.kept-search: PhoneSearch { visible: root.place == "search"; }
+            if root.kept-library: PhoneLibrary { visible: root.place == "library"; }
+        }
+        Rectangle {
+            x: (1 - root.in) * parent.width;
+            visible: root.in > 0.001;
+            clip: true;
+            GroundFace { }
+            inner := Rectangle {
+                // (From one list straight to another: a short step.)
+                x: State.entering && root.in > 0.999 ? 26px * State.nav-dir : 0px;
+                animate x { duration: State.entering ? 0ms : Motion.full ? 240ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
+                if root.kept-detail: PhoneDetail { visible: root.top == "detail"; }
+                if root.top == "settings": Rectangle { y: State.safe-top; height: parent.height - self.y; SettingsPage { } }
+                if root.top == "wrapped": Rectangle { y: State.safe-top; height: parent.height - self.y; WrappedPage { } }
+                if root.top == "games": Rectangle { y: State.safe-top; height: parent.height - self.y; GamesPage { } }
+            }
+        }
+        // The page fades out under the dock, and down to the window's foot.
+        if !(Skin.docked && !Skin.glass): Rectangle {
+            y: dock.y - 34px;
+            height: parent.height - self.y;
+            property <color> c: Skin.glass ? Ground.base : Theme.paper;
+            background: @linear-gradient(180deg, self.c.with-alpha(0) 0%, self.c.with-alpha(0.55) 34%, self.c.with-alpha(0.94) 70%, self.c 100%);
+        }
+        dock := Dock {
+            x: self.gap;
+            y: parent.height - self.below - self.height;
+            width: parent.width - 2 * self.gap;
+            up: root.open;
+            place: root.place;
+            go(v) => {
+                if v == root.place && !root.over {
+                    State.top-wanted += 1;
+                    if v == "search" { State.search-wanted += 1; }
+                } else { State.navigate(v); }
+            }
+        }
+    }
+
+    if root.open > 0.0001 || State.np-expanded: Player {
+        y: (1 - root.open) * parent.height;
+        open: root.open;
+        from-x: dock.cover-x;
+        from-y: dock.cover-y;
+    }
+
+    Notes { over: root.covered; dock-y: dock.y; }
+
+    // A menu, whatever it's for.
+    property <float> menu: State.menu-open ? 1 : 0;
+    animate menu { duration: Motion.full ? 340ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
+    if root.menu > 0.001 || State.menu-open: Sheet { up: root.menu; }
+}

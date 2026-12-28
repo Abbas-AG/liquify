@@ -1,0 +1,353 @@
+import { State } from "state.slint";
+import { Theme, Motion } from "theme.slint";
+import { Skin, Face } from "looks.slint";
+import { SceneFace } from "skins.slint";
+
+// ------------------------------------------------------------------ Light
+// A soft round light. Slint sizes a circle gradient to the farthest corner
+// of its box, so on a box wider than tall the light hadn't faded out yet at
+// the top and bottom edges and was cut off there: a straight line across
+// the window's blurred backdrop. These are squares, and every glow ends by
+// 68 % of the corner distance (inside the square), on an eased curve
+// ((1 - u²)³) so there's no visible ring where it ends either.
+export global Light {
+    public pure function glow(c: color, a: float) -> brush {
+        return @radial-gradient(circle,
+            c.with-alpha(a) 0%, c.with-alpha(a * 0.953) 8.5%, c.with-alpha(a * 0.824) 17%,
+            c.with-alpha(a * 0.634) 25.5%, c.with-alpha(a * 0.422) 34%, c.with-alpha(a * 0.226) 42.5%,
+            c.with-alpha(a * 0.084) 51%, c.with-alpha(a * 0.013) 59.5%, c.with-alpha(0) 68%);
+    }
+}
+
+export component Glow inherits Rectangle {
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> size;
+    in property <color> light;
+    in property <float> strength;
+    in property <duration> fade: 1100ms;
+    property <color> c: root.light;
+    animate c { duration: root.fade; }
+    x: cx - size / 2;
+    y: cy - size / 2;
+    width: size;
+    height: size;
+    visible: strength > 0.002;
+    background: Light.glow(c, strength);
+}
+
+// The bass visualizer's light: the artwork's colour swelling with the bass,
+// over the backdrop (outside its cached layer: only this redraws per beat).
+export component BassLight inherits Rectangle {
+    in property <length> cx;
+    in property <length> cy;
+    in property <length> size;
+    in property <float> strength: 1.0;
+    property <float> b: State.s-bass-viz && Motion.full ? State.bass : 0;
+    visible: b > 0.01 && Skin.glass;
+    Glow {
+        cx: root.cx;
+        cy: root.cy;
+        size: root.size * (0.82 + 0.34 * root.b);
+        light: State.accent;
+        strength: (Theme.dark ? 0.34 : 0.24) * root.b * root.strength;
+        fade: 0ms;
+    }
+}
+
+// ------------------------------------------------------------------ Snow
+// Liquify Frozen: snow falling behind the glass, in depth. Far flakes are small, dim, slow
+// and twinkle; nearer ones bigger and softer; the nearest are out of focus (wide, faint
+// bokeh), and a few are real six-armed crystals turning as they fall. One wind moves them
+// all, in slow gusts, the near ones further (parallax), and every flake also sways on its
+// own. One clock drives it (`t`, seconds) from a timer at 60 frames a second; nothing runs
+// with Reduce Motion or the snowfall off. It settles out 20 s after the last touch or
+// pointer move (State.snow-awake) and falls again with the next: each frame redraws the
+// whole window (measured on the phone at 30 fps: 15.9 % of a core while it falls), so a
+// window nobody touches costs nothing. Every flake's place is a function of the clock and
+// its index (no state per flake).
+export component Snowfall inherits Rectangle {
+    in property <int> count: State.phone ? 52 : 96;
+    in property <int> crystals: State.phone ? 7 : 12;
+    property <bool> on: State.frozen && State.snowfall && Motion.full && !State.mini-mode;
+    property <float> t;
+    // The wind: two slow swells (~11 s and ~32 s), as a sideways shift of every flake.
+    property <length> wind: 64px * (Math.sin(root.t * 0.09 * 360deg) * 0.62 + Math.sin((root.t * 0.031 * 360 + 40) * 1deg) * 0.38);
+    clip: true;
+    opacity: State.snow-awake ? 1 : 0;
+    animate opacity { duration: 1400ms; easing: ease-in-out; }
+    visible: on && self.opacity > 0;
+    // The full player lies over the page: nothing falls beneath it.
+    in property <bool> covered;
+    property <bool> falling: root.on && root.opacity > 0 && !root.covered;
+    function step() {
+        root.t = animation-tick() / 1ms / 1000;
+        State.winter-t = root.t;
+        if floor(root.t * 4) / 4 != State.winter-slow { State.winter-slow = floor(root.t * 4) / 4; }
+    }
+    Timer { interval: 16ms; running: root.falling && !State.viz-running; triggered => { root.step(); } }
+    // While the bass visualizer pulses, the snow moves with its steps: two clocks side by side
+    // drew the whole window twice as often on a screen faster than 60 Hz.
+    property <int> viz-step: State.viz-step;
+    changed viz-step => { if root.falling && State.viz-running { root.step(); } }
+    // (Every flake is a small ready-made picture the graphics chip scales: gradients with
+    // more stops cost the renderer a texture each, every frame. Measured on the phone at
+    // 60 fps: gradients 59.6 % of a core.)
+    for i in root.count: Image {
+        // Fixed per flake: fractions spread evenly (golden-ratio steps) and depth 0..3.
+        property <float> a: Math.mod(i * 0.6180339, 1);
+        property <float> b: Math.mod(i * 0.7548777 + 0.31, 1);
+        property <float> c: Math.mod(i * 0.5698403 + 0.67, 1);
+        property <int> depth: Math.mod(i, 9) < 4 ? 0 : Math.mod(i, 9) < 7 ? 1 : Math.mod(i, 9) < 8 ? 2 : 3;
+        property <length> d: (depth == 0 ? 4px : depth == 1 ? 6.5px : depth == 2 ? 10.5px : 22px) * (0.75 + 0.5 * b);
+        property <float> speed: (depth == 0 ? 16 : depth == 1 ? 30 : depth == 2 ? 48 : 70) * (0.8 + 0.4 * c);   // px per second
+        property <float> parallax: depth == 0 ? 0.3 : depth == 1 ? 0.6 : depth == 2 ? 1.0 : 1.45;
+        property <length> span: root.height + 60px;
+        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 30px;
+        property <length> sway: (depth == 0 ? 7px : depth == 1 ? 14px : depth == 2 ? 24px : 34px) * Math.sin((root.t * (0.3 + 0.4 * b) * 360 + a * 360) * 1deg);
+        // Far flakes catch the light now and then.
+        property <float> twinkle: depth == 0 ? 0.72 + 0.28 * Math.sin((root.t * (1.1 + 1.6 * c) * 360 + b * 360) * 1deg) : 1;
+        x: Math.mod((a * (root.width + 80px) + sway + root.wind * parallax) / 1px, (root.width + 80px) / 1px) * 1px - 40px;
+        y: fall;
+        width: d;
+        height: d;
+        opacity: (depth == 0 ? 0.55 : depth == 1 ? 0.85 : depth == 2 ? 0.95 : 0.9) * twinkle;
+        // Soft-edged: a bright core fading out (ui/icons/flake-soft.png). The out-of-focus
+        // ones as a lens shows them (bokeh): a faint body and a brighter rim.
+        source: depth == 3 ? @image-url("icons/flake-bokeh.png") : @image-url("icons/flake-soft.png");
+        image-rendering: smooth;
+        // Light: blue-grey flakes, white wouldn't show.
+        colorize: Theme.dark ? transparent : #9dbcdc;
+    }
+    // A few real crystals, near, turning as they fall, each with a soft glow.
+    for j in root.crystals: Rectangle {
+        property <float> a: Math.mod(j * 0.381966 + 0.13, 1);
+        property <float> b: Math.mod(j * 0.7548777 + 0.52, 1);
+        property <float> c: Math.mod(j * 0.5698403 + 0.21, 1);
+        property <length> d: (State.phone ? 20px : 22px) * (0.75 + 0.6 * b);
+        property <float> speed: 36 * (0.75 + 0.5 * c);
+        property <length> span: root.height + 80px;
+        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 40px;
+        property <length> sway: 22px * Math.sin((root.t * (0.25 + 0.3 * b) * 360 + a * 360) * 1deg);
+        x: Math.mod((a * (root.width + 80px) + sway + root.wind * 1.15) / 1px, (root.width + 80px) / 1px) * 1px - 40px;
+        y: fall;
+        width: d;
+        height: d;
+        // On each picture, not on this group: a group's own opacity renders it into a
+        // layer of its own, every frame.
+        property <float> glint: (Theme.dark ? 0.92 : 1) * (0.8 + 0.2 * Math.sin((root.t * 0.4 * 360 + b * 360) * 1deg));
+        Image {
+            opacity: parent.glint;
+            x: -parent.width * 0.4;
+            y: -parent.height * 0.4;
+            width: parent.width * 1.8;
+            height: parent.height * 1.8;
+            source: @image-url("icons/flake-glow.png");
+            image-rendering: smooth;
+            colorize: Theme.dark ? transparent : #7fa6cc;
+        }
+        Image {
+            width: parent.width;
+            height: parent.height;
+            opacity: parent.glint;
+            // A picture rendered once (128 px): an SVG is drawn again at each size, and a
+            // turning picture changes size every frame (measured: half the phone's CPU).
+            source: @image-url("icons/snowflake.png");
+            image-rendering: smooth;
+            rotation-angle: (root.t * (b < 0.5 ? -1 : 1) * (14 + 22 * c) + a * 360) * 1deg;
+            colorize: Theme.dark ? transparent : #8fb0d4;
+        }
+    }
+}
+
+// Liquify Frozen: a drift of snow settled along a glass card's top edge. Soft mounds
+// of uneven height, overlapping into one ridge over the straight part of the edge (lower
+// towards the ends, none on the rounded corners), white on top and shaded blue-grey
+// underneath, a faint shadow on the glass, and a couple of glints that catch the light.
+// Each mound is a smooth filled curve drawn at its own pixel size: it looks the same at
+// any width.
+export component SnowCap inherits Rectangle {
+    // Drawn as it is (no cached layer: a layer is a texture, and resampled under the bar's
+    // transforms it looked pixelated): a strip of snow along the straight top edge, soft
+    // mounds on it, a blurred shadow beneath, and a few glints.
+    in property <length> radius: 26px;
+    property <length> inset: root.radius * 0.72;
+    property <length> span: max(0px, root.width - root.inset * 2);
+    property <int> n: max(3, round(root.span / 120px));
+    property <length> step: root.span / root.n;
+    visible: State.frozen && root.span > 80px;
+    height: 0px;
+    // The snow's weight on the glass: one soft shadow under the whole strip.
+    Rectangle {
+        x: root.inset + 4px;
+        y: 1px;
+        width: root.span - 8px;
+        height: 3px;
+        border-radius: 1.5px;
+        background: #0b17300a;
+        drop-shadow-blur: 5px;
+        drop-shadow-offset-y: 1.5px;
+        drop-shadow-color: #0b173042;
+    }
+    // The strip itself, hugging the edge.
+    Rectangle {
+        x: root.inset;
+        y: -2px;
+        width: root.span;
+        height: 5px;
+        border-radius: 2.5px;
+        background: @linear-gradient(180deg, #ffffff 0%, #f2f7fd 55%, #d9e6f3 100%);
+    }
+    // Mounds: wide, low, overlapping, each a smooth bell (flat where it meets the strip).
+    for i in root.n: Path {
+        property <float> f: Math.mod(i * 0.6180339 + 0.2, 1);
+        property <bool> edge: i == 0 || i == root.n - 1;
+        property <length> w: root.step * (self.edge ? 1.2 : 1.9);
+        property <length> hh: (self.edge ? 4px : 5px + 5px * self.f) + 2px;
+        property <float> ww: self.w / 1px;
+        property <float> h: self.hh / 1px;
+        x: clamp(root.inset + (i + 0.5) * root.step - self.w / 2, root.inset, root.inset + root.span - self.w);
+        y: -self.hh + 1px;
+        width: self.w;
+        height: self.hh;
+        viewbox-width: self.ww;
+        viewbox-height: self.h;
+        fill: @linear-gradient(180deg, #ffffff 0%, #f8fbff 50%, #e6eef8 100%);
+        commands: "M 0 " + self.h + " C " + self.ww * 0.28 + " " + self.h + " " + self.ww * 0.3 + " 0 " + self.ww * 0.5 + " 0 C " + self.ww * 0.7 + " 0 " + self.ww * 0.72 + " " + self.h + " " + self.ww + " " + self.h + " Z";
+    }
+    // Light along the crest.
+    Rectangle {
+        x: root.inset + 6px;
+        y: -1.5px;
+        width: root.span - 12px;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff00 0%, #ffffffb3 30%, #ffffffb3 70%, #ffffff00 100%);
+    }
+    // glints: light catching the snow's crust, twinkling with the winter clock
+    for g in 3: Rectangle {
+        property <int> at: Math.mod(g * 2 + 1, root.n);
+        property <float> f: Math.mod(at * 0.6180339 + 0.2, 1);
+        property <float> beat: 0.5 + 0.5 * Math.sin((State.winter-slow * (90 + g * 35) + g * 120) * 1deg);
+        x: root.inset + (at + 0.42 + 0.16 * f) * root.step;
+        y: -(5px + 5px * f) - 1px;
+        width: 2px;
+        height: 2px;
+        border-radius: 1px;
+        background: #ffffff;
+        opacity: 0.3 + 0.7 * self.beat;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #ffffffcc;
+    }
+}
+
+// ------------------------------------------------------------------ Backdrop
+// Light from the artwork: two pre-blurred 256 px textures cross-faded and
+// scaled by the GPU, an accent glow, a legibility veil and a faint grain
+// that dithers the gradients. Static unless the track changes, so a still
+// window costs nothing.
+export component Backdrop inherits Rectangle {
+    in property <float> intensity: 1.0;
+    property <length> big: max(self.width, self.height);
+    // Drawn once into a layer and reused: its six or seven window-sized
+    // fills (gradients, glows, the artwork, the veil, the grain) were
+    // redrawn every frame anything moved, most of a phone's GPU time. The
+    // layer is drawn again only when something in it changes.
+    cache-rendering-hint: true;
+    background: State.translucent ? Theme.base.with-alpha(!Skin.glass ? 0 : 0.55) : Theme.base;
+    animate background { duration: Skin.glass ? Motion.slow-fade : 0ms; }
+    in property <bool> stage;
+    in property <length> taken;
+    if !Skin.glass: SceneFace { face: Skin.scene; tone: Skin.tone; stage: root.stage; taken: root.taken; }
+    // default light when nothing is playing
+    Rectangle {
+        opacity: State.bg-has-art ? 0 : 1;
+        visible: self.opacity > 0 && Skin.glass;
+        animate opacity { duration: Motion.slow-fade; }
+        background: State.frozen
+            ? (Theme.dark
+                ? @linear-gradient(165deg, #0a1730 0%, #10294f 42%, #0b2236 78%, #07131f 100%)
+                : @linear-gradient(165deg, #e6f1ff 0%, #f3f8ff 45%, #e2f1fb 100%))
+            : Theme.dark
+            ? @linear-gradient(135deg, #1b2250 0%, #2b1742 48%, #0d2a3b 100%)
+            : @linear-gradient(135deg, #dfe4ff 0%, #f1e3ff 48%, #dff3fb 100%);
+        Glow { cx: parent.width * 0.25; cy: parent.height * 0.15; size: root.big * 0.8; light: State.frozen ? (Theme.dark ? #5fb4ff : #9fd4ff) : Theme.dark ? #6d7dff : #8b9cff; strength: 0.33; }
+        Glow { cx: parent.width * 0.85; cy: parent.height * 0.8; size: root.big * 0.74; light: State.frozen ? #7ff0d6 : #c05cff; strength: State.frozen ? 0.14 : 0.2; }
+        // (Frozen) a low moon of cold light behind it all
+        if State.frozen: Glow { cx: parent.width * 0.72; cy: parent.height * 0.12; size: root.big * 0.42; light: #eaf6ff; strength: Theme.dark ? 0.16 : 0.1; }
+    }
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: State.bg-a;
+        image-fit: cover;
+        image-rendering: smooth;
+        opacity: State.bg-has-art && State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
+        visible: self.opacity > 0 && Skin.glass;
+        animate opacity { duration: 1100ms; easing: ease-in-out; }
+    }
+    Image {
+        width: parent.width;
+        height: parent.height;
+        source: State.bg-b;
+        image-fit: cover;
+        image-rendering: smooth;
+        opacity: State.bg-has-art && !State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
+        visible: self.opacity > 0 && Skin.glass;
+        animate opacity { duration: 1100ms; easing: ease-in-out; }
+    }
+    // the light source the glass picks up
+    Glow { cx: parent.width * 0.2; cy: parent.height * 0.05; size: root.big * 0.8; light: State.accent; strength: !Skin.glass ? 0 : Theme.dark ? 0.24 : 0.18; }
+    // legibility veil (an eased ramp: a kink in it showed as a band)
+    Rectangle {
+        visible: Skin.glass;
+        background: Theme.dark
+            ? @linear-gradient(180deg, #00000014 0%, #0000001c 20%, #0000002d 40%, #00000044 60%, #0000005f 80%, #00000080 100%)
+            : @linear-gradient(180deg, #ffffff8c 0%, #ffffff95 20%, #ffffffa0 40%, #ffffffac 60%, #ffffffb9 80%, #ffffffc7 100%);
+    }
+    @children
+    Image {
+        width: parent.width;
+        height: parent.height;
+        visible: Skin.glass || Skin.scene == Face.panes || Skin.scene == Face.tiles || (Skin.scene == Face.hills && root.stage);
+        source: State.grain;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+}
+
+// The open album's or playlist's light: a wash of the cover's colour from
+// the top and a glow behind the cover. It lies under the whole window, so
+// the sidebar's glass picks it up too; inside the page it was cut off at
+// the page's edge, a hard line beside the sidebar.
+export component DetailLight inherits Rectangle {
+    in property <length> page-x;
+    in property <bool> shown;
+    property <float> k: shown ? 1 : 0;
+    animate k { duration: 320ms; easing: ease-out; }
+    property <bool> narrow: State.width-class == 0;
+    property <length> header-h: narrow ? 430px : 320px;
+    property <length> art: narrow ? 190px : 240px;
+    property <length> side: narrow ? 22px : 34px;
+    property <length> top: -State.d-scrolled;
+    property <color> tint: State.d-tint;
+    animate tint { duration: Motion.slow-fade; }
+    visible: k > 0.002 && top > -header-h - 260px && Skin.glass;
+    Rectangle {
+        y: root.top - 40px;
+        height: root.header-h + 100px;
+        background: @linear-gradient(180deg,
+            root.tint.with-alpha((Theme.dark ? 0.62 : 0.32) * root.k) 0%,
+            root.tint.with-alpha((Theme.dark ? 0.40 : 0.22) * root.k) 25%,
+            root.tint.with-alpha((Theme.dark ? 0.22 : 0.12) * root.k) 55%,
+            root.tint.with-alpha((Theme.dark ? 0.08 : 0.04) * root.k) 80%,
+            root.tint.with-alpha(0) 100%);
+    }
+    Glow {
+        cx: root.page-x + root.side + root.art / 2 + 46px;
+        cy: root.top + 34px + root.art / 2 - 4px;
+        size: 660px;
+        light: State.d-glow;
+        fade: Motion.slow-fade;
+        strength: (Theme.dark ? 0.42 : 0.3) * root.k;
+    }
+}

@@ -61,6 +61,7 @@ export component CoverRail inherits Rectangle {
     in property <length> radius: Theme.r-xl;
     in property <length> pitch: root.size + 28px;
     in property <bool> side-by-side: State.touch;
+    in property <length> drift: root.size * 0.22;
     in property <length> shade: Skin.glass ? 60px : 30px;
     in property <color> rim: #ffffff21;
     in property <length> rim-width: 1px;
@@ -84,7 +85,7 @@ export component CoverRail inherits Rectangle {
         property <float> ink: root.side-by-side ? 1 : self.near;
         width: root.size;
         height: root.size;
-        x: (root.width - self.width) / 2 + self.off * (root.side-by-side ? root.pitch : Motion.full ? root.size * 0.22 : 0px);
+        x: (root.width - self.width) / 2 + self.off * (root.side-by-side ? root.pitch : Motion.full ? root.drift : 0px);
         y: (root.height - self.height) / 2;
         visible: root.side-by-side ? abs(self.off) < 0.999 || State.cover-held : self.near > 0.004;
         transform-scale: root.side-by-side ? 0.88 + 0.12 * self.near : 1 - 0.08 * (1 - self.near);
@@ -125,8 +126,9 @@ export component CoverSwipe inherits TouchArea {
     in property <length> pitch;
     in property <bool> sideways: State.touch;
     in property <bool> down: State.touch;
+    in property <bool> up;  // (the dock's player: up opens the full one)
     callback tapped();
-    property <int> axis;    // 0 not yet, 1 sideways, 2 down
+    property <int> axis;    // 0 not yet, 1 sideways, 2 down, 3 neither, 4 up
     property <float> v;     // the finger's speed along that axis, px/ms
     property <length> last;
     property <float> last-t;
@@ -157,7 +159,7 @@ export component CoverSwipe inherits TouchArea {
         let x = self.mouse-x - self.pressed-x;
         let y = self.mouse-y - self.pressed-y;
         if root.axis == 0 && (abs(x) > 10px || abs(y) > 10px) {
-            root.axis = abs(x) > abs(y) ? (root.sideways ? 1 : 3) : y > 0px && root.down ? 2 : 3;
+            root.axis = abs(x) > abs(y) ? (root.sideways ? 1 : 3) : y > 0px && root.down ? 2 : y < 0px && root.up ? 4 : 3;
             root.v = 0;
             root.last = root.axis == 1 ? x : 0px;
             root.last-t = animation-tick() / 1ms;
@@ -180,6 +182,11 @@ export component CoverSwipe inherits TouchArea {
             root.track(State.np-drag + y);
             State.np-dragging = true;
             State.np-drag = max(0px, State.np-drag + y);
+        }
+        if root.axis == 4 {
+            root.track(y);
+            State.np-dragging = true;
+            State.np-lift = max(0px, -y);
         }
     }
     pointer-event(e) => {
@@ -220,6 +227,14 @@ export component CoverSwipe inherits TouchArea {
                 }
                 State.np-dragging = false;
                 State.np-drag = 0px;
+            }
+            if root.axis == 4 {
+                State.np-dragging = false;
+                if up && (State.np-lift > 140px || (v < -0.4 && State.np-lift > 24px)) {
+                    State.haptic(0);
+                    State.np-expanded = true;
+                }
+                State.np-lift = 0px;
             }
         }
     }

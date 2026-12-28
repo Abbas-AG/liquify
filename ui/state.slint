@@ -116,6 +116,11 @@ export global State {
     // gesture bar), set by the window from its safe-area insets.
     // A phone's Settings: the list of sections (true), or one open.
     in-out property <bool> settings-list: true;
+    // The height of its dock (the player and the tabs) above the window's foot.
+    in-out property <length> dock: 88px;
+    // Bumped when the open tab is tapped again: to its top (Search: to typing).
+    in-out property <int> top-wanted;
+    in-out property <int> search-wanted;
     in-out property <length> safe-top;
     in-out property <length> safe-bottom;
 
@@ -362,6 +367,11 @@ export global State {
     in-out property <bool> settling;
 
     in property <[MenuEntry]> menu-entries;
+    // What it's for, at the head of a phone's sheet ("" = no head).
+    in property <string> menu-title;
+    in property <string> menu-sub;
+    in property <image> menu-image;
+    in property <bool> menu-has-image;
     in-out property <bool> menu-open;
     // Where the menu sits, already kept inside the window by Rust (which
     // also closes it on a press outside it, letting that press through).
@@ -476,6 +486,11 @@ export global State {
     // The song's "+": its playlist picker, opened under the button at (x, y).
     callback add-row-to-playlist(string, int, length, length);
     callback add-current-to-playlist(length, length);
+    // A phone's sheets: the playing song's, the open list's, the person's, whose music.
+    callback np-menu();
+    callback detail-menu();
+    callback me-menu();
+    callback source-menu();
     callback menu-pick(string);
     callback search(string);
     callback set-music-source(string);
@@ -517,6 +532,7 @@ export global State {
     // Swiping the Now Playing sheet down: how far it follows the finger.
     in-out property <length> np-drag;
     in-out property <bool> np-dragging;
+    in-out property <length> np-lift;       // ... and up, from the dock's player
     callback next();
     callback prev();
     callback seek(int);                     // ms

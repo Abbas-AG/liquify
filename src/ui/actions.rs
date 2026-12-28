@@ -168,7 +168,7 @@ pub(crate) fn wire(ui: &AppWindow) {
             };
             let entries = sorting::By::ALL.iter().map(|(by, id, label)| menu_choice(&format!("sort:{id}"), label, icon(*by), *by == c.sort)).collect();
             c.menu_mode = "sort".into();
-            show_menu(c, entries, x, y);
+            show_menu(c, "Sort by".into(), entries, x, y);
         })
     });
     s.on_set_liked_tab(|tab| {
@@ -178,6 +178,10 @@ pub(crate) fn wire(ui: &AppWindow) {
         })
     });
     s.on_menu_pick(|id| on(move |c| menu_pick(c, &id)));
+    s.on_np_menu(|| on(super::phone::playing));
+    s.on_detail_menu(|| on(super::phone::list));
+    s.on_me_menu(|| on(super::phone::me));
+    s.on_source_menu(|| on(super::phone::source));
     s.on_find_in_list(|q| on(move |c| c.set_find(&q)));
     s.on_pick_sleep(|x, y| on(move |c| open_sleep_picker(c, x, y)));
     s.on_pick_device(|x, y| on(move |c| open_device_picker(c, x, y)));
@@ -1203,11 +1207,11 @@ fn open_device_picker(c: &mut Ctx, x: f32, y: f32) {
         .collect();
     c.menu_target = None;
     c.menu_mode = "picker".into();
-    show_menu(c, entries, x, y);
+    show_menu(c, "Play on".into(), entries, x, y);
 }
 
 /// The sleep timer's choices, at (x, y).
-fn open_sleep_picker(c: &mut Ctx, x: f32, y: f32) {
+pub(super) fn open_sleep_picker(c: &mut Ctx, x: f32, y: f32) {
     let Some(ui) = c.ui() else { return };
     let ic = icons(&ui);
     let label = |m: u64| match m {
@@ -1221,7 +1225,7 @@ fn open_sleep_picker(c: &mut Ctx, x: f32, y: f32) {
     }
     c.menu_target = None;
     c.menu_mode = "picker".into();
-    show_menu(c, entries, x, y);
+    show_menu(c, "Pause the music in".into(), entries, x, y);
 }
 
 /// Waits `long` by the clock on the wall, looking every `step`: timers stand still while the
@@ -1328,7 +1332,7 @@ fn open_fx_preset_picker(c: &mut Ctx, x: f32, y: f32) {
     let entries = crate::playback::effects::PRESETS.iter().map(|(id, label, _)| menu_choice(&format!("fxp:{id}"), label, ic.get_sparkle(), *id == current)).collect();
     c.menu_target = None;
     c.menu_mode = "picker".into();
-    show_menu(c, entries, x, y);
+    show_menu(c, "Equalizer preset".into(), entries, x, y);
 }
 
 fn open_bitrate_picker(c: &mut Ctx, x: f32, y: f32) {
@@ -1344,7 +1348,7 @@ fn open_bitrate_picker(c: &mut Ctx, x: f32, y: f32) {
         .collect();
     c.menu_target = None;
     c.menu_mode = "picker".into();
-    show_menu(c, entries, x, y);
+    show_menu(c, "Sound quality".into(), entries, x, y);
 }
 
 /// Signs in to the person's own YouTube Music, on Google's page (playback/ytlogin.rs).
@@ -1455,13 +1459,20 @@ pub(crate) fn set_panel(c: &mut Ctx, p: &str) {
 
 // ------------------------------------------------------------------ context menu
 
-fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
+pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
     let Some(t) = c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
     let Some(ui) = c.ui() else { return };
     let ic = icons(&ui);
+    // (A phone: a tap on the row plays it, its heart is right there; and there's no folder to
+    // show.)
+    let phone = ui.global::<State>().get_phone();
     let mut e = vec![];
-    if list != "queue" {
-        e.push(menu_entry("play", "Play", ic.get_play(), false));
+    if list == "np-current" {
+        // It's playing already.
+    } else if list != "queue" {
+        if !phone {
+            e.push(menu_entry("play", "Play", ic.get_play(), false));
+        }
         if c.svc.player.can_play_next(&t) {
             e.push(menu_entry("next", "Play next", ic.get_next(), false));
         }
@@ -1478,7 +1489,9 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         if list == "detail" && c.detail.local_playlist.is_some() {
             e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
         }
-        e.push(menu_entry("folder", "Show in folder", ic.get_folder(), false));
+        if !phone {
+            e.push(menu_entry("folder", "Show in folder", ic.get_folder(), false));
+        }
     } else if crate::core::youtube::is_streamed(&t.uri) {
         e.push(menu_entry("radio", "Start radio", ic.get_queue(), false));
         if !t.album_id.is_empty() {
@@ -1510,8 +1523,10 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         }
     }
     // (A finger has no right click on the heart: here is the way to its card, too.)
-    let (liked, _, _) = c.heart_of(list, t.target(), super::hearts::signed(c));
-    e.push(menu_entry("like", if liked { "Remove like" } else { "Like" }, if liked { ic.get_heart_fill() } else { ic.get_heart() }, false));
+    if !phone {
+        let (liked, _, _) = c.heart_of(list, t.target(), super::hearts::signed(c));
+        e.push(menu_entry("like", if liked { "Remove like" } else { "Like" }, if liked { ic.get_heart_fill() } else { ic.get_heart() }, false));
+    }
     e.push(menu_entry("heart", "Where it's liked…", ic.get_library(), false));
     // Any song but a file already here (a Spotify one through its match on YouTube Music).
     if crate::core::youtube::can_download(&t) {
@@ -1519,9 +1534,14 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         e.push(menu_entry("mp3", "Save as MP3", ic.get_import(), false));
         e.push(menu_entry("download", if kept { "Remove download" } else { "Download" }, if kept { ic.get_close() } else { ic.get_import() }, kept));
     }
+    if phone {
+        // What takes something away, or leaves Liquify, comes last.
+        e.sort_by_key(|m| (m.id.starts_with("open-") || m.id == "youtube-music", m.danger));
+    }
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
-    show_menu(c, e, x, y);
+    let head = song_head(c, list, idx, &t, None);
+    show_menu(c, head, e, x, y);
 }
 
 /// The playlists a song can go into, as a menu at (x, y): the account's own playlists
@@ -1530,14 +1550,16 @@ fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
     let Some(t) = c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
+    const TITLE: Option<&str> = Some("Add to playlist");
     if t.is_local() {
-        let lib = c.svc.library.clone();
+        let (lib, list) = (c.svc.library.clone(), list.to_string());
         c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlists().unwrap_or_default()).await.unwrap_or_default() }, move |c, pls| {
             let Some(ui) = c.ui() else { return };
             let ic = icons(&ui);
             let mut entries = vec![menu_entry("lpl:new", "New playlist…", ic.get_plus(), false)];
             entries.extend(pls.iter().map(|p| menu_entry(&format!("lpl:{}", p.id), &p.name, ic.get_playlist(), false)));
-            show_menu(c, entries, x, y);
+            let head = song_head(c, &list, idx, &t, TITLE);
+            show_menu(c, head, entries, x, y);
         });
         return;
     }
@@ -1554,12 +1576,41 @@ fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         c.toast("You don't have playlists of your own yet. Create one in Your Library.", true);
         return;
     }
-    show_menu(c, entries, x, y);
+    let head = song_head(c, list, idx, &t, TITLE);
+    show_menu(c, head, entries, x, y);
 }
 
-fn show_menu(c: &mut Ctx, entries: Vec<super::slint_ui::MenuEntry>, x: f32, y: f32) {
+/// What a menu is for, at the head of a phone's sheet: its title, a line under it, a picture.
+#[derive(Default)]
+pub(super) struct Head {
+    pub title: String,
+    pub sub: String,
+    pub image: Option<slint::Image>,
+}
+
+impl From<&str> for Head {
+    fn from(title: &str) -> Self {
+        Head { title: title.into(), ..Default::default() }
+    }
+}
+
+/// `title`, over the song it's about.
+fn song_head(c: &Ctx, list: &str, idx: usize, t: &crate::core::model::Track, title: Option<&str>) -> Head {
+    let artist = t.artist_names();
+    let (title, sub) = match title {
+        Some(what) => (what.to_string(), if artist.is_empty() { t.title.clone() } else { format!("{} · {artist}", t.title) }),
+        None => (t.title.clone(), artist),
+    };
+    Head { title, sub, image: c.row_picture(list, idx) }
+}
+
+pub(super) fn show_menu(c: &mut Ctx, head: Head, entries: Vec<super::slint_ui::MenuEntry>, x: f32, y: f32) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
+    s.set_menu_title(ss(head.title));
+    s.set_menu_sub(ss(head.sub));
+    s.set_menu_has_image(head.image.is_some());
+    s.set_menu_image(head.image.unwrap_or_default());
     let size = ui.window().size().to_logical(ui.window().scale_factor());
     // On a phone, clear of the status bar and the gesture bar.
     let rect = interaction::menu_rect_in(x, y, entries.len(), size.width, s.get_safe_top(), size.height - s.get_safe_bottom());
@@ -1573,6 +1624,9 @@ fn show_menu(c: &mut Ctx, entries: Vec<super::slint_ui::MenuEntry>, x: f32, y: f
 }
 
 fn menu_pick(c: &mut Ctx, id: &str) {
+    if super::phone::pick(c, id) {
+        return;
+    }
     if let Some(m) = id.strip_prefix("sleep:").and_then(|m| m.parse().ok()) {
         return set_sleep(c, m);
     }
@@ -1659,8 +1713,12 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             super::hearts::press(c, &list, t, at);
         }
         "heart" => {
-            let at = c.ui().map(|ui| (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y())).unwrap_or_default();
-            super::hearts::open_card(c, &list, idx, at.0, at.1);
+            // (A phone's sheet isn't beside a heart: its card is in the middle.)
+            let at = c.ui().and_then(|ui| {
+                let s = ui.global::<State>();
+                (!s.get_phone()).then(|| (s.get_menu_x(), s.get_menu_y()))
+            });
+            super::hearts::open_card(c, &list, idx, at);
         }
         "download" if crate::core::youtube::is_downloaded(&t.uri) => {
             crate::core::youtube::remove_download(&t.uri);
@@ -2482,6 +2540,33 @@ pub fn rss_mb() -> Option<f64> {
 
 // ------------------------------------------------------------------ keyboard
 
+/// Closes what lies over the page, the topmost first (Escape, Android's Back); false: there
+/// was nothing.
+fn close_top(ui: &AppWindow) -> bool {
+    use super::slint_ui::{Games, Jam};
+    let s = ui.global::<State>();
+    if s.get_menu_open() {
+        s.set_menu_open(false);
+    } else if ui.global::<Games>().get_keys_open() {
+        ui.global::<Games>().set_keys_open(false);
+    } else if ui.global::<super::UiHearts>().get_card_open() {
+        ui.global::<super::UiHearts>().set_card_open(false);
+    } else if s.get_prompt_open() {
+        s.invoke_prompt_cancel();
+    } else if s.get_pair_open() {
+        s.invoke_pair_close();
+    } else if ui.global::<Jam>().get_open() {
+        ui.global::<Jam>().set_open(false);
+    } else if s.get_np_panel() != "" && s.get_np_expanded() {
+        s.set_np_panel(ss(""));
+    } else if s.get_np_expanded() {
+        s.set_np_expanded(false);
+    } else {
+        return false;
+    }
+    true
+}
+
 fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     use slint::platform::Key;
     let k = |key: Key| -> String { char::from(key).to_string() };
@@ -2500,18 +2585,7 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
     // unhandled Back would close the activity).
     #[cfg(target_os = "android")]
     if t == k(Key::Back) {
-        if s.get_menu_open() {
-            s.set_menu_open(false);
-        } else if ui.global::<super::slint_ui::Games>().get_keys_open() {
-            ui.global::<super::slint_ui::Games>().set_keys_open(false);
-        } else if ui.global::<super::UiHearts>().get_card_open() {
-            ui.global::<super::UiHearts>().set_card_open(false);
-        } else if s.get_prompt_open() {
-            s.invoke_prompt_cancel();
-        } else if s.get_np_panel() != "" && s.get_np_expanded() {
-            s.set_np_panel(ss(""));
-        } else if s.get_np_expanded() {
-            s.set_np_expanded(false);
+        if close_top(&ui) {
         } else if s.get_phone() && s.get_page() == "settings" && !s.get_settings_list() {
             s.set_settings_list(true);
         } else if s.get_can_back() {
@@ -2522,27 +2596,15 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
         return true;
     }
     if t == k(Key::Escape) {
-        if s.get_menu_open() {
-            s.set_menu_open(false);
-        } else if ui.global::<super::slint_ui::Games>().get_keys_open() {
-            ui.global::<super::slint_ui::Games>().set_keys_open(false);
-        } else if ui.global::<super::UiHearts>().get_card_open() {
-            ui.global::<super::UiHearts>().set_card_open(false);
-        } else if s.get_prompt_open() {
-            s.invoke_prompt_cancel();
-        } else if s.get_np_panel() != "" && s.get_np_expanded() {
-            s.set_np_panel(ss(""));
-        } else if s.get_np_expanded() {
-            s.set_np_expanded(false);
-        } else if s.get_mini_mode() {
-            toggle_mini(c);
-        } else {
-            if let Some(ui) = c.ui() {
-                ui.invoke_focus_root(); // out of an empty text field
-            }
-            return false;
+        if close_top(&ui) {
+            return true;
         }
-        return true;
+        if s.get_mini_mode() {
+            toggle_mini(c);
+            return true;
+        }
+        ui.invoke_focus_root(); // out of an empty text field
+        return false;
     }
     if !ctrl && !alt && super::games::key(c, &t) {
         return true;

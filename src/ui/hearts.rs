@@ -538,7 +538,7 @@ pub(crate) fn wire_words(h: &UiHearts) {
 pub(crate) fn wire(ui: &super::AppWindow) {
     let h = ui.global::<UiHearts>();
     wire_words(&h);
-    h.on_open_card(|list, i, x, y| on(move |c| open_card(c, &list, i as usize, x, y)));
+    h.on_open_card(|list, i, x, y| on(move |c| open_card(c, &list, i as usize, Some((x, y)))));
     h.on_card_toggle(|bit| on(move |c| card_toggle(c, bit)));
     h.on_card_settings(|| {
         on(|c| {
@@ -565,15 +565,16 @@ pub(crate) fn open_hot(ui: &super::AppWindow) {
     h.invoke_open_card(h.get_hot_list(), h.get_hot_index(), h.get_hot_x(), h.get_hot_y());
 }
 
-/// The card of a row's song (`list` "": the one playing) at (x, y), just under its heart.
-pub(crate) fn open_card(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
+/// The card of a row's song (`list` "": the one playing), `at` just under its heart or in
+/// the middle.
+pub(crate) fn open_card(c: &mut Ctx, list: &str, idx: usize, at: Option<(f32, f32)>) {
     if c.ui().is_some_and(|ui| ui.global::<State>().get_mini_mode()) {
         return; // (No room for it there.)
     }
     let song = if list.is_empty() { playing(c) } else { c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() };
     let Some(song) = song else { return };
     let others = c.others(list, song.target()).to_vec();
-    choose(c, song, others, Some((x, y)));
+    choose(c, song, others, at);
 }
 
 fn choose(c: &mut Ctx, song: Track, others: Vec<String>, at: Option<(f32, f32)>) {

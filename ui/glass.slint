@@ -615,6 +615,7 @@ export component GlassTabs inherits Rectangle {
     in property <bool> captions;
     in property <length> icon-size: 22px;
     in property <bool> elevated;
+    in property <bool> bare;    // it lies on a body already (a phone's dock)
     callback picked(string);
     callback repicked(string); // a tap on the current one
     height: 40px;
@@ -703,7 +704,7 @@ export component GlassTabs inherits Rectangle {
         face: Skin.tabs; tone: Skin.tone; a: root.lens-left; b: root.lens-right; seg: root.seg; count: root.labels.length;
         hot: root.hot-tab; any: root.idx >= 0 || root.dragging; nav: root.captions; icon: root.icon-size;
     }
-    if Skin.glass: GlassSurface {
+    if Skin.glass && !root.bare: GlassSurface {
         material: 2;
         radius: root.height / 2;
         interactive: true;

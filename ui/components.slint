@@ -87,6 +87,19 @@ export component Icon inherits Image {
     height: 20px;
 }
 
+// A bare icon to press, 44 px (a phone's bars).
+export component RoundIcon inherits Tap {
+    in property <string> label;
+    in property <image> icon;
+    in property <color> tint: Theme.text;
+    in property <length> size: 21px;
+    width: 44px;
+    height: 44px;
+    accessible-label: root.label;
+    Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.fill-3; visible: root.pressed; }
+    Icon { source: root.icon; width: root.size; height: root.size; tint: root.tint; }
+}
+
 // ================================================================== Action button
 // A solid pill for actions inside content (settings rows, notices): glass
 // is kept for the controls that float above content.

@@ -1,0 +1,181 @@
+import { State, Row } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Face } from "looks.slint";
+import { Tap } from "glass.slint";
+import { Icon, ActionButton, TrackRow } from "components.slint";
+import { HeartButton } from "hearts.slint";
+
+export global Fmt {
+    public pure function time(ms: int) -> string {
+        if ms < 0 { return "0:00"; }
+        let s = floor(ms / 1000);
+        let m = floor(s / 60);
+        let r = mod(s, 60);
+        // (As the lists write it: 1:21:05.)
+        let h = floor(m / 60);
+        let n = mod(m, 60);
+        return (h > 0 ? h + ":" + (n < 10 ? "0" : "") : "") + n + ":" + (r < 10 ? "0" : "") + r;
+    }
+}
+
+// The song playing: its heart.
+export component NowHeart inherits HeartButton {
+    liked: State.np-liked;
+    places: State.np-places;
+    waiting: State.np-like-waiting;
+    clicked => { State.like-current(); }
+}
+
+// ------------------------------------------------------------------ Lyrics & queue
+export component LyricsPanel inherits Rectangle {
+    property <length> line-h: 64px;
+    clip: true;
+    if State.lyrics.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: 10px;
+        HorizontalLayout { alignment: center; Icon { source: Icons.lyrics; width: 36px; height: 36px; tint: Theme.text-3; } }
+        Text { text: State.lyrics-status; color: Theme.text-2; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; }
+    }
+    // synced: the column follows the song on a soft spring
+    if State.lyrics.length > 0 && State.lyrics-synced: Rectangle {
+        property <length> target: parent.height * 0.36 - max(0, State.lyric-index) * root.line-h;
+        y: target;
+        animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.12); }
+        height: State.lyrics.length * root.line-h;
+        for l[i] in State.lyrics: Tap {
+            y: i * root.line-h;
+            height: root.line-h;
+            clicked => { State.lyric-seek(l.ms); }
+            Text {
+                x: 6px;
+                width: parent.width - 12px;
+                height: root.line-h;
+                text: l.text == "" ? "♪" : l.text;
+                font-family: Theme.display-font;
+                font-size: Skin.now.face == Face.llama ? 20px : 22px;
+                font-weight: Skin.glass ? 750 : Skin.type.section-weight;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: State.lyrics-rtl ? right : left;
+                color: Theme.text;
+                opacity: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.28 : 0.45;
+                transform-scale: i == State.lyric-index ? 1.0 : 0.94;
+                transform-origin: { x: State.lyrics-rtl ? self.width : 0px, y: self.height / 2 };
+                animate opacity { duration: 380ms; }
+                animate transform-scale { duration: Motion.full ? 520ms : 0ms; easing: spring(0.2); }
+            }
+        }
+    }
+    // plain lyrics: scrollable
+    if State.lyrics.length > 0 && !State.lyrics-synced: Flickable {
+        content-height: plain.preferred-height + 40px;
+        plain := VerticalLayout {
+            spacing: 10px;
+            for l in State.lyrics: Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
+        }
+    }
+}
+
+export component QueuePanel inherits Rectangle {
+    // Dragging a song to another place, by the grip at its end: the row follows the pointer
+    // (`ghost`), the ones it passes make room, and near an edge the list scrolls.
+    property <int> from: -1;
+    property <length> at;     // the pointer, in the list
+    property <length> held;   // where on the row it took hold
+    property <int> to: clamp(round((root.at - root.held) / 56px), 0, State.queue-rows.length - 1);
+    changed to => { if root.from >= 0 { State.haptic(0); } }
+    // Another song began, or the queue changed: what's held isn't where it was.
+    property <[Row]> rows: State.queue-rows;
+    changed rows => { root.from = -1; }
+    VerticalLayout {
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text { text: "Up next"; color: Theme.text; font-size: 19px; font-weight: 750; font-family: Theme.display-font; horizontal-stretch: 1; vertical-alignment: center; }
+            if State.queue-rows.length > 0 && State.np-full-control: ActionButton { text: "Clear"; height: 34px; clicked => { State.queue-clear(); } }
+        }
+        if State.queue-note != "": Text { text: State.queue-note; color: Theme.text-3; font-size: 13px; wrap: word-wrap; }
+        list := Flickable {
+            vertical-stretch: 1;
+            interactive: root.from < 0;
+            content-height: ql.preferred-height + 20px;
+            ql := VerticalLayout {
+                alignment: start;
+                for r[i] in State.queue-rows: Rectangle {
+                    height: 56px;
+                    property <bool> shown: false;
+                    init => { self.shown = true; }
+                    opacity: shown ? 1 : 0;
+                    animate opacity { duration: 280ms; delay: min(i, 12) * Motion.stagger; easing: ease-out; }
+                    // Its own double click plays it (the row's handler routes "queue" rows).
+                    TrackRow {
+                        x: parent.shown ? 0px : 16px;
+                        animate x { duration: Motion.sheet; delay: min(i, 12) * Motion.stagger; easing: spring(0.15); }
+                        y: root.from < 0 || i == root.from ? 0px : i > root.from && i <= root.to ? -56px : i < root.from && i >= root.to ? 56px : 0px;
+                        // (Let go, the rows are in their new places at once.)
+                        animate y { duration: root.from >= 0 ? Motion.track : 0ms; easing: ease-out; }
+                        width: parent.width - (State.queue-can-move ? 34px : 0px);
+                        opacity: i == root.from ? 0 : 1;
+                        data: r;
+                        show-album: false;
+                    }
+                    if State.queue-can-move: TouchArea {
+                        x: parent.width - self.width;
+                        width: State.touch ? 44px : 34px;
+                        mouse-cursor: self.pressed ? grabbing : grab;
+                        accessible-role: button;
+                        accessible-label: "Move " + r.title;
+                        // (By keyboard or a screen reader: a step down or up.)
+                        accessible-action-increment => { if i < State.queue-rows.length - 1 { State.queue-move(i, i + 1); } }
+                        accessible-action-decrement => { if i > 0 { State.queue-move(i, i - 1); } }
+                        pointer-event(e) => {
+                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                                root.held = self.mouse-y;
+                                root.at = i * 56px + self.mouse-y;
+                                root.from = i;
+                                State.haptic(1);
+                            } else if e.kind == PointerEventKind.up && root.from == i {
+                                root.from = -1;
+                                if root.to != i { State.queue-move(i, root.to); }
+                            } else if e.kind == PointerEventKind.cancel {
+                                root.from = -1;
+                            }
+                        }
+                        moved => { root.at = i * 56px + self.mouse-y; }
+                        Icon {
+                            x: parent.width - self.width - 8px;
+                            y: (parent.height - self.height) / 2;
+                            width: 18px;
+                            height: 18px;
+                            source: Icons.grip;
+                            tint: parent.has-hover || State.touch ? Theme.text-2 : Theme.text-3;
+                        }
+                    }
+                }
+            }
+            if root.from >= 0 && root.from < State.queue-rows.length: ghost := Rectangle {
+                y: clamp(root.at - root.held, 0px, (State.queue-rows.length - 1) * 56px);
+                height: 56px;
+                border-radius: Skin.glass ? 12px : Skin.r-row;
+                background: !Skin.glass ? Skin.tone.fly.top.with-alpha(1) : Theme.dark ? #2b2e3a : #ffffff;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 5px;
+                drop-shadow-color: #00000059;
+                TrackRow { x: 0px; width: parent.width - 34px; data: State.queue-rows[root.from]; show-album: false; }
+                Icon { x: parent.width - self.width - 8px; y: (parent.height - self.height) / 2; width: 18px; height: 18px; source: Icons.grip; tint: Theme.text; }
+                Timer {
+                    property <length> top: root.at + list.content-y;
+                    property <length> step: self.top < 44px ? 9px : self.top > list.height - 44px ? -9px : 0px;
+                    interval: 16ms;
+                    running: self.step != 0px;
+                    triggered => {
+                        // (The pointer stays where it is while the list moves under it.)
+                        root.at -= clamp(list.content-y + self.step, min(0px, list.height - list.content-height), 0px) - list.content-y;
+                        list.content-y = clamp(list.content-y + self.step, min(0px, list.height - list.content-height), 0px);
+                    }
+                }
+            }
+        }
+    }
+}

@@ -7,12 +7,12 @@ import { Theme, Icons, Motion } from "theme.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
 import { PlateView, Preview } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassSwitch, GlassField, GlassScrollEdges, GlassProgressiveBlur, GlassSlider, Tap, GlassMath } from "glass.slint";
-import { ContentCard, Icon, Artwork, PlayButton, ActionButton, TrackRow, CardTile, QuickTile, CardRow, SectionTitle, Notice, Spinner, SkeletonRow, SkeletonRows, Shimmer, EmptyState, StatusPill } from "components.slint";
+import { ContentCard, Icon, Artwork, PlayButton, ActionButton, RoundIcon, TrackRow, CardTile, QuickTile, CardRow, SectionTitle, Notice, Spinner, SkeletonRow, SkeletonRows, Shimmer, EmptyState, StatusPill } from "components.slint";
 
 // Room under every page for the floating player bar (on a phone, also for
 // the navigation bar beneath it and the gesture bar).
 global Page {
-    out property <length> bottom: !Skin.glass ? Skin.foot : State.phone ? State.safe-bottom + 190px : 120px;
+    out property <length> bottom: State.phone ? State.dock + 24px : !Skin.glass ? Skin.foot : 120px;
     out property <length> side: State.width-class == 0 ? 22px : 34px;
 }
 
@@ -31,6 +31,8 @@ component PageHeader inherits HorizontalLayout {
     spacing: 14px;
     // The window's buttons sit at the end of this line (see WindowControls).
     padding-right: Skin.glass ? max(0px, State.chrome-right - Page.side) : 0px;
+    // (A phone: its way back.)
+    if State.phone && State.can-back: VerticalLayout { alignment: center; padding-left: -10px; padding-right: -8px; RoundIcon { label: "Back"; icon: Icons.back; clicked => { State.haptic(0); State.back(); } } }
     VerticalLayout {
         horizontal-stretch: 1;
         min-width: 0px;
@@ -142,7 +144,7 @@ component SkeletonGrid inherits VerticalLayout {
 
 // ------------------------------------------------------------------ Home
 // The hero's "Sign in" button.
-component ConnectButton inherits GlassButton {
+export component ConnectButton inherits GlassButton {
     height: 42px;
     text: State.login-label;
     tint: Theme.accent;
@@ -155,7 +157,7 @@ component ConnectButton inherits GlassButton {
 
 // A phone's two ways in: Spotify's page here, or the code Liquify shows on a computer
 // that's signed in already (no password; Google accounts too).
-component PhoneSignIn inherits VerticalLayout {
+export component PhoneSignIn inherits VerticalLayout {
     spacing: 10px;
     ConnectButton { height: 46px; }
     GlassButton {
@@ -171,7 +173,7 @@ component PhoneSignIn inherits VerticalLayout {
 // at its own size as a true curve, and every bulb sits on its swag's curve: it looks the
 // same at any window size. The bulbs twinkle with the winter clock (still, and lit,
 // when the snow doesn't fall).
-component ChristmasLights inherits Rectangle {
+export component ChristmasLights inherits Rectangle {
     // Drawn into a layer of its own, kept while nothing in it changes: the snow moves 60
     // times a second, the bulbs only 4 (State.winter-slow). Measured on the phone: the
     // lights redrawn with every snow frame were 13 % of its work. (Not while the page's width
@@ -1666,7 +1668,7 @@ component SectionHeader inherits HorizontalLayout {
     in property <string> title;
     spacing: 12px;
     height: 48px;
-    GlassButton { y: 2px; width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.back; icon-size: 19px; label: "Settings"; clicked => { State.settings-list = true; } }
+    VerticalLayout { alignment: center; padding-left: -10px; padding-right: -8px; RoundIcon { label: "Settings"; icon: Icons.back; clicked => { State.haptic(0); State.settings-list = true; } } }
     Text { text: root.title; color: Theme.text; font-family: Theme.display-font; font-size: 28px; font-weight: Skin.glass ? 800 : Skin.type.title-weight; letter-spacing: -0.6px; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
 }
 

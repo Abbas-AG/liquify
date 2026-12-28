@@ -16,6 +16,7 @@ pub(crate) mod interaction;
 mod net;
 mod nowplaying;
 mod pages;
+mod phone;
 mod themes;
 mod updates;
 pub(crate) mod visualizer;
@@ -640,6 +641,19 @@ impl Ctx {
         }
     }
 
+    /// A row's cover as it's shown (the playing song's own list of one: the player's).
+    fn row_picture(&self, list: &str, idx: usize) -> Option<slint::Image> {
+        if list == "np-current" {
+            let ui = self.ui()?;
+            let s = ui.global::<State>();
+            return s.get_np_has_art().then(|| s.get_np_art());
+        }
+        match self.lists.get(list)? {
+            ListData::Rows { model, .. } => model.row_data(idx).filter(|r| r.has_image).map(|r| r.image),
+            _ => None,
+        }
+    }
+
     pub fn card(&self, list: &str, idx: usize) -> Option<&Card> {
         match self.lists.get(list)? {
             ListData::Cards { items, .. } => items.get(idx),
@@ -967,7 +981,12 @@ impl Ctx {
         // A list (album, playlist, artist…) opening or closing slides in; tabs swap at once.
         let tab = |p: &Page| matches!(p, Page::Home | Page::Search | Page::Library | Page::Local | Page::Settings | Page::Wrapped | Page::Downloads | Page::Games);
         let slide = !(tab(&page) && tab(&self.page)) && !matches!((&page, &self.page), (Page::Liked(_), Page::Liked(_)));
-        if push && self.page != page {
+        if push && self.page != page && phone::is_place(&page) && self.ui().is_some_and(|ui| ui.global::<State>().get_phone()) {
+            // A phone's places aren't a trail: Back from any of them is Home, then out.
+            self.back = if page == Page::Home { vec![] } else { vec![Page::Home] };
+            self.fwd.clear();
+            self.page = page.clone();
+        } else if push && self.page != page {
             let prev = std::mem::replace(&mut self.page, page.clone());
             self.back.push(prev);
             if self.back.len() > 50 {
@@ -2070,6 +2089,10 @@ fn install_input_hook(ui: &AppWindow) {
         // minute, when only Liquify's start warmed it).
         if phase == PointerPhase::Down {
             prewarm_now();
+        }
+        // (A phone's sheets lie on a ground of their own, which takes the press.)
+        if s.get_phone() {
+            return;
         }
         if phase == PointerPhase::Down && ui.global::<UiHearts>().get_card_open() {
             close_card(&ui, p.x, p.y);

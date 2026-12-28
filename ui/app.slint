@@ -4,378 +4,19 @@ import { ScrollBarLook } from "std-widgets.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
 import { PlateView, NavFace, TitleFace, CaptionFace, SceneFace, PageFace, MeterFace, Meter, FrameFace, Bow, Visual, VisualPicture, VisualStrip, TaskbarFace, PaneHead, RoundArrow } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
+import { Glow, BassLight, Snowfall, SnowCap, Backdrop, DetailLight } from "scene.slint";
+import { Fmt, NowHeart, LyricsPanel, QueuePanel } from "panels.slint";
 import { CoverNow, CoverRail, CoverSwipe, RailMotion } from "covers.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
 import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage, DownloadsPage } from "pages.slint";
 
 import { Hearts, HeartButton, HeartTip, HeartCard } from "hearts.slint";
 
+import { PhoneShell } from "phone.slint";
 import { Games, GamesPage, KeysSheet } from "games.slint";
 import { Jam, JamSheet, JamPerson, JamChip } from "jam.slint";
 
 export { State, Theme, Icons, Looks, Skin, Face, Visual, Hearts, Games, Jam, JamPerson }
-
-global Fmt {
-    public pure function time(ms: int) -> string {
-        if ms < 0 { return "0:00"; }
-        let s = floor(ms / 1000);
-        let m = floor(s / 60);
-        let r = mod(s, 60);
-        // (As the lists write it: 1:21:05.)
-        let h = floor(m / 60);
-        let n = mod(m, 60);
-        return (h > 0 ? h + ":" + (n < 10 ? "0" : "") : "") + n + ":" + (r < 10 ? "0" : "") + r;
-    }
-}
-
-// ------------------------------------------------------------------ Light
-// A soft round light. Slint sizes a circle gradient to the farthest corner
-// of its box, so on a box wider than tall the light hadn't faded out yet at
-// the top and bottom edges and was cut off there: a straight line across
-// the window's blurred backdrop. These are squares, and every glow ends by
-// 68 % of the corner distance (inside the square), on an eased curve
-// ((1 - u²)³) so there's no visible ring where it ends either.
-global Light {
-    public pure function glow(c: color, a: float) -> brush {
-        return @radial-gradient(circle,
-            c.with-alpha(a) 0%, c.with-alpha(a * 0.953) 8.5%, c.with-alpha(a * 0.824) 17%,
-            c.with-alpha(a * 0.634) 25.5%, c.with-alpha(a * 0.422) 34%, c.with-alpha(a * 0.226) 42.5%,
-            c.with-alpha(a * 0.084) 51%, c.with-alpha(a * 0.013) 59.5%, c.with-alpha(0) 68%);
-    }
-}
-
-component Glow inherits Rectangle {
-    in property <length> cx;
-    in property <length> cy;
-    in property <length> size;
-    in property <color> light;
-    in property <float> strength;
-    in property <duration> fade: 1100ms;
-    property <color> c: root.light;
-    animate c { duration: root.fade; }
-    x: cx - size / 2;
-    y: cy - size / 2;
-    width: size;
-    height: size;
-    visible: strength > 0.002;
-    background: Light.glow(c, strength);
-}
-
-// The bass visualizer's light: the artwork's colour swelling with the bass,
-// over the backdrop (outside its cached layer: only this redraws per beat).
-component BassLight inherits Rectangle {
-    in property <length> cx;
-    in property <length> cy;
-    in property <length> size;
-    in property <float> strength: 1.0;
-    property <float> b: State.s-bass-viz && Motion.full ? State.bass : 0;
-    visible: b > 0.01 && Skin.glass;
-    Glow {
-        cx: root.cx;
-        cy: root.cy;
-        size: root.size * (0.82 + 0.34 * root.b);
-        light: State.accent;
-        strength: (Theme.dark ? 0.34 : 0.24) * root.b * root.strength;
-        fade: 0ms;
-    }
-}
-
-// ------------------------------------------------------------------ Snow
-// Liquify Frozen: snow falling behind the glass, in depth. Far flakes are small, dim, slow
-// and twinkle; nearer ones bigger and softer; the nearest are out of focus (wide, faint
-// bokeh), and a few are real six-armed crystals turning as they fall. One wind moves them
-// all, in slow gusts, the near ones further (parallax), and every flake also sways on its
-// own. One clock drives it (`t`, seconds) from a timer at 60 frames a second; nothing runs
-// with Reduce Motion or the snowfall off. It settles out 20 s after the last touch or
-// pointer move (State.snow-awake) and falls again with the next: each frame redraws the
-// whole window (measured on the phone at 30 fps: 15.9 % of a core while it falls), so a
-// window nobody touches costs nothing. Every flake's place is a function of the clock and
-// its index (no state per flake).
-component Snowfall inherits Rectangle {
-    in property <int> count: State.phone ? 52 : 96;
-    in property <int> crystals: State.phone ? 7 : 12;
-    property <bool> on: State.frozen && State.snowfall && Motion.full && !State.mini-mode;
-    property <float> t;
-    // The wind: two slow swells (~11 s and ~32 s), as a sideways shift of every flake.
-    property <length> wind: 64px * (Math.sin(root.t * 0.09 * 360deg) * 0.62 + Math.sin((root.t * 0.031 * 360 + 40) * 1deg) * 0.38);
-    clip: true;
-    opacity: State.snow-awake ? 1 : 0;
-    animate opacity { duration: 1400ms; easing: ease-in-out; }
-    visible: on && self.opacity > 0;
-    // The full player lies over the page: nothing falls beneath it.
-    in property <bool> covered;
-    property <bool> falling: root.on && root.opacity > 0 && !root.covered;
-    function step() {
-        root.t = animation-tick() / 1ms / 1000;
-        State.winter-t = root.t;
-        if floor(root.t * 4) / 4 != State.winter-slow { State.winter-slow = floor(root.t * 4) / 4; }
-    }
-    Timer { interval: 16ms; running: root.falling && !State.viz-running; triggered => { root.step(); } }
-    // While the bass visualizer pulses, the snow moves with its steps: two clocks side by side
-    // drew the whole window twice as often on a screen faster than 60 Hz.
-    property <int> viz-step: State.viz-step;
-    changed viz-step => { if root.falling && State.viz-running { root.step(); } }
-    // (Every flake is a small ready-made picture the graphics chip scales: gradients with
-    // more stops cost the renderer a texture each, every frame. Measured on the phone at
-    // 60 fps: gradients 59.6 % of a core.)
-    for i in root.count: Image {
-        // Fixed per flake: fractions spread evenly (golden-ratio steps) and depth 0..3.
-        property <float> a: Math.mod(i * 0.6180339, 1);
-        property <float> b: Math.mod(i * 0.7548777 + 0.31, 1);
-        property <float> c: Math.mod(i * 0.5698403 + 0.67, 1);
-        property <int> depth: Math.mod(i, 9) < 4 ? 0 : Math.mod(i, 9) < 7 ? 1 : Math.mod(i, 9) < 8 ? 2 : 3;
-        property <length> d: (depth == 0 ? 4px : depth == 1 ? 6.5px : depth == 2 ? 10.5px : 22px) * (0.75 + 0.5 * b);
-        property <float> speed: (depth == 0 ? 16 : depth == 1 ? 30 : depth == 2 ? 48 : 70) * (0.8 + 0.4 * c);   // px per second
-        property <float> parallax: depth == 0 ? 0.3 : depth == 1 ? 0.6 : depth == 2 ? 1.0 : 1.45;
-        property <length> span: root.height + 60px;
-        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 30px;
-        property <length> sway: (depth == 0 ? 7px : depth == 1 ? 14px : depth == 2 ? 24px : 34px) * Math.sin((root.t * (0.3 + 0.4 * b) * 360 + a * 360) * 1deg);
-        // Far flakes catch the light now and then.
-        property <float> twinkle: depth == 0 ? 0.72 + 0.28 * Math.sin((root.t * (1.1 + 1.6 * c) * 360 + b * 360) * 1deg) : 1;
-        x: Math.mod((a * (root.width + 80px) + sway + root.wind * parallax) / 1px, (root.width + 80px) / 1px) * 1px - 40px;
-        y: fall;
-        width: d;
-        height: d;
-        opacity: (depth == 0 ? 0.55 : depth == 1 ? 0.85 : depth == 2 ? 0.95 : 0.9) * twinkle;
-        // Soft-edged: a bright core fading out (ui/icons/flake-soft.png). The out-of-focus
-        // ones as a lens shows them (bokeh): a faint body and a brighter rim.
-        source: depth == 3 ? @image-url("icons/flake-bokeh.png") : @image-url("icons/flake-soft.png");
-        image-rendering: smooth;
-        // Light: blue-grey flakes, white wouldn't show.
-        colorize: Theme.dark ? transparent : #9dbcdc;
-    }
-    // A few real crystals, near, turning as they fall, each with a soft glow.
-    for j in root.crystals: Rectangle {
-        property <float> a: Math.mod(j * 0.381966 + 0.13, 1);
-        property <float> b: Math.mod(j * 0.7548777 + 0.52, 1);
-        property <float> c: Math.mod(j * 0.5698403 + 0.21, 1);
-        property <length> d: (State.phone ? 20px : 22px) * (0.75 + 0.6 * b);
-        property <float> speed: 36 * (0.75 + 0.5 * c);
-        property <length> span: root.height + 80px;
-        property <length> fall: Math.mod(c * span / 1px + root.t * speed, span / 1px) * 1px - 40px;
-        property <length> sway: 22px * Math.sin((root.t * (0.25 + 0.3 * b) * 360 + a * 360) * 1deg);
-        x: Math.mod((a * (root.width + 80px) + sway + root.wind * 1.15) / 1px, (root.width + 80px) / 1px) * 1px - 40px;
-        y: fall;
-        width: d;
-        height: d;
-        // On each picture, not on this group: a group's own opacity renders it into a
-        // layer of its own, every frame.
-        property <float> glint: (Theme.dark ? 0.92 : 1) * (0.8 + 0.2 * Math.sin((root.t * 0.4 * 360 + b * 360) * 1deg));
-        Image {
-            opacity: parent.glint;
-            x: -parent.width * 0.4;
-            y: -parent.height * 0.4;
-            width: parent.width * 1.8;
-            height: parent.height * 1.8;
-            source: @image-url("icons/flake-glow.png");
-            image-rendering: smooth;
-            colorize: Theme.dark ? transparent : #7fa6cc;
-        }
-        Image {
-            width: parent.width;
-            height: parent.height;
-            opacity: parent.glint;
-            // A picture rendered once (128 px): an SVG is drawn again at each size, and a
-            // turning picture changes size every frame (measured: half the phone's CPU).
-            source: @image-url("icons/snowflake.png");
-            image-rendering: smooth;
-            rotation-angle: (root.t * (b < 0.5 ? -1 : 1) * (14 + 22 * c) + a * 360) * 1deg;
-            colorize: Theme.dark ? transparent : #8fb0d4;
-        }
-    }
-}
-
-// Liquify Frozen: a drift of snow settled along a glass card's top edge. Soft mounds
-// of uneven height, overlapping into one ridge over the straight part of the edge (lower
-// towards the ends, none on the rounded corners), white on top and shaded blue-grey
-// underneath, a faint shadow on the glass, and a couple of glints that catch the light.
-// Each mound is a smooth filled curve drawn at its own pixel size: it looks the same at
-// any width.
-export component SnowCap inherits Rectangle {
-    // Drawn as it is (no cached layer: a layer is a texture, and resampled under the bar's
-    // transforms it looked pixelated): a strip of snow along the straight top edge, soft
-    // mounds on it, a blurred shadow beneath, and a few glints.
-    in property <length> radius: 26px;
-    property <length> inset: root.radius * 0.72;
-    property <length> span: max(0px, root.width - root.inset * 2);
-    property <int> n: max(3, round(root.span / 120px));
-    property <length> step: root.span / root.n;
-    visible: State.frozen && root.span > 80px;
-    height: 0px;
-    // The snow's weight on the glass: one soft shadow under the whole strip.
-    Rectangle {
-        x: root.inset + 4px;
-        y: 1px;
-        width: root.span - 8px;
-        height: 3px;
-        border-radius: 1.5px;
-        background: #0b17300a;
-        drop-shadow-blur: 5px;
-        drop-shadow-offset-y: 1.5px;
-        drop-shadow-color: #0b173042;
-    }
-    // The strip itself, hugging the edge.
-    Rectangle {
-        x: root.inset;
-        y: -2px;
-        width: root.span;
-        height: 5px;
-        border-radius: 2.5px;
-        background: @linear-gradient(180deg, #ffffff 0%, #f2f7fd 55%, #d9e6f3 100%);
-    }
-    // Mounds: wide, low, overlapping, each a smooth bell (flat where it meets the strip).
-    for i in root.n: Path {
-        property <float> f: Math.mod(i * 0.6180339 + 0.2, 1);
-        property <bool> edge: i == 0 || i == root.n - 1;
-        property <length> w: root.step * (self.edge ? 1.2 : 1.9);
-        property <length> hh: (self.edge ? 4px : 5px + 5px * self.f) + 2px;
-        property <float> ww: self.w / 1px;
-        property <float> h: self.hh / 1px;
-        x: clamp(root.inset + (i + 0.5) * root.step - self.w / 2, root.inset, root.inset + root.span - self.w);
-        y: -self.hh + 1px;
-        width: self.w;
-        height: self.hh;
-        viewbox-width: self.ww;
-        viewbox-height: self.h;
-        fill: @linear-gradient(180deg, #ffffff 0%, #f8fbff 50%, #e6eef8 100%);
-        commands: "M 0 " + self.h + " C " + self.ww * 0.28 + " " + self.h + " " + self.ww * 0.3 + " 0 " + self.ww * 0.5 + " 0 C " + self.ww * 0.7 + " 0 " + self.ww * 0.72 + " " + self.h + " " + self.ww + " " + self.h + " Z";
-    }
-    // Light along the crest.
-    Rectangle {
-        x: root.inset + 6px;
-        y: -1.5px;
-        width: root.span - 12px;
-        height: 1px;
-        background: @linear-gradient(90deg, #ffffff00 0%, #ffffffb3 30%, #ffffffb3 70%, #ffffff00 100%);
-    }
-    // glints: light catching the snow's crust, twinkling with the winter clock
-    for g in 3: Rectangle {
-        property <int> at: Math.mod(g * 2 + 1, root.n);
-        property <float> f: Math.mod(at * 0.6180339 + 0.2, 1);
-        property <float> beat: 0.5 + 0.5 * Math.sin((State.winter-slow * (90 + g * 35) + g * 120) * 1deg);
-        x: root.inset + (at + 0.42 + 0.16 * f) * root.step;
-        y: -(5px + 5px * f) - 1px;
-        width: 2px;
-        height: 2px;
-        border-radius: 1px;
-        background: #ffffff;
-        opacity: 0.3 + 0.7 * self.beat;
-        drop-shadow-blur: 3px;
-        drop-shadow-color: #ffffffcc;
-    }
-}
-
-// ------------------------------------------------------------------ Backdrop
-// Light from the artwork: two pre-blurred 256 px textures cross-faded and
-// scaled by the GPU, an accent glow, a legibility veil and a faint grain
-// that dithers the gradients. Static unless the track changes, so a still
-// window costs nothing.
-component Backdrop inherits Rectangle {
-    in property <float> intensity: 1.0;
-    property <length> big: max(self.width, self.height);
-    // Drawn once into a layer and reused: its six or seven window-sized
-    // fills (gradients, glows, the artwork, the veil, the grain) were
-    // redrawn every frame anything moved, most of a phone's GPU time. The
-    // layer is drawn again only when something in it changes.
-    cache-rendering-hint: true;
-    background: State.translucent ? Theme.base.with-alpha(!Skin.glass ? 0 : 0.55) : Theme.base;
-    animate background { duration: Skin.glass ? Motion.slow-fade : 0ms; }
-    in property <bool> stage;
-    in property <length> taken;
-    if !Skin.glass: SceneFace { face: Skin.scene; tone: Skin.tone; stage: root.stage; taken: root.taken; }
-    // default light when nothing is playing
-    Rectangle {
-        opacity: State.bg-has-art ? 0 : 1;
-        visible: self.opacity > 0 && Skin.glass;
-        animate opacity { duration: Motion.slow-fade; }
-        background: State.frozen
-            ? (Theme.dark
-                ? @linear-gradient(165deg, #0a1730 0%, #10294f 42%, #0b2236 78%, #07131f 100%)
-                : @linear-gradient(165deg, #e6f1ff 0%, #f3f8ff 45%, #e2f1fb 100%))
-            : Theme.dark
-            ? @linear-gradient(135deg, #1b2250 0%, #2b1742 48%, #0d2a3b 100%)
-            : @linear-gradient(135deg, #dfe4ff 0%, #f1e3ff 48%, #dff3fb 100%);
-        Glow { cx: parent.width * 0.25; cy: parent.height * 0.15; size: root.big * 0.8; light: State.frozen ? (Theme.dark ? #5fb4ff : #9fd4ff) : Theme.dark ? #6d7dff : #8b9cff; strength: 0.33; }
-        Glow { cx: parent.width * 0.85; cy: parent.height * 0.8; size: root.big * 0.74; light: State.frozen ? #7ff0d6 : #c05cff; strength: State.frozen ? 0.14 : 0.2; }
-        // (Frozen) a low moon of cold light behind it all
-        if State.frozen: Glow { cx: parent.width * 0.72; cy: parent.height * 0.12; size: root.big * 0.42; light: #eaf6ff; strength: Theme.dark ? 0.16 : 0.1; }
-    }
-    Image {
-        width: parent.width;
-        height: parent.height;
-        source: State.bg-a;
-        image-fit: cover;
-        image-rendering: smooth;
-        opacity: State.bg-has-art && State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
-        visible: self.opacity > 0 && Skin.glass;
-        animate opacity { duration: 1100ms; easing: ease-in-out; }
-    }
-    Image {
-        width: parent.width;
-        height: parent.height;
-        source: State.bg-b;
-        image-fit: cover;
-        image-rendering: smooth;
-        opacity: State.bg-has-art && !State.bg-show-a ? root.intensity * (State.translucent ? 0.7 : 1) : 0;
-        visible: self.opacity > 0 && Skin.glass;
-        animate opacity { duration: 1100ms; easing: ease-in-out; }
-    }
-    // the light source the glass picks up
-    Glow { cx: parent.width * 0.2; cy: parent.height * 0.05; size: root.big * 0.8; light: State.accent; strength: !Skin.glass ? 0 : Theme.dark ? 0.24 : 0.18; }
-    // legibility veil (an eased ramp: a kink in it showed as a band)
-    Rectangle {
-        visible: Skin.glass;
-        background: Theme.dark
-            ? @linear-gradient(180deg, #00000014 0%, #0000001c 20%, #0000002d 40%, #00000044 60%, #0000005f 80%, #00000080 100%)
-            : @linear-gradient(180deg, #ffffff8c 0%, #ffffff95 20%, #ffffffa0 40%, #ffffffac 60%, #ffffffb9 80%, #ffffffc7 100%);
-    }
-    @children
-    Image {
-        width: parent.width;
-        height: parent.height;
-        visible: Skin.glass || Skin.scene == Face.panes || Skin.scene == Face.tiles || (Skin.scene == Face.hills && root.stage);
-        source: State.grain;
-        horizontal-tiling: repeat;
-        vertical-tiling: repeat;
-    }
-}
-
-// The open album's or playlist's light: a wash of the cover's colour from
-// the top and a glow behind the cover. It lies under the whole window, so
-// the sidebar's glass picks it up too; inside the page it was cut off at
-// the page's edge, a hard line beside the sidebar.
-component DetailLight inherits Rectangle {
-    in property <length> page-x;
-    in property <bool> shown;
-    property <float> k: shown ? 1 : 0;
-    animate k { duration: 320ms; easing: ease-out; }
-    property <bool> narrow: State.width-class == 0;
-    property <length> header-h: narrow ? 430px : 320px;
-    property <length> art: narrow ? 190px : 240px;
-    property <length> side: narrow ? 22px : 34px;
-    property <length> top: -State.d-scrolled;
-    property <color> tint: State.d-tint;
-    animate tint { duration: Motion.slow-fade; }
-    visible: k > 0.002 && top > -header-h - 260px && Skin.glass;
-    Rectangle {
-        y: root.top - 40px;
-        height: root.header-h + 100px;
-        background: @linear-gradient(180deg,
-            root.tint.with-alpha((Theme.dark ? 0.62 : 0.32) * root.k) 0%,
-            root.tint.with-alpha((Theme.dark ? 0.40 : 0.22) * root.k) 25%,
-            root.tint.with-alpha((Theme.dark ? 0.22 : 0.12) * root.k) 55%,
-            root.tint.with-alpha((Theme.dark ? 0.08 : 0.04) * root.k) 80%,
-            root.tint.with-alpha(0) 100%);
-    }
-    Glow {
-        cx: root.page-x + root.side + root.art / 2 + 46px;
-        cy: root.top + 34px + root.art / 2 - 4px;
-        size: 660px;
-        light: State.d-glow;
-        fade: Motion.slow-fade;
-        strength: (Theme.dark ? 0.42 : 0.3) * root.k;
-    }
-}
 
 // ------------------------------------------------------------------ Sidebar
 component NavItem inherits Rectangle {
@@ -424,26 +65,6 @@ component NavItem inherits Rectangle {
             }
         }
     }
-}
-
-// A phone's navigation: the sidebar's places in a floating glass bar along
-// the bottom. It is the glass tabs with icons, so it behaves like them: a
-// tap goes there, and holding and dragging slides the lens across with a
-// jelly trail, landing where it's let go.
-component PhoneNav inherits GlassTabs {
-    labels: ["Home", "Search", "Library", "Local", "Settings"];
-    values: ["home", "search", "library", "local", "settings"];
-    icons: [Icons.home, Icons.search, Icons.library, Icons.local, Icons.settings];
-    captions: true;
-    current: State.page;
-    item-min: 56px;
-    icon-size: 21px;
-    elevated: true;
-    picked(v) => {
-        if v == "settings" { State.settings-list = true; }
-        State.navigate(v);
-    }
-    repicked(v) => { if v == "settings" { State.settings-list = true; } }
 }
 
 component Sidebar inherits Rectangle {
@@ -734,14 +355,6 @@ component VolumeHover inherits Rectangle {
     btn := TouchArea {
         ToolbarButton { ground: root.ground; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
     }
-}
-
-// The song playing: its heart.
-component NowHeart inherits HeartButton {
-    liked: State.np-liked;
-    places: State.np-places;
-    waiting: State.np-like-waiting;
-    clicked => { State.like-current(); }
 }
 
 component PlayerBar inherits Rectangle {
@@ -1049,160 +662,6 @@ component PlayerBar inherits Rectangle {
         height: 2px;
         border-radius: 1px;
         background: Skin.now.face == Face.apples ? Skin.tone.spot : Theme.accent;
-    }
-}
-
-// ------------------------------------------------------------------ Lyrics & queue
-component LyricsPanel inherits Rectangle {
-    property <length> line-h: 64px;
-    clip: true;
-    if State.lyrics.length == 0: VerticalLayout {
-        alignment: center;
-        spacing: 10px;
-        HorizontalLayout { alignment: center; Icon { source: Icons.lyrics; width: 36px; height: 36px; tint: Theme.text-3; } }
-        Text { text: State.lyrics-status; color: Theme.text-2; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; }
-    }
-    // synced: the column follows the song on a soft spring
-    if State.lyrics.length > 0 && State.lyrics-synced: Rectangle {
-        property <length> target: parent.height * 0.36 - max(0, State.lyric-index) * root.line-h;
-        y: target;
-        animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.12); }
-        height: State.lyrics.length * root.line-h;
-        for l[i] in State.lyrics: Tap {
-            y: i * root.line-h;
-            height: root.line-h;
-            clicked => { State.lyric-seek(l.ms); }
-            Text {
-                x: 6px;
-                width: parent.width - 12px;
-                height: root.line-h;
-                text: l.text == "" ? "♪" : l.text;
-                font-family: Theme.display-font;
-                font-size: Skin.now.face == Face.llama ? 20px : 22px;
-                font-weight: Skin.glass ? 750 : Skin.type.section-weight;
-                wrap: word-wrap;
-                overflow: elide;
-                vertical-alignment: center;
-                horizontal-alignment: State.lyrics-rtl ? right : left;
-                color: Theme.text;
-                opacity: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.28 : 0.45;
-                transform-scale: i == State.lyric-index ? 1.0 : 0.94;
-                transform-origin: { x: State.lyrics-rtl ? self.width : 0px, y: self.height / 2 };
-                animate opacity { duration: 380ms; }
-                animate transform-scale { duration: Motion.full ? 520ms : 0ms; easing: spring(0.2); }
-            }
-        }
-    }
-    // plain lyrics: scrollable
-    if State.lyrics.length > 0 && !State.lyrics-synced: Flickable {
-        content-height: plain.preferred-height + 40px;
-        plain := VerticalLayout {
-            spacing: 10px;
-            for l in State.lyrics: Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
-        }
-    }
-}
-
-component QueuePanel inherits Rectangle {
-    // Dragging a song to another place, by the grip at its end: the row follows the pointer
-    // (`ghost`), the ones it passes make room, and near an edge the list scrolls.
-    property <int> from: -1;
-    property <length> at;     // the pointer, in the list
-    property <length> held;   // where on the row it took hold
-    property <int> to: clamp(round((root.at - root.held) / 56px), 0, State.queue-rows.length - 1);
-    changed to => { if root.from >= 0 { State.haptic(0); } }
-    // Another song began, or the queue changed: what's held isn't where it was.
-    property <[Row]> rows: State.queue-rows;
-    changed rows => { root.from = -1; }
-    VerticalLayout {
-        spacing: 10px;
-        HorizontalLayout {
-            spacing: 8px;
-            Text { text: "Up next"; color: Theme.text; font-size: 19px; font-weight: 750; font-family: Theme.display-font; horizontal-stretch: 1; vertical-alignment: center; }
-            if State.queue-rows.length > 0 && State.np-full-control: ActionButton { text: "Clear"; height: 34px; clicked => { State.queue-clear(); } }
-        }
-        if State.queue-note != "": Text { text: State.queue-note; color: Theme.text-3; font-size: 13px; wrap: word-wrap; }
-        list := Flickable {
-            vertical-stretch: 1;
-            interactive: root.from < 0;
-            content-height: ql.preferred-height + 20px;
-            ql := VerticalLayout {
-                alignment: start;
-                for r[i] in State.queue-rows: Rectangle {
-                    height: 56px;
-                    property <bool> shown: false;
-                    init => { self.shown = true; }
-                    opacity: shown ? 1 : 0;
-                    animate opacity { duration: 280ms; delay: min(i, 12) * Motion.stagger; easing: ease-out; }
-                    // Its own double click plays it (the row's handler routes "queue" rows).
-                    TrackRow {
-                        x: parent.shown ? 0px : 16px;
-                        animate x { duration: Motion.sheet; delay: min(i, 12) * Motion.stagger; easing: spring(0.15); }
-                        y: root.from < 0 || i == root.from ? 0px : i > root.from && i <= root.to ? -56px : i < root.from && i >= root.to ? 56px : 0px;
-                        // (Let go, the rows are in their new places at once.)
-                        animate y { duration: root.from >= 0 ? Motion.track : 0ms; easing: ease-out; }
-                        width: parent.width - (State.queue-can-move ? 34px : 0px);
-                        opacity: i == root.from ? 0 : 1;
-                        data: r;
-                        show-album: false;
-                    }
-                    if State.queue-can-move: TouchArea {
-                        x: parent.width - self.width;
-                        width: State.touch ? 44px : 34px;
-                        mouse-cursor: self.pressed ? grabbing : grab;
-                        accessible-role: button;
-                        accessible-label: "Move " + r.title;
-                        // (By keyboard or a screen reader: a step down or up.)
-                        accessible-action-increment => { if i < State.queue-rows.length - 1 { State.queue-move(i, i + 1); } }
-                        accessible-action-decrement => { if i > 0 { State.queue-move(i, i - 1); } }
-                        pointer-event(e) => {
-                            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                                root.held = self.mouse-y;
-                                root.at = i * 56px + self.mouse-y;
-                                root.from = i;
-                                State.haptic(1);
-                            } else if e.kind == PointerEventKind.up && root.from == i {
-                                root.from = -1;
-                                if root.to != i { State.queue-move(i, root.to); }
-                            } else if e.kind == PointerEventKind.cancel {
-                                root.from = -1;
-                            }
-                        }
-                        moved => { root.at = i * 56px + self.mouse-y; }
-                        Icon {
-                            x: parent.width - self.width - 8px;
-                            y: (parent.height - self.height) / 2;
-                            width: 18px;
-                            height: 18px;
-                            source: Icons.grip;
-                            tint: parent.has-hover || State.touch ? Theme.text-2 : Theme.text-3;
-                        }
-                    }
-                }
-            }
-            if root.from >= 0 && root.from < State.queue-rows.length: ghost := Rectangle {
-                y: clamp(root.at - root.held, 0px, (State.queue-rows.length - 1) * 56px);
-                height: 56px;
-                border-radius: Skin.glass ? 12px : Skin.r-row;
-                background: !Skin.glass ? Skin.tone.fly.top.with-alpha(1) : Theme.dark ? #2b2e3a : #ffffff;
-                drop-shadow-blur: 18px;
-                drop-shadow-offset-y: 5px;
-                drop-shadow-color: #00000059;
-                TrackRow { x: 0px; width: parent.width - 34px; data: State.queue-rows[root.from]; show-album: false; }
-                Icon { x: parent.width - self.width - 8px; y: (parent.height - self.height) / 2; width: 18px; height: 18px; source: Icons.grip; tint: Theme.text; }
-                Timer {
-                    property <length> top: root.at + list.content-y;
-                    property <length> step: self.top < 44px ? 9px : self.top > list.height - 44px ? -9px : 0px;
-                    interval: 16ms;
-                    running: self.step != 0px;
-                    triggered => {
-                        // (The pointer stays where it is while the list moves under it.)
-                        root.at -= clamp(list.content-y + self.step, min(0px, list.height - list.content-height), 0px) - list.content-y;
-                        list.content-y = clamp(list.content-y + self.step, min(0px, list.height - list.content-height), 0px);
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1771,6 +1230,205 @@ component ContextMenu inherits Rectangle {
     }
 }
 
+// ------------------------------------------------------------------ The desktop
+// The sidebar, the pages and the player bar, with what floats over them. (A phone has a
+// shell of its own: phone.slint.)
+component DesktopShell inherits Rectangle {
+    in property <length> side-w;
+    in property <length> page-x;            // where the pages begin
+    in property <bool> collapsed;
+    in property <int> bar-class;
+    in property <float> boot;
+    in property <bool> np-covers;
+    // Tab pages visited (they stay built: see the pages below).
+    property <string> open-page: State.page;
+    property <bool> kept-home;
+    property <bool> kept-library;
+    property <bool> kept-local;
+    property <bool> kept-settings;
+    property <bool> kept-wrapped;
+    property <bool> kept-downloads;
+    property <bool> kept-search;
+    property <bool> kept-detail;
+    function keep-page(p: string) {
+        if p == "search" { root.kept-search = true; }
+        if p == "detail" { root.kept-detail = true; }
+        if p == "home" { root.kept-home = true; }
+        if p == "library" { root.kept-library = true; }
+        if p == "local" { root.kept-local = true; }
+        if p == "settings" { root.kept-settings = true; }
+        if p == "wrapped" { root.kept-wrapped = true; }
+        if p == "downloads" { root.kept-downloads = true; }
+    }
+    changed open-page => { root.keep-page(root.open-page); }
+    init => { root.keep-page(State.page); }
+    Backdrop {
+        DetailLight { page-x: content.x; shown: State.page == "detail" && !State.entering; }
+    }
+    // The bass visualizer: the light the glass picks up, and one by the player.
+    BassLight { cx: parent.width * 0.2; cy: parent.height * 0.05; size: max(parent.width, parent.height) * 0.85; }
+    BassLight { cx: parent.width * 0.75; cy: parent.height; size: max(parent.width, parent.height) * 0.7; strength: 0.7; }
+    Snowfall { covered: root.np-covers; }
+
+    // The page's title row, where nothing else takes the press, moves the window too.
+    if Skin.glass: TouchArea {
+        x: content.x;
+        width: parent.width - self.x;
+        height: 84px;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+        }
+    }
+    // ----- pages (beneath the floating glass, which refracts them)
+    if !Skin.glass: PageFace { x: content.x; y: content.y; width: content.width; height: content.height; face: Skin.scene; tone: Skin.tone; clip: true; }
+    content := Rectangle {
+        // (Another theme: beside its sidebar, under its title bar, and above the player
+        // where that isn't something floating.)
+        x: root.page-x;
+        y: Skin.glass ? State.safe-top : Skin.top;
+        width: parent.width - self.x - (Skin.glass ? 0px : Skin.border + (Skin.clear ? Skin.gap : 0px));
+        height: !Skin.glass && Skin.clear ? player-bar.y - self.y - (Skin.docked ? 0px : 10px) : parent.height - self.y - (Skin.glass ? 0px : Skin.border);
+        clip: true;
+        page := Rectangle {
+            // (Beside the Jam's panel, where there's room for both.)
+            width: parent.width - (Jam.open && parent.width >= 860px ? 404px : 0px);
+            // Tabs swap at once (as a tab bar does); opening a list or going back
+            // from one slides a little, quickly, from where it comes.
+            // (A list slides in without dimming: a dimmed page is drawn apart from the
+            // window every frame, which more than doubled each frame's cost.)
+            opacity: clamp(root.boot * 1.6 - 0.2, 0, 1);
+            y: (1 - root.boot) * 22px;
+            x: State.entering ? 20px * State.nav-dir : 0px;
+            animate opacity { duration: State.entering ? 0ms : (Motion.full ? 160ms : 0ms); easing: ease-out; }
+            animate x { duration: State.entering ? 0ms : (Motion.full ? 200ms : 0ms); easing: ease-out; }
+            // Tab pages once visited stay built, hidden, behind the open one (`kept`):
+            // building Home again took 12-16 ms, a stall the sidebar's lens showed.
+            if State.page == "home" || root.kept-home: HomePage { visible: State.page == "home"; }
+            if State.page == "search" || root.kept-search: SearchPage { visible: State.page == "search"; }
+            if State.page == "library" || root.kept-library: LibraryPage { visible: State.page == "library"; }
+            if State.page == "local" || root.kept-local: LocalPage { visible: State.page == "local"; }
+            if State.page == "detail" || root.kept-detail: DetailPage { visible: State.page == "detail"; }
+            if State.page == "settings" || root.kept-settings: SettingsPage { visible: State.page == "settings"; }
+            if State.page == "wrapped" || root.kept-wrapped: WrappedPage { visible: State.page == "wrapped"; }
+            if State.page == "games": GamesPage { }
+            if State.page == "downloads" || root.kept-downloads: DownloadsPage { visible: State.page == "downloads"; }
+        }
+    }
+
+    Sidebar {
+        x: Skin.glass ? 12px : Skin.border + Skin.gap;
+        y: Skin.glass ? 12px : Skin.top;
+        transform-origin: { x: 0px, y: self.height / 2 };
+        transform-scale: 0.92 + 0.08 * root.boot;
+        width: root.side-w;
+        height: Skin.glass ? parent.height - 24px - (root.bar-class == 0 ? 92px : 0px) : Skin.docked || root.bar-class == 0 ? player-bar.y - self.y - (Skin.docked ? 0px : Skin.gap) : parent.height - self.y - Skin.gap;
+        collapsed: root.collapsed;
+    }
+
+    player-bar := PlayerBar {
+        property <bool> across: !Skin.glass && Skin.docked;
+        x: self.across ? Skin.border : root.bar-class == 0 ? 10px : Skin.glass ? content.x + 14px : content.x;
+        width: self.across ? parent.width - 2 * self.x : root.bar-class == 0 ? parent.width - 20px : Skin.glass ? content.width - 30px : parent.width - self.x - Skin.gap;
+        height: Skin.glass ? 76px : Skin.bar-h;
+        // Always fully in the window (it used to wait below the edge until the first
+        // song, and looked cut off).
+        y: parent.height - self.height - (Skin.glass ? 14px : self.across ? Skin.border : Skin.gap);
+        animate y { duration: Motion.sheet; easing: spring(0.2); }
+        size-class: root.bar-class;
+        // The message while out of the bar's middle.
+        property <bool> toast-out: toast.liquid && toast.y + toast.height / 2 < self.y + self.height / 2 - 0.5px;
+        join-a-x: toast.x - self.x;
+        join-a-y: toast.y - self.y;
+        join-a-width: self.toast-out ? toast.width : 0px;
+        join-a-height: toast.height;
+        join-a-radius: toast.radius;
+    }
+
+    // Downloads and MP3 saves under way (ui/jobs.rs), over whichever page is open: what
+    // and how far (a hairline along its foot), and Stop.
+    GlassSurface {
+        property <bool> show: State.dl-visible;
+        part: Part.fly;
+        material: 2;
+        radius: 18px;
+        elevated: true;
+        interactive: true;
+        visible: show || self.fade > 0.01;
+        height: 36px;
+        width: min(dl-row.preferred-width, parent.width - 32px, 440px);
+        x: player-bar.x + player-bar.width - self.width - 10px;
+        y: (State.toast-visible ? toast.y : player-bar.y) - self.height - 14px;
+        fade: show ? 1 : 0;
+        transform-scale: show ? 1.0 : 0.85;
+        animate fade { duration: Motion.fade; }
+        animate transform-scale { duration: Motion.release; easing: spring(0.3); }
+        animate y { duration: Motion.release; easing: spring(0.25); }
+        // (A tap on it opens Downloads; its × stops.)
+        TouchArea { mouse-cursor: pointer; clicked => { State.navigate("downloads"); } }
+        dl-row := HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 4px;
+            spacing: 8px;
+            Icon { y: (parent.height - self.height) / 2; source: Icons.import; width: 15px; height: 15px; tint: Theme.accent; }
+            Text { text: State.dl-text; color: Theme.text-2; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
+            ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; label: "Stop"; size: 28px; icon-size: 11px; clicked => { State.dl-stop(); } }
+        }
+        Rectangle {
+            x: 16px;
+            y: parent.height - 3px;
+            height: 2px;
+            width: (parent.width - 32px) * State.dl-progress;
+            border-radius: 1px;
+            background: Theme.accent;
+            animate width { duration: Motion.release; }
+        }
+    }
+
+    // A message rises out of the player bar as a drop of its glass, joined to it by a
+    // neck that thins and parts; it sinks back in when it goes. (With Reduce
+    // Transparency it's a solid card of its own, as before.)
+    toast := GlassSurface {
+        property <bool> show: State.toast-visible;
+        property <bool> liquid: !State.reduce-transparency && Skin.glass;
+        part: Part.note;
+        property <length> full-w: min(parent.width - 60px, tl.preferred-width + 16px);
+        property <length> full-h: 46px;
+        // Inside the bar, well clear of its edges (it is part of the bar there).
+        property <length> in-w: min(self.full-w, player-bar.width - 64px);
+        property <length> in-h: max(12px, min(self.full-h, player-bar.height - 44px));
+        width: show || !liquid ? self.full-w : self.in-w;
+        height: show || !liquid ? self.full-h : self.in-h;
+        x: (parent.width - self.width) / 2;
+        y: show ? player-bar.y - self.full-h - 14px
+            : liquid ? player-bar.y + (player-bar.height - self.in-h) / 2
+            : parent.height + 10px;
+        fade: show ? 1 : 0;
+        transform-scale: show || liquid ? 1.0 : 0.9;
+        animate y { duration: Motion.full ? (show ? 620ms : 520ms) : 0ms; easing: spring(0.26); }
+        animate width, height { duration: Motion.full ? 520ms : 0ms; easing: spring(0.26); }
+        animate transform-scale { duration: Motion.release; easing: spring(0.25); }
+        // The words come once it has left the bar, and go before it sinks.
+        animate fade { duration: show ? 220ms : 120ms; delay: show && Motion.full ? 140ms : 0ms; }
+        // Its glass is drawn by the bar's (joined), or its own card.
+        material: liquid ? 0 : 2;
+        elevated: !liquid;
+        radius: min(23px, self.height / 2);
+        tl := HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 6px;
+            spacing: 8px;
+            Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: State.toast-error ? Theme.danger : Skin.now.face == Face.tonal ? Theme.note-ink : Theme.accent; }
+            Text {
+                text: State.toast; color: Theme.note-ink; font-size: 13.5px; vertical-alignment: center;
+                horizontal-stretch: 1;
+                overflow: elide;
+            }
+            if State.toast-action != "": ActionButton { y: (parent.height - self.height) / 2; height: 34px; text: State.toast-action; primary: true; clicked => { State.toast-act(); } }
+            ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; tint: Theme.note-ink; size: 34px; icon-size: 13px; clicked => { State.dismiss-toast(); } }
+        }
+    }
+}
+
 // ------------------------------------------------------------------ Window
 export component AppWindow inherits Window {
     title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Liquify Frozen";
@@ -1813,7 +1471,6 @@ export component AppWindow inherits Window {
     init => {
         State.width-class = self.width < 760px ? 0 : self.width < 1120px ? 1 : 2;
         root.full-w = self.width;
-        root.keep-page(State.page);
         State.safe-top = self.safe-area-insets.top;
         State.safe-bottom = self.safe-area-insets.bottom;
         keys.focus();
@@ -1822,11 +1479,7 @@ export component AppWindow inherits Window {
         State.safe-top = self.safe-area-insets.top;
         State.safe-bottom = self.safe-area-insets.bottom;
     }
-    // A phone: pages full width beneath the status bar; navigation in a bar
-    // along the bottom, above the gesture bar, with the player bar over it.
     property <bool> phone: State.phone;
-    property <length> nav-h: 66px;
-    property <length> nav-y: self.height - State.safe-bottom - root.nav-h - (Skin.glass || !Skin.docked ? 8px : 0px);
     // Switching to or from the mini player destroys the other layout, and
     // with it whatever had focus: hand focus back to the shortcut scope.
     property <bool> mini: State.mini-mode;
@@ -1839,6 +1492,8 @@ export component AppWindow inherits Window {
     property <length> side-full: Skin.glass ? 236px : Skin.room.side;
     property <length> side-w: collapsed ? 76px : root.side-full;
     animate side-w { duration: Motion.sheet; easing: spring(0.14); }
+    // (Another theme: beside its sidebar.)
+    property <length> page-x: Skin.glass ? root.side-w + 12px : Skin.border + root.side-w + 2 * Skin.gap;
     property <bool> settling: abs(root.side-w - (root.collapsed ? 76px : root.side-full)) > 0.5px;
     // (The layers come back a moment after it stops: drawing them again costs a frame or
     // two, better spent once nothing moves.)
@@ -1853,27 +1508,6 @@ export component AppWindow inherits Window {
     settle-timer := Timer { interval: 250ms; running: false; triggered => { self.running = false; State.settling = false; } }
     // The window's width but the mini player's (see `changed width`).
     property <length> full-w;
-    // Tab pages visited (they stay built: see the pages below).
-    property <string> open-page: State.page;
-    property <bool> kept-home;
-    property <bool> kept-library;
-    property <bool> kept-local;
-    property <bool> kept-settings;
-    property <bool> kept-wrapped;
-    property <bool> kept-downloads;
-    property <bool> kept-search;
-    property <bool> kept-detail;
-    function keep-page(p: string) {
-        if p == "search" { root.kept-search = true; }
-        if p == "detail" { root.kept-detail = true; }
-        if p == "home" { root.kept-home = true; }
-        if p == "library" { root.kept-library = true; }
-        if p == "local" { root.kept-local = true; }
-        if p == "settings" { root.kept-settings = true; }
-        if p == "wrapped" { root.kept-wrapped = true; }
-        if p == "downloads" { root.kept-downloads = true; }
-    }
-    changed open-page => { root.keep-page(root.open-page); }
     property <int> bar-class: root.full-w < 760px ? 0 : root.full-w < 1120px ? 1 : 2;
     property <bool> np-covers: State.np-expanded && np-y <= 0.5px;
     // Launch: the glass settles into place and the page rises in (a quick spring, nothing
@@ -1901,211 +1535,27 @@ export component AppWindow inherits Window {
           // Everything beneath a fully open Now Playing sheet is hidden:
           // the renderer has no occlusion culling, and the shell's glass
           // would otherwise be drawn under the opaque sheet every frame.
-          shell := Rectangle {
+          if !root.phone: DesktopShell {
             visible: !root.np-covers;
-            Backdrop {
-                DetailLight { page-x: content.x; shown: State.page == "detail" && !State.entering; }
-            }
-            // The bass visualizer: the light the glass picks up, and one by the player.
-            BassLight { cx: parent.width * 0.2; cy: parent.height * 0.05; size: max(parent.width, parent.height) * 0.85; }
-            BassLight { cx: parent.width * 0.75; cy: parent.height; size: max(parent.width, parent.height) * 0.7; strength: 0.7; }
-            Snowfall { covered: root.np-covers; }
-
-            // The page's title row, where nothing else takes the press, moves the window too.
-            if !root.phone && Skin.glass: TouchArea {
-                x: content.x;
-                width: parent.width - self.x;
-                height: 84px;
-                pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
-                }
-            }
-            // ----- pages (beneath the floating glass, which refracts them)
-            if !Skin.glass: PageFace { x: content.x; y: content.y; width: content.width; height: content.height; face: Skin.scene; tone: Skin.tone; clip: true; }
-            content := Rectangle {
-                // (Another theme: beside its sidebar, under its title bar, and above the player
-                // where that isn't something floating.)
-                x: root.phone ? 0px : Skin.glass ? root.side-w + 12px : Skin.border + root.side-w + 2 * Skin.gap;
-                y: root.phone ? State.safe-top : Skin.glass ? 0px : Skin.top;
-                width: parent.width - self.x - (Skin.glass || root.phone ? 0px : Skin.border + (Skin.clear ? Skin.gap : 0px));
-                height: !Skin.glass && Skin.clear ? player-bar.y - self.y - (Skin.docked ? 0px : 10px) : parent.height - self.y - (Skin.glass ? 0px : Skin.border);
-                clip: true;
-                page := Rectangle {
-                    // (Beside the Jam's panel, where there's room for both.)
-                    width: parent.width - (Jam.open && !root.phone && parent.width >= 860px ? 404px : 0px);
-                    // Tabs swap at once (as a tab bar does); opening a list or going back
-                    // from one slides a little, quickly, from where it comes.
-                    // (A list slides in without dimming: a dimmed page is drawn apart from the
-                    // window every frame, which more than doubled each frame's cost.)
-                    opacity: clamp(root.boot * 1.6 - 0.2, 0, 1);
-                    y: (1 - root.boot) * 22px;
-                    x: State.entering ? 20px * State.nav-dir : 0px;
-                    animate opacity { duration: State.entering ? 0ms : (Motion.full ? 160ms : 0ms); easing: ease-out; }
-                    animate x { duration: State.entering ? 0ms : (Motion.full ? 200ms : 0ms); easing: ease-out; }
-                    // Tab pages once visited stay built, hidden, behind the open one (`kept`):
-                    // building Home again took 12-16 ms, a stall the sidebar's lens showed.
-                    if State.page == "home" || root.kept-home: HomePage { visible: State.page == "home"; }
-                    if State.page == "search" || root.kept-search: SearchPage { visible: State.page == "search"; }
-                    if State.page == "library" || root.kept-library: LibraryPage { visible: State.page == "library"; }
-                    if State.page == "local" || root.kept-local: LocalPage { visible: State.page == "local"; }
-                    if State.page == "detail" || root.kept-detail: DetailPage { visible: State.page == "detail"; }
-                    if State.page == "settings" || root.kept-settings: SettingsPage { visible: State.page == "settings"; }
-                    if State.page == "wrapped" || root.kept-wrapped: WrappedPage { visible: State.page == "wrapped"; }
-                    if State.page == "games": GamesPage { }
-                    if State.page == "downloads" || root.kept-downloads: DownloadsPage { visible: State.page == "downloads"; }
-                }
-            }
-
-            if !root.phone: Sidebar {
-                x: Skin.glass ? 12px : Skin.border + Skin.gap;
-                y: Skin.glass ? 12px : Skin.top;
-                transform-origin: { x: 0px, y: self.height / 2 };
-                transform-scale: 0.92 + 0.08 * root.boot;
-                width: root.side-w;
-                height: Skin.glass ? parent.height - 24px - (root.bar-class == 0 ? 92px : 0px) : Skin.docked || root.bar-class == 0 ? player-bar.y - self.y - (Skin.docked ? 0px : Skin.gap) : parent.height - self.y - Skin.gap;
-                collapsed: root.collapsed;
-            }
-
-            if root.phone && !Skin.glass && Skin.docked: PlateView { x: 0; y: root.nav-y; height: parent.height - self.y; plate: Skin.tone.bar; flat: true; }
-            if root.phone: PhoneNav {
-                x: Skin.glass || !Skin.docked ? 10px : 0px;
-                y: root.nav-y;
-                transform-origin: { x: self.width / 2, y: self.height };
-                transform-scale: 0.9 + 0.1 * root.boot;
-                width: parent.width - 2 * self.x;
-                height: root.nav-h;
-            }
-
-            player-bar := PlayerBar {
-                property <bool> across: !Skin.glass && Skin.docked;
-                x: self.across ? (root.phone ? 0px : Skin.border) : root.phone || root.bar-class == 0 ? 10px : Skin.glass ? content.x + 14px : content.x;
-                width: self.across ? parent.width - 2 * self.x : root.phone || root.bar-class == 0 ? parent.width - 20px : Skin.glass ? content.width - 30px : parent.width - self.x - Skin.gap;
-                height: Skin.glass ? (root.phone ? 70px : 76px) : Skin.bar-h;
-                // Always fully in the window (it used to wait below the edge
-                // until the first song, and looked cut off). On a phone it
-                // floats above the navigation bar.
-                y: root.phone ? root.nav-y - self.height - (self.across ? 0px : 8px) : parent.height - self.height - (Skin.glass ? 14px : self.across ? Skin.border : Skin.gap);
-                animate y { duration: Motion.sheet; easing: spring(0.2); }
-                size-class: root.bar-class;
-                // The message (and on a phone the network pill) while out of the bar's middle.
-                property <bool> toast-out: toast.liquid && toast.y + toast.height / 2 < self.y + self.height / 2 - 0.5px;
-                join-a-x: toast.x - self.x;
-                join-a-y: toast.y - self.y;
-                join-a-width: self.toast-out ? toast.width : 0px;
-                join-a-height: toast.height;
-                join-a-radius: toast.radius;
-            }
-
-            // On a phone there's no room for it in a page's title row: it floats
-            // above the player (and above a toast), over whichever page is open.
-            if root.phone: StatusPill {
-                max-w: parent.width - 32px;
-                x: (parent.width - self.width) / 2;
-                y: (State.toast-visible ? toast.y : player-bar.y) - self.height - 14px;
-                animate y { duration: Motion.release; easing: spring(0.25); }
-            }
-
-            // Downloads and MP3 saves under way (ui/jobs.rs), over whichever page is open: what
-            // and how far (a hairline along its foot), and Stop.
-            GlassSurface {
-                property <bool> show: State.dl-visible;
-                part: Part.fly;
-                material: 2;
-                radius: 18px;
-                elevated: true;
-                interactive: true;
-                visible: show || self.fade > 0.01;
-                height: 36px;
-                width: min(dl-row.preferred-width, parent.width - 32px, 440px);
-                x: root.phone ? (parent.width - self.width) / 2 : player-bar.x + player-bar.width - self.width - 10px;
-                // (On a phone above the network pill, when that's up too.)
-                y: (State.toast-visible ? toast.y : player-bar.y) - self.height - 14px - (root.phone && State.net-visible ? 50px : 0px);
-                fade: show ? 1 : 0;
-                transform-scale: show ? 1.0 : 0.85;
-                animate fade { duration: Motion.fade; }
-                animate transform-scale { duration: Motion.release; easing: spring(0.3); }
-                animate y { duration: Motion.release; easing: spring(0.25); }
-                // (A tap on it opens Downloads; its × stops.)
-                TouchArea { mouse-cursor: pointer; clicked => { State.navigate("downloads"); } }
-                dl-row := HorizontalLayout {
-                    padding-left: 12px;
-                    padding-right: 4px;
-                    spacing: 8px;
-                    Icon { y: (parent.height - self.height) / 2; source: Icons.import; width: 15px; height: 15px; tint: Theme.accent; }
-                    Text { text: State.dl-text; color: Theme.text-2; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
-                    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; label: "Stop"; size: 28px; icon-size: 11px; clicked => { State.dl-stop(); } }
-                }
-                Rectangle {
-                    x: 16px;
-                    y: parent.height - 3px;
-                    height: 2px;
-                    width: (parent.width - 32px) * State.dl-progress;
-                    border-radius: 1px;
-                    background: Theme.accent;
-                    animate width { duration: Motion.release; }
-                }
-            }
-
-            // A message rises out of the player bar as a drop of its glass, joined to it by a
-            // neck that thins and parts; it sinks back in when it goes. (With Reduce
-            // Transparency it's a solid card of its own, as before.)
-            toast := GlassSurface {
-                property <bool> show: State.toast-visible;
-                property <bool> liquid: !State.reduce-transparency && Skin.glass;
-                part: Part.note;
-                // A phone gives a message the screen's width and a second line
-                // rather than cutting it short.
-                property <length> full-w: State.phone ? parent.width - 32px : min(parent.width - 60px, tl.preferred-width + 16px);
-                property <length> full-h: State.phone ? max(46px, tl.preferred-height) : 46px;
-                // Inside the bar, well clear of its edges (it is part of the bar there).
-                property <length> in-w: min(self.full-w, player-bar.width - 64px);
-                property <length> in-h: max(12px, min(self.full-h, player-bar.height - 44px));
-                width: show || !liquid ? self.full-w : self.in-w;
-                height: show || !liquid ? self.full-h : self.in-h;
-                x: (parent.width - self.width) / 2;
-                y: show ? player-bar.y - self.full-h - 14px
-                    : liquid ? player-bar.y + (player-bar.height - self.in-h) / 2
-                    : parent.height + 10px;
-                fade: show ? 1 : 0;
-                transform-scale: show || liquid ? 1.0 : 0.9;
-                animate y { duration: Motion.full ? (show ? 620ms : 520ms) : 0ms; easing: spring(0.26); }
-                animate width, height { duration: Motion.full ? 520ms : 0ms; easing: spring(0.26); }
-                animate transform-scale { duration: Motion.release; easing: spring(0.25); }
-                // The words come once it has left the bar, and go before it sinks.
-                animate fade { duration: show ? 220ms : 120ms; delay: show && Motion.full ? 140ms : 0ms; }
-                // Its glass is drawn by the bar's (joined), or its own card.
-                material: liquid ? 0 : 2;
-                elevated: !liquid;
-                radius: min(23px, self.height / 2);
-                tl := HorizontalLayout {
-                    padding-left: 18px;
-                    padding-right: 6px;
-                    padding-top: State.phone ? 7px : 0px;
-                    padding-bottom: State.phone ? 7px : 0px;
-                    spacing: 8px;
-                    Rectangle { width: 8px; height: 8px; y: (parent.height - 8px) / 2; border-radius: 4px; background: State.toast-error ? Theme.danger : Skin.now.face == Face.tonal ? Theme.note-ink : Theme.accent; }
-                    Text {
-                        text: State.toast; color: Theme.note-ink; font-size: 13.5px; vertical-alignment: center;
-                        horizontal-stretch: 1;
-                        wrap: State.phone ? TextWrap.word-wrap : TextWrap.no-wrap;
-                        overflow: State.phone ? TextOverflow.clip : TextOverflow.elide;
-                    }
-                    if State.toast-action != "": ActionButton { y: (parent.height - self.height) / 2; height: 34px; text: State.toast-action; primary: true; clicked => { State.toast-act(); } }
-                    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; tint: Theme.note-ink; size: 34px; icon-size: 13px; clicked => { State.dismiss-toast(); } }
-                }
-            }
-
+            np-covers: root.np-covers;
+            boot: root.boot;
+            side-w: root.side-w;
+            page-x: root.page-x;
+            collapsed: root.collapsed;
+            bar-class: root.bar-class;
           }
+          // A phone: its own shell, full player and all.
+          if root.phone: PhoneShell { }
             // ----- Now Playing sheet
-            np := NowPlaying {
+            if !root.phone: NowPlaying {
                 y: root.np-y;
                 height: parent.height;
                 visible: self.y < parent.height;
             }
             // The page's messages are hidden beneath the full player: they show over it.
-            if State.toast-visible && root.np-covers: GlassSurface {
+            if State.toast-visible && root.np-covers && !root.phone: GlassSurface {
                 x: (parent.width - self.width) / 2;
-                y: (State.phone ? 20px : 78px) + State.safe-top;
+                y: 78px + State.safe-top;
                 // (Between the round buttons in the top corners.)
                 width: min(parent.width - 140px, np-toast.preferred-width);
                 height: max(46px, np-toast.preferred-height);
@@ -2122,8 +1572,7 @@ export component AppWindow inherits Window {
                     Text {
                         text: State.toast; color: State.toast-error ? Theme.danger : Theme.note-ink; font-size: 13.5px; vertical-alignment: center;
                         horizontal-stretch: 1;
-                        wrap: State.phone ? TextWrap.word-wrap : TextWrap.no-wrap;
-                        overflow: State.phone ? TextOverflow.clip : TextOverflow.elide;
+                        overflow: elide;
                     }
                     if State.toast-action != "": ActionButton { y: (parent.height - self.height) / 2; height: 34px; text: State.toast-action; primary: true; clicked => { State.toast-act(); } }
                 }
@@ -2132,7 +1581,7 @@ export component AppWindow inherits Window {
             // Over the pages and the full player alike. The grab bar: the top of the window moves it (twice quickly: maximize), as a title
             // bar does, and shows it: glass that blurs what scrolls beneath it, and a handle.
             if !root.phone && Skin.glass: grab := TouchArea {
-                x: State.np-expanded ? 0px : content.x;
+                x: State.np-expanded ? 0px : root.page-x;
                 width: parent.width - self.x;
                 height: 30px;
                 y: 0;
@@ -2171,8 +1620,9 @@ export component AppWindow inherits Window {
             }
 
             // ----- context menu (no overlay: see ContextMenu)
-            if State.menu-open: ContextMenu { }
-            HeartTip { win-w: parent.width; }
+            if State.menu-open && !root.phone: ContextMenu { }
+            if !root.phone: HeartTip { win-w: parent.width; }
+            if Hearts.card-open && root.phone: TouchArea { clicked => { Hearts.card-open = false; } Rectangle { background: Theme.scrim; } }
             if Hearts.card-open: HeartCard { }
             if Games.keys-open: KeysSheet { }
             if Jam.open: JamSheet { }
