@@ -73,8 +73,32 @@ unsafe impl i_slint_renderer_femtovg::opengl::OpenGLInterface for EglContext {
     }
 
     fn get_proc_address(&self, name: &std::ffi::CStr) -> *const std::ffi::c_void {
+        // The library's own functions straight from it, extensions (they end in capitals: EXT,
+        // OES) from the driver. The loader asks for every function of desktop OpenGL too:
+        // looking those up in the driver took 40 ms at every start.
+        static GLES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+        let lib = *GLES
+            .get_or_init(|| unsafe { libc::dlopen(c"libGLESv3.so".as_ptr(), libc::RTLD_NOW) } as usize);
+        if lib != 0 {
+            let f = unsafe { libc::dlsym(lib as *mut _, name.as_ptr()) };
+            if !f.is_null() || !name.to_bytes().last().is_some_and(u8::is_ascii_uppercase) {
+                return f;
+            }
+        }
         self.context.display().get_proc_address(name)
     }
+}
+
+/// Loads the graphics driver (50 ms) on a thread of its own, while the interface is built.
+pub fn warm_up() {
+    std::thread::spawn(|| {
+        let _ = unsafe {
+            Display::new(
+                RawDisplayHandle::Android(AndroidDisplayHandle::new()),
+                DisplayApiPreference::Egl,
+            )
+        };
+    });
 }
 
 impl EglContext {

@@ -5,6 +5,9 @@ use std::{cell::RefCell, num::NonZeroU32, rc::Rc};
 
 use i_slint_core::api::PlatformError;
 
+// Liquify patch: where compiled shaders are kept between starts.
+pub use femtovg::renderer::PROGRAM_CACHE;
+
 use crate::{
     BeginRendering, FemtoVGRenderer, GraphicsBackend, WindowSurface, itemrenderer::CanvasRc,
 };

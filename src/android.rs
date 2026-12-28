@@ -348,6 +348,7 @@ fn follow_now_playing(
 
 #[unsafe(no_mangle)]
 fn android_main(app: slint::android::AndroidApp) {
+    i_slint_backend_android_activity::warm_up_graphics();
     let _ = FILES.set(app.internal_data_path().unwrap_or_else(|| PathBuf::from("/data/local/tmp")));
     let _ = NIGHT.set(match app.config().ui_mode_night() {
         UiModeNight::Yes => Some(true),

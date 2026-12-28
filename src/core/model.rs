@@ -234,7 +234,8 @@ pub fn sharper_url(url: &str, min_px: u32) -> String {
             return url.to_string();
         }
     }
-    // YouTube Music's pictures carry their size after the last '=': `=w60-h60-l90-rj`.
+    // YouTube Music's pictures carry their size after the last '=': `=w60-h60-l90-rj`. A
+    // square one is asked for smaller too: Home's 48 px rows each loaded a 544 px picture.
     if url.contains(".googleusercontent.com/")
         && let Some(eq) = url.rfind('=')
     {
@@ -242,7 +243,7 @@ pub fn sharper_url(url: &str, min_px: u32) -> String {
         let num = |p: Option<&str>, k: char| p.and_then(|p| p.strip_prefix(k)).and_then(|n| n.parse::<u32>().ok());
         if let (Some(w), Some(h)) = (num(parts.next(), 'w'), num(parts.next(), 'h')) {
             let want = [120, 226, 360, 544, 800, 1200].into_iter().find(|s| *s >= min_px).unwrap_or(1200);
-            if w < want && w > 0 {
+            if w > 0 && (w < want || (w == h && w > want)) {
                 let rest: Vec<&str> = parts.collect();
                 let tail = if rest.is_empty() { String::new() } else { format!("-{}", rest.join("-")) };
                 return format!("{}=w{want}-h{}{tail}", &url[..eq], h * want / w);
@@ -539,6 +540,7 @@ mod tests {
         let u = "https://yt3.googleusercontent.com/abc=w60-h60-l90-rj";
         assert_eq!(super::sharper_url(u, 400), "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj");
         assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w1500-h625-p-l90-rj", 400), "https://lh3.googleusercontent.com/x=w1500-h625-p-l90-rj");
+        assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w544-h544-l90-rj", 96), "https://lh3.googleusercontent.com/x=w120-h120-l90-rj");
         assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w120-h50-p", 200), "https://lh3.googleusercontent.com/x=w226-h94-p");
     }
 

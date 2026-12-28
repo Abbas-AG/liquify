@@ -22,6 +22,7 @@ use super::{Command, CommandType, FanIndices, Params, RenderTarget, Renderer, Sh
 
 mod program;
 use program::MainProgram;
+pub use program::PROGRAM_CACHE;
 
 mod gl_texture;
 use gl_texture::GlTexture;
@@ -361,21 +362,32 @@ impl OpenGl {
         };
 
         let compile_started = std::time::Instant::now();
-        let main_programs_with_glyph_texture = generate_shader_program_variants(true)?;
-        let main_programs_without_glyph_texture = generate_shader_program_variants(false)?;
+        // LIQUIFY-PATCH: a phone's are each built when first drawn with (see `has_program`), but
+        // the one a flush starts with: a start built thirty, and most are never drawn with.
+        let first_only = |with_glyph_texture| -> Result<_, ErrorKind> {
+            let mut programs = [const { None }; 20];
+            programs[0] = Some(MainProgram::new(&context, antialias, ShaderType::FillGradient, with_glyph_texture)?);
+            Ok(programs)
+        };
+        let lazy = cfg!(target_os = "android");
+        let build = |with_glyph_texture| if lazy { first_only(with_glyph_texture) } else { generate_shader_program_variants(with_glyph_texture) };
+        let main_programs_with_glyph_texture = build(true)?;
+        let main_programs_without_glyph_texture = build(false)?;
         log::debug!("femtovg: shader programs compiled in {} ms", compile_started.elapsed().as_millis());
         // One of them now: a driver that cannot build the clip shape's code fails here, not at a draw.
         let mut clip_programs = FnvHashMap::default();
-        clip_programs.insert(
-            (ShaderType::FillColor.to_u8(), false, (true, true)),
-            Some(MainProgram::with_clip(
-                &context,
-                antialias,
-                ShaderType::FillColor,
-                false,
-                (true, true),
-            )?),
-        );
+        if !lazy {
+            clip_programs.insert(
+                (ShaderType::FillColor.to_u8(), false, (true, true)),
+                Some(MainProgram::with_clip(
+                    &context,
+                    antialias,
+                    ShaderType::FillColor,
+                    false,
+                    (true, true),
+                )?),
+            );
+        }
 
         let mut opengl = Self {
             debug,
@@ -1453,7 +1465,28 @@ impl OpenGl {
             .is_some()
     }
 
+    /// LIQUIFY-PATCH: whether the program for `params` is there, building it when it's first asked for (Android).
+    fn has_program(&mut self, params: &Params) -> bool {
+        let (shader_type, with_glyph_texture) = (params.shader_type, params.uses_glyph_texture());
+        let programs = if with_glyph_texture {
+            &mut self.main_programs_with_glyph_texture
+        } else {
+            &mut self.main_programs_without_glyph_texture
+        };
+        let slot = &mut programs[shader_type.to_u8() as usize];
+        if slot.is_none() {
+            *slot = MainProgram::new(&self.context, self.antialias, shader_type, with_glyph_texture)
+                .map_err(|error| log::error!("program for {shader_type:?}: {error}"))
+                .ok();
+        }
+        slot.is_some()
+    }
+
     fn select_main_program(&mut self, params: &Params) {
+        // (One the driver can't build: drawn with the last one, which looks wrong but goes on.)
+        if !self.has_program(params) {
+            return;
+        }
         let program_index = params.shader_type.to_u8();
         let mut clips = (params.clip.is_some(), params.clip_mask.is_some());
         if clips != (false, false) && !self.has_clip_program(params, clips) {

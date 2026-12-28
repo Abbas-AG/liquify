@@ -230,6 +230,11 @@ pub struct AndroidPlatform {
     clock_last_ns: core::cell::Cell<i64>,
 }
 
+/// Liquify patch: loads the graphics driver early, beside whatever the app starts with.
+pub fn warm_up_graphics() {
+    glcontext::warm_up();
+}
+
 /// CLOCK_MONOTONIC in ns: the Choreographer's vsync timestamps use this clock.
 fn monotonic_ns() -> i64 {
     let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
@@ -255,6 +260,13 @@ impl AndroidPlatform {
     /// }
     /// ```
     pub fn new(app: AndroidApp) -> Self {
+        // Liquify patch: compiled shaders are kept where Android keeps an app's compiled code
+        // (emptied when the app or the system is updated).
+        if let Some(dir) = app.internal_data_path().and_then(|p| Some(p.parent()?.join("code_cache/shaders")))
+            && std::fs::create_dir_all(&dir).is_ok()
+        {
+            let _ = i_slint_renderer_femtovg::opengl::PROGRAM_CACHE.set(dir);
+        }
         let window = AndroidWindowAdapter::new(app.clone());
         CURRENT_WINDOW.set(Rc::downgrade(&window));
         Self {

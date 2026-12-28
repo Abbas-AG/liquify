@@ -1,4 +1,9 @@
-use std::rc::Rc;
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    path::{Path, PathBuf},
+    rc::Rc,
+    sync::OnceLock,
+};
 
 use glow::HasContext;
 
@@ -55,6 +60,28 @@ impl Drop for Shader {
     }
 }
 
+/// LIQUIFY-PATCH: a folder linked programs are kept in between starts, when the app sets one
+/// (OpenGL ES 3; compiling them took a phone 160 ms at every start). Android empties an app's
+/// `code_cache` when the app or the system, and so the driver, is updated.
+pub static PROGRAM_CACHE: OnceLock<PathBuf> = OnceLock::new();
+
+/// LIQUIFY-PATCH: where the program of these sources is kept for this driver.
+fn kept_at(context: &glow::Context, sources: [&str; 2]) -> Option<PathBuf> {
+    let dir = PROGRAM_CACHE.get().filter(|_| context.version().major >= 3)?;
+    let mut h = DefaultHasher::new();
+    sources.hash(&mut h);
+    for name in [glow::VENDOR, glow::RENDERER, glow::VERSION] {
+        unsafe { context.get_parameter_string(name) }.hash(&mut h);
+    }
+    Some(dir.join(format!("{:016x}", h.finish())))
+}
+
+fn checksum(bytes: &[u8]) -> [u8; 8] {
+    let mut h = DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish().to_ne_bytes()
+}
+
 #[derive(Debug)]
 pub struct Program {
     context: Rc<glow::Context>,
@@ -62,6 +89,42 @@ pub struct Program {
 }
 
 impl Program {
+    /// LIQUIFY-PATCH: the program `file` keeps, if it's whole and the driver still takes it.
+    fn kept(context: &Rc<glow::Context>, file: &Path) -> Option<Self> {
+        let bytes = std::fs::read(file).ok()?;
+        let (sum, rest) = bytes.split_first_chunk::<8>()?;
+        let (format, buffer) = rest.split_first_chunk::<4>()?;
+        if *sum != checksum(rest) {
+            return None;
+        }
+        let program = Self {
+            context: context.clone(),
+            id: unsafe { context.create_program().ok()? },
+        };
+        let binary = glow::ProgramBinary {
+            buffer: buffer.to_vec(),
+            format: u32::from_ne_bytes(*format),
+        };
+        unsafe {
+            context.program_binary(program.id, &binary);
+            // (Refused, it leaves an error behind.)
+            context.get_error();
+            context.get_program_link_status(program.id).then_some(program)
+        }
+    }
+
+    /// LIQUIFY-PATCH: keeps it for the next start.
+    fn keep(&self, file: &Path) {
+        let Some(binary) = (unsafe { self.context.get_program_binary(self.id) }) else {
+            return;
+        };
+        let rest = [&binary.format.to_ne_bytes()[..], &binary.buffer[..]].concat();
+        let new = file.with_extension("new");
+        if std::fs::write(&new, [&checksum(&rest)[..], &rest[..]].concat()).is_ok() {
+            std::fs::rename(&new, file).ok();
+        }
+    }
+
     pub fn new(context: &Rc<glow::Context>, shaders: &[Shader], attrib_locations: &[&str]) -> Result<Self, ErrorKind> {
         let program = Self {
             context: context.clone(),
@@ -82,6 +145,9 @@ impl Program {
         }
 
         unsafe {
+            if PROGRAM_CACHE.get().is_some() && context.version().major >= 3 {
+                context.program_binary_retrievable_hint(program.id, true);
+            }
             context.link_program(program.id);
         }
 
@@ -192,10 +258,19 @@ impl MainProgram {
             include_str!("filters.glsl")
         );
 
-        let vert_shader = Shader::new(context, &vert_shader_src, glow::VERTEX_SHADER)?;
-        let frag_shader = Shader::new(context, &frag_shader_src, glow::FRAGMENT_SHADER)?;
-
-        let program = Program::new(context, &[vert_shader, frag_shader], &["vertex", "tcoord"])?;
+        let file = kept_at(context, [&vert_shader_src, &frag_shader_src]);
+        let program = match file.as_deref().and_then(|f| Program::kept(context, f)) {
+            Some(program) => program,
+            None => {
+                let vert_shader = Shader::new(context, &vert_shader_src, glow::VERTEX_SHADER)?;
+                let frag_shader = Shader::new(context, &frag_shader_src, glow::FRAGMENT_SHADER)?;
+                let program = Program::new(context, &[vert_shader, frag_shader], &["vertex", "tcoord"])?;
+                if let Some(file) = &file {
+                    program.keep(file);
+                }
+                program
+            }
+        };
 
         let loc_viewsize = program.uniform_location("viewSize").unwrap();
         let loc_tex = program.uniform_location("tex");

@@ -145,7 +145,7 @@ impl ArtCache {
         }
     }
 
-    /// Square-ish thumbnail no larger than `size` px (physical) on its long side.
+    /// The cover for a square of `size` px (physical): its short side is no larger than that.
     pub async fn load(&self, art: &Art, size: u32) -> Result<Pixels> {
         let bytes = self.bytes(art).await?;
         let key = (matches!(art, Art::File(_)) && size <= 128).then(|| {
@@ -241,20 +241,30 @@ pub fn shrink(p: &Pixels, size: u32) -> Pixels {
 
 fn downscale(img: DynamicImage, size: u32) -> RgbaImage {
     let (w, h) = (img.width(), img.height());
-    if w <= size && h <= size {
+    // Covers fill a square: a video's wide picture had 54 px of height for a row's 96. (A
+    // banner's long side stops at three times the square's.)
+    let k = (size as f32 / w.min(h).max(1) as f32).min(size as f32 * 3.0 / w.max(h).max(1) as f32);
+    if k >= 1.0 {
         return img.into_rgba8();
     }
-    // Lanczos3 keeps covers crisp (bilinear softens text and edges at the
-    // 2-10x reductions thumbnails need). It runs once per size, off the UI
-    // thread, on images of at most 640 px.
-    img.resize(size, size, FilterType::Lanczos3).into_rgba8()
+    let to = |n: u32| ((n as f32 * k).round() as u32).max(1);
+    // Lanczos3 keeps covers crisp (bilinear softens text and edges at the 2-10x reductions
+    // thumbnails need), but it's slow over many pixels: 40 ms for a row's cover on a phone.
+    // A plain average takes the picture down to 2 to 3 times the size first.
+    let f = (0.5 / k) as u32;
+    let img = if f >= 2 { img.thumbnail_exact((w / f).max(1), (h / f).max(1)) } else { img };
+    img.resize_exact(to(w), to(h), FilterType::Lanczos3).into_rgba8()
 }
 
 /// Side of the backdrop image, in pixels.
 pub const BACKDROP: u32 = 256;
 
 fn tiny(img: &DynamicImage) -> RgbaImage {
-    img.resize_exact(24, 24, FilterType::Triangle).into_rgba8()
+    if img.width() < 192 || img.height() < 192 {
+        return img.resize_exact(24, 24, FilterType::Triangle).into_rgba8();
+    }
+    // (An average first: the filter alone took a phone 20 ms.)
+    img.thumbnail_exact(96, 96).resize_exact(24, 24, FilterType::Triangle).into_rgba8()
 }
 
 /// The cover as a 256×256 heavily blurred, slightly darkened wash + palette.
@@ -397,6 +407,20 @@ mod tests {
         // grey cover → neutral accent
         let grey = RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]));
         assert_eq!(palette(&grey).accent, [200, 205, 220]);
+    }
+
+    /// A cover fills a square: its short side has the pixels. Two steps look like one.
+    #[test]
+    fn a_cover_is_scaled_for_the_square_it_fills() {
+        let img = |w, h| DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, if (x / 9 + y / 7) % 2 == 0 { 230 } else { 20 }])));
+        assert_eq!(downscale(img(400, 225), 96).dimensions(), (171, 96));
+        assert_eq!(downscale(img(3000, 300), 96).dimensions(), (288, 29));
+        assert_eq!(downscale(img(60, 60), 96).dimensions(), (60, 60));
+        assert_eq!(downscale(img(640, 640), 96).dimensions(), (96, 96));
+        let big = img(544, 544);
+        let (two, one) = (downscale(big.clone(), 96), big.resize_exact(96, 96, FilterType::Lanczos3).into_rgba8());
+        let off: u32 = two.iter().zip(one.iter()).map(|(a, b)| a.abs_diff(*b) as u32).sum();
+        assert!(off / two.len() as u32 <= 3, "off by {} on average", off as f32 / two.len() as f32);
     }
 
     #[test]
