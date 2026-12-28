@@ -13,7 +13,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **Fewer songs "not on YouTube Music".** YouTube's search leaves out a song it has every other time; Liquify believed it, and kept that for three days. It asks again now, and covers, karaoke and censored versions are only a last resort.
 - **Jump anywhere at once**, also in a song that's still coming in. In an hour's mix, only what you listen to and some minutes ahead is downloaded.
 - **Times over an hour** read 1:21:05 on the player bar.
-- **Your own Opus files play.** Liquify listed them, but couldn't decode them.
+- **Your own Opus files play** (they were listed, but couldn't be decoded), and .caf, .mka and files with the wrong ending show up in Local Music.
 
 ## Frozen 0.6.1 (beta) — A timeline that behaves
 

@@ -239,7 +239,7 @@ fn symphonia(path: &Path, media: BufReader<Box<dyn Media>>, len: u64, seekable: 
 }
 
 /// The whole song, decoded from its file (to measure it: see level.rs).
-pub(super) fn decoder(path: &Path) -> Result<impl Source, String> {
+pub(crate) fn decoder(path: &Path) -> Result<impl Source, String> {
     open_file(path).map(|o| o.dec)
 }
 
@@ -940,6 +940,9 @@ pub(super) mod tests {
                         let per = d.sample_rate().get() as u64 * d.channels().get() as u64;
                         d.by_ref().count() as u64 * 1000 / per
                     };
+                    if let Err(e) = crate::core::library::read_track(p) {
+                        bad.lock().push(format!("{name}: not listed: {e:#}"));
+                    }
                     let said = match open_file(p) {
                         Err(e) => { bad.lock().push(format!("{name}: {e}")); continue }
                         Ok(mut o) => {

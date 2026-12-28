@@ -7,6 +7,7 @@ use super::model::Track;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::prelude::{Accessor, ItemKey};
 use parking_lot::Mutex;
+use rodio::Source;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -135,9 +136,30 @@ pub fn mtime(p: &Path) -> i64 {
         .unwrap_or(0)
 }
 
+/// The tags in `path`, by what it is, not what it's called (Opus in an .ogg).
+fn tags_of(path: &Path) -> Result<lofty::file::TaggedFile> {
+    Ok(lofty::probe::Probe::open(path)?.guess_file_type()?.read()?)
+}
+
 /// Read tags + audio properties. Falls back to the file name for the title.
 pub fn read_track(path: &Path) -> Result<LocalTrack> {
-    let tagged = lofty::read_from_path(path).with_context(|| format!("read tags: {}", path.display()))?;
+    let tagged = match tags_of(path) {
+        Ok(t) => t,
+        // Tags lofty can't read (.caf, .mka), sound Liquify can play: listed by its name.
+        Err(e) => {
+            let song = crate::playback::local::decoder(path).ok().filter(|d| d.total_duration().is_some_and(|d| !d.is_zero()));
+            let song = song.ok_or(e).with_context(|| format!("read tags: {}", path.display()))?;
+            return Ok(LocalTrack {
+                path: path.to_string_lossy().into_owned(),
+                title: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
+                duration_ms: song.total_duration().unwrap_or_default().as_millis() as u64,
+                codec: path.extension().unwrap_or_default().to_string_lossy().to_ascii_uppercase(),
+                sample_rate: Some(song.sample_rate().get()),
+                channels: Some(song.channels().get() as u8),
+                ..Default::default()
+            });
+        }
+    };
     let props = tagged.properties();
     let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1273,7 +1295,7 @@ mod tests {
 
 /// Embedded cover of an audio file, else `cover.jpg`/`folder.jpg`/… next to it.
 pub fn artwork_for_path(path: &Path) -> Option<Vec<u8>> {
-    if let Ok(tagged) = lofty::read_from_path(path)
+    if let Ok(tagged) = tags_of(path)
         && let Some(p) = tagged.tags().iter().flat_map(|tag| tag.pictures().iter()).next()
     {
         return Some(p.data().to_vec());
