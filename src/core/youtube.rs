@@ -108,9 +108,9 @@ static MATCHES: std::sync::LazyLock<Mutex<HashMap<String, (String, u64)>>> =
 
 /// A song YouTube Music didn't have is looked for again after this long.
 const NO_MATCH_SECS: u64 = 3 * 24 * 3600;
-/// Songs not found before the search last got better (0.4: it also asks with the other
+/// Songs not found before the search last got better (0.7: it asks twice; 0.4: also with the other
 /// artists' names) are looked for again at once.
-const MATCHER_SINCE: u64 = 1_797_620_000;
+const MATCHER_SINCE: u64 = 1798447220;
 
 fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -795,16 +795,16 @@ impl YouTube {
         {
             return Ok(r.clone());
         }
-        let r = self.search_now(q, albums).await?;
+        let r = self.search_now(q, true, albums).await?;
         let mut searches = self.0.searches.lock();
         searches.retain(|_, (at, _)| at.elapsed() < Duration::from_secs(300));
         searches.insert(key, (std::time::Instant::now(), r.clone()));
         Ok(r)
     }
 
-    async fn search_now(&self, q: &str, with_albums: bool) -> Result<SearchResults> {
+    async fn search_now(&self, q: &str, with_songs: bool, with_albums: bool) -> Result<SearchResults> {
         let (songs, albums, all) = tokio::join!(
-            self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_SONGS})),
+            async { if with_songs { self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_SONGS})).await } else { Ok(Value::Null) } },
             async { if with_albums { self.call(&WEB_REMIX, "search", json!({"query": q, "params": FILTER_ALBUMS})).await } else { Ok(Value::Null) } },
             self.call(&WEB_REMIX, "search", json!({"query": q})),
         );
@@ -892,7 +892,12 @@ impl YouTube {
         }
         let found = match self.find_song(t).await? {
             Some(c) => Some(c),
-            None => self.find_anywhere(t).await?,
+            None => match self.find_anywhere(t, false).await? {
+                // One "not there" proves nothing: the same search has a song and leaves it out
+                // by turns ("See You Again" by Tyler, The Creator: in half of them).
+                None => self.find_anywhere(t, true).await?,
+                c => c,
+            },
         };
         let id = found.as_ref().and_then(|c| video_id(&c.uri)).unwrap_or_default().to_string();
         remember_match(&t.uri, &id);
@@ -1054,7 +1059,8 @@ impl YouTube {
 
     /// [`YouTube::find_song`] for songs YouTube Music lists only as videos, or under other
     /// spellings: its whole search, a looser look at the names, a closer one at the length.
-    async fn find_anywhere(&self, t: &Track) -> Result<Option<Track>> {
+    /// `again`: not from the answers kept.
+    async fn find_anywhere(&self, t: &Track, again: bool) -> Result<Option<Track>> {
         let named = |c: &Track| super::native::core_title(&c.title) == super::native::core_title(&t.title);
         // The title with its first artist, then with each other one: a song the region
         // doesn't have may still be up as a video, named after the duet ("See You Again" by
@@ -1063,9 +1069,12 @@ impl YouTube {
         let core = first.strip_suffix(t.artists.first().map_or("", |a| a.0.as_str())).unwrap_or(&first).trim().to_string();
         let queries = std::iter::once(first.clone()).chain(t.artists.iter().skip(1).take(2).map(|(a, _)| format!("{core} {a}")));
         for q in queries {
-            let r = self.search_as(&q, false).await?;
+            let r = if again { self.search_now(&q, false, false).await? } else { self.search_as(&q, false).await? };
             // (Last, the same song in another edit: a shorter or longer one beats none.)
-            let at = r.tracks.iter().position(|c| same_song(t, c, 12_000)).or_else(|| r.tracks.iter().position(|c| named(c) && same_song(t, c, 75_000)));
+            // (A cover, a remix, a censored one: only when there's still nothing the second time.)
+            let itself = |c: &Track| again || !other_take(t, c);
+            let own = |c: &Track| !other_take(t, c) && same_song(t, c, 12_000);
+            let at = r.tracks.iter().position(own).or_else(|| r.tracks.iter().position(|c| itself(c) && (same_song(t, c, 12_000) || (named(c) && same_song(t, c, 75_000)))));
             if let Some(i) = at {
                 return Ok(Some(r.tracks[i].clone()));
             }
@@ -2312,7 +2321,7 @@ fn same_upload(t: &Track, c: &Track) -> bool {
 
 /// `c`'s name says it's another take of the song, which `t`'s doesn't.
 fn other_take(t: &Track, c: &Track) -> bool {
-    const OTHER: [&str; 13] = ["cover", "karaoke", "instrumental", "remix", "sped up", "slowed", "nightcore", "8d", "reverb", "live", "remake", "bootleg", "mashup"];
+    const OTHER: [&str; 15] = ["(clean", "clean version", "cover", "karaoke", "instrumental", "remix", "sped up", "slowed", "nightcore", "8d", "reverb", "live", "remake", "bootleg", "mashup"];
     let (want, theirs) = (t.title.to_lowercase(), c.title.to_lowercase());
     OTHER.iter().any(|w| theirs.contains(w) && !want.contains(w))
 }
@@ -3080,6 +3089,8 @@ mod wide {
         assert!(same_song(&want, &t("Halo", "Beyoncé", 260), 12_000));
         // Someone else's, another song, an hour-long loop.
         assert!(!same_song(&want, &t("Halo (piano cover)", "Some Pianist", 261), 12_000));
+        let other = |title: &str| other_take(&want, &t(title, "", 261));
+        assert!(other("Halo (Clean) - Beyoncé") && other("Beyoncé - Halo (Karaoke)") && !other("Beyoncé - Halo (Lyrics)"));
         assert!(!same_song(&want, &t("Beyoncé - Listen", "Beyoncé", 261), 12_000));
         assert!(!same_song(&want, &t("Beyoncé - Halo (1 hour)", "Beyoncé", 3600), 12_000));
         // A title of signs only never matches everything.
@@ -3123,7 +3134,7 @@ mod wide {
                 any += 1;
                 continue;
             }
-            match yt.find_anywhere(&t).await.unwrap_or(None) {
+            match yt.find_anywhere(&t, false).await.unwrap_or(None) {
                 Some(c) => {
                     any += 1;
                     println!("video: {} · {} {}s → {} · {} {}s", t.title, t.artist_names(), t.duration_ms / 1000, c.title, c.artist_names(), c.duration_ms / 1000);

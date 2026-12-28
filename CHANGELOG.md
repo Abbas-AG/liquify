@@ -10,6 +10,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **A connection that drops is waited out**: Liquify keeps the song's place for up to three minutes and goes on about two seconds after the network is back. Moving from Wi-Fi to mobile data in the middle of a song works too.
 - **The cover belongs to the song.** With Spotify's player, the last song's cover could stay up, or come back for a moment, under the new title.
 - **More ways to play each song**: a video YouTube took down gives way to another one of the same song, then to SoundCloud when the very same recording is there (never a remix or a cover), then to Spotify's player. Only then is it skipped, and Liquify says so. Where a network blocks YouTube altogether, songs come from SoundCloud.
+- **Fewer songs "not on YouTube Music".** YouTube's search leaves out a song it has every other time; Liquify believed it, and kept that for three days. It asks again now, and covers, karaoke and censored versions are only a last resort.
 - **Jump anywhere at once**, also in a song that's still coming in. In an hour's mix, only what you listen to and some minutes ahead is downloaded.
 - **Times over an hour** read 1:21:05 on the player bar.
 - **Your own Opus files play.** Liquify listed them, but couldn't decode them.
