@@ -1534,7 +1534,12 @@ impl YouTube {
             log::info!("{video_id} downloaded ({} KB) in {} ms", p.metadata().map(|m| m.len() / 1024).unwrap_or(0), t0.elapsed().as_millis());
             // A download's file fetched again (it wouldn't play): it's the download again.
             let again = KEPT.lock().iter().any(|(id, _)| id == video_id).then(|| video_id.to_string());
+            let whole = (split_name(video_id).1 == 0).then(|| video_id.to_string());
             tokio::task::spawn_blocking(move || {
+                // (All of it is here: what its jumps fetched isn't needed beside it.)
+                if let Some(id) = whole {
+                    std::fs::read_dir(dir()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| begins_at(p) > 0 && song_in(p) == Some(&id) && !downloading(p)).for_each(|p| drop(std::fs::remove_file(p)));
+                }
                 if let Some(id) = again {
                     let _ = keep(&id, None);
                 }

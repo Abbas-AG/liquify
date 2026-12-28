@@ -1059,6 +1059,11 @@ impl Player {
             g.np.position_ms = q.position_ms;
             g.np.restored = true;
         }
+        // (Play is the likely next click.)
+        let song = self.inner.lock().queue.current().cloned();
+        if let (Some(t), Ok(_)) = (song, tokio::runtime::Handle::try_current()) {
+            self.warm(&t);
+        }
         log::info!("showing the song Liquify played last");
         self.publish();
         self.notice(Notice::QueueChanged);
