@@ -3,14 +3,14 @@ import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { PlateView, PageFace, VisualPicture, VisualStrip, Bow } from "skins.slint";
 import { GlassSurface, ToolbarButton, GlassTabs, GlassSlider, Tap, BusyRing } from "glass.slint";
-import { Icon, PlayButton, ActionButton, RoundIcon } from "components.slint";
+import { Icon, PlayButton, ActionButton, RoundIcon, Ground } from "components.slint";
 import { Rail, CoverNow, CoverRail, CoverSwipe } from "covers.slint";
 import { BassLight, Snowfall, Backdrop } from "scene.slint";
 import { Fmt, NowHeart, LyricsPanel, QueuePanel } from "panels.slint";
-import { SettingsPage, WrappedPage } from "pages.slint";
+import { SettingsPage } from "pages.slint";
 import { GamesPage } from "games.slint";
 import { Jam } from "jam.slint";
-import { Phone, Ground, PhoneHome, PhoneSearch, PhoneLibrary, PhoneDetail } from "phone-pages.slint";
+import { Phone, PhoneHome, PhoneSearch, PhoneLibrary, PhoneDetail, PhoneWrapped } from "phone-pages.slint";
 
 
 // Play and pause turning into each other; a ring while the song is on its way.
@@ -545,7 +545,7 @@ export component PhoneShell inherits Rectangle {
                 animate x { duration: State.entering ? 0ms : Motion.full ? 240ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
                 if root.kept-detail: PhoneDetail { visible: root.top == "detail"; }
                 if root.top == "settings": Rectangle { y: State.safe-top; height: parent.height - self.y; SettingsPage { } }
-                if root.top == "wrapped": Rectangle { y: State.safe-top; height: parent.height - self.y; WrappedPage { } }
+                if root.top == "wrapped": Rectangle { y: State.safe-top; height: parent.height - self.y; PhoneWrapped { } }
                 if root.top == "games": Rectangle { y: State.safe-top; height: parent.height - self.y; GamesPage { } }
             }
         }

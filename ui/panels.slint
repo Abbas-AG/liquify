@@ -38,7 +38,7 @@ export component LyricsPanel inherits Rectangle {
         Text { text: State.lyrics-status; color: Theme.text-2; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; }
     }
     // synced: the column follows the song on a soft spring
-    if State.lyrics.length > 0 && State.lyrics-synced: Rectangle {
+    if State.lyrics.length > 0 && State.lyrics-synced && !State.touch: Rectangle {
         property <length> target: parent.height * 0.36 - max(0, State.lyric-index) * root.line-h;
         y: target;
         animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.12); }
@@ -65,6 +65,43 @@ export component LyricsPanel inherits Rectangle {
                 transform-origin: { x: State.lyrics-rtl ? self.width : 0px, y: self.height / 2 };
                 animate opacity { duration: 380ms; }
                 animate transform-scale { duration: Motion.full ? 520ms : 0ms; easing: spring(0.2); }
+            }
+        }
+    }
+    // ... under a finger they scroll, and find the song again a few seconds after it's gone.
+    if State.lyrics.length > 0 && State.lyrics-synced && State.touch: words := Flickable {
+        property <length> above: self.height * 0.36;
+        property <int> line: max(0, State.lyric-index);
+        property <bool> own;        // the finger's now, not the song's
+        function follow(how: ScrollBehavior) { self.scroll-to({ x: 0px, y: self.line * root.line-h }, how); }
+        content-height: self.height + (State.lyrics.length - 1) * root.line-h;
+        init => { self.follow(ScrollBehavior.instant); }
+        changed line => { if !self.own { self.follow(Motion.full ? ScrollBehavior.smooth : ScrollBehavior.instant); } }
+        changed height => { if !self.own { self.follow(ScrollBehavior.instant); } }
+        flicked => { self.own = true; back.restart(); }
+        back := Timer {
+            interval: 3.5s;
+            running: false;
+            triggered => { self.running = false; words.own = false; words.follow(ScrollBehavior.smooth); }
+        }
+        for l[i] in State.lyrics: Tap {
+            y: words.above + i * root.line-h;
+            height: root.line-h;
+            clicked => { State.haptic(0); words.own = false; back.running = false; State.lyric-seek(l.ms); }
+            Text {
+                width: parent.width;
+                height: root.line-h;
+                text: l.text == "" ? "♪" : l.text;
+                font-family: Theme.display-font;
+                font-size: Skin.now.face == Face.llama ? 20px : 23px;
+                font-weight: Skin.glass ? 740 : Skin.type.section-weight;
+                wrap: word-wrap;
+                overflow: elide;
+                vertical-alignment: center;
+                horizontal-alignment: State.lyrics-rtl ? right : left;
+                property <float> k: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.32 : 0.5;
+                animate k { duration: 300ms; }
+                color: Theme.text.with-alpha(self.k);
             }
         }
     }

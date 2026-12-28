@@ -3,10 +3,10 @@ import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { PlateView, Tile } from "skins.slint";
 import { GlassButton, GlassField, Tap, BusyRing } from "glass.slint";
-import { Icon, Artwork, ActionButton, RoundIcon, Shimmer, SkeletonRows, EmptyState, Notice, ContentCard } from "components.slint";
+import { Icon, Artwork, ActionButton, RoundIcon, Shimmer, SkeletonRows, EmptyState, Notice, ContentCard, Ground, PhoneBar } from "components.slint";
 import { Hearts } from "hearts.slint";
 import { Jam, JamChip } from "jam.slint";
-import { ChristmasLights, ConnectButton, PhoneSignIn } from "pages.slint";
+import { ChristmasLights, ConnectButton, PhoneSignIn, MonthBars } from "pages.slint";
 
 // ================================================================== A phone's pages
 // Three places (Home, Search, Library) and the lists they open. Everything lies flat on the
@@ -25,30 +25,26 @@ export global Phone {
     }
 }
 
-component Chip inherits Rectangle {
+component Chip inherits Tap {
     in property <string> text;
     in property <bool> on;
     in property <bool> arrow;
-    callback clicked();
     height: 36px;
     width: row.preferred-width;
+    accessible-label: root.text;
     property <color> ink: !Skin.glass ? (root.on ? Theme.lit-ink : Theme.text) : root.on ? (Theme.dark ? #0b0c12 : #ffffff) : Theme.text;
-    ta := Tap {
-        accessible-label: root.text;
-        clicked => { root.clicked(); }
-        if Skin.glass: Rectangle {
-            border-radius: 18px;
-            background: root.on ? Theme.text : ta.pressed ? Theme.fill-3 : Theme.fill-2;
-            animate background { duration: Motion.fade; }
-        }
-        if !Skin.glass: PlateView { plate: Skin.plate(root.on ? Part.lit : Part.ctl); radius: Skin.corner(Part.ctl, root.height); down: ta.pressed; }
-        row := HorizontalLayout {
-            padding-left: 15px;
-            padding-right: root.arrow ? 10px : 15px;
-            spacing: 4px;
-            Text { text: root.text; font-size: 14px; font-weight: 600; color: root.ink; vertical-alignment: center; }
-            if root.arrow: Icon { y: (parent.height - self.height) / 2; source: Icons.chevron-down; width: 14px; height: 14px; tint: root.ink; }
-        }
+    if Skin.glass: Rectangle {
+        border-radius: 18px;
+        background: root.on ? Theme.text : root.pressed ? Theme.fill-3 : Theme.fill-2;
+        animate background { duration: Motion.fade; }
+    }
+    if !Skin.glass: PlateView { plate: Skin.plate(root.on ? Part.lit : Part.ctl); radius: Skin.corner(Part.ctl, root.height); down: root.pressed; }
+    row := HorizontalLayout {
+        padding-left: 15px;
+        padding-right: root.arrow ? 10px : 15px;
+        spacing: 4px;
+        Text { text: root.text; font-size: 14px; font-weight: 600; color: root.ink; vertical-alignment: center; }
+        if root.arrow: Icon { y: (parent.height - self.height) / 2; source: Icons.chevron-down; width: 14px; height: 14px; tint: root.ink; }
     }
 }
 
@@ -74,6 +70,7 @@ export component Chips inherits Rectangle {
             if root.lead != "": Chip { text: root.lead; arrow: true; clicked => { State.haptic(0); root.lead-picked(); } }
             for l[i] in root.labels: Chip {
                 accessible-role: tab;
+                accessible-item-selected: self.on;
                 text: l;
                 on: root.values[i] == root.current;
                 clicked => { if root.values[i] != root.current { State.haptic(0); root.picked(root.values[i]); } }
@@ -114,7 +111,8 @@ export component PhoneHead inherits HorizontalLayout {
         horizontal-stretch: 1;
         text: Skin.type.caps ? root.title.to-uppercase() : root.title;
         font-family: Theme.display-font;
-        font-size: Skin.glass ? 28px : min(28px, Skin.type.title-size);
+        property <length> large: root.title.character-count > 16 ? 24px : 28px;
+        font-size: Skin.glass ? self.large : min(self.large, Skin.type.title-size);
         font-weight: Skin.glass ? 780 : Skin.type.title-weight;
         letter-spacing: Skin.glass ? -0.6px : Skin.type.title-spacing;
         color: Theme.text;
@@ -499,36 +497,18 @@ component PhTop inherits Rectangle {
     }
 }
 
-// The page's colour: the playing cover's, deep and quiet (or a winter night).
-export global Ground {
-    out property <color> base: !Skin.glass ? Theme.base : Theme.dark
-        ? (State.bg-has-art ? State.base.mix(#050608, 0.42) : State.frozen ? #0a121e : #0e0f13)
-        : (State.bg-has-art ? State.base.mix(#f7f7f9, 0.05) : State.frozen ? #f3f7fc : #f7f7f9);
-    out property <color> top: !Skin.glass ? Theme.base : Theme.dark
-        ? (State.bg-has-art ? State.base.mix(#0a0b0e, 0.86) : State.frozen ? #13233b : #191b22)
-        : (State.bg-has-art ? State.base.mix(#f7f7f9, 0.16) : State.frozen ? #e4eefa : #eeeef3);
-}
-
-// What scrolls up under a page's head, faded in the same way.
-component HeadShade2 inherits Rectangle {
-    in property <length> scrolled;
-    y: 0;
-    height: 16px;
-    property <float> k: clamp(root.scrolled / 24px, 0, 1);
-    visible: self.k > 0.01;
-    property <color> c: Skin.glass ? Ground.top : Theme.paper;
-    background: @linear-gradient(180deg, root.c.with-alpha(root.k) 0%, root.c.with-alpha(0) 100%);
-}
-
-// What scrolls up goes under the status bar, faded into the page.
+// What scrolls up goes under the page's head, and under the status bar (`solid`), faded into
+// the page.
 export component HeadShade inherits Rectangle {
     in property <length> scrolled;
+    in property <length> solid: State.safe-top;
     y: 0;
-    height: State.safe-top + 18px;
+    height: root.solid + 16px;
     property <float> k: clamp(root.scrolled / 24px, 0, 1);
     visible: self.k > 0.01;
     property <color> c: Skin.glass ? Ground.top : Theme.paper;
-    background: @linear-gradient(180deg, root.c.with-alpha(root.k) 0%, root.c.with-alpha(root.k * 0.92) 55%, root.c.with-alpha(0) 100%);
+    Rectangle { y: 0; height: root.solid; background: root.c.with-alpha(root.k * 0.97); }
+    Rectangle { y: root.solid; height: 16px; background: @linear-gradient(180deg, root.c.with-alpha(root.k * 0.97) 0%, root.c.with-alpha(0) 100%); }
 }
 
 // Nothing came: why, and what still works.
@@ -833,6 +813,7 @@ export component PhoneLibrary inherits Rectangle {
     init => { root.look(); }
     property <bool> songs: root.shown == "downloads" || (root.shown == "local" && State.local-tab == "tracks");
     property <bool> own: root.shown != "downloads" && root.shown != "local";
+    property <bool> guest: root.own && !root.signed-in && !State.loading && State.grid-cards.length > 0;
     property <[Row]> rows: root.shown == "downloads" ? State.dl-songs : State.grid-rows;
     PhoneHead {
         y: State.safe-top + 8px;
@@ -901,7 +882,7 @@ export component PhoneLibrary inherits Rectangle {
         fl := Flickable {
             property <bool> list: root.songs && !(root.shown == "downloads" && State.dl-empty);
             visible: root.songs ? self.list : State.grid-cards.length > 0;
-            content-height: (root.songs ? head.height + songs.height : cards.height) + Phone.foot;
+            content-height: (root.songs ? head.height + songs.height : cards.height + (root.guest ? 18px + hint.height : 0px)) + Phone.foot;
             head := VerticalLayout {
                 y: 0;
                 height: root.songs ? self.preferred-height : 0px;
@@ -919,8 +900,19 @@ export component PhoneLibrary inherits Rectangle {
             }
             songs := Songs { y: head.height; visible: root.songs; rows: root.songs ? root.rows : []; above: -fl.content-y - self.y; view: fl.height; }
             cards := Lines { y: 0; visible: !root.songs; cards: root.songs ? [] : State.grid-cards; above: -fl.content-y; view: fl.height; }
+            // (Signed out there's only what this phone has: how to get the rest.)
+            hint := VerticalLayout {
+                y: cards.height + 18px;
+                height: root.guest ? self.preferred-height : 0px;
+                padding-left: Phone.side;
+                padding-right: Phone.side;
+                spacing: 14px;
+                if root.guest: Text { text: root.youtube ? "Sign in with Google and your YouTube Music playlists, albums and artists are here too." : "Sign in to Spotify and your playlists, albums and artists are here too."; font-size: 14.5px; color: Theme.text-2; wrap: word-wrap; }
+                if root.guest && root.youtube: HorizontalLayout { alignment: start; ActionButton { height: 42px; text: State.yt-signing-in ? "Continue on Google's page" : "Sign in with Google"; primary: true; enabled: !State.yt-signing-in; clicked => { State.yt-login(); } } }
+                if root.guest && !root.youtube: PhoneSignIn { }
+            }
         }
-        HeadShade2 { scrolled: -fl.content-y; }
+        HeadShade { solid: 0px; scrolled: -fl.content-y; }
     }
 }
 
@@ -1066,4 +1058,77 @@ export component PhoneDetail inherits Rectangle {
             RoundIcon { label: "More"; icon: Icons.more; clicked => { State.haptic(0); State.detail-menu(); } }
         }
     }
+}
+
+// ================================================================== Wrapped
+// What was played here, in numbers.
+export component PhoneWrapped inherits Rectangle {
+    property <bool> all-songs;
+    property <bool> any: !State.w-empty;
+    fl := Flickable {
+        content-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: fl.width;
+            padding-top: 62px;
+            padding-bottom: Phone.foot;
+            spacing: Phone.gap;
+            alignment: start;
+            if State.w-periods.length > 0: Chips { labels: State.w-period-labels; values: State.w-periods; current: State.w-period; picked(v) => { State.set-wrapped-period(v); } }
+            if State.w-empty && !State.loading: EmptyState {
+                icon: Icons.bars;
+                title: "Nothing here yet";
+                text: "Play some music: every song counts here, whether it comes from Spotify, YouTube Music or your own files.";
+            }
+            if root.any: VerticalLayout {
+                padding-left: Phone.side;
+                padding-right: Phone.side;
+                Text { text: State.w-minutes; font-family: Theme.display-font; font-size: 72px; font-weight: Skin.glass ? 820 : Skin.type.title-weight; letter-spacing: Skin.glass ? -2.5px : 0px; color: Theme.accent; overflow: elide; }
+                Text { text: "minutes of music"; font-size: 20px; font-weight: 700; color: Theme.text; }
+                Text { text: State.w-summary; font-size: 14px; color: Theme.text-3; wrap: word-wrap; }
+            }
+            if root.any && State.w-facts.length > 0: facts := Rectangle {
+                height: ceil(State.w-facts.length / 2) * 92px - 8px;
+                for f[i] in State.w-facts: Rectangle {
+                    property <length> w: (facts.width - 2 * Phone.side - 8px) / 2;
+                    x: Phone.side + mod(i, 2) * (self.w + 8px);
+                    y: floor(i / 2) * 92px;
+                    width: self.w;
+                    height: 84px;
+                    if Skin.glass: Rectangle { border-radius: 14px; background: Theme.fill-1; }
+                    if !Skin.glass: PlateView { plate: Skin.tone.card; radius: Skin.shape.card; }
+                    Text { x: 14px; y: 12px; width: parent.width - 24px; text: f.label; font-size: 12.5px; color: Theme.text-3; overflow: elide; }
+                    Text { x: 14px; y: 30px; width: parent.width - 24px; text: f.value; font-size: 18px; font-weight: 680; color: Theme.text; overflow: elide; }
+                    Text { x: 14px; y: 56px; width: parent.width - 24px; text: f.note; font-size: 12.5px; color: Theme.text-2; overflow: elide; }
+                }
+            }
+            if root.any && State.w-songs.length > 0: VerticalLayout {
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Your top songs"; } }
+                for r[i] in State.w-songs: Rectangle {
+                    property <bool> shown: root.all-songs || i < 5;
+                    height: self.shown ? 64px : 0px;
+                    if self.shown: Text { x: Phone.side - 6px; width: 28px; text: i + 1; font-family: Theme.digit-font; font-size: 15px; font-weight: 600; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; }
+                    if self.shown: SongRow { x: 26px; width: parent.width - 26px; data: r; }
+                }
+                if State.w-songs.length > 5: more := Tap {
+                    height: 44px;
+                    accessible-label: root.all-songs ? "Show five" : "Show all";
+                    clicked => { State.haptic(0); root.all-songs = !root.all-songs; }
+                    Text { x: Phone.side; height: parent.height; text: root.all-songs ? "Show five" : "Show all " + State.w-songs.length; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
+                }
+            }
+            if root.any && State.w-artists.length > 0: VerticalLayout {
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Your top artists"; } }
+                PhCards { cards: State.w-artists; art: 116px; }
+            }
+            if root.any && State.w-albums.length > 0: VerticalLayout {
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Your top albums"; } }
+                PhCards { cards: State.w-albums; }
+            }
+            if root.any && State.w-months.length > 0: VerticalLayout {
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Minutes by month"; } }
+                HorizontalLayout { padding-left: Phone.side; padding-right: Phone.side; MonthBars { } }
+            }
+        }
+    }
+    PhoneBar { title: "Wrapped"; scrolled: -fl.content-y; back => { State.back(); } }
 }

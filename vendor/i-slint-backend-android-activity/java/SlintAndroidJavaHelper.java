@@ -10,6 +10,7 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
 import android.content.res.TypedArray;
 import android.graphics.Insets;
@@ -486,6 +487,9 @@ public class SlintAndroidJavaHelper {
     public SlintAndroidJavaHelper(Activity activity) {
         mActivity = activity;
         mInputView = new SlintInputView(activity);
+        // Liquify patch: a phone stays upright (its pages are made for that); a tablet turns.
+        if (activity.getResources().getConfiguration().smallestScreenWidthDp < 600)
+            activity.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
         mActivity.runOnUiThread(this::attachInputView);
     }
 

@@ -77,8 +77,8 @@ pub(super) fn me(c: &mut Ctx) {
     let e = vec![
         menu_entry("go:settings", "Settings", ic.get_settings(), false),
         menu_entry("np:jam", if ui.global::<Jam>().get_active() { "Your Jam" } else { "Listen together (Jam)" }, ic.get_people(), false),
-        menu_entry("go:wrapped", "Wrapped", ic.get_sparkle(), false),
-        menu_entry("go:games", "Games", ic.get_note(), false),
+        menu_entry("go:wrapped", "Wrapped", ic.get_bars(), false),
+        menu_entry("go:games", "Games", ic.get_game(), false),
     ];
     show_menu(c, head, e, 0.0, 0.0);
 }

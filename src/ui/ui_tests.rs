@@ -385,7 +385,7 @@ fn the_network_message_leaves_a_phones_page_where_it_is() {
     settle();
     let switch = || {
         let tab = |l: &str| rect(&ElementHandle::find_by_accessible_label(&ui, l).find(|e| visible(e) && e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::Tab)).unwrap());
-        (tab("Spotify"), tab("YouTube"))
+        (tab("Spotify"), tab("YouTube Music"))
     };
     let before = switch();
     assert!(before.0.0 > 0.0 && before.1.0 + before.1.2 <= 422.0, "on the screen: {before:?}");
@@ -395,6 +395,56 @@ fn the_network_message_leaves_a_phones_page_where_it_is() {
     s.set_net_countdown(42);
     settle();
     assert_eq!(switch(), before);
+}
+
+/// A long list on a phone: only the lines on the screen exist, each the right song, wherever
+/// it's scrolled to; the last one stops above the dock.
+#[test]
+fn a_phones_long_list_builds_only_what_is_on_the_screen() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    ui.window().set_size(slint::LogicalSize::new(400.0, 860.0));
+    s.set_page("detail".into());
+    s.set_d_kind("Playlist".into());
+    s.set_d_title("Long".into());
+    let rows: Vec<UiRow> = (0..500).map(|i| UiRow { title: format!("Song {i}").into(), list: "detail".into(), index: i, ..Default::default() }).collect();
+    s.set_d_rows(ModelRc::new(VecModel::from(rows)));
+    settle();
+    let shown = || {
+        let mut v: Vec<(i32, f32)> = (0..500)
+            .flat_map(|i| {
+                let line = |e: &ElementHandle| visible(e) && e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem);
+                ElementHandle::find_by_accessible_label(&ui, &format!("Song {i}")).filter(line).map(move |e| (i, rect(&e).1)).collect::<Vec<_>>()
+            })
+            .collect();
+        v.sort_by(|a, b| a.1.total_cmp(&b.1));
+        v
+    };
+    let first = shown();
+    assert_eq!(first[0].0, 0);
+    assert!(first.len() < 24, "{} lines were built", first.len());
+    for by in [700.0, 3000.0, 9000.0] {
+        ui.window().dispatch_event(WindowEvent::PointerScrolled { position: LogicalPosition::new(200.0, 400.0), delta_x: 0.0, delta_y: -by });
+        settle();
+        let v = shown();
+        assert!(v.len() < 24, "{} lines were built", v.len());
+        assert!(v[0].0 > 0, "it scrolled");
+        for w in v.windows(2) {
+            assert_eq!(w[1].0, w[0].0 + 1, "the lines follow each other: {v:?}");
+            assert!((w[1].1 - w[0].1 - 64.0).abs() < 0.6, "one line apart: {v:?}");
+        }
+    }
+    // A tap plays the song under the finger.
+    let (i, y) = shown().into_iter().find(|(_, y)| *y > 300.0).unwrap();
+    click(&ui, 150.0, y + 32.0, 60);
+    assert_eq!(taken(&log), [format!("play-row detail {i}")]);
+    // A shorter list in its place (another playlist, a search in it).
+    let rows: Vec<UiRow> = (0..3).map(|i| UiRow { title: format!("Song {i}").into(), list: "detail".into(), index: i, ..Default::default() }).collect();
+    s.set_d_rows(ModelRc::new(VecModel::from(rows)));
+    s.set_d_gen(s.get_d_gen() + 1);
+    settle();
+    assert_eq!(shown().iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1, 2]);
 }
 
 /// Live bug (0.3.0, phone): YouTube Music's button kept the width of "Sign in" once it said
@@ -491,41 +541,53 @@ fn the_snow_moves_with_the_bass_lights_steps() {
     assert_eq!(moves(160), 0, "nothing falls beneath the full player");
 }
 
-/// On a phone the last buttons of a local playlist were outside the screen: no Delete there.
+/// On a phone the last buttons of a local playlist were outside the screen: what isn't Play or
+/// Shuffle is behind one button now, in a sheet that shows all of it.
 #[test]
-fn a_local_playlists_buttons_fit_a_narrow_phone() {
+fn a_local_playlists_sheet_fits_a_narrow_phone() {
     let (ui, log) = app();
-    ui.window().set_size(slint::LogicalSize::new(360.0, 780.0));
+    ui.window().set_size(slint::LogicalSize::new(360.0, 640.0));
     let s = ui.global::<State>();
-    let deleted = log.clone();
-    s.on_detail_delete(move || deleted.borrow_mut().push("delete".into()));
+    let asked = log.clone();
+    s.on_detail_menu(move || asked.borrow_mut().push("detail-menu".into()));
     s.set_touch(true);
     s.set_page("detail".into());
     s.set_d_kind("Local playlist".into());
     s.set_d_title("Evening drive".into());
     s.set_d_can_shuffle(true);
-    s.set_d_can_smart(true);
-    s.set_d_can_rename(true);
-    s.set_d_can_delete(true);
+    s.set_d_can_download(true);
     settle();
-    let button = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).find(visible);
+    let button = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).find(visible).unwrap_or_else(|| panic!("no {label}"));
     let inside = |label: &str| {
-        let (x, _, w, _) = rect(&button(label).unwrap_or_else(|| panic!("no {label}")));
-        assert!(x >= 0.0 && x + w <= 360.0, "{label}: {x} + {w}");
+        let (x, y, w, h) = rect(&button(label));
+        assert!(x >= 0.0 && x + w <= 360.0 && y >= 0.0 && y + h <= 640.0, "{label}: {x} + {w}, {y} + {h}");
     };
-    for l in ["Rename", "Delete"] {
+    for l in ["Play", "Shuffle", "Download every song of this list", "More", "Back"] {
         inside(l);
     }
-    let (x, y) = center(&button("Delete").unwrap());
+    let (x, y) = center(&button("More"));
+    click(&ui, x, y, 60);
+    assert_eq!(taken(&log), ["detail-menu"]);
+    let e = ["Find in this list", "Sort…", "Rename…", "Save as a playlist file", "Delete…"];
+    s.set_menu_title("Evening drive".into());
+    s.set_menu_entries(ModelRc::new(VecModel::from(e.map(|l| MenuEntry { id: l.into(), label: l.into(), ..Default::default() }).to_vec())));
+    s.set_menu_open(true);
+    settle();
+    for l in e {
+        inside(l);
+    }
+    let (x, y) = center(&button("Delete…"));
     click(&ui, x, y, 60);
     settle();
-    assert!(taken(&log).is_empty(), "it asks first");
-    inside("Really delete?");
-    let (x, y) = center(&button("Really delete?").unwrap());
-    click(&ui, x, y, 60);
-    assert_eq!(taken(&log), ["delete"]);
+    assert_eq!(taken(&log), ["menu-pick Delete…"]);
+    assert!(!s.get_menu_open(), "a pick closes the sheet");
+    // A tap beside a sheet closes it, and does nothing else.
+    s.set_menu_open(true);
     settle();
-    inside("Rename");
+    click(&ui, 180.0, 60.0, 60);
+    settle();
+    assert!(!s.get_menu_open());
+    assert!(taken(&log).is_empty());
 }
 
 #[test]
@@ -1015,23 +1077,20 @@ fn the_player_bar_keeps_its_buttons_inside_at_every_width() {
 }
 
 #[test]
-fn the_greeting_has_the_whole_width_on_a_phone() {
-    // "Happy holidays" was cut off by the Wrapped and Downloads buttons (seen 2026-12-22).
+fn the_greeting_is_whole_beside_the_person_on_a_phone() {
+    // "Happy holidays" was cut off by the buttons beside it (seen 2026-12-22).
     let (ui, _log) = app();
     let s = ui.global::<State>();
     s.set_touch(true);
     s.set_page("home".into());
-    s.set_date_text("Wednesday, December 30".into());
     s.set_greeting("Happy New Year's Eve".into());
     for w in [360.0, 422.0] {
         ui.window().set_size(slint::LogicalSize::new(w, 944.0));
         settle();
-        let (_, gy, gw, _) = rect(&ElementHandle::find_by_accessible_label(&ui, "Happy New Year's Eve").next().expect("the greeting"));
-        assert!(gw > w * 0.8, "screen {w}: the greeting has {gw}");
-        for b in ["Wrapped", "Downloads"] {
-            let (x, y, bw, h) = rect(&find(&ui, b));
-            assert!(x + bw <= w && y + h <= gy, "screen {w}: {b} at {x},{y} {bw}x{h}, greeting at {gy}");
-        }
+        let (gx, _, gw, _) = rect(&ElementHandle::find_by_accessible_label(&ui, "Happy New Year's Eve").next().expect("the greeting"));
+        let (px, _, pw, _) = rect(&find(&ui, "You: Settings, Wrapped, Jam and more"));
+        assert!(gw > w * 0.74, "screen {w}: the greeting has {gw}");
+        assert!(gx + gw <= px && px + pw <= w, "screen {w}: the greeting ends at {}, the person is at {px} + {pw}", gx + gw);
     }
 }
 

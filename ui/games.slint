@@ -6,7 +6,7 @@ import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part } from "looks.slint";
 import { PlateView } from "skins.slint";
 import { GlassSurface, GlassButton, GlassTabs, Tap, BusyRing } from "glass.slint";
-import { TrackRow, ActionButton, ContentCard } from "components.slint";
+import { TrackRow, ActionButton, ContentCard, PhoneBar } from "components.slint";
 
 export struct GameOption {
     title: string,
@@ -285,6 +285,7 @@ component GameCard inherits ContentCard {
 export component GamesPage inherits Rectangle {
     property <length> side: State.width-class == 0 ? 22px : 34px;
     property <string> stage: Games.stage;
+    property <string> name: Games.stage == "" || Games.stage == "few" ? "Games" : Games.stage == "puzzle" ? "Cover puzzle" : "First Notes";
     changed stage => { fl.content-y = 0; }
     fl := Flickable {
         content-height: lay.preferred-height;
@@ -292,18 +293,15 @@ export component GamesPage inherits Rectangle {
             width: fl.width;
             padding-left: root.side;
             padding-right: root.side;
-            padding-top: State.phone ? State.safe-top + 14px : 34px;
-            padding-bottom: State.phone ? State.safe-bottom + 190px : 120px;
+            padding-top: State.phone ? 66px : 34px;
+            padding-bottom: State.phone ? State.dock + 24px : 120px;
             alignment: start;
             HorizontalLayout {
                 alignment: start;
                 VerticalLayout {
                     width: min(fl.width - 2 * root.side, 720px);
                     spacing: 22px;
-                    Title {
-                        property <string> name: Games.stage == "" || Games.stage == "few" ? "Games" : Games.stage == "puzzle" ? "Cover puzzle" : "First Notes";
-                        text: Skin.type.caps ? self.name.to-uppercase() : self.name;
-                    }
+                    if !State.phone: Title { text: Skin.type.caps ? root.name.to-uppercase() : root.name; }
                     if Games.stage == "" || Games.stage == "few": VerticalLayout {
                         spacing: 14px;
                         if Games.stage == "few": Words { text: "First Notes needs at least 12 different songs to ask about. Like a few, or add your music folder in Settings, Library."; color: Theme.text; }
@@ -363,6 +361,7 @@ export component GamesPage inherits Rectangle {
             }
         }
     }
+    if State.phone: PhoneBar { title: root.name; scrolled: -fl.content-y; back => { State.back(); } }
 }
 
 component Key inherits Rectangle {

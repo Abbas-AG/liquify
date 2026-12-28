@@ -16,6 +16,64 @@ export component ContentCard inherits Rectangle {
     if !Skin.glass: PlateView { plate: Skin.tone.card; radius: Skin.shape.card; }
 }
 
+// The page's colour: the playing cover's, deep and quiet (or a winter night).
+export global Ground {
+    out property <color> base: !Skin.glass ? Theme.base : Theme.dark
+        ? (State.bg-has-art ? State.base.mix(#050608, 0.42) : State.frozen ? #0a121e : #0e0f13)
+        : (State.bg-has-art ? State.base.mix(#f7f7f9, 0.05) : State.frozen ? #f3f7fc : #f7f7f9);
+    out property <color> top: !Skin.glass ? Theme.base : Theme.dark
+        ? (State.bg-has-art ? State.base.mix(#0a0b0e, 0.86) : State.frozen ? #13233b : #191b22)
+        : (State.bg-has-art ? State.base.mix(#f7f7f9, 0.16) : State.frozen ? #e4eefa : #eeeef3);
+}
+
+export component Icon inherits Image {
+    in property <color> tint: Theme.text;
+    colorize: tint;
+    image-fit: contain;
+    width: 20px;
+    height: 20px;
+}
+
+// A bare icon to press, 44 px (a phone's bars).
+export component RoundIcon inherits Tap {
+    in property <string> label;
+    in property <image> icon;
+    in property <color> tint: Theme.text;
+    in property <length> size: 21px;
+    width: 44px;
+    height: 44px;
+    accessible-label: root.label;
+    Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.fill-3; visible: root.pressed; }
+    Icon { source: root.icon; width: root.size; height: root.size; tint: root.tint; }
+}
+
+// The bar of a phone's page that was opened from a place: the way back, and its name. What
+// scrolls up goes under it. (The page starts below the status bar.)
+export component PhoneBar inherits Rectangle {
+    in property <string> title;
+    in property <length> scrolled;
+    callback back();
+    y: 0;
+    height: 54px;
+    property <float> k: clamp(root.scrolled / 20px, 0, 1);
+    background: (Skin.glass ? Ground.top : Theme.paper).with-alpha(root.k);
+    RoundIcon { x: 8px; y: 5px; label: "Back"; icon: Icons.back; clicked => { State.haptic(0); root.back(); } }
+    Text {
+        x: 60px;
+        width: parent.width - 80px;
+        height: parent.height;
+        text: Skin.type.caps ? root.title.to-uppercase() : root.title;
+        font-family: Theme.display-font;
+        font-size: 22px;
+        font-weight: Skin.glass ? 740 : Skin.type.title-weight;
+        letter-spacing: Skin.glass ? -0.4px : 0px;
+        color: Theme.text;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.separator; visible: root.k > 0.99; }
+}
+
 // A line of text that rolls to its new value when the song changes: the old
 // line slides out and the new one in, the way the song went (State.np-dir:
 // up for Next, down for Previous, a cross-fade for a song picked), set off
@@ -77,27 +135,6 @@ export component TickerText inherits Rectangle {
         animate y { duration: root.rolling ? 0ms : Motion.sheet; easing: spring(0.22); }
         animate opacity { duration: root.rolling ? 0ms : Motion.layout; easing: ease-out; }
     }
-}
-
-export component Icon inherits Image {
-    in property <color> tint: Theme.text;
-    colorize: tint;
-    image-fit: contain;
-    width: 20px;
-    height: 20px;
-}
-
-// A bare icon to press, 44 px (a phone's bars).
-export component RoundIcon inherits Tap {
-    in property <string> label;
-    in property <image> icon;
-    in property <color> tint: Theme.text;
-    in property <length> size: 21px;
-    width: 44px;
-    height: 44px;
-    accessible-label: root.label;
-    Rectangle { width: 40px; height: 40px; border-radius: 20px; background: Theme.fill-3; visible: root.pressed; }
-    Icon { source: root.icon; width: root.size; height: root.size; tint: root.tint; }
 }
 
 // ================================================================== Action button
