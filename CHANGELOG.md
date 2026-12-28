@@ -12,6 +12,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **More ways to play each song**: a video YouTube took down gives way to another one of the same song, then to SoundCloud when the very same recording is there (never a remix or a cover), then to Spotify's player. Only then is it skipped, and Liquify says so. Where a network blocks YouTube altogether, songs come from SoundCloud.
 - **Jump anywhere at once**, also in a song that's still coming in. In an hour's mix, only what you listen to and some minutes ahead is downloaded.
 - **Times over an hour** read 1:21:05 on the player bar.
+- **Your own Opus files play.** Liquify listed them, but couldn't decode them.
 
 ## Frozen 0.6.1 (beta) — A timeline that behaves
 
