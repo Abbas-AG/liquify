@@ -1335,6 +1335,8 @@ impl YouTube {
     /// Song `id` fetched from `ms` on: its file, once it can play. (Its start is up to 10 s
     /// before the place wanted.)
     pub(crate) async fn audio_past(&self, id: &str, ms: u64) -> Result<PathBuf> {
+        // (What comes in of its start already leaves it the network.)
+        stay_first(&format!("{id}@"));
         let (at, place) = if soundcloud::number(id).is_some() {
             let audio = soundcloud::audio_kept(&self.0.http, id).await?;
             let i = audio.starts.partition_point(|s| *s <= ms).saturating_sub(1);
@@ -1408,9 +1410,9 @@ impl YouTube {
             touch(&p);
             return Ok(p);
         }
-        // From the middle: when it's megabytes away the rest is fetched from there at once.
-        // Else the song up to there comes in quickly mostly, and only when it doesn't.
-        let far = (ms * 16).saturating_sub(PARTIALS.lock().get(&path).map_or(0, |p| p.available())) > 4 * 1024 * 1024;
+        // From the middle: the rest is fetched from there at once, unless it's close. Then the
+        // song up to there mostly comes in quickly, and only when it doesn't.
+        let far = (ms * 16).saturating_sub(PARTIALS.lock().get(&path).map_or(0, |p| p.available())) > 512 * 1024;
         let mut jumped = ms < 20_000;
         if far && !jumped {
             jumped = true;
