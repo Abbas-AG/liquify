@@ -1345,19 +1345,27 @@ impl YouTube {
                 Some(k) => k,
                 None => self.audio_url_now(id).await?,
             };
-            let ask = |url: &str| net::send(self.0.http.get(url).header("user-agent", VISIONOS.ua).header("range", "bytes=0-131071").timeout(Duration::from_secs(10)));
-            let mut r = ask(&url).await.map_err(unreachable)?;
-            if r.status().as_u16() == 403 {
-                (url, len) = self.audio_url_now(id).await?;
-                r = ask(&url).await.map_err(unreachable)?;
+            let ask = |url: &str, last: u32| net::send(self.0.http.get(url).header("user-agent", VISIONOS.ua).header("range", format!("bytes=0-{last}")).timeout(Duration::from_secs(10)));
+            let mut index = None;
+            // (The index of an hour is 5 KB, one of ten hours 45.)
+            for last in [16 * 1024 - 1, 256 * 1024 - 1] {
+                let mut r = ask(&url, last).await.map_err(unreachable)?;
+                if r.status().as_u16() == 403 {
+                    (url, len) = self.audio_url_now(id).await?;
+                    r = ask(&url, last).await.map_err(unreachable)?;
+                }
+                if r.status().as_u16() != 206 {
+                    bail!("googlevideo answered {}", r.status());
+                }
+                let b = r.bytes().await.map_err(unreachable)?;
+                *HEARD_AT.lock() = Some(std::time::Instant::now());
+                index = index_of(&b).map(|(end, list, whole)| (b[..end].to_vec(), list, whole));
+                if index.is_some() {
+                    break;
+                }
             }
-            if r.status().as_u16() != 206 {
-                bail!("googlevideo answered {}", r.status());
-            }
-            let b = r.bytes().await.map_err(unreachable)?;
-            let (end, list, whole) = index_of(&b).ok_or_else(|| anyhow!("no index"))?;
+            let (mut head, list, whole) = index.ok_or_else(|| anyhow!("no index"))?;
             let (at, byte) = list[list.partition_point(|(t, _)| *t <= ms).saturating_sub(1)];
-            let mut head = b[..end].to_vec();
             soundcloud::set_length(&mut head, whole);
             (at, Place::Tube(url, len, head, byte))
         };
@@ -1375,7 +1383,7 @@ impl YouTube {
             tokio::select! {
                 r = &mut done => return r.map_err(|e| anyhow!(e)),
                 _ = tokio::time::sleep(Duration::from_millis(5)) => {
-                    if PARTIALS.lock().get(&path).is_some_and(|p| p.available() >= ((ms - at) * 20 + 2 * START_BYTES).min(p.len)) {
+                    if PARTIALS.lock().get(&path).is_some_and(|p| p.available() >= ((ms - at) * 20 + START_BYTES).min(p.len)) {
                         return Ok(path);
                     }
                 }
@@ -1422,6 +1430,11 @@ impl YouTube {
                     match self.audio_past(video_id, ms).await {
                         Ok(p) => return Ok(p),
                         Err(e) if overtaken(&e) => return Err(e),
+                        // (The network was away: once more in a moment, it's still the short way.)
+                        Err(e) if offline(&e) => {
+                            jumped = false;
+                            patience.as_mut().reset(tokio::time::Instant::now() + Duration::from_millis(1500));
+                        }
                         Err(e) => log::info!("{video_id} from {} s: {e:#}; its start comes first", ms / 1000),
                     }
                     stay_first(video_id);
