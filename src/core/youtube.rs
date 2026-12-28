@@ -1267,7 +1267,7 @@ impl YouTube {
     /// A file that has song `id` from `ms` on, or will have in a moment, from an earlier jump.
     fn have_from(id: &str, ms: u64, dur: u64) -> Option<PathBuf> {
         let fits = |p: &std::path::Path| song_in(p) == Some(id) && p.extension().is_some_and(|x| x == "m4a") && begins_at(p) > 0 && begins_at(p) <= ms;
-        let coming = PARTIALS.lock().iter().filter(|(p, d)| fits(p) && d.available() >= d.needed(ms - begins_at(p), dur.saturating_sub(begins_at(p)))).map(|(p, _)| p.clone()).next();
+        let coming = PARTIALS.lock().iter().filter(|(p, d)| fits(p) && !d.dropped.load(std::sync::atomic::Ordering::Relaxed) && d.available() >= d.needed(ms - begins_at(p), dur.saturating_sub(begins_at(p)))).map(|(p, _)| p.clone()).next();
         coming.or_else(|| std::fs::read_dir(dir()).ok()?.flatten().map(|e| e.path()).find(|p| fits(p)))
     }
 
@@ -1307,7 +1307,7 @@ impl YouTube {
         let path = dir().join(format!("{name}.m4a"));
         *FIRST.lock() = Some(name.clone());
         // (Jumping about in a long song: the earlier ones are over.)
-        PARTIALS.lock().iter().filter(|(p, _)| begins_at(p) > 0).for_each(|(_, d)| d.dropped.store(true, std::sync::atomic::Ordering::Relaxed));
+        PARTIALS.lock().iter().filter(|(p, _)| begins_at(p) > 0).for_each(|(p, d)| d.dropped.store(*p != path, std::sync::atomic::Ordering::Relaxed));
         self.0.places.lock().insert(name.clone(), place);
         let mut done = self.download_task(&name);
         loop {
