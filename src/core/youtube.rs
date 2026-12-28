@@ -955,7 +955,23 @@ impl YouTube {
                     *AWAY_AT.lock() = Some(std::time::Instant::now());
                     return Ok(Some(p));
                 }
-                tube.await?
+                let nothing = || HEARD_AT.lock().is_none_or(|at| at < asked);
+                // SoundCloud answers, without the song: the network is there, YouTube Music
+                // isn't. A little longer, not all of its half a minute.
+                if nothing() && WITHOUT.lock().contains(&t.uri) && (away || from != Some(AS_NEXT)) {
+                    match tokio::time::timeout(Duration::from_secs(if away { 2 } else { 6 }), &mut tube).await {
+                        Ok(r) => r?,
+                        // (Asked now: it may have said so when there still was a network.)
+                        Err(_) if nothing() && tokio::time::timeout(Duration::from_secs(4), soundcloud::find(&self.0.http, t)).await.is_ok_and(|r| r.is_ok()) => {
+                            tube.abort();
+                            *AWAY_AT.lock() = Some(std::time::Instant::now());
+                            bail!("YouTube Music can't be reached from this network")
+                        }
+                        Err(_) => tube.await?,
+                    }
+                } else {
+                    tube.await?
+                }
             }
         };
         match r {
