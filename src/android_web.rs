@@ -22,8 +22,9 @@ use std::sync::{Arc, LazyLock, OnceLock};
 
 /// The page's bridge, as the desktop's player builds it in (player/resources.qrc).
 const BRIDGE: &str = include_str!("../player/bridge.js");
-/// YouTube Music's (songs Spotify keeps from this country; see player/ytm.js).
-const YTM_BRIDGE: &str = include_str!("../player/ytm.js");
+/// YouTube Music's (songs Spotify keeps from this country; see player/ytm.js), and
+/// SoundCloud's (songs it only hands out encrypted; player/sc.js).
+const YTM_BRIDGE: &str = concat!(include_str!("../player/ytm.js"), "\n", include_str!("../player/sc.js"));
 const CLASS_NAME: &str = "io.github.abbas_ag.liquify.WebPlayerHost";
 
 static APP: Mutex<Option<slint::android::AndroidApp>> = Mutex::new(None);

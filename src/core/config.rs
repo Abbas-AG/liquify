@@ -118,7 +118,7 @@ pub struct Settings {
     pub youtube_all_moved: bool,
     /// Liquify's ad blocker in YouTube Music's player (player/ytm.js).
     pub youtube_adblock: bool,
-    /// What Home and Search show: "spotify" or "youtube" (YouTube Music); "" = YouTube
+    /// What Home and Search show: "spotify", "youtube" (YouTube Music) or "soundcloud"; "" = YouTube
     /// Music until Spotify is signed in.
     pub music_source: String,
     /// When librespot last failed to play for this (Premium) account (unix

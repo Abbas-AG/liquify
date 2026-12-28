@@ -209,6 +209,8 @@ static bool googleSignin() { return signinUrl().startsWith("https://accounts.goo
 static bool ytMode() { return qEnvironmentVariableIsSet("LIQUIFY_WEB_YTMUSIC"); }
 static const QString kYtSearch = QStringLiteral("https://music.youtube.com/search?q=");
 static const QString kYtWatch = QStringLiteral("https://music.youtube.com/watch?v=");
+// SoundCloud's own player, for songs it only hands out encrypted (player/sc.js).
+static const QString kScWidget = QStringLiteral("https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/");
 
 // The loopback address Spotify sends the browser back to with Liquify's
 // authorisation (the redirect librespot registers: 127.0.0.1:8898/login).
@@ -373,7 +375,9 @@ int main(int argc, char **argv) {
 
   QFile f(ytMode() ? ":/ytm.js" : ":/bridge.js");
   if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "bridge script missing\n"); return 3; }
-  const QString bridgeSource = QString::fromUtf8(f.readAll());
+  QString bridgeSource = QString::fromUtf8(f.readAll());
+  // (Each of the two only starts on its own site.)
+  if (QFile sc(":/sc.js"); ytMode() && sc.open(QIODevice::ReadOnly)) bridgeSource += "\n" + QString::fromUtf8(sc.readAll());
   // The bridge starts with the blocker's current state: installed again on
   // each change (`adblock`), so a page that reloads later starts with it too.
   auto installBridge = [profile, bridgeSource](bool adblock) {
@@ -650,7 +654,7 @@ int main(int argc, char **argv) {
     // reads it). Only YouTube Music's own search address.
     else if (cmd == "load" && ytMode()) {
       const QString url = c.value("url").toString();
-      if (!(url.startsWith(kYtSearch) || url.startsWith(kYtWatch)) || url.size() > 4000) { emitLine({{"type", "error"}, {"message", "bad address"}}); return; }
+      if (!(url.startsWith(kYtSearch) || url.startsWith(kYtWatch) || url.startsWith(kScWidget)) || url.size() > 4000) { emitLine({{"type", "error"}, {"message", "bad address"}}); return; }
       if (g_setActive) g_setActive(true);
       view->load(QUrl(url));
     }

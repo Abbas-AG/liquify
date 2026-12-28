@@ -70,12 +70,12 @@ pub struct Person {
     pub pic: String,
 }
 
-/// A picture's address, if it's one of Spotify's or Google's: an address of someone's own
+/// A picture's address, if it's one of Spotify's, Google's or SoundCloud's: an address of someone's own
 /// would tell them who looks.
 pub fn picture(url: &str) -> Option<&str> {
     let host = url.strip_prefix("https://")?.split('/').next()?;
     let plain = host.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'));
-    let theirs = [".scdn.co", ".spotifycdn.com", ".googleusercontent.com", ".ggpht.com", ".ytimg.com"].iter().any(|h| host.ends_with(h));
+    let theirs = [".scdn.co", ".spotifycdn.com", ".googleusercontent.com", ".ggpht.com", ".ytimg.com", ".sndcdn.com"].iter().any(|h| host.ends_with(h));
     (url.len() < 500 && plain && theirs).then_some(url)
 }
 
@@ -86,7 +86,7 @@ pub fn shared(t: &Track) -> Track {
 
 /// A song from someone else: only what can be played or looked up, never a file here.
 pub fn received(t: Track) -> Option<Track> {
-    let known = t.uri.is_empty() || t.uri.starts_with("spotify:track:") || super::youtube::is_youtube(&t.uri);
+    let known = t.uri.is_empty() || t.uri.starts_with("spotify:track:") || super::youtube::is_streamed(&t.uri);
     let art = match &t.art {
         Art::Url(u) if picture(u).is_some() => t.art.clone(),
         _ => Art::None,

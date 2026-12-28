@@ -242,15 +242,20 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_search(|q| on(move |c| pages::search(c, q.to_string())));
     s.on_set_music_source(|v| {
         on(move |c| {
-            let v = if v == "youtube" { "youtube" } else { "spotify" };
+            let v = match v.as_str() {
+                "youtube" => "youtube",
+                "soundcloud" => "soundcloud",
+                _ => "spotify",
+            };
             update_settings(c, |s| s.music_source = v.to_string());
             if let Some(ui) = c.ui() {
                 let s = ui.global::<State>();
                 s.set_music_source(ss(v));
                 s.set_error_kind(ss(""));
             }
-            c.svc.player.set_youtube_first(v == "youtube");
+            c.svc.player.set_youtube_first(v != "spotify");
             c.home_spotify = Default::default();
+            (c.home_youtube_at, c.home_youtube_shelves) = (None, vec![]);
             c.home_youtube.clear();
             c.reload();
         })
@@ -349,7 +354,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_open_np_album(|| {
         on(move |c| {
             let np = c.np.clone();
-            if crate::core::youtube::is_youtube(&np.album_uri) {
+            if crate::core::youtube::is_streamed(&np.album_uri) {
                 c.navigate(Page::Album(np.album_uri), true);
             } else if let Some(("album", id)) = crate::core::model::split_uri(&np.album_uri) {
                 c.navigate(Page::Album(id.to_string()), true);
@@ -362,8 +367,8 @@ pub(crate) fn wire(ui: &AppWindow) {
         on(move |c| {
             let (uri, name) = (c.np.artist_uri.clone(), if c.np.main_artist.is_empty() { c.np.artist.clone() } else { c.np.main_artist.clone() });
             // (A YouTube Music artist's page takes its whole uri.)
-            let id = if crate::core::youtube::is_youtube(&uri) || uri.starts_with("spotify:artist:") { uri } else { String::new() };
-            if crate::core::youtube::is_youtube(&id) {
+            let id = if crate::core::youtube::is_streamed(&uri) || uri.starts_with("spotify:artist:") { uri } else { String::new() };
+            if crate::core::youtube::is_streamed(&id) {
                 return c.navigate(Page::Artist(id), true);
             }
             open_artist(c, &name, &id);
@@ -876,7 +881,7 @@ fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
     let uri = if c.sort == Default::default() { c.detail.uri.clone() } else { String::new() };
     // Local files and YouTube Music (Spotify's lists too, when it plays everything):
     // Liquify's own queue.
-    let all_local = !rows.is_empty() && (c.svc.player.youtube_all() || rows.iter().all(|t| t.is_local() || crate::core::youtube::is_youtube(&t.uri)));
+    let all_local = !rows.is_empty() && (c.svc.player.youtube_all() || rows.iter().all(|t| t.is_local() || crate::core::youtube::is_streamed(&t.uri)));
     // The player bar's shuffle shows the new state at once.
     c.intents.want_shuffle(shuffle, Instant::now());
     c.intents.want_smart(smart, Instant::now());
@@ -936,7 +941,7 @@ fn detail_jobs(c: &mut Ctx, job: super::jobs::Job) {
     c.spawn(
         async move {
             let uri = list;
-            if youtube::is_youtube(&uri) {
+            if youtube::is_streamed(&uri) {
                 yt.tracks_of(&uri).await
             } else {
                 catalog::tracks_of(&sp, &uri).await
@@ -1468,7 +1473,7 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
             e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
         }
         e.push(menu_entry("folder", "Show in folder", ic.get_folder(), false));
-    } else if crate::core::youtube::is_youtube(&t.uri) {
+    } else if crate::core::youtube::is_streamed(&t.uri) {
         e.push(menu_entry("radio", "Start radio", ic.get_queue(), false));
         if !t.album_id.is_empty() {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
@@ -1476,7 +1481,11 @@ fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
         if t.artists.first().is_some_and(|(_, id)| !id.is_empty()) {
             e.push(menu_entry("artist", "Go to artist", ic.get_artist(), false));
         }
-        e.push(menu_entry("open-youtube", "Open in YouTube Music", ic.get_globe(), false));
+        if crate::core::soundcloud::is_soundcloud(&t.uri) {
+            e.push(menu_entry("open-soundcloud", "Open in SoundCloud", ic.get_globe(), false));
+        } else {
+            e.push(menu_entry("open-youtube", "Open in YouTube Music", ic.get_globe(), false));
+        }
     } else {
         if !t.album_id.is_empty() {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
@@ -1668,6 +1677,11 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             }
         }
         "youtube-music" => crate::open_url(&youtube_music_link(&t)),
+        "open-soundcloud" => {
+            if let Some(n) = crate::core::youtube::video_id(&t.uri).and_then(crate::core::soundcloud::number) {
+                crate::open_url(&format!("https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/{n}"));
+            }
+        }
         "open-youtube" => {
             if let Some(v) = crate::core::youtube::video_id(&t.uri) {
                 crate::open_url(&format!("https://music.youtube.com/watch?v={v}"));
@@ -2400,7 +2414,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
         v => v,
     };
     s.set_music_source(ss(source));
-    c.svc.player.set_youtube_first(source == "youtube");
+    c.svc.player.set_youtube_first(source != "spotify");
     s.set_s_update_checks(st.update_checks);
     {
         let fx = st.effects.clone().sanitized();

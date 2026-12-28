@@ -202,6 +202,8 @@ public final class WebPlayerHost {
     private static final String YT_START_URL = "about:blank";
     private static final String YT_SEARCH = "https://music.youtube.com/search?q=";
     private static final String YT_WATCH = "https://music.youtube.com/watch?v=";
+    /** SoundCloud's own player, for songs it only hands out encrypted (player/sc.js). */
+    private static final String SC_WIDGET = "https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/";
 
     private String startUrl() {
         return signin ? signinUrl : ytmusic ? YT_START_URL : START_URL;
@@ -406,7 +408,7 @@ public final class WebPlayerHost {
             return;
         }
         bridgeScript = WebViewCompat.addDocumentStartJavaScript(web, "window.__liquifyAdblock = " + adblock + ";\n" + bridge,
-                Collections.singleton(ytmusic ? "https://music.youtube.com" : "https://open.spotify.com"));
+                ytmusic ? new HashSet<>(java.util.Arrays.asList("https://music.youtube.com", "https://w.soundcloud.com")) : Collections.singleton("https://open.spotify.com"));
     }
 
     // -------------------------------------------------------------- the window
@@ -779,7 +781,7 @@ public final class WebPlayerHost {
             // reads it). Only YouTube Music's own search address.
             case "load": {
                 String url = c.optString("url");
-                if (!ytmusic || !(url.startsWith(YT_SEARCH) || url.startsWith(YT_WATCH)) || url.length() > 4000) { emit(obj("type", "error", "message", "bad address")); break; }
+                if (!ytmusic || !(url.startsWith(YT_SEARCH) || url.startsWith(YT_WATCH) || url.startsWith(SC_WIDGET)) || url.length() > 4000) { emit(obj("type", "error", "message", "bad address")); break; }
                 setActive(true);
                 web.loadUrl(url);
                 break;

@@ -588,7 +588,7 @@ fn host_tick(c: &mut Ctx) {
     let np = p.now();
     let own = np.source == Source::Local;
     let track = (np.active() && !np.ad).then(|| Track {
-        uri: if own && !youtube::is_youtube(&np.target) && !np.target.starts_with("spotify:") { String::new() } else { np.target.clone() },
+        uri: if own && !youtube::is_streamed(&np.target) && !np.target.starts_with("spotify:") { String::new() } else { np.target.clone() },
         title: np.title.clone(),
         artists: vec![(np.artist.clone(), String::new())],
         album: np.album.clone(),

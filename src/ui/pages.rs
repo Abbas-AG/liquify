@@ -88,6 +88,15 @@ pub(crate) fn youtube_source(c: &Ctx) -> bool {
     c.ui().is_some_and(|ui| ui.global::<State>().get_music_source() == "youtube")
 }
 
+pub(crate) fn soundcloud_source(c: &Ctx) -> bool {
+    c.ui().is_some_and(|ui| ui.global::<State>().get_music_source() == "soundcloud")
+}
+
+/// They take it from a catalogue Liquify streams itself, no account needed.
+pub(crate) fn streamed_source(c: &Ctx) -> bool {
+    youtube_source(c) || soundcloud_source(c)
+}
+
 fn premium(c: &Ctx) -> bool {
     c.me.as_ref().is_some_and(|m| m.product == "premium")
 }
@@ -221,7 +230,7 @@ pub(crate) fn set_error(c: &mut Ctx, msg: &str) {
 const HOME_SLOTS: usize = 5;
 
 fn render_home(c: &mut Ctx) {
-    let mut secs: Vec<UiSection> = if youtube_source(c) { c.home_youtube.clone() } else { c.home_spotify.iter().flatten().cloned().collect() };
+    let mut secs: Vec<UiSection> = if streamed_source(c) { c.home_youtube.clone() } else { c.home_spotify.iter().flatten().cloned().collect() };
     secs.extend(c.home_local.iter().cloned());
     // (Sections compare by their lists' models: the same lists again are the same models.)
     if secs == c.home_shown {
@@ -271,7 +280,7 @@ fn home(c: &mut Ctx) {
     s.set_spotify_loading(logged_in && c.home_spotify.iter().all(|x| x.is_none()));
     s.set_loading(false);
     home_local(c);
-    if youtube_source(c) {
+    if streamed_source(c) {
         home_youtube(c);
         return;
     }
@@ -319,12 +328,14 @@ fn home_local(c: &mut Ctx) {
     );
 }
 
-/// YouTube Music's sections of Home: radio from the song played last, YouTube Music's own
+/// YouTube Music's sections of Home (or SoundCloud's, the same way): radio from the song played last, YouTube Music's own
 /// shelves, new releases, top artists (one round of requests at once; the last sections
 /// show meanwhile).
 fn home_youtube(c: &mut Ctx) {
     // At start: Home as last seen, until YouTube Music answers.
+    let sc = soundcloud_source(c);
     if c.home_youtube_shelves.is_empty()
+        && !sc
         && let Some(saved) = youtube::home_saved()
     {
         c.home_youtube_shelves = saved;
@@ -346,14 +357,18 @@ fn home_youtube(c: &mut Ctx) {
         async move {
             let last = tokio::task::spawn_blocking(move || lib.lock().history_recent(1).ok().and_then(|h| h.into_iter().next())).await.ok().flatten();
             let seed = last.map(|h| Track {
-                uri: if youtube::is_youtube(&h.target) { h.target } else { String::new() },
+                uri: if youtube::is_streamed(&h.target) { h.target } else { String::new() },
                 title: h.title,
                 artists: h.artist.split(", ").filter(|a| !a.is_empty()).map(|a| (a.to_string(), String::new())).collect(),
                 ..Default::default()
             });
-            yt.home(seed).await
+            if sc { yt.home_soundcloud(seed).await } else { yt.home(seed).await }
         },
-        |c, r| {
+        move |c, r| {
+            // (The source was switched meanwhile.)
+            if sc != soundcloud_source(c) {
+                return;
+            }
             if let Some(ui) = c.ui() {
                 ui.global::<State>().set_spotify_loading(false);
             }
@@ -702,7 +717,9 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
         show_recent_searches(c);
         return;
     }
-    let yt = youtube_source(c);
+    let yt = streamed_source(c);
+    let sc = soundcloud_source(c) || crate::core::soundcloud::is_link(&q);
+    let yt = yt || sc;
     // At once, from disk: matches in your library (no network, no waiting).
     let saved = if yt { Default::default() } else { catalog::search_saved(&c.svc.spotify, &q) };
     for t in &saved.library.tracks {
@@ -775,7 +792,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                 }
             }
             if remote_ok && yt {
-                remote = Some(ytm.search(&q).await);
+                remote = Some(if sc { ytm.search_soundcloud(&q).await } else { ytm.search(&q).await });
             } else if remote_ok && remote.is_none() {
                 let mut found = catalog::search(&sp, &q).await;
                 if let Err(e) = &found
@@ -1334,7 +1351,8 @@ pub(crate) fn downloads(c: &mut Ctx) {
     s.set_dl_count_label(ss(if tracks.len() == 1 { "song downloaded" } else { "songs downloaded" }));
     s.set_dl_summary(ss(format!("{} of music that plays without a connection", model::fmt_total(ms))));
     let spotify = tracks.iter().filter(|t| t.uri.starts_with("spotify:")).count();
-    let youtube = tracks.len() - spotify;
+    let soundcloud = tracks.iter().filter(|t| crate::core::soundcloud::is_soundcloud(&t.uri)).count();
+    let youtube = tracks.len() - spotify - soundcloud;
     let m = c.set_rows("downloads", tracks, None);
     s.set_dl_songs(m);
     c.load_liked_flags("downloads", None);
@@ -1351,13 +1369,14 @@ pub(crate) fn downloads(c: &mut Ctx) {
                 fact("From YouTube Music", model::thousands(youtube as u64), if youtube == 1 { "song" } else { "songs" }),
                 fact("From Spotify", model::thousands(spotify as u64), "through YouTube Music"),
             ];
+            let facts = facts.into_iter().chain((soundcloud > 0).then(|| fact("From SoundCloud", model::thousands(soundcloud as u64), if soundcloud == 1 { "song" } else { "songs" }))).collect::<Vec<_>>();
             ui.global::<State>().set_dl_facts(ModelRc::new(VecModel::from(facts)));
         },
     );
 }
 
 fn album(c: &mut Ctx, id: String) {
-    if youtube::is_youtube(&id) {
+    if youtube::is_streamed(&id) {
         return youtube_page(c, id);
     }
     clear_detail(c, "Album", "");
@@ -1387,7 +1406,7 @@ fn album(c: &mut Ctx, id: String) {
 }
 
 fn playlist(c: &mut Ctx, id: String) {
-    if youtube::is_youtube(&id) {
+    if youtube::is_streamed(&id) {
         return youtube_page(c, id);
     }
     clear_detail(c, "Playlist", "");
@@ -1565,7 +1584,7 @@ fn liked_page(c: &mut Ctx, offset: usize) {
 }
 
 fn artist(c: &mut Ctx, id: String) {
-    if youtube::is_youtube(&id) {
+    if youtube::is_streamed(&id) {
         return youtube_page(c, id);
     }
     clear_detail(c, "Artist", "");
@@ -1679,13 +1698,13 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
             Err(_) => return,
         },
         Some(CardKind::Liked) => Page::Liked(super::liked::Shelf::All),
-        // A YouTube Music song on a shelf: it plays, with its radio after it.
-        Some(CardKind::Track) if youtube::is_youtube(id) => {
+        // A YouTube Music or SoundCloud song on a shelf: it plays, with its radio after it.
+        Some(CardKind::Track) if youtube::is_streamed(id) => {
             return play_card(c, Card { kind: CardKind::Track, id: id.into(), uri: id.into(), ..Default::default() });
         }
         _ => return,
     };
-    if matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_)) && !youtube::is_youtube(id) && not_logged_in(c) {
+    if matches!(page, Page::Album(_) | Page::Playlist(_) | Page::Artist(_)) && !youtube::is_streamed(id) && not_logged_in(c) {
         c.toast_link("Sign in with Spotify to open this.", "Sign in", super::SPOTIFY_SIGNIN.to_string());
         return;
     }
@@ -1694,7 +1713,7 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
 
 /// Play a card directly (hover play button).
 pub(crate) fn play_card(c: &mut Ctx, card: Card) {
-    if youtube::is_youtube(&card.uri) {
+    if youtube::is_streamed(&card.uri) {
         let (yt, p, uri) = (c.svc.player.youtube.clone(), c.svc.player.clone(), card.uri.clone());
         c.spawn(
             async move {

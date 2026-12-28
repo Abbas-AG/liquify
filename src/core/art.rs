@@ -93,6 +93,13 @@ impl ArtCache {
         }
     }
 
+    /// Another rendition of `art` that's on disk already (the row's small one): shown while the
+    /// sharp one comes.
+    pub fn at_hand(&self, art: &Art) -> Option<Art> {
+        let Art::Url(u) = art else { return None };
+        super::model::other_sizes(u).into_iter().find(|u| self.disk_path(u).exists()).map(Art::Url)
+    }
+
     /// Original encoded bytes of an artwork source.
     pub async fn bytes(&self, art: &Art) -> Result<Vec<u8>> {
         match art {

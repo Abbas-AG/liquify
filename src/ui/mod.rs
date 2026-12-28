@@ -701,7 +701,7 @@ impl Ctx {
             places,
             waiting,
             local: t.is_local(),
-            youtube: crate::core::youtube::is_youtube(&t.uri),
+            youtube: crate::core::youtube::is_streamed(&t.uri),
             pick: list == "queue" && self.queue_picks.contains(t.target()),
         }
     }
@@ -828,7 +828,7 @@ impl Ctx {
     pub fn sync_np_liked(&mut self) {
         // (Any song: one whose account isn't signed in is liked on this device.)
         let t = &self.np.target;
-        let can = self.np.active() && !self.np.ad && (t.starts_with("spotify:track:") || crate::core::youtube::is_youtube(t) || t.starts_with('/') || std::path::Path::new(t).is_absolute());
+        let can = self.np.active() && !self.np.ad && (t.starts_with("spotify:track:") || crate::core::youtube::is_streamed(t) || t.starts_with('/') || std::path::Path::new(t).is_absolute());
         let (liked, places, waiting) = if can { self.heart_of("", t, hearts::signed(self)) } else { (false, 0, false) };
         if let Some(ui) = self.ui() {
             let s = ui.global::<State>();

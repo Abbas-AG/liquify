@@ -65,7 +65,7 @@ impl Mpris {
         }
         if np.target.starts_with("spotify:track:") {
             b = b.url(format!("https://open.spotify.com/track/{}", np.target.trim_start_matches("spotify:track:")));
-        } else if let Some(id) = crate::core::youtube::video_id(&np.target) {
+        } else if let Some(id) = crate::core::youtube::video_id(&np.target).filter(|_| crate::core::youtube::is_youtube(&np.target)) {
             b = b.url(format!("https://music.youtube.com/watch?v={id}"));
         }
         b.build()

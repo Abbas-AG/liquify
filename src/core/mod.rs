@@ -20,6 +20,7 @@ pub mod pairing;
 pub mod puzzle;
 pub mod recommend;
 pub mod sorting;
+pub mod soundcloud;
 pub mod spotify_api;
 pub mod tune;
 pub mod webcache;

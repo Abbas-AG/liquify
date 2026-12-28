@@ -179,7 +179,7 @@ export global State {
     in property <string> search-note;
     in property <[string]> recent-searches;
     in-out property <string> search-filter: "all";   // all|songs|artists|albums|playlists|local
-    // What Home and Search show: "spotify" or "youtube" (YouTube Music).
+    // What Home and Search show: "spotify", "youtube" (YouTube Music) or "soundcloud".
     in-out property <string> music-source: "spotify";
     callback search-recent(string);
     callback search-forget(string);
@@ -271,7 +271,8 @@ export global State {
     in property <bool> np-has-album;
     in property <bool> np-has-artist;
     // The song playing is YouTube Music's (saved in Liquify; no playlists).
-    in-out property <bool> np-youtube;
+    in-out property <bool> np-youtube;           // Liquify streams it itself (YouTube Music or SoundCloud)
+    in property <string> np-service: "YouTube Music"; // which of the two
     in-out property <int> volume: 70;
     in property <bool> shuffle;
     // Smart Shuffle (shuffle with recommended songs mixed in) is on.

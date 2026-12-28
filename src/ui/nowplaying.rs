@@ -6,6 +6,7 @@ use super::slint_ui::State;
 use super::{AppWindow, Ctx, on, ss, with};
 use crate::core::catalog;
 use crate::core::lyrics;
+use crate::core::art::{Palette, Pixels};
 use crate::core::model::Art;
 use crate::playback::{Notice, NowPlaying, Repeat, Source};
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -220,7 +221,8 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_has_album(!np.album_uri.is_empty());
     // (Without an id, the artist is looked up by name: see actions::open_artist.)
     s.set_np_has_artist(!np.artist.trim().is_empty());
-    s.set_np_youtube(crate::core::youtube::is_youtube(&np.target));
+    s.set_np_youtube(crate::core::youtube::is_streamed(&np.target));
+    s.set_np_service(ss(if crate::core::soundcloud::is_soundcloud(&np.target) { "SoundCloud" } else { "YouTube Music" }));
     let was_target = c.np.target.clone();
     if np.playing && !c.np.playing {
         super::games::music_started(c);
@@ -385,16 +387,41 @@ fn entering(s: &State, set: fn(&State, bool)) {
     });
 }
 
+type Cover = (Pixels, Pixels, Pixels, Palette);
+
+thread_local! {
+    /// Covers made ready for the songs either side of the one playing (and its own): a change
+    /// of song shows its cover in the same frame as its title.
+    static READY: std::cell::RefCell<Vec<(Art, Cover)>> = const { std::cell::RefCell::new(vec![]) };
+    /// The cover on screen: whose, and whether it's the sharp one.
+    static SHOWN: std::cell::RefCell<(Art, bool)> = const { std::cell::RefCell::new((Art::None, false)) };
+}
+
+/// Covers kept ready (about 1.5 MB each).
+const READY_COVERS: usize = 4;
+
+fn keep_ready(art: &Art, cover: &Cover) {
+    READY.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|(a, _)| a != art);
+        r.push((art.clone(), cover.clone()));
+        if r.len() > READY_COVERS {
+            r.remove(0);
+        }
+    });
+}
+
+/// The old song's cover isn't shown under the new one's title for longer than this.
+const COVER_WAIT: Duration = Duration::from_millis(120);
+
 fn load_np_art(c: &mut Ctx, art: Art) {
     let Some(ui) = c.ui() else { return };
     if art.is_none() {
-        let s = ui.global::<State>();
-        s.set_np_has_art(false);
-        s.set_bg_has_art(false);
-        s.set_np_art_kept(s.get_np_art_kept() + 1);
-        return;
+        return no_cover(&ui, &art);
     }
-    let cache = c.svc.art.clone();
+    if let Some(cover) = READY.with(|r| r.borrow().iter().find(|(a, _)| *a == art).map(|(_, p)| p.clone())) {
+        return show_cover(c, &art, cover, true);
+    }
     // The largest Now Playing cover (560 px), so it's never upscaled, from
     // a rendition at least that large.
     let size = super::px(&ui, 560.0);
@@ -402,67 +429,111 @@ fn load_np_art(c: &mut Ctx, art: Art) {
     // of their own size: the 560 px one, shrunk by the GPU, looked rough.
     let small = super::px(&ui, 112.0);
     let a2 = art.for_px(size);
-    c.spawn(
-        async move { cache.now_playing(&a2, size, small).await },
-        move |c, got| {
-            if c.np.art != art {
-                return; // superseded
+    // Meanwhile the small one its row showed, else none: never the song's before.
+    if let Some(at_hand) = c.svc.art.at_hand(&a2) {
+        let (cache, art) = (c.svc.art.clone(), art.clone());
+        c.spawn(async move { cache.now_playing(&at_hand, size, small).await }, move |c, got| {
+            if let Ok(cover) = got
+                && c.np.art == art
+                && SHOWN.with(|s| s.borrow().0 != art)
+            {
+                show_cover(c, &art, cover, false);
             }
-            let Some(ui) = c.ui() else { return };
-            let s = ui.global::<State>();
-            let bd = match got {
-                Ok((p, thumb, wash, palette)) => {
-                    let img = super::to_image(&p);
-                    // Now Playing cross-fade: fill the hidden slot, then flip.
-                    if c.np_slot_a {
-                        s.set_np_art_b(img.clone());
-                    } else {
-                        s.set_np_art_a(img.clone());
-                    }
-                    c.np_slot_a = !c.np_slot_a;
-                    s.set_np_art_show_a(c.np_slot_a);
-                    // The new cover slides in the way the song changed.
-                    s.set_np_dir(change_dir(c, std::time::Instant::now()));
-                    entering(&s, |s, v| s.set_np_art_entering(v));
-                    s.set_np_art(super::to_image(&thumb));
-                    s.set_np_has_art(true);
-                    Some((wash, palette))
-                }
-                Err(_) => {
-                    s.set_np_has_art(false);
-                    s.set_np_art_kept(s.get_np_art_kept() + 1);
-                    // (The network was away: asked again while the song plays.)
-                    let art = art.clone();
-                    Timer::single_shot(Duration::from_secs(5), move || {
-                        on(move |c| {
-                            if c.np.art == art && c.np.playing {
-                                load_np_art(c, art);
-                            }
-                        })
-                    });
-                    None
-                }
-            };
-            c.art_serial += 1;
-            s.set_np_art_serial(c.art_serial);
-            if let Some((px, pal)) = bd {
-                let img = super::to_image(&px);
-                // cross-fade: fill the hidden slot, then flip
-                if c.bg_slot_a {
-                    s.set_bg_b(img);
-                } else {
-                    s.set_bg_a(img);
-                }
-                c.bg_slot_a = !c.bg_slot_a;
-                s.set_bg_show_a(c.bg_slot_a);
-                s.set_bg_has_art(true);
-                let [r, g, b] = pal.accent;
-                s.set_accent(slint::Color::from_rgb_u8(r, g, b));
-                let [r, g, b] = pal.base;
-                s.set_base(slint::Color::from_rgb_u8(r, g, b));
+        });
+    }
+    let waited = art.clone();
+    Timer::single_shot(COVER_WAIT, move || {
+        on(move |c| {
+            if c.np.art == waited
+                && SHOWN.with(|s| s.borrow().0 != waited)
+                && let Some(ui) = c.ui()
+            {
+                no_cover(&ui, &Art::None);
             }
-        },
-    );
+        })
+    });
+    let cache = c.svc.art.clone();
+    c.spawn(async move { cache.now_playing(&a2, size, small).await }, move |c, got| {
+        if let Ok(cover) = &got {
+            keep_ready(&art, cover);
+        }
+        if c.np.art != art {
+            return; // superseded
+        }
+        match got {
+            Ok(cover) => show_cover(c, &art, cover, true),
+            Err(_) => {
+                if SHOWN.with(|s| s.borrow().0 != art)
+                    && let Some(ui) = c.ui()
+                {
+                    no_cover(&ui, &Art::None);
+                }
+                // (The network was away: asked again while the song plays.)
+                Timer::single_shot(Duration::from_secs(5), move || {
+                    on(move |c| {
+                        if c.np.art == art && c.np.playing {
+                            load_np_art(c, art);
+                        }
+                    })
+                });
+            }
+        }
+    });
+}
+
+/// No cover (or not yet): the plain tile.
+fn no_cover(ui: &AppWindow, art: &Art) {
+    let s = ui.global::<State>();
+    SHOWN.with(|s| *s.borrow_mut() = (art.clone(), true));
+    s.set_np_has_art(false);
+    s.set_bg_has_art(false);
+    s.set_np_art_kept(s.get_np_art_kept() + 1);
+}
+
+/// `art`'s cover on screen, with its light in the window.
+fn show_cover(c: &mut Ctx, art: &Art, (p, thumb, wash, palette): Cover, sharp: bool) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let (was, was_sharp) = SHOWN.with(|s| s.replace((art.clone(), sharp)));
+    if was == *art && s.get_np_has_art() {
+        // The same picture, sharper: in its place, without another entrance.
+        if sharp && !was_sharp {
+            let img = super::to_image(&p);
+            if c.np_slot_a { s.set_np_art_a(img) } else { s.set_np_art_b(img) }
+            s.set_np_art(super::to_image(&thumb));
+        }
+        return;
+    }
+    // Now Playing cross-fade: fill the hidden slot, then flip.
+    let img = super::to_image(&p);
+    if c.np_slot_a {
+        s.set_np_art_b(img);
+    } else {
+        s.set_np_art_a(img);
+    }
+    c.np_slot_a = !c.np_slot_a;
+    s.set_np_art_show_a(c.np_slot_a);
+    // The new cover slides in the way the song changed.
+    s.set_np_dir(change_dir(c, std::time::Instant::now()));
+    entering(&s, |s, v| s.set_np_art_entering(v));
+    s.set_np_art(super::to_image(&thumb));
+    s.set_np_has_art(true);
+    c.art_serial += 1;
+    s.set_np_art_serial(c.art_serial);
+    let img = super::to_image(&wash);
+    // cross-fade: fill the hidden slot, then flip
+    if c.bg_slot_a {
+        s.set_bg_b(img);
+    } else {
+        s.set_bg_a(img);
+    }
+    c.bg_slot_a = !c.bg_slot_a;
+    s.set_bg_show_a(c.bg_slot_a);
+    s.set_bg_has_art(true);
+    let [r, g, b] = palette.accent;
+    s.set_accent(slint::Color::from_rgb_u8(r, g, b));
+    let [r, g, b] = palette.base;
+    s.set_base(slint::Color::from_rgb_u8(r, g, b));
 }
 
 /// Artist names as shown: each once ("A, B, A" from a player's report is "A, B").
@@ -507,7 +578,7 @@ fn load_neighbors(c: &mut Ctx) {
     }
     let s = ui.global::<State>();
     let size = super::px(&ui, 560.0);
-    let small = super::px(&ui, 340.0);
+    let (small, bar) = (super::px(&ui, 340.0), super::px(&ui, 112.0));
     for (i, art) in want.into_iter().enumerate() {
         let Some(art) = art else {
             if i == 0 { s.set_np_has_prev_art(false) } else { s.set_np_has_next_art(false) }
@@ -517,10 +588,15 @@ fn load_neighbors(c: &mut Ctx) {
         let a2 = art.for_px(size);
         c.spawn(
             async move {
-                let img = cache.load(&a2, size).await.ok()?;
-                tokio::task::spawn_blocking(move || crate::core::art::shrink(&img, small)).await.ok()
+                let cover = cache.now_playing(&a2, size, bar).await.ok()?;
+                let big = cover.0.clone();
+                Some((tokio::task::spawn_blocking(move || crate::core::art::shrink(&big, small)).await.ok()?, cover))
             },
-            move |c, img| {
+            move |c, got| {
+                let img = got.map(|(img, cover)| {
+                    keep_ready(&art, &cover);
+                    img
+                });
                 // Still the cover wanted there?
                 if NEIGHBORS.with(|n| n.borrow()[i].as_ref() != Some(&art)) {
                     return;
@@ -688,11 +764,11 @@ pub(crate) fn load_queue(c: &mut Ctx) {
                 !up.is_empty()
             };
             s.set_queue_can_move(!spotify_after && up.len() > 1);
-            let youtube = crate::core::youtube::is_youtube(&c.np.target) || c.np.target.starts_with("spotify:");
+            let youtube = crate::core::youtube::is_streamed(&c.np.target) || c.np.target.starts_with("spotify:");
             s.set_queue_note(ss(if spotify_after {
                 "Playing from YouTube Music · then on Spotify, from your list"
             } else if up.is_empty() && youtube {
-                "YouTube Music's radio goes on after this song."
+                if crate::core::soundcloud::is_soundcloud(&c.np.target) { "SoundCloud's radio goes on after this song." } else { "YouTube Music's radio goes on after this song." }
             } else if up.is_empty() {
                 "Nothing queued. Use “Add to queue” from a song's ⋯ menu."
             } else if c.svc.player.now().smart {

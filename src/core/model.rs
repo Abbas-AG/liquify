@@ -178,6 +178,25 @@ fn physical(logical: u32) -> u32 {
     logical * DISPLAY_SCALE_X100.load(std::sync::atomic::Ordering::Relaxed) / 100
 }
 
+/// The same picture's other renditions, the sharper ones first (one of them may be at hand).
+pub fn other_sizes(url: &str) -> Vec<String> {
+    const FAMILIES: [(&str, [&str; 3]); 2] = [("ab67616d0000", ["b273", "1e02", "4851"]), ("ab6761610000", ["e5eb", "5174", "f178"])];
+    for (prefix, codes) in FAMILIES {
+        if let Some(at) = url.find(prefix)
+            && let Some(rest) = url.get(at + 16..)
+        {
+            return codes.iter().map(|c| format!("{}{c}{rest}", &url[..at + 12])).filter(|u| u != url).collect();
+        }
+    }
+    if url.contains(".googleusercontent.com/")
+        && let Some(eq) = url.rfind('=')
+    {
+        let tail: String = url[eq + 1..].split('-').skip(2).map(|p| format!("-{p}")).collect();
+        return [544, 360, 226, 120, 60].iter().map(|s| format!("{}=w{s}-h{s}{tail}", &url[..eq])).filter(|u| u != url).collect();
+    }
+    vec![]
+}
+
 /// A sharper rendition of a Spotify CDN image when one is known: the same
 /// picture's 300 or 640 px version for `min_px` physical pixels (Spotify
 /// encodes the size in the image ID; other URLs are returned unchanged).

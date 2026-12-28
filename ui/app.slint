@@ -1376,7 +1376,7 @@ component NowPlaying inherits Rectangle {
             horizontal-stretch: 1;
             alignment: center;
             Text { text: "PLAYING FROM"; color: Skin.stage-ink == Theme.text ? Theme.text-3 : Skin.stage-ink.with-alpha(0.8); font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
-            Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? "YouTube Music" : "Liquify"; color: Skin.glass ? Theme.text : Skin.stage-ink; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
+            Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? State.np-service : "Liquify"; color: Skin.glass ? Theme.text : Skin.stage-ink; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
         }
         // The mini player is a small desktop window: on a phone, an empty place
         // keeps the title centred.

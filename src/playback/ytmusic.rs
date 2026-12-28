@@ -8,7 +8,7 @@
 //! when it couldn't play one, it goes (its page is ~600 MB, measured).
 
 use super::webplayer::{Mode, WebPlayer};
-use crate::core::config;
+use crate::core::{config, soundcloud};
 use anyhow::{Result, anyhow};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -43,6 +43,11 @@ fn enc(s: &str) -> String {
 
 /// The video found for a song before: its own page, straight away (no search).
 pub fn watch_url(w: &Wanted, n: u64, id: &str) -> String {
+    if let Some(track) = soundcloud::number(id) {
+        // SoundCloud's own player (player/sc.js), for a song it only hands out encrypted.
+        let want = json!({"n": n, "title": w.title, "dur": (w.secs * 10.0).round() / 10.0, "play": id});
+        return format!("https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/{track}&auto_play=true&show_comments=false&visual=false&lqn={n}#lqy={}", enc(&want.to_string()));
+    }
     let want = json!({"n": n, "title": w.title, "artists": w.artists, "dur": (w.secs * 10.0).round() / 10.0, "play": id});
     // (`lqn`: every request its own address. The same video's page again with only another
     // #lqy= part was taken as a move within the page: nothing loaded, nothing answered.)
@@ -70,6 +75,8 @@ pub struct YtMusic(Arc<Inner>);
 
 struct Inner {
     web: Mutex<Option<WebPlayer>>,
+    /// It was started with Widevine (SoundCloud's encrypted songs need it).
+    widevine: std::sync::atomic::AtomicBool,
     /// Songs asked for, waiting for YouTube Music's answer (found or not), by number.
     waiting: Mutex<HashMap<u64, tokio::sync::oneshot::Sender<Option<Value>>>>,
     next: AtomicU64,
@@ -91,21 +98,28 @@ impl YtMusic {
     /// `on_event`: the playing song's reports (`ytm_state`), for the player.
     pub fn new(on_event: Arc<dyn Fn(Value) + Send + Sync>) -> Self {
         let ids = std::fs::read(ids_file()).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Self(Arc::new(Inner { web: Mutex::new(None), waiting: Mutex::new(HashMap::new()), next: AtomicU64::new(1), current: AtomicU64::new(0), used: AtomicU64::new(0), on_event, ids: Mutex::new(ids) }))
+        Self(Arc::new(Inner { web: Mutex::new(None), widevine: Default::default(), waiting: Mutex::new(HashMap::new()), next: AtomicU64::new(1), current: AtomicU64::new(0), used: AtomicU64::new(0), on_event, ids: Mutex::new(ids) }))
     }
 
     fn running(&self) -> Option<WebPlayer> {
         self.0.web.lock().clone().filter(|w| w.status().running)
     }
 
-    fn ensure(&self, volume: u8) -> Result<WebPlayer> {
+    async fn ensure(&self, volume: u8, protected: bool) -> Result<WebPlayer> {
         if let Some(w) = self.running() {
-            return Ok(w);
+            if !protected || self.0.widevine.load(Ordering::Relaxed) {
+                return Ok(w);
+            }
+            // (Started again with it; its profile is free once it has gone.)
+            self.0.web.lock().take();
+            w.stop_and_wait().await;
         }
+        let cdm = if protected { Some(super::widevine::ensure(&crate::http_client_builder().build()?).await?) } else { None };
+        self.0.widevine.store(protected, Ordering::Relaxed);
         let me = self.clone();
         let st = config::load_settings();
         let w = WebPlayer::start(
-            None,
+            cdm.as_deref(),
             config::data_dir().join("ytmusic"),
             config::cache_dir().join("ytmusic"),
             Mode::YtMusic,
@@ -165,7 +179,14 @@ impl YtMusic {
     pub async fn play(&self, w: &Wanted, volume: u8) -> Result<Option<Value>> {
         let known = self.0.ids.lock().get(&w.uri).cloned();
         if let Some(id) = known {
-            if let Some(found) = self.play_url(w, volume, Some(&id), KNOWN_LIMIT).await? {
+            // (SoundCloud's player starts cold with Widevine; there's nothing to search after it.)
+            let protected = soundcloud::number(&id).is_some();
+            let limit = if protected { Duration::from_secs(15) } else { KNOWN_LIMIT };
+            let found = self.play_url(w, volume, Some(&id), limit).await?;
+            if protected {
+                return Ok(found);
+            }
+            if let Some(found) = found {
                 return Ok(Some(found));
             }
             log::info!("YouTube Music's video for it is gone; searching again");
@@ -182,7 +203,7 @@ impl YtMusic {
         self.0.current.store(n, Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.0.waiting.lock().insert(n, tx);
-        let web = self.ensure(volume)?;
+        let web = self.ensure(volume, id.is_some_and(|id| soundcloud::number(id).is_some())).await?;
         let _ = web.volume(volume);
         let url = match id {
             Some(id) => watch_url(w, n, id),
@@ -288,6 +309,7 @@ mod tests {
         let w = Wanted { uri: "spotify:track:x".into(), title: "T".into(), artists: vec![], secs: 1.0 };
         assert_ne!(watch_url(&w, 1, "abc"), watch_url(&w, 2, "abc"));
         assert_ne!(search_url(&w, 1), search_url(&w, 2));
+        assert!(watch_url(&w, 4, "sc.12").starts_with("https://w.soundcloud.com/player/?url=https%3A//api.soundcloud.com/tracks/12&auto_play=true"));
         assert!(watch_url(&w, 3, "abc").starts_with("https://music.youtube.com/watch?v=abc&lqn=3#lqy="));
     }
 

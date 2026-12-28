@@ -8,6 +8,7 @@
 //! and the URI of its tracks and cards (so pages and links tell it from Spotify's).
 //! Approach checked against Limusic (github.com/SimoHypers/limusic), written anew here.
 
+use super::soundcloud;
 use super::catalog::{Header, SearchResults};
 use super::model::{Art, Card, CardKind, Track};
 use super::ytaccount::Account;
@@ -73,9 +74,15 @@ pub fn is_youtube(uri: &str) -> bool {
     uri.starts_with(PREFIX)
 }
 
-/// The video ID of a `ytmusic:track:` URI.
+/// A song (or page) Liquify itself streams: YouTube Music's or SoundCloud's.
+pub fn is_streamed(uri: &str) -> bool {
+    is_youtube(uri) || soundcloud::is_soundcloud(uri)
+}
+
+/// The ID in a `ytmusic:track:` URI, or in a `soundcloud:track:` one (`sc.123`): what its
+/// audio is kept under here.
 pub fn video_id(uri: &str) -> Option<&str> {
-    uri.strip_prefix("ytmusic:track:").filter(|id| !id.is_empty())
+    uri.strip_prefix("ytmusic:track:").or_else(|| uri.strip_prefix("soundcloud:track:")).filter(|id| !id.is_empty())
 }
 
 /// The browse ID behind a `ytmusic:<kind>:` URI.
@@ -299,6 +306,8 @@ pub fn busy(e: &anyhow::Error) -> bool {
 const BUSY: &str = "isn't answering searches right now";
 /// Refused for asking too much, it's left alone for this long (asking on keeps it closed).
 const BUSY_FOR: Duration = Duration::from_secs(10 * 60);
+/// How long YouTube Music's search for a song is waited for before SoundCloud is asked too.
+const SEARCH_WAIT: Duration = Duration::from_secs(5);
 /// When it last refused a search.
 static REFUSED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
@@ -689,13 +698,25 @@ impl YouTube {
     }
 
     /// An album, playlist or artist page: from the last minutes' pages, or read now.
+    /// SoundCloud's search, or what a link of its leads to.
+    pub async fn search_soundcloud(&self, q: &str) -> Result<SearchResults> {
+        if soundcloud::is_link(q) { soundcloud::link(&self.0.http, q).await } else { soundcloud::search(&self.0.http, q).await }
+    }
+
+    pub async fn home_soundcloud(&self, seed: Option<Track>) -> Result<Vec<Shelf>> {
+        soundcloud::home(&self.0.http, seed).await
+    }
+
     async fn page(&self, uri: &str) -> Result<Page> {
         if let Some((at, p)) = self.0.pages.lock().get(uri)
             && at.elapsed() < PAGE_FRESH
         {
             return Ok(p.clone());
         }
+        let (sc, http) = (soundcloud::is_soundcloud(uri), &self.0.http);
         let p = match uri.split(':').nth(1) {
+            Some("artist") if sc => soundcloud::artist(http, uri).await?,
+            _ if sc => soundcloud::playlist(http, uri).await.map(|(h, t)| (h, t, vec![]))?,
             Some("artist") => self.artist_now(uri).await?,
             Some("playlist") => self.playlist_now(uri, 9).await.map(|(h, t)| (h, t, vec![]))?,
             _ => self.album_now(uri).await.map(|(h, t)| (h, t, vec![]))?,
@@ -828,21 +849,81 @@ impl YouTube {
     /// down, blocked here), remembered in their place. None: nothing else is that song.
     async fn match_another(&self, t: &Track, gone: &[String]) -> Result<Option<String>> {
         let r = self.search(&super::super::playback::elsewhere::song_query(t)).await?;
-        let id = r.tracks.iter().filter(|c| same_song(t, c, 12_000)).filter_map(|c| video_id(&c.uri)).find(|id| !gone.iter().any(|g| g == id)).unwrap_or_default().to_string();
-        if !id.is_empty() || !is_youtube(&t.uri) {
+        let id = r.tracks.iter().filter(|c| if soundcloud::is_soundcloud(&t.uri) { same_recording(t, c) } else { same_song(t, c, 12_000) }).filter_map(|c| video_id(&c.uri)).find(|id| !gone.iter().any(|g| g == id)).unwrap_or_default().to_string();
+        if !id.is_empty() || !is_streamed(&t.uri) {
             remember_match(&t.uri, &id);
         }
         Ok((!id.is_empty()).then_some(id))
     }
 
-    /// `t`'s audio: startable as soon as its first part is in (`whole`: all of it). A video
-    /// YouTube Music doesn't play here gives way to the next upload of the same song, a few
-    /// times over. None: it has the song nowhere it plays.
+    async fn audio_of(&self, id: &str, whole: bool) -> Result<PathBuf> {
+        if whole { self.audio_file(id).await } else { self.audio_start(id).await }
+    }
+
+    /// `t`'s audio: startable as soon as its first part is in (`whole`: all of it), from
+    /// YouTube Music, else from SoundCloud when the very recording is there. None: neither
+    /// has the song in a way Liquify can play.
     pub async fn song_audio(&self, t: &Track, whole: bool) -> Result<Option<PathBuf>> {
+        // (A search that drags on isn't waited for when SoundCloud answers meanwhile. It goes
+        // on, and what it finds is remembered.)
+        let (me, song) = (self.clone(), t.clone());
+        let mut search = tokio::spawn(async move { me.match_song(&song).await });
+        let found = match tokio::time::timeout(SEARCH_WAIT, &mut search).await {
+            Ok(r) => r?,
+            Err(_) => match self.from_soundcloud(t, whole).await {
+                Some(p) => return Ok(Some(p)),
+                None => search.await?,
+            },
+        };
+        let r = match found {
+            Ok(id) => self.playing_video(t, id, whole).await,
+            Err(e) => Err(e),
+        };
+        match r {
+            Ok(Some(p)) => Ok(Some(p)),
+            Err(e) if offline(&e) => Err(e),
+            r => match self.from_soundcloud(t, whole).await {
+                Some(p) => Ok(Some(p)),
+                None => r,
+            },
+        }
+    }
+
+    /// `t`'s audio from SoundCloud, remembered as its match.
+    async fn from_soundcloud(&self, t: &Track, whole: bool) -> Option<PathBuf> {
+        /// Songs it didn't have (asked once a run).
+        static WITHOUT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
+        if soundcloud::is_soundcloud(&t.uri) || WITHOUT.lock().contains(&t.uri) {
+            return None;
+        }
+        let r = async {
+            let Some(id) = soundcloud::find(&self.0.http, t).await? else { return Ok(None) };
+            Ok(Some((self.audio_of(&id, whole).await?, id)))
+        };
+        let r: Result<_> = r.await;
+        match r {
+            Ok(Some((p, id))) => {
+                log::info!("“{}” comes from SoundCloud", t.title);
+                remember_match(&t.uri, &id);
+                Some(p)
+            }
+            Ok(None) => {
+                WITHOUT.lock().insert(t.uri.clone());
+                None
+            }
+            Err(e) => {
+                log::info!("SoundCloud: {e:#}");
+                None
+            }
+        }
+    }
+
+    /// The audio of `t`'s match `found`. A video YouTube Music doesn't play here gives way to
+    /// the next upload of the same song, a few times over.
+    async fn playing_video(&self, t: &Track, mut found: Option<String>, whole: bool) -> Result<Option<PathBuf>> {
         let mut gone: Vec<String> = vec![];
-        let mut found = self.match_song(t).await?;
         while let Some(id) = found {
-            let r = if whole { self.audio_file(&id).await } else { self.audio_start(&id).await };
+            let r = self.audio_of(&id, whole).await;
             match r {
                 Err(e) if refused(&e) => {
                     log::info!("YouTube Music audio for {id}: {e:#}; looking for another video of “{}”", t.title);
@@ -1065,6 +1146,9 @@ impl YouTube {
 
     /// YouTube Music's radio from a song (its "Up next"), the song itself first.
     pub async fn radio(&self, video_id: &str) -> Result<Vec<Track>> {
+        if soundcloud::number(video_id).is_some() {
+            return soundcloud::radio(&self.0.http, video_id).await;
+        }
         let v = self
             .call(&WEB_REMIX, "next", json!({"videoId": video_id, "playlistId": format!("RDAMVM{video_id}"), "isAudioOnly": true, "enablePersistentPlaylistPanel": true, "tunerSettingValue": "AUTOMIX_SETTING_NORMAL"}))
             .await?;
@@ -1076,6 +1160,9 @@ impl YouTube {
     /// A song's lyrics as YouTube Music shows them (Musixmatch's, mostly): timed when it
     /// has them (as LRC), else plain. None when it has none.
     pub async fn lyrics(&self, video_id: &str) -> Result<Option<super::lyrics::Lyrics>> {
+        if soundcloud::number(video_id).is_some() {
+            return Ok(None);
+        }
         let next = self.call(&WEB_REMIX, "next", json!({"videoId": video_id, "isAudioOnly": true})).await?;
         let mut tabs = vec![];
         find_all(&next, "tabRenderer", &mut tabs);
@@ -1141,8 +1228,10 @@ impl YouTube {
 
     /// `t` downloaded to play offline: a Spotify song through its match on YouTube Music.
     pub async fn download_song(&self, t: &Track) -> Result<()> {
-        let Some(id) = self.match_song(t).await? else { bail!("“{}” isn't on YouTube Music, so it can't be downloaded", t.title) };
-        self.audio_file(&id).await?;
+        if self.song_audio(t, true).await?.is_none() {
+            bail!("“{}” isn't on YouTube Music or SoundCloud in a way that can be downloaded", t.title)
+        }
+        let id = id_of(t).ok_or_else(|| anyhow!("no audio"))?;
         let t = t.clone();
         tokio::task::spawn_blocking(move || keep(&id, Some(&t))).await?
     }
@@ -1165,6 +1254,10 @@ impl YouTube {
 
     async fn download(&self, video_id: &str) -> Result<PathBuf> {
         let t0 = std::time::Instant::now();
+        if soundcloud::number(video_id).is_some() {
+            let r = self.fetch_pieces(video_id).await;
+            return self.downloaded(video_id, t0, r);
+        }
         let ahead = self.0.urls.lock().remove(video_id).filter(|(at, _, _)| at.elapsed() < URL_FRESH);
         let (url, len) = match ahead {
             Some((_, url, len)) => (url, len),
@@ -1190,8 +1283,12 @@ impl YouTube {
             }
             r => r,
         };
+        self.downloaded(video_id, t0, r)
+    }
+
+    fn downloaded(&self, video_id: &str, t0: std::time::Instant, r: Result<PathBuf>) -> Result<PathBuf> {
         if let Ok(p) = &r {
-            log::info!("YouTube Music: {video_id} downloaded ({} KB) in {} ms", p.metadata().map(|m| m.len() / 1024).unwrap_or(0), t0.elapsed().as_millis());
+            log::info!("{video_id} downloaded ({} KB) in {} ms", p.metadata().map(|m| m.len() / 1024).unwrap_or(0), t0.elapsed().as_millis());
             // A download's file fetched again (it wouldn't play): it's the download again.
             let again = KEPT.lock().iter().any(|(id, _)| id == video_id).then(|| video_id.to_string());
             tokio::task::spawn_blocking(move || {
@@ -1202,6 +1299,99 @@ impl YouTube {
             });
         }
         r
+    }
+
+    /// A SoundCloud song's pieces into its file, one after the other: the first as it comes,
+    /// then a few at once.
+    /// shortcut: a two-hour mix comes in whole (~150 MB) while its start plays; fetch as it
+    /// plays if that ever matters.
+    async fn fetch_pieces(&self, id: &str) -> Result<PathBuf> {
+        let http = &self.0.http;
+        let audio = soundcloud::audio(http, id).await?;
+        let mut head = soundcloud::piece(http, &audio.init).await?.bytes().await.map_err(unreachable)?.to_vec();
+        soundcloud::set_length(&mut head, audio.duration_ms);
+        std::fs::create_dir_all(dir())?;
+        let path = audio_path(id);
+        let part_path = path.with_extension("part");
+        let file = std::fs::File::create(&part_path)?;
+        write_at(&file, &head, 0)?;
+        // (How long it gets isn't known until it's all in: see `prefix`.)
+        let partial = Arc::new(Partial { len: u64::MAX, starts: vec![0], state: std::sync::Mutex::new((vec![head.len() as u64], None)), part: part_path.clone(), cv: std::sync::Condvar::new(), left: Default::default() });
+        PARTIALS.lock().insert(path.clone(), partial.clone());
+        let n = audio.pieces.len();
+        let addresses = tokio::sync::Mutex::new(audio.pieces);
+        // Piece `i` whole, however often it takes; what came of the first goes in at once.
+        let get = |i: usize| {
+            let (addresses, partial, file) = (&addresses, &partial, &file);
+            async move {
+                let (mut got, mut last) = (vec![], anyhow!("no answer"));
+                for wait in PART_WAITS {
+                    tokio::time::sleep(wait).await;
+                    let url = addresses.lock().await[i].clone();
+                    let r = match tokio::time::timeout(Duration::from_secs(6), soundcloud::piece(http, &url)).await {
+                        Ok(r) => r,
+                        Err(_) => Err(anyhow!("Couldn't reach SoundCloud (no answer)")),
+                    };
+                    let mut r = match r {
+                        Ok(r) => r,
+                        // Its address is too old (or another network's): new ones.
+                        Err(e) => {
+                            if format!("{e:#}").contains("403") {
+                                *addresses.lock().await = soundcloud::audio(http, id).await?.pieces;
+                            }
+                            last = e;
+                            continue;
+                        }
+                    };
+                    // (Again from its start: only what's new of it counts.)
+                    let mut at = 0;
+                    loop {
+                        match tokio::time::timeout(Duration::from_secs(6), r.chunk()).await {
+                            Ok(Ok(Some(b))) => {
+                                let new = b.len().min((at + b.len()).saturating_sub(got.len()));
+                                let fresh = &b[b.len() - new..];
+                                got.extend_from_slice(fresh);
+                                at += b.len();
+                                if i == 0 && new > 0 {
+                                    write_at(file, fresh, partial.done(0))?;
+                                    partial.add(0, new as u64);
+                                }
+                                #[cfg(test)]
+                                slow_network(b.len() as u64).await;
+                            }
+                            Ok(Ok(None)) => return Ok(got),
+                            Ok(Err(e)) => {
+                                last = unreachable(e);
+                                break;
+                            }
+                            Err(_) => {
+                                last = anyhow!("Couldn't reach SoundCloud (the download stalled)");
+                                break;
+                            }
+                        }
+                    }
+                }
+                Err::<Vec<u8>, _>(last)
+            }
+        };
+        let r = async {
+            get(0).await?;
+            use futures_util::StreamExt;
+            let mut rest = futures_util::stream::iter((1..n).map(get)).buffered(3);
+            while let Some(b) = rest.next().await {
+                let b = b?;
+                write_at(&file, &b, partial.done(0))?;
+                partial.add(0, b.len() as u64);
+            }
+            Ok(std::fs::rename(&part_path, &path)?)
+        };
+        let r: Result<()> = r.await;
+        partial.finish(r.as_ref().map(|_| ()).map_err(|e| format!("{e:#}")));
+        PARTIALS.lock().remove(&path);
+        if r.is_err() {
+            let _ = std::fs::remove_file(&part_path);
+        }
+        r.map(|_| path)
     }
 
     /// `url`'s audio (`len` bytes) into the song's file, in parallel parts.
@@ -1251,7 +1441,7 @@ impl YouTube {
                                     partial.add(i, n as u64);
                                     tries = 0;
                                     #[cfg(test)]
-                                    slow_network(n as u64 * parts).await;
+                                    slow_network(n as u64).await;
                                 }
                                 Ok(Ok(None)) => break,
                                 Ok(Err(e)) => {
@@ -1309,6 +1499,10 @@ impl YouTube {
             return;
         }
         let me = self.clone();
+        if soundcloud::number(&id).is_some() {
+            tokio::spawn(async move { soundcloud::look_ahead(&me.0.http, &id).await });
+            return;
+        }
         tokio::spawn(async move {
             match me.audio_url_now(&id).await {
                 Ok((url, len)) => {
@@ -1366,6 +1560,8 @@ impl YouTube {
 #[cfg(test)]
 async fn slow_network(bytes: u64) {
     if let Some(k) = std::env::var("LIQUIFY_TEST_KBPS").ok().and_then(|k| k.parse::<u64>().ok()) {
+        static LINE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let _one = LINE.lock().await;
         tokio::time::sleep(Duration::from_millis(bytes / k.max(1))).await;
     }
 }
@@ -1590,14 +1786,32 @@ fn letters(s: &str) -> String {
 /// name (or its artist in the song's), and no more than `off` ms longer or shorter.
 /// See [`YouTube::find_anywhere`]'s last pass.
 fn same_upload(t: &Track, c: &Track) -> bool {
-    const OTHER: [&str; 10] = ["cover", "karaoke", "instrumental", "remix", "sped up", "slowed", "nightcore", "8d", "reverb", "live"];
-    let (want, theirs) = (t.title.to_lowercase(), c.title.to_lowercase());
     let core = letters(&super::native::core_title(&t.title));
     core.chars().count() >= 3
         && letters(&super::native::core_title(&c.title)) == core
         && t.duration_ms > 0
         && c.duration_ms.abs_diff(t.duration_ms) <= 2_000
-        && !OTHER.iter().any(|w| theirs.contains(w) && !want.contains(w))
+        && !other_take(t, c)
+}
+
+/// `c`'s name says it's another take of the song, which `t`'s doesn't.
+fn other_take(t: &Track, c: &Track) -> bool {
+    const OTHER: [&str; 13] = ["cover", "karaoke", "instrumental", "remix", "sped up", "slowed", "nightcore", "8d", "reverb", "live", "remake", "bootleg", "mashup"];
+    let (want, theirs) = (t.title.to_lowercase(), c.title.to_lowercase());
+    OTHER.iter().any(|w| theirs.contains(w) && !want.contains(w))
+}
+
+/// `c` (a SoundCloud upload) is the song `t` itself, with nothing else in its name but the
+/// artist's: SoundCloud is full of remixes and covers called after the song.
+pub fn same_recording(t: &Track, c: &Track) -> bool {
+    let title = letters(&super::native::core_title(&t.title));
+    let mut theirs = letters(&super::native::core_title(&c.title));
+    for a in t.artists.iter().map(|a| letters(&a.0)).filter(|a| !a.is_empty()) {
+        if theirs != title {
+            theirs = theirs.replacen(&a, "", 1);
+        }
+    }
+    theirs == title && !other_take(t, c) && !other_take(c, t) && same_song(t, c, 3_000)
 }
 
 fn same_song(t: &Track, c: &Track, off: u64) -> bool {
@@ -2035,6 +2249,19 @@ mod tests {
         let sw = r#")]}'
 [["yt.sw.adr",null,[[["ar","IQ",null,"1.2.3.4",null,"CgstdWhpVmZ6MDBrYyiNxObYBjIKCgJJURIEGgA%3D"]]]]]"#;
         assert_eq!(parse_sw_data(sw), Some(("CgstdWhpVmZ6MDBrYyiNxObYBjIKCgJJURIEGgA%3D".into(), "IQ".into())));
+    }
+
+    #[test]
+    fn only_the_recording_itself_is_taken_from_soundcloud() {
+        let song = |title: &str, by: &str, ms: u64| Track { title: title.into(), artists: vec![(by.into(), String::new())], duration_ms: ms, ..Default::default() };
+        let t = song("Midnight City", "M83", 243_960);
+        assert!(same_recording(&t, &song("Midnight City", "M83", 243_240)));
+        assert!(same_recording(&t, &song("M83 - Midnight City", "steverobertson", 244_153)));
+        assert!(!same_recording(&t, &song("M83 - Midnight City (Henri PFR & MAKII Remix)", "Henri PFR", 243_815)));
+        assert!(!same_recording(&t, &song("Midnight City", "Someone", 243_960)));
+        assert!(!same_recording(&t, &song("M83 - Midnight City Slowed", "x", 243_960)));
+        assert!(!same_recording(&song("Midnight City (Slowed)", "M83", 243_960), &song("Midnight City", "M83", 243_960)));
+        assert!(!same_recording(&song("Sky", "Playboi Carti", 193_280), &song("Skyline", "Playboi Carti", 193_280)));
     }
 
     #[test]

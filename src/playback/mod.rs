@@ -27,6 +27,7 @@ pub mod ytmusic;
 use crate::core::config;
 use crate::core::library::Library;
 use crate::core::model::{Art, Track};
+use crate::core::soundcloud;
 use crate::core::youtube::{self, YouTube};
 use anyhow::{Result, anyhow};
 use local::{LocalAudio, LocalEvent};
@@ -232,7 +233,7 @@ struct ListPlay {
 
 /// A song Spotify keeps from this country (it shows in lists, and Spotify's player skips it).
 fn is_banned(t: &Track) -> bool {
-    !t.is_local() && !t.playable && !youtube::is_youtube(&t.uri)
+    !t.is_local() && !t.playable && !youtube::is_streamed(&t.uri)
 }
 
 /// A song of Spotify's catalogue (not an episode, nor a file from Spotify's own app).
@@ -247,7 +248,7 @@ fn main_artist(t: &Track) -> String {
 /// The page of a song's first artist ("" when it has none).
 fn artist_uri(t: &Track) -> String {
     match t.artists.first() {
-        Some((_, id)) if youtube::is_youtube(id) => id.clone(),
+        Some((_, id)) if youtube::is_streamed(id) => id.clone(),
         Some((_, id)) if !id.is_empty() => format!("spotify:artist:{id}"),
         _ => String::new(),
     }
@@ -388,9 +389,6 @@ const PENDING_START: std::time::Duration = std::time::Duration::from_secs(8);
 /// The same for play when Spotify's player first starts again (it was
 /// stopped while idle): its page boots before the song goes on.
 const PENDING_WAKE: std::time::Duration = std::time::Duration::from_secs(16);
-
-/// How long a search on YouTube Music is waited for, when Spotify's player can play the song.
-const SEARCH_WAIT: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// How long a song waits for the network to come back.
 const OFFLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
@@ -646,7 +644,7 @@ impl Player {
     /// songs (their audio is downloaded first, see core/youtube.rs), and Spotify's when
     /// everything plays from YouTube Music.
     fn own(&self, t: &Track) -> bool {
-        t.is_local() || youtube::is_youtube(&t.uri) || (self.youtube_all() && is_spotify_song(&t.uri))
+        t.is_local() || youtube::is_streamed(&t.uri) || (self.youtube_all() && is_spotify_song(&t.uri))
     }
 
     /// Downloads played as such (the Downloads page, no album or playlist around them) play
@@ -704,7 +702,7 @@ impl Player {
             let at = Instant::now();
             let mut tries = 0u32;
             loop {
-                let r = me.fetch_own(&t, from).await;
+                let r = me.youtube.song_audio(&t, from > 0).await;
                 // Still the song wanted.
                 if !me.wanted(turn, &t) {
                     return;
@@ -764,25 +762,6 @@ impl Player {
         self.turn.load(std::sync::atomic::Ordering::Relaxed) == turn && g.np.source == Source::Local && g.queue.current().is_some_and(|c| c.uri == t.uri)
     }
 
-    /// `t`'s audio: startable as soon as its first part is in (the rest comes while it plays),
-    /// or all of it when it goes on from the middle. None: YouTube Music doesn't have it.
-    async fn fetch_own(&self, t: &Track, from: u64) -> Result<Option<PathBuf>> {
-        let r = async {
-            // A search that takes this long isn't waited for when Spotify can play the song
-            // (it goes on, and is remembered for the next time).
-            if self.spotify_can(t) && !youtube::looked_up(&t.uri) {
-                let (yt, song) = (self.youtube.clone(), t.clone());
-                let found = tokio::spawn(async move { yt.match_song(&song).await });
-                match tokio::time::timeout(SEARCH_WAIT, found).await {
-                    Ok(r) => drop(r.map_err(|e| anyhow!(e))??),
-                    Err(_) => return Err(anyhow!("its search takes too long")),
-                }
-            }
-            self.youtube.song_audio(t, from > 0).await
-        };
-        r.await
-    }
-
     /// Spotify's own player can play `t` in YouTube Music's place.
     fn spotify_can(&self, t: &Track) -> bool {
         let st = self.engine.status();
@@ -836,12 +815,18 @@ impl Player {
         if self.on_spotify_instead(&t, turn, "doesn't come from YouTube Music right now").await {
             return;
         }
+        // (Of one behind SoundCloud Go its player has only a preview.)
+        let on_soundcloud = soundcloud::is_soundcloud(&t.uri);
+        if on_soundcloud && !youtube::video_id(&t.uri).is_some_and(soundcloud::is_protected) {
+            return self.skip_unplayable(&t, "is only a preview on SoundCloud");
+        }
         if webplayer::AVAILABLE {
             let (tracks, index) = {
                 let g = self.inner.lock();
                 (g.queue.list().to_vec(), g.queue.place_of(&t.uri))
             };
-            if let Some(id) = youtube::id_of(&t) {
+            let id = if on_soundcloud { youtube::video_id(&t.uri).map(str::to_string) } else { youtube::id_of(&t) };
+            if let Some(id) = id {
                 self.ytm.know(&t.uri, &id);
             }
             let (tracks, index) = index.map_or_else(|| (vec![t.clone()], 0), |i| (tracks, i));
@@ -854,7 +839,7 @@ impl Player {
             }
             g.np.source = Source::Local;
         }
-        self.skip_unplayable(&t, "couldn't be played from YouTube Music");
+        self.skip_unplayable(&t, if on_soundcloud { "couldn't be played from SoundCloud" } else { "couldn't be played from YouTube Music" });
     }
 
     /// The queue's current song `t` can't play (`why`): the next one does, unless several in
@@ -898,6 +883,9 @@ impl Player {
     /// plays it, and the queue goes on from YouTube Music after it. Without Spotify's player
     /// it's skipped.
     async fn not_on_youtube(&self, t: Track, turn: u64) {
+        if soundcloud::is_soundcloud(&t.uri) {
+            return self.play_own_elsewhere(t, turn).await;
+        }
         log::info!("YouTube Music doesn't have “{}”", t.title);
         // (A song that was starting counts as playing: one tapped just now goes to Spotify too.)
         let wanted = {
@@ -1311,7 +1299,7 @@ impl Player {
             self.save_queue();
             let np = self.now();
             let resumed = std::mem::take(&mut self.inner.lock().resuming);
-            let source = if youtube::is_youtube(&np.target) { "youtube" } else if np.target.starts_with("spotify:") { "spotify" } else { "local" };
+            let source = if soundcloud::is_soundcloud(&np.target) { "soundcloud" } else if youtube::is_youtube(&np.target) { "youtube" } else if np.target.starts_with("spotify:") { "spotify" } else { "local" };
             if !resumed {
                 self.record_history(source, &np);
             }
@@ -2009,7 +1997,7 @@ impl Player {
             g.pending_start = None;
             g.np.source = Source::YouTube;
             g.np.restored = false;
-            g.np.quality = "YouTube Music".into();
+            g.np.quality = if soundcloud::is_soundcloud(&t.uri) { "SoundCloud" } else { "YouTube Music" }.into();
             g.np.full_control = false;
             g.np.ad = false;
             g.np.can_next = true;
@@ -2027,7 +2015,7 @@ impl Player {
         let still = self.source() == Source::YouTube && self.inner.lock().stand_in.as_ref().is_some_and(|si| si.uri == t.uri);
         match found {
             Ok(Some(_)) if still => {
-                self.record_history("spotify", &self.now());
+                self.record_history(if soundcloud::is_soundcloud(&t.uri) { "soundcloud" } else { "spotify" }, &self.now());
                 self.notice(Notice::TrackStarted(Box::new(self.now())));
                 Ok(true)
             }
