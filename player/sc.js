@@ -28,7 +28,7 @@
 
   // An ad of its own isn't as long as the song.
   const isAd = () => !!(el && want.dur && isFinite(el.duration) && el.duration > 0 && Math.abs(el.duration - want.dur) > 12);
-  let last = "", lastAt = 0, movedTo = -1, movedAt = Date.now();
+  let heard = 0, last = "", lastAt = 0, movedTo = -1, movedAt = Date.now();
   const report = (force) => {
     if (!el || done) return;
     const t = el.currentTime, d = isFinite(el.duration) ? el.duration : 0, ad = isAd();
@@ -39,7 +39,9 @@
     if (!found) return;
     if (paused || t !== movedTo) { movedTo = t; movedAt = Date.now(); }
     const stalled = Date.now() - movedAt > 15000;
-    const over = !ad && d > 0 && (el.ended || (el.paused && t >= d - 0.5));
+    // (Its player goes back to the start at once when the song is over.)
+    const over = !ad && d > 0 && (el.ended || (el.paused && (t >= d - 0.5 || (t < 1 && heard > d - 4 && !paused))));
+    heard = t;
     const st = { type: "ytm_state", n: want.n, playing: !el.paused && !el.ended, t: Math.round(t * 10) / 10, d: Math.round(d * 10) / 10, ended: over || stalled, ad };
     if (stalled && !over) st.stalled = true;
     const key = `${st.playing}|${st.ended}|${st.ad}|${Math.round(st.d)}`;

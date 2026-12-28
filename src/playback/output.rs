@@ -63,11 +63,21 @@ impl Output {
 /// Tests: the longest the device waited for its sound (ms); past a buffer's length it's heard.
 #[cfg(test)]
 pub static LONGEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Tests: the longest stretch of complete silence (ms).
+#[cfg(test)]
+pub static QUIET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn feed<T: SizedSample + FromSample<f32>>(mut source: MixerSource, channels: u16, rate: u32) -> impl FnMut(&mut [T], &OutputCallbackInfo) + Send + 'static {
+    #[cfg(test)]
+    let mut zeros = 0u64;
     move |data, info| {
         let asked = Instant::now();
         data.iter_mut().for_each(|d| *d = source.next().map_or(T::EQUILIBRIUM, T::from_sample));
+        #[cfg(test)]
+        for d in data.iter() {
+            zeros = if *d == T::EQUILIBRIUM { zeros + 1 } else { 0 };
+            QUIET.fetch_max(zeros * 1000 / (channels as u64 * rate as u64), std::sync::atomic::Ordering::Relaxed);
+        }
         #[cfg(test)]
         LONGEST.fetch_max(asked.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
         let t = info.timestamp();

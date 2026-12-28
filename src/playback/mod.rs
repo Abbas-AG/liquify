@@ -709,7 +709,7 @@ impl Player {
                 }
                 let e = match r {
                     Ok(Some(p)) => {
-                        log::info!("YouTube Music: “{}” ready to start in {} ms", t.title, at.elapsed().as_millis());
+                        log::info!("“{}” ready to start in {} ms", t.title, at.elapsed().as_millis());
                         // (And still wanted playing: a pause meanwhile holds.)
                         let playing = me.inner.lock().np.playing;
                         return me.local.load(p, from, playing);
@@ -1208,6 +1208,10 @@ impl Player {
                 LocalEvent::Position(ms) => {
                     inner.np.position_ms = ms;
                     inner.np.position_at = Instant::now();
+                    // (Songs play again: the ones skipped before it don't count anymore.)
+                    if ms > 3_000 && inner.np.playing {
+                        inner.broken.0 = 0;
+                    }
                     // The next song is one only Spotify's player has, and that takes ~8 s to
                     // start: it gets ready now.
                     let close = inner.np.playing && ms + 30_000 > inner.np.duration_ms;
@@ -1327,6 +1331,31 @@ impl Player {
             EngineEvent::ShowLiquify => self.notice(Notice::ShowWindow),
             EngineEvent::Json(v) => self.on_engine_json(&v),
         }
+    }
+
+    /// Spotify plays a song that's neither the one before nor another one asked for lately:
+    /// it's the one asked for, under a title worded another way (a translation). It was taken
+    /// for a start that never came: the song started over and over, then stopped.
+    fn adopt_renamed(&self) -> bool {
+        let report = {
+            let mut g = self.inner.lock();
+            let Some(v) = g.held.as_ref().filter(|v| v["status"] == "playing") else { return false };
+            let t = v["item"]["decorations"]["identity"]["name"].as_str().unwrap_or("");
+            if t.is_empty() || same_title(t, &g.reported_title) || g.asked.iter().any(|a| same_title(t, a)) {
+                return false;
+            }
+            let mut v = g.held.take().unwrap();
+            if v["item"]["uri"].as_str().is_none_or(str::is_empty) {
+                v["item"]["uri"] = json!(g.np.target);
+            }
+            g.pending_start = None;
+            if let Some((_, _, seen)) = g.start_watch.as_mut() {
+                *seen = Some(Instant::now());
+            }
+            v
+        };
+        self.on_engine_json(&report);
+        true
     }
 
     fn on_engine_json(&self, v: &Value) {
@@ -1714,32 +1743,8 @@ impl Player {
             // A start that works plays in 1.5–2.5 s (measured on the phone, Dec 2026). A
             // player that boots first needs ~5 s for its page and ~4 s for Spotify's own
             // session restore (bridge.js `settled`) before that.
-            // It plays a song that's neither the one before nor another one asked for lately: it's
-            // this one, under a title worded another way (a translation, seen as a start that
-            // never came: the song started over and over, then stopped).
-            let renamed = |me: &Player| {
-                let report = {
-                    let mut g = me.inner.lock();
-                    let Some(v) = g.held.as_ref().filter(|v| v["status"] == "playing") else { return false };
-                    let t = v["item"]["decorations"]["identity"]["name"].as_str().unwrap_or("");
-                    if t.is_empty() || same_title(t, &g.reported_title) || g.asked.iter().any(|a| same_title(t, a)) {
-                        return false;
-                    }
-                    let mut v = g.held.take().unwrap();
-                    if v["item"]["uri"].as_str().is_none_or(str::is_empty) {
-                        v["item"]["uri"] = json!(g.np.target);
-                    }
-                    g.pending_start = None;
-                    if let Some((_, _, seen)) = g.start_watch.as_mut() {
-                        *seen = Some(Instant::now());
-                    }
-                    v
-                };
-                me.on_engine_json(&report);
-                true
-            };
             tokio::time::sleep(std::time::Duration::from_secs(if cold { 12 } else { 4 })).await;
-            if !stuck(&me) || renamed(&me) {
+            if !stuck(&me) || me.adopt_renamed() {
                 return;
             }
             // First the cheap way (well under a second): play, when the song is the one
@@ -1751,7 +1756,7 @@ impl Player {
                 let again = if loaded { json!({"command": "play"}) } else { cmd.clone() };
                 let _ = me.engine.send(again).await;
                 tokio::time::sleep(std::time::Duration::from_secs(4)).await;
-                if !stuck(&me) || renamed(&me) {
+                if !stuck(&me) || me.adopt_renamed() {
                     return;
                 }
             }
@@ -3339,6 +3344,52 @@ mod tests {
         assert_eq!(repeat_of(Some("track")), Repeat::One);
     }
 
+    /// Songs following each other, in a sealed sound box: each is sought to its end, and the
+    /// next one must come in without a silence. LIQUIFY_TEST_FADE: the crossfade (s, 0: none).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn songs_follow_each_other() {
+        use std::sync::atomic::Ordering::Relaxed;
+        assert!(std::fs::read_dir("/dev/snd").map_or(true, |mut d| d.next().is_none()), "only in the sealed sound box");
+        let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let q: SavedQueue = serde_json::from_slice(&std::fs::read(std::env::var("LIQUIFY_TEST_LIST").unwrap()).unwrap()).unwrap();
+        let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+        p.youtube_all.store(true, Relaxed);
+        if let Ok(m) = std::env::var("LIQUIFY_TEST_MATCHES") {
+            youtube::pretend_matched(&std::fs::read(m).unwrap());
+        }
+        let fade = env("LIQUIFY_TEST_FADE", 0);
+        p.set_crossfade((fade > 0).then(|| std::time::Duration::from_secs(fade)));
+        let songs: Vec<Track> = q.list.iter().skip(env("LIQUIFY_TEST_SEED", 0) as usize).filter(|t| t.duration_ms < 400_000).take(5).cloned().collect();
+        p.play_list(songs.clone(), 0, None).await.unwrap();
+        let mut faults = 0;
+        for w in songs.windows(2) {
+            let until = |uri: String, over: u64, secs: u64| {
+                let p = p.clone();
+                async move {
+                    let at = Instant::now();
+                    while at.elapsed().as_secs() < secs {
+                        if p.now().target == uri && p.now().playing && p.local.position() > over {
+                            return true;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    false
+                }
+            };
+            assert!(until(w[0].uri.clone(), 2_500, 25).await, "“{}” didn't play", w[0].title);
+            p.seek(p.now().duration_ms.saturating_sub(fade * 1000 + 6_000)).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            output::QUIET.store(0, Relaxed);
+            output::LONGEST.store(0, Relaxed);
+            let on = until(w[1].uri.clone(), 1_500, 20).await;
+            let (quiet, block) = (output::QUIET.load(Relaxed), output::LONGEST.load(Relaxed));
+            println!("{} silence {quiet:>5} ms  callback {block:>4} ms  {} → {}", if on { "ok " } else { "NOT" }, w[0].title, w[1].title);
+            faults += (!on || block > 100) as u32;
+        }
+        assert_eq!(faults, 0);
+    }
+
     /// Real songs over the real network, in a sealed sound box: how soon each is heard, and
     /// that none goes back, stands still or is given up. LIQUIFY_TEST_LIST=<queue.json>,
     /// LIQUIFY_TEST_KBPS (a slow network), LIQUIFY_TEST_COUNT, LIQUIFY_TEST_HOLD (s a song).
@@ -3599,6 +3650,30 @@ mod tests {
             assert_eq!((q.list[q.at].title.as_str(), q.list[0].title.as_str()), (format!("t{at}").as_str(), format!("t{first}").as_str()));
             assert_eq!((q.list.len(), q.list.len() - q.at - 1), (500, after));
         }
+    }
+
+    #[tokio::test]
+    async fn a_song_spotify_names_another_way_is_the_one_asked_for() {
+        let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+        let ask = || {
+            let mut g = p.inner.lock();
+            g.np = NowPlaying { source: Source::Spotify, target: "spotify:track:new".into(), title: "夜に駆ける".into(), playing: true, ..g.np.clone() };
+            g.reported_title = "Old Song".into();
+            g.asked = vec!["夜に駆ける".into()];
+            g.pending_start = Some(("夜に駆ける".into(), Instant::now() + std::time::Duration::from_secs(8)));
+            g.start_watch = Some((1, "夜に駆ける".into(), None));
+        };
+        let report = |title: &str| json!({"type": "playback_state", "status": "playing", "item": {"uri": "", "decorations": {"identity": {"name": title}}}, "position_ms": 900, "duration_ms": 200000});
+        ask();
+        // Still the song before: held back, and not taken for the new one.
+        p.on_engine_json(&report("Old Song"));
+        assert_eq!(p.now().title, "夜に駆ける");
+        assert!(!p.adopt_renamed());
+        p.on_engine_json(&report("Racing into the Night"));
+        assert_eq!(p.now().title, "夜に駆ける");
+        assert!(p.adopt_renamed());
+        assert_eq!((p.now().title.as_str(), p.now().target.as_str(), p.now().playing), ("Racing into the Night", "spotify:track:new", true));
+        assert!(p.inner.lock().start_watch.as_ref().is_some_and(|w| w.2.is_some()));
     }
 
     #[test]
