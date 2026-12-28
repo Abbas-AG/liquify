@@ -3455,7 +3455,7 @@ mod tests {
             let mut done = vec![];
             for _ in 0..rng.random_range(1..7) {
                 let dur = p.now().duration_ms.max(20_000);
-                let what = rng.random_range(0..15);
+                let what = rng.random_range(0..22);
                 let r = match what {
                     0..3 => { done.push("next".into()); p.next().await }
                     3 | 4 => { done.push("prev".into()); p.prev().await }
@@ -3466,6 +3466,13 @@ mod tests {
                     11 => { let s = rng.random_range(0..3u64) * 6; done.push(format!("crossfade {s}")); p.set_crossfade((s > 0).then(|| Duration::from_secs(s))); Ok(()) }
                     12 => { done.push("near the end".into()); p.seek(dur - 9_000).await }
                     13 => { let i = rng.random_range(0..songs.len()); done.push(format!("play next {i}")); p.play_next(songs[i].clone(), None); Ok(()) }
+                    14 => { done.push("repeat".into()); p.cycle_repeat().await }
+                    15 => { let i = rng.random_range(0..4); done.push(format!("jump {i}")); p.local_jump(i); Ok(()) }
+                    16 => { let i = rng.random_range(0..4); done.push(format!("remove {i}")); p.local_remove(i); Ok(()) }
+                    17 => { let (a, b) = (rng.random_range(0..4), rng.random_range(0..4)); done.push(format!("move {a} {b}")); p.local_move(a, b); Ok(()) }
+                    18 => { let on = rng.random(); done.push(format!("even loudness {on}")); p.set_even_loudness(on); Ok(()) }
+                    19 => { let d = if rng.random() { 10_000 } else { -10_000 }; done.push(format!("skip {d}")); p.seek_by(d).await }
+                    20 => { let i = rng.random_range(0..songs.len()); done.push(format!("queue {i}")); p.add_to_queue(songs[i].clone()).await }
                     _ => { let d = if rng.random() { 1 } else { -1 }; done.push(format!("swipe {d}")); p.swipe(d).await }
                 };
                 if let Err(e) = r {
