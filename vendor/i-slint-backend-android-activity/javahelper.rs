@@ -146,6 +146,10 @@ bind_java_type! {
             name = "open_url",
             sig = (url: JString),
         },
+        fn share {
+            name = "share",
+            sig = (text: JString),
+        },
         fn set_handle_color {
             name = "set_handle_color",
             sig = (color: jint),
@@ -808,6 +812,13 @@ impl JavaHelper {
         self.with_jni_env(|env, helper| {
             let url = JString::new(env, url)?;
             helper.open_url(env, &url)
+        })
+    }
+
+    pub fn share(&self, text: &str) -> Result<(), jni::errors::Error> {
+        self.with_jni_env(|env, helper| {
+            let text = JString::new(env, text)?;
+            helper.share(env, &text)
         })
     }
 

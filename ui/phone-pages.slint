@@ -352,7 +352,8 @@ export component Songs inherits Ring {
     // The queue: the song being moved, and its place if it's let go now.
     in property <int> from: -1;
     in property <int> to;
-    n: root.rows.length;
+    in property <int> cap: 1000000;     // no more than these
+    n: min(root.rows.length, root.cap);
     line: 64px;
     for slot in root.count: Rectangle {
         property <int> want: root.at(slot);
@@ -932,7 +933,10 @@ export component PhoneDetail inherits Rectangle {
     property <bool> numbered: State.d-kind == "Album" || State.d-kind == "Single" || State.d-kind == "Compilation" || State.d-kind == "Local album";
     property <length> scrolled: -fl.content-y;
     property <int> list-gen: State.d-gen;
-    changed list-gen => { fl.content-y = 0px; }
+    changed list-gen => { fl.content-y = 0px; root.every = false; }
+    // An artist's songs: the first five, or their albums lie under a hundred of them.
+    property <bool> every;
+    property <bool> five: State.d-kind == "Artist" && root.cards && root.nrows > 6 && !root.every;
     property <length> art: min(224px, root.width - 150px);
     property <length> bar-h: State.safe-top + 56px;
     // Where the big title has gone under the bar.
@@ -1018,9 +1022,17 @@ export component PhoneDetail inherits Rectangle {
             if root.skeleton: SkeletonRows { padding-left: 6px; count: 6; }
             if !State.loading && root.nrows == 0 && !root.cards && State.error-kind != "": PhProblem { }
         }
-        songs := Songs { y: head.height; rows: State.d-rows; numbered: root.numbered; above: root.scrolled - self.y; view: fl.height; }
-        reco := Rectangle {
+        songs := Songs { y: head.height; rows: State.d-rows; cap: root.five ? 5 : 1000000; numbered: root.numbered; above: root.scrolled - self.y; view: fl.height; }
+        more := Tap {
             y: songs.y + songs.height;
+            height: root.five ? 44px : 0px;
+            visible: root.five;
+            accessible-label: "Show all songs";
+            clicked => { State.haptic(0); root.every = true; }
+            Text { x: Phone.side; height: parent.height; text: "Show all " + root.nrows; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
+        }
+        reco := Rectangle {
+            y: more.y + more.height;
             height: root.reco ? 84px + root.nreco * 64px : 0px;
             if root.reco: Rectangle {
                 y: 0;

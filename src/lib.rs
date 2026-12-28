@@ -64,6 +64,20 @@ pub fn open_url(url: &str) {
     });
 }
 
+/// Android's sheet for sending a link to someone (on the UI thread).
+#[cfg(target_os = "android")]
+pub fn share(link: &str) {
+    if !i_slint_backend_android_activity::share(link) {
+        log::warn!("couldn't share a link");
+    }
+}
+
+/// (Only a phone's sheets offer it.)
+#[cfg(not(target_os = "android"))]
+pub fn share(link: &str) {
+    open_url(link);
+}
+
 /// The HTTP client builder every request starts from. On Android, servers are checked
 /// against the phone's system CA store (see `android::tls_config`): reqwest's own rustls
 /// set-up goes through rustls-platform-verifier, which there needs JNI set-up and its Java

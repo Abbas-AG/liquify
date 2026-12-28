@@ -5,6 +5,7 @@
 use super::actions::{Head, open_row_menu, show_menu};
 use super::slint_ui::{Jam, State};
 use super::{Ctx, Page, icons, menu_choice, menu_entry, ss};
+use crate::core::model::share_link;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
 pub(super) const SOURCES: [(&str, &str); 3] = [("spotify", "Spotify"), ("youtube", "YouTube Music"), ("soundcloud", "SoundCloud")];
@@ -34,8 +35,9 @@ pub(super) fn playing(c: &mut Ctx) {
 /// Where an entry stands in a phone's sheet: what's asked for most first; what leaves Liquify
 /// or takes something away last.
 pub(super) fn rank(id: &str) -> usize {
-    const ORDER: [&str; 17] = [
-        "next", "queue", "add-spotify", "add-local", "np:sleep", "album", "artist", "radio", "download", "mp3", "np:sound", "np:jam", "heart", "open-web", "open-youtube", "open-soundcloud", "youtube-music",
+    const ORDER: [&str; 18] = [
+        "next", "queue", "add-spotify", "add-local", "np:sleep", "album", "artist", "radio", "share", "download", "mp3", "np:sound", "np:jam", "heart", "open-web", "open-youtube", "open-soundcloud",
+        "youtube-music",
     ];
     ORDER.iter().position(|o| *o == id).unwrap_or(ORDER.len())
 }
@@ -45,12 +47,19 @@ pub(super) fn list(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let (s, ic) = (ui.global::<State>(), icons(&ui));
     let mut e = vec![];
+    if c.rows("detail").is_some_and(|(songs, _)| songs.iter().any(|t| c.svc.player.can_play_next(t))) {
+        e.push(menu_entry("list:next", "Play next", ic.get_next(), false));
+        e.push(menu_entry("list:queue", "Add to queue", ic.get_queue(), false));
+    }
     if s.get_d_can_smart() {
         e.push(menu_entry("list:smart", "Smart Shuffle: with songs that fit", ic.get_shuffle_smart(), false));
     }
     if s.get_find_can() {
         e.push(menu_entry("list:find", "Find in this list", ic.get_search(), false));
         e.push(menu_entry("list:sort", "Sort…", ic.get_sort(), false));
+    }
+    if share_link(&c.detail.uri).is_some() {
+        e.push(menu_entry("list:share", "Share…", ic.get_share(), false));
     }
     if s.get_d_can_rename() {
         e.push(menu_entry("list:rename", "Rename…", ic.get_edit(), false));
@@ -60,6 +69,9 @@ pub(super) fn list(c: &mut Ctx) {
     }
     if s.get_d_can_delete() {
         e.push(menu_entry("list:delete", "Delete…", ic.get_trash(), true));
+    }
+    if e.is_empty() {
+        e.push(menu_entry("list:play", "Play", ic.get_play(), false));
     }
     show_menu(c, list_head(&s), e, 0.0, 0.0);
 }
@@ -113,6 +125,23 @@ pub(super) fn pick(c: &mut Ctx, id: &str) -> bool {
             s.set_settings_section(ss("sound"));
             s.set_settings_list(false);
             c.navigate(Page::Settings, true);
+        }
+        "list:play" => s.invoke_detail_play(),
+        "list:next" | "list:queue" => {
+            let songs = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
+            let next = id == "list:next";
+            match (c.svc.player.queue_list(songs, next), next) {
+                (0, _) => {}
+                (1, true) => c.toast("Plays next", false),
+                (n, true) => c.toast(format!("{n} songs play next"), false),
+                (1, false) => c.toast("Added to the queue", false),
+                (n, false) => c.toast(format!("{n} songs added to the queue"), false),
+            }
+        }
+        "list:share" => {
+            if let Some(link) = share_link(&c.detail.uri) {
+                crate::share(&link);
+            }
         }
         "list:smart" => s.invoke_detail_smart(),
         "list:find" => s.set_find_wanted(true),

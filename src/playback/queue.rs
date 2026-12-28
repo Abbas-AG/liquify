@@ -227,6 +227,13 @@ impl Queue {
         self.up_next.insert(0, t);
     }
 
+    /// A whole list, in its order: right after the current track (`first`), or behind what was
+    /// added before.
+    pub fn add_list(&mut self, list: Vec<Track>, first: bool) {
+        let at = if first { 0 } else { self.up_next.len() };
+        self.up_next.splice(at..at, list);
+    }
+
     /// The files of the local albums playing in order: the one of the song playing, and of the
     /// next (a song counts as part of its album when the one before or after it is, too).
     pub fn albums(&self) -> Vec<Vec<std::path::PathBuf>> {
@@ -440,6 +447,9 @@ mod tests {
         assert_eq!(title(q.next(true)), "first");
         let (at, queued) = q.queued();
         assert_eq!((at, queued.len()), (1, 2), "saved after t0: the one playing and the one waiting");
+        q.add_list(vec![extra("a"), extra("b")], true);
+        q.add_list(vec![extra("y"), extra("z")], false);
+        assert_eq!(up(&q)[..5], ["a", "b", "queued", "y", "z"]);
     }
 
     #[test]

@@ -1523,12 +1523,19 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
             e.push(menu_entry("youtube-music", "Find on YouTube Music", ic.get_globe(), false));
         }
     }
-    // (A finger has no right click on the heart: here is the way to its card, too.)
+    // (A finger has no right click on the heart: here is the way to its card, too. With no
+    // account a like has one place to be.)
+    let signed = super::hearts::signed(c);
     if !phone {
-        let (liked, _, _) = c.heart_of(list, t.target(), super::hearts::signed(c));
+        let (liked, _, _) = c.heart_of(list, t.target(), signed);
         e.push(menu_entry("like", if liked { "Remove like" } else { "Like" }, if liked { ic.get_heart_fill() } else { ic.get_heart() }, false));
     }
-    e.push(menu_entry("heart", "Where it's liked…", ic.get_library(), false));
+    if !phone || signed.any() {
+        e.push(menu_entry("heart", "Where it's liked…", ic.get_library(), false));
+    }
+    if phone && crate::core::model::share_link(&t.uri).is_some() {
+        e.push(menu_entry("share", "Share…", ic.get_share(), false));
+    }
     // Any song but a file already here (a Spotify one through its match on YouTube Music).
     if crate::core::youtube::can_download(&t) {
         let kept = crate::core::youtube::is_downloaded(&t.uri);
@@ -1601,7 +1608,13 @@ fn song_head(c: &Ctx, list: &str, idx: usize, t: &crate::core::model::Track, tit
         Some(what) => (what.to_string(), if artist.is_empty() { t.title.clone() } else { format!("{} · {artist}", t.title) }),
         None => (t.title.clone(), artist),
     };
-    Head { title, sub, image: c.row_picture(list, idx) }
+    // (An album's songs carry its cover, which stands at the head of its page.)
+    let page = || {
+        let ui = c.ui().filter(|_| list == "detail" && c.detail.album_numbers)?;
+        let s = ui.global::<State>();
+        s.get_d_has_image().then(|| s.get_d_image())
+    };
+    Head { title, sub, image: c.row_picture(list, idx).or_else(page) }
 }
 
 pub(super) fn show_menu(c: &mut Ctx, head: Head, entries: Vec<super::slint_ui::MenuEntry>, x: f32, y: f32) {
@@ -1726,6 +1739,11 @@ fn menu_pick(c: &mut Ctx, id: &str) {
             c.toast("Removed from Downloads", false);
             if c.page == Page::Downloads {
                 c.reload();
+            }
+        }
+        "share" => {
+            if let Some(link) = crate::core::model::share_link(&t.uri) {
+                crate::share(&link);
             }
         }
         "download" => super::jobs::add(c, super::jobs::Job::Download, vec![t]),

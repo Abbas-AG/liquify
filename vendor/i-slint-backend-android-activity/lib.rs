@@ -212,6 +212,14 @@ pub fn open_url(url: &str) -> bool {
     })
 }
 
+/// Liquify patch: Android's sheet for sending `text` to someone (as `open_url`).
+pub fn share(text: &str) -> bool {
+    CURRENT_WINDOW.with(|w| match w.borrow().upgrade() {
+        Some(w) => w.java_helper.share(text).is_ok(),
+        None => false,
+    })
+}
+
 pub(crate) fn call_pointer_hook(position: i_slint_core::api::LogicalPosition, phase: PointerPhase) {
     POINTER_HOOK.with(|h| {
         if let Some(hook) = h.borrow().as_ref() {

@@ -467,6 +467,23 @@ pub fn split_uri(uri: &str) -> Option<(&str, &str)> {
     Some((kind, id))
 }
 
+/// The web address of a song, album, playlist or artist, to send to someone. (A file has
+/// none, and SoundCloud's addresses go by names Liquify doesn't know.)
+pub fn share_link(uri: &str) -> Option<String> {
+    if let Some((kind, id)) = split_uri(uri) {
+        return ["track", "album", "playlist", "artist"].contains(&kind).then(|| format!("https://open.spotify.com/{kind}/{id}"));
+    }
+    let (kind, id) = uri.strip_prefix("ytmusic:")?.split_once(':')?;
+    let path = match kind {
+        "track" => format!("watch?v={id}"),
+        "album" => format!("browse/{id}"),
+        "artist" => format!("channel/{id}"),
+        "playlist" => format!("playlist?list={}", id.strip_prefix("VL").unwrap_or(id)),
+        _ => return None,
+    };
+    Some(format!("https://music.youtube.com/{path}"))
+}
+
 /// `spotify:album:ID` or `https://open.spotify.com/album/ID?si=…` →
 /// canonical `spotify:<kind>:<id>` for playable kinds.
 #[cfg_attr(target_os = "android", allow(dead_code))] // Android: links from intents, later
@@ -539,6 +556,12 @@ mod tests {
     fn youtube_pictures_are_fetched_at_the_size_drawn() {
         let u = "https://yt3.googleusercontent.com/abc=w60-h60-l90-rj";
         assert_eq!(super::sharper_url(u, 400), "https://yt3.googleusercontent.com/abc=w544-h544-l90-rj");
+        let link = |uri| super::share_link(uri).unwrap_or_default();
+        assert_eq!(link("ytmusic:track:dQw4w9WgXcQ"), "https://music.youtube.com/watch?v=dQw4w9WgXcQ");
+        assert_eq!(link("ytmusic:playlist:VLPLabc"), "https://music.youtube.com/playlist?list=PLabc");
+        assert_eq!(link("ytmusic:album:MPREb_x"), "https://music.youtube.com/browse/MPREb_x");
+        assert_eq!(link("spotify:album:4aawyAB9vmqN3uQ7FjRGTy"), "https://open.spotify.com/album/4aawyAB9vmqN3uQ7FjRGTy");
+        assert_eq!((link("spotify:collection:tracks"), link("soundcloud:track:sc.1"), link("file:///a.mp3")), Default::default());
         assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w1500-h625-p-l90-rj", 400), "https://lh3.googleusercontent.com/x=w1500-h625-p-l90-rj");
         assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w544-h544-l90-rj", 96), "https://lh3.googleusercontent.com/x=w120-h120-l90-rj");
         assert_eq!(super::sharper_url("https://lh3.googleusercontent.com/x=w120-h50-p", 200), "https://lh3.googleusercontent.com/x=w226-h94-p");

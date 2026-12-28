@@ -463,11 +463,16 @@ fn show_covers(c: &mut Ctx) {
     if moved || !c.covers.has_art() {
         show_light(c);
     }
-    // Large enough for the full player on this screen (its sharpest source is 640 px).
-    let size = super::px(&ui, 560.0);
-    // The player bar's and mini player's covers (52 and 104 px) get a copy of their own
-    // size: the large one, shrunk by the GPU, looked rough.
-    let small = super::px(&ui, 112.0);
+    // Large enough for the full player on this screen (its sharpest source is 640 px); a
+    // phone's is as wide as the screen less its sides (ui/phone.slint). The player bar's and
+    // mini player's covers (52 and 104 px) get a copy of their own size: the large one, shrunk
+    // by the GPU, looked rough.
+    let (size, small) = if s.get_phone() {
+        (ui.window().size().to_logical(ui.window().scale_factor()).width - 48.0, 52.0)
+    } else {
+        (560.0, 112.0)
+    };
+    let (size, small) = (super::px(&ui, size), super::px(&ui, small));
     for w in c.covers.wanted() {
         let art = w.art.for_px(size);
         // The playing song's: meanwhile the small one its row showed.

@@ -3169,6 +3169,23 @@ impl Player {
         self.notice(Notice::QueueChanged);
     }
 
+    /// A whole list into the queue: right after the song playing (`first`), or behind what
+    /// was added before. How many of its songs went in: those Liquify's own queue can play.
+    pub fn queue_list(&self, list: Vec<Track>, first: bool) -> usize {
+        let songs: Vec<Track> = list.into_iter().filter(|t| self.can_play_next(t)).collect();
+        let n = songs.len();
+        let next = {
+            let mut g = self.inner.lock();
+            g.queue.add_list(songs, first);
+            g.queue.peek_next().cloned()
+        };
+        if n > 0 {
+            self.set_next_own(next.as_ref());
+            self.notice(Notice::QueueChanged);
+        }
+        n
+    }
+
     /// Upcoming local tracks (Spotify's queue comes from the Web API).
 
     pub fn local_jump(&self, idx: usize) {

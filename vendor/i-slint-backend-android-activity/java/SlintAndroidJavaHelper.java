@@ -1063,6 +1063,13 @@ public class SlintAndroidJavaHelper {
         });
     }
 
+    // Liquify patch: Android's sheet for sending `text` to someone.
+    public void share(String text) {
+        mActivity.runOnUiThread(() -> mActivity.startActivity(android.content.Intent.createChooser(
+                new android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, text), null)));
+    }
+
     public void set_clipboard(String text) {
         mActivity.runOnUiThread(() -> mActivity.getSystemService(ClipboardManager.class)
                 .setPrimaryClip(ClipData.newPlainText(null, text)));
