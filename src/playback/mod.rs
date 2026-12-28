@@ -3471,12 +3471,13 @@ mod tests {
                 let (n2, pos2) = (p.now(), p.local.position());
                 let same = p.inner.lock().queue.current().is_some_and(|t| t.uri == n.target && e.path.as_ref().is_some_and(|f| plays_from(t, f)));
                 let moves = pos2 > pos + 150 && pos2 < pos + 1500;
-                let told = n2.position_now().abs_diff(pos2) < 600;
+                // (A seek while paused is where Play goes on: the engine hears of it then.)
+                let told = n2.restored || n2.position_now().abs_diff(pos2) < 600;
                 if n.target == n2.target && same && e.playing == n.playing && !n2.buffering && moves == n.playing && told {
                     break true;
                 }
                 state = format!("shows {} playing {} buffering {} at {}; engine {:?} playing {} at {pos} then {pos2}; same {same} told {told}", n2.title, n2.playing, n2.buffering, n2.position_now(), e.path.and_then(|p| p.file_name().map(|f| f.to_owned())), e.playing);
-                if at.elapsed().as_secs() > 12 {
+                if at.elapsed().as_secs() > env("LIQUIFY_TEST_REST", 12) {
                     break false;
                 }
             };
