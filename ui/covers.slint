@@ -1,0 +1,226 @@
+import { State, Cover } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Face } from "looks.slint";
+import { Icon } from "components.slint";
+
+// ================================================================== The strip of covers
+// The playing song's cover with the ones either side (State.covers, src/ui/covers.rs). Each
+// tile keeps its own song's picture; a change of song, or a finger, only moves the strip.
+export global Rail {
+    // A finger: how far it has dragged the strip, in covers (+ towards the next).
+    in-out property <float> drag;
+    // Let go: how long the strip takes to arrive (matched to the finger's speed), and
+    // whether it lands with a little give (back where it was).
+    in-out property <duration> ms: 460ms;
+    in-out property <bool> give;
+    // Where the strip is, in covers (moved by RailMotion).
+    in-out property <float> pos;
+    public pure function near(at: int) -> float { return max(0, 1 - abs(at - root.pos)); }
+}
+
+// What moves the strip, once in the window (a global can't animate).
+export component RailMotion inherits Rectangle {
+    property <float> pos: State.cover-at + (State.cover-held ? Rail.drag : 0);
+    animate pos {
+        duration: State.cover-held || !Motion.full ? 0ms : Rail.ms;
+        easing: Rail.give ? cubic-bezier(0.22, 1.18, 0.4, 1) : cubic-bezier(0.25, 1, 0.5, 1);
+    }
+    init => { Rail.pos = root.pos; }
+    changed pos => { Rail.pos = root.pos; }
+    width: 0px;
+    height: 0px;
+}
+
+// The small cover (the player bar, the mini player, the phone's dock): the tile that's
+// playing, the one it was fading out under it as the strip moves.
+export component CoverNow inherits Rectangle {
+    in property <length> radius: Theme.r-md;
+    border-radius: Skin.glass ? root.radius : min(Skin.r-art, min(self.width, self.height) * 0.17);
+    clip: true;
+    background: Theme.dark ? #ffffff12 : #0d0e120d;
+    Icon { source: Icons.note; width: min(parent.width, parent.height) * 0.34; height: self.width; tint: Theme.text-4; visible: !State.np-has-art; }
+    for t in State.covers: Image {
+        width: parent.width;
+        height: parent.height;
+        source: t.small;
+        image-fit: cover;
+        opacity: t.has ? Rail.near(t.at) : 0;
+        visible: self.opacity > 0.004;
+    }
+    Rectangle {
+        border-radius: parent.border-radius;
+        border-width: Skin.now.face == Face.apples ? 2px : 1px;
+        border-color: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? Theme.text : Theme.dark ? #ffffff17 : #0000000f;
+    }
+}
+
+// The full player's. On a touch screen the covers ride side by side and follow the finger;
+// else a change of song fades from one to the next with a little drift.
+export component CoverRail inherits Rectangle {
+    in property <length> size;
+    in property <length> radius: Theme.r-xl;
+    in property <length> pitch: root.size + 28px;
+    in property <bool> side-by-side: State.touch;
+    in property <length> shade: Skin.glass ? 60px : 30px;
+    in property <color> rim: #ffffff21;
+    in property <length> rim-width: 1px;
+    // Whether the strip rests (what lies over the cover shows then).
+    out property <bool> resting: abs(Rail.pos - State.cover-at) < 0.002;
+    if State.covers.length == 0: Rectangle {
+        width: root.size;
+        height: root.size;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        border-radius: root.radius;
+        background: Theme.base;
+        border-width: root.rim-width;
+        border-color: root.rim;
+        Icon { source: Icons.note; width: parent.width * 0.3; height: self.width; tint: Theme.text-4; }
+    }
+    for t in State.covers: tile := Rectangle {
+        property <float> off: t.at - Rail.pos;
+        property <float> near: max(0, 1 - abs(self.off));
+        // (Side by side they stay solid; else the leaving and the coming one share the light.)
+        property <float> ink: root.side-by-side ? 1 : self.near;
+        width: root.size;
+        height: root.size;
+        x: (root.width - self.width) / 2 + self.off * (root.side-by-side ? root.pitch : Motion.full ? root.size * 0.22 : 0px);
+        y: (root.height - self.height) / 2;
+        visible: root.side-by-side ? abs(self.off) < 0.999 || State.cover-held : self.near > 0.004;
+        transform-scale: root.side-by-side ? 0.88 + 0.12 * self.near : 1 - 0.08 * (1 - self.near);
+        accessible-role: image;
+        accessible-label: "Cover of " + t.title;
+        Rectangle {
+            border-radius: root.radius;
+            drop-shadow-blur: root.shade;
+            drop-shadow-offset-y: root.shade * 0.42;
+            drop-shadow-color: !Skin.glass ? (Skin.solid ? #00000080 : #00000000) : Theme.dark ? #000000a6 : #1b1e2a52;
+            background: Theme.base;
+            opacity: tile.ink;
+        }
+        // (Its picture on its way: a plain tile, never another song's.)
+        if !t.has: Icon { source: Icons.note; width: root.size * 0.3; height: self.width; tint: Theme.text-4; opacity: tile.ink; }
+        Rectangle {
+            border-radius: root.radius;
+            clip: true;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: t.image;
+                image-fit: cover;
+                property <float> here: t.has ? 1 : 0;
+                animate here { duration: Motion.fade; easing: ease-out; }
+                opacity: self.here * tile.ink;
+            }
+        }
+        Rectangle { border-radius: root.radius; border-width: root.rim-width; border-color: root.rim; opacity: tile.ink; }
+    }
+}
+
+// The strip's gestures, locked to the first direction the finger goes: sideways moves the
+// strip 1:1 (a rubber band where there's no song), down pulls the full player's sheet. Let go
+// past 40 % of the way, or flicked, it's on to that cover at the finger's speed, and that
+// song plays; else back, landing with a little give. A tick under the finger marks the point.
+export component CoverSwipe inherits TouchArea {
+    in property <length> pitch;
+    in property <bool> sideways: State.touch;
+    in property <bool> down: State.touch;
+    callback tapped();
+    property <int> axis;    // 0 not yet, 1 sideways, 2 down
+    property <float> v;     // the finger's speed along that axis, px/ms
+    property <length> last;
+    property <float> last-t;
+    property <length> from; // where the finger was, less where the strip was, as the drag began
+    property <length> dx;   // how far the strip is dragged from rest
+    property <bool> past;
+    property <bool> ok: root.dx < 0px ? State.cover-next : State.cover-prev;
+    function track(pos: length) {
+        let t = animation-tick() / 1ms;
+        let dt = t - root.last-t;
+        if dt >= 4 {
+            let inst = (pos - root.last) / 1px / dt;
+            root.v = dt > 50 ? inst : root.v * 0.35 + inst * 0.65;
+            root.last = pos;
+            root.last-t = t;
+        }
+    }
+    function let-go() {
+        State.cover-held = false;
+        Rail.drag = 0;
+        calm.running = true;
+    }
+    // (Songs changed any other way glide at their own pace.)
+    calm := Timer { interval: 520ms; running: false; triggered => { self.running = false; Rail.ms = 460ms; Rail.give = false; } }
+    clicked => { if root.axis == 0 { root.tapped(); } }
+    moved => {
+        // (The sheet moves with a down drag, so its offset is added back.)
+        let x = self.mouse-x - self.pressed-x;
+        let y = self.mouse-y - self.pressed-y;
+        if root.axis == 0 && (abs(x) > 10px || abs(y) > 10px) {
+            root.axis = abs(x) > abs(y) ? (root.sideways ? 1 : 3) : y > 0px && root.down ? 2 : 3;
+            root.v = 0;
+            root.last = root.axis == 1 ? x : 0px;
+            root.last-t = animation-tick() / 1ms;
+            // (Caught while it still glides, it goes on from where it is.)
+            root.from = x + (Rail.pos - State.cover-at) * root.pitch;
+            if root.axis == 1 { calm.running = false; }
+        }
+        if root.axis == 1 {
+            root.track(x);
+            root.dx = x - root.from;
+            Rail.drag = -(root.ok ? root.dx : root.dx * 0.45 / (1 + abs(root.dx) / 180px)) / root.pitch;
+            State.cover-held = true;
+            let p = root.ok && abs(root.dx) > root.pitch * 0.4;
+            if p != root.past {
+                root.past = p;
+                State.haptic(p ? 4 : 5);
+            }
+        }
+        if root.axis == 2 {
+            root.track(State.np-drag + y);
+            State.np-dragging = true;
+            State.np-drag = max(0px, State.np-drag + y);
+        }
+    }
+    pointer-event(e) => {
+        if e.kind == PointerEventKind.down {
+            root.axis = 0;
+            root.v = 0;
+            root.dx = 0px;
+            root.past = false;
+        } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+            // A finger that rested before letting go isn't flicking.
+            let v = animation-tick() / 1ms - root.last-t > 70 ? 0 : root.v;
+            let up = e.kind == PointerEventKind.up;
+            if root.axis == 1 {
+                let dx = root.dx;
+                let dir = dx < 0px ? 1 : -1;   // 1 next, -1 previous
+                // Where the flick would carry the strip, and a real flick: fast, the way the drag went.
+                let carried = abs(dx / 1px + v * 140) * 1px;
+                let flick = abs(v) > 0.42 && (v < 0) == (dx < 0px) && abs(dx) > 14px;
+                let towards = (v < 0) == (dx < 0px) || abs(v) < 0.2;
+                if up && root.ok && towards && (flick || carried > root.pitch * 0.4) {
+                    // An ease-out starting at the finger's speed.
+                    let left = max(root.pitch - abs(dx), 20px);
+                    Rail.ms = clamp(3 * left / 1px / max(abs(v), 0.05), 190, 420) * 1ms;
+                    Rail.give = false;
+                    State.haptic(1);
+                    State.swipe(dir);
+                } else {
+                    Rail.ms = 440ms;
+                    Rail.give = true;
+                    if up && !root.ok && abs(dx) > 40px { State.haptic(3); }
+                }
+                root.let-go();
+            }
+            if root.axis == 2 {
+                if up && (State.np-drag > 110px || (v > 0.5 && State.np-drag > 30px)) {
+                    State.haptic(0);
+                    State.np-expanded = false;
+                }
+                State.np-dragging = false;
+                State.np-drag = 0px;
+            }
+        }
+    }
+}

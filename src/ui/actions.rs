@@ -1419,9 +1419,15 @@ fn toggle_mute(c: &mut Ctx) {
 /// A swipe on the playing song (see Player::swipe).
 fn player_cmd_swipe(dir: i32) {
     on(move |c| {
+        if super::jam::control(c, if dir > 0 { Ask::Next } else { Ask::Prev }) {
+            return;
+        }
+        nowplaying::swiped(c, dir);
         let p = c.svc.player.clone();
         c.spawn(async move { p.swipe(dir).await }, |c, r| {
             if let Err(e) = r {
+                c.covers.refused();
+                nowplaying::follow_covers(c);
                 c.player_error(e);
             }
         });

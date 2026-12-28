@@ -6,6 +6,7 @@ mod slint_ui {
     slint::include_modules!();
 }
 mod actions;
+mod covers;
 mod games;
 mod hearts;
 mod jam;
@@ -242,7 +243,8 @@ pub(crate) struct Ctx {
     pub queue_picks: std::collections::HashSet<String>,
     pub home_pending: usize,
     pub home_failures: Vec<String>,
-    pub np_slot_a: bool,
+    /// The covers of the song playing and the ones either side.
+    pub covers: covers::Strip,
     /// Which way the last song change went (1 next, -1 previous, 0 picked)
     /// and when it was asked for: the cover and titles move that way.
     pub np_dir: (i32, Option<std::time::Instant>),
@@ -1137,7 +1139,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         queue_picks: Default::default(),
         home_pending: 0,
         home_failures: vec![],
-        np_slot_a: true,
+        covers: Default::default(),
         np_dir: (1, None),
         toast_gen: 0,
         toast_link: None,
@@ -1163,6 +1165,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         system_reduce_motion: false,
         jobs: Default::default(),
     };
+    ui.global::<State>().set_covers(ctx.covers.model.clone().into());
     CTX.with(|c| *c.borrow_mut() = Some(ctx));
     actions::wire(&ui);
     hearts::wire(&ui);

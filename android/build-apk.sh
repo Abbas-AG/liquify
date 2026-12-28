@@ -43,6 +43,10 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/lib/arm64-v8a"
 cp "$so" "$work/lib/arm64-v8a/"
+# profiling: the function names stay for simpleperf, the line tables (400 MB) don't travel.
+if [[ $profile == profiling ]]; then
+    "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" --strip-debug "$work/lib/arm64-v8a/$lib"
+fi
 # Shared C++ runtime, if any dependency links it.
 if readelf -d "$so" | grep -q 'libc++_shared.so'; then
     cp "$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" \

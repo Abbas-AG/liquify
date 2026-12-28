@@ -36,6 +36,17 @@ export struct Row {
     pick: bool,        // Smart Shuffle added it (a recommendation)
 }
 
+// A song on the strip of covers (src/ui/covers.rs): the one playing (at State.cover-at), the
+// one before and the one after. A tile stays its song's: a change of song moves the strip.
+export struct Cover {
+    at: int,
+    title: string,     // "" = not known yet (Spotify shuffles)
+    artist: string,
+    image: image,
+    small: image,      // for the small player
+    has: bool,
+}
+
 export struct Section {
     title: string,
     list: string,
@@ -237,21 +248,20 @@ export global State {
     in property <string> np-artist;
     in property <string> np-album;
     in property <string> np-quality;
-    in property <image> np-art;
+    in property <[Cover]> covers;
+    in property <int> cover-at;
+    in property <bool> cover-prev;          // there's a tile before / after it to swipe to
+    in property <bool> cover-next;
+    in-out property <bool> cover-held;      // a finger holds the strip
+    in property <image> np-art;             // the playing song's small cover, once it's here
     in property <bool> np-has-art;
-    in property <int> np-art-serial;        // bumps on artwork change (animations)
-    in property <int> np-art-kept;          // bumps when a new song brings no new cover (the same one, or none)
     // Song change motion: which way it went (1 next, -1 previous, 0 picked),
-    // the titles it left, and one frame of "entering" when titles / cover
-    // change (the first pose of their animations; nowplaying::entering).
+    // the titles it left, and one frame of "entering" when they change
+    // (the first pose of their animation; nowplaying::entering).
     in property <int> np-dir: 1;
     in property <string> np-title-prev;
     in property <string> np-artist-prev;
     in property <bool> np-text-entering;
-    in property <bool> np-art-entering;
-    in property <image> np-art-a;           // Now Playing cross-fade slots
-    in property <image> np-art-b;
-    in property <bool> np-art-show-a: true;
     in property <int> np-duration-ms;
     in-out property <int> np-position-ms;
     // The position in whole seconds, for the time labels: it changes once a
@@ -504,11 +514,6 @@ export global State {
     callback haptic(int);
     // A swipe on the playing song: 1 next, -1 previous (the song it showed plays).
     callback swipe(int);
-    // The covers either side of the playing song, loaded ahead for a swipe.
-    in property <image> np-prev-art;
-    in property <image> np-next-art;
-    in property <bool> np-has-prev-art;
-    in property <bool> np-has-next-art;
     // Swiping the Now Playing sheet down: how far it follows the finger.
     in-out property <length> np-drag;
     in-out property <bool> np-dragging;

@@ -4,6 +4,7 @@ import { ScrollBarLook } from "std-widgets.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
 import { PlateView, NavFace, TitleFace, CaptionFace, SceneFace, PageFace, MeterFace, Meter, FrameFace, Bow, Visual, VisualPicture, VisualStrip, TaskbarFace, PaneHead, RoundArrow } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, GlassField, Tap, GlassMath, GlassProgressiveBlur, BusyRing } from "glass.slint";
+import { CoverNow, CoverRail, CoverSwipe, RailMotion } from "covers.slint";
 import { Icon, Artwork, PlayButton, ActionButton, TrackRow, Spinner, TickerText, StatusPill } from "components.slint";
 import { HomePage, SearchPage, LibraryPage, LocalPage, DetailPage, SettingsPage, WrappedPage, DownloadsPage } from "pages.slint";
 
@@ -524,7 +525,7 @@ component Sidebar inherits Rectangle {
         border-width: 1px;
         border-color: #ffffff;
         clip: true;
-        if State.np-has-art && !Visual.on: Image { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 23px; source: State.np-art-show-a ? State.np-art-a : State.np-art-b; image-fit: contain; }
+        for t in Visual.on ? [] : State.covers: Image { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 23px; source: t.image; image-fit: contain; visible: t.has && t.at == State.cover-at; }
         VisualPicture { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 23px; }
         VisualStrip { x: 1px; y: parent.height - 23px; width: parent.width - 2px; height: 22px; }
     }
@@ -916,13 +917,13 @@ component PlayerBar inherits Rectangle {
                     drop-shadow-offset-y: 4px;
                     background: Theme.base;
                     // the cover settles in on a spring when the track changes
-                    property <int> serial: State.np-art-serial;
+                    property <int> serial: State.cover-at;
                     property <bool> pulse;
                     changed serial => { self.pulse = true; pulse-timer.running = true; }
                     pulse-timer := Timer { interval: 90ms; running: false; triggered => { parent.pulse = false; self.running = false; } }
                     transform-scale: self.pulse ? 0.88 : info.pressed ? 0.95 : 1.0;
                     animate transform-scale { duration: Motion.release; easing: spring(0.4); }
-                    Artwork { source: State.np-art; has-image: State.np-has-art; radius: 13px; shimmer: false; }
+                    CoverNow { radius: 13px; }
                     if Skin.now.face == Face.apples && State.np-active: Bow { width: 26px; x: parent.width - 17px; y: -7px; pen: 1.5px; transform-rotation: 20deg; }
                 }
                 VerticalLayout {
@@ -1216,133 +1217,9 @@ component NowPlaying inherits Rectangle {
         ? min(self.width - 80px, self.height - 80px - ctl-h - 60px - (Skin.glass ? 0px : root.drop))
         : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px) - (Skin.glass ? 0px : root.drop));
     property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
-    // Swiping the cover (touch): left for the next song, right for the previous.
-    // The covers sit on a strip a cover's width + 28 px apart; the ones either
-    // side (loaded ahead: State.np-prev-art, np-next-art) slide in with the
-    // finger, a little smaller and dimmer until they reach the middle. Let go
-    // and the strip carries on at the finger's speed: past 40 % of the way
-    // (counting where the flick would carry it) or flicked, on to the next
-    // cover while that song starts; else back, landing with a little give.
-    // A tick under the finger marks the point past which letting go changes
-    // the song. Where the song that comes isn't known (Spotify shuffles),
-    // the cover flies off and the new one comes in from the other side.
-    // When the song's own cover arrives, the strip goes back to rest in the
-    // same frame, under the same picture.
+    // The covers and their gestures: covers.slint.
     property <length> cover-r: Skin.glass ? Theme.r-xl : Skin.now.face == Face.tonal ? 44px : Skin.r-art;
-    property <length> swipe-dx;
-    property <bool> swipe-held;
-    property <int> swipe-commit;   // after a swipe: 1 on to the next cover, -1 the previous
-    property <bool> swipe-blind;   // ... whose cover isn't known: fly off, come in from the other side
-    property <bool> swipe-enter;   // that arrival: placed on the other side (no animation), then in
-    property <bool> swipe-snap;    // the hand-over: back to rest at once, nothing animates
-    property <bool> swipe-back;    // let go without a change: back with a little give
-    property <duration> swipe-ms: 340ms;   // the release's glide, matched to the finger's speed
-    property <bool> swipe-past;    // held beyond the point where letting go acts
-    property <length> pitch: root.art-size + 28px;
-    property <bool> swipe-ok: root.swipe-dx < 0 ? State.np-can-next : State.np-can-prev;
-    // Held: 1:1 where there's a song to go to, a rubber band where there isn't.
-    property <length> swipe-band: root.swipe-ok ? root.swipe-dx : root.swipe-dx * 0.45 / (1 + abs(root.swipe-dx) / 180px);
-    property <length> swipe-shift: root.swipe-held ? root.swipe-band
-        : root.swipe-enter ? root.swipe-commit * root.pitch * 0.32
-        : root.swipe-commit != 0 ? -root.swipe-commit * root.pitch * (root.swipe-blind ? 0.6 : 1)
-        : 0px;
-    // The cover flying off blind fades as it goes; the one coming in fades in.
-    property <float> swipe-alpha: (root.swipe-blind && root.swipe-commit != 0) || root.swipe-enter ? 0 : 1;
     property <int> art-dir: State.np-dir;
-    // How far the strip is from rest right now (its animated position), and how
-    // close each cover is to the middle: a cover grows to full size and full
-    // light as it comes to the middle.
-    property <length> moved: art.x - (main.width - root.art-size) / 2;
-    property <float> mid-now: 1 - min(1, abs(root.moved) / root.pitch);
-    property <float> mid-next: max(0, 1 - abs(root.moved + root.pitch) / root.pitch);
-    property <float> mid-prev: max(0, 1 - abs(root.moved - root.pitch) / root.pitch);
-    // The covers either side as the strip shows them: held still while a swipe
-    // glides (the song it starts brings its own neighbours at once, and the one
-    // gliding into the middle must not change under it), taken up after.
-    property <image> next-img;
-    property <image> prev-img;
-    property <bool> next-has;
-    property <bool> prev-has;
-    property <image> next-src: State.np-next-art;
-    property <image> prev-src: State.np-prev-art;
-    property <bool> next-src-has: State.np-has-next-art;
-    property <bool> prev-src-has: State.np-has-prev-art;
-    function take-neighbours() {
-        if root.swipe-commit == 0 && !root.swipe-held {
-            root.next-img = root.next-src;
-            root.prev-img = root.prev-src;
-            root.next-has = root.next-src-has;
-            root.prev-has = root.prev-src-has;
-        }
-    }
-    changed next-src => { root.take-neighbours(); }
-    changed prev-src => { root.take-neighbours(); }
-    changed next-src-has => { root.take-neighbours(); }
-    changed prev-src-has => { root.take-neighbours(); }
-    init => { root.take-neighbours(); }
-    function end-swipe() {
-        if root.swipe-commit != 0 {
-            if root.swipe-blind && !root.swipe-enter {
-                // The new cover is here: placed on the other side, then in.
-                root.swipe-enter = true;
-                enter-timer.running = true;
-                return;
-            }
-            root.swipe-snap = true;
-            root.swipe-commit = 0;
-            root.swipe-blind = false;
-            root.swipe-enter = false;
-            snap-timer.running = true;
-        }
-    }
-    // A swipe that changes the song: the strip glides on to the cover coming in;
-    // the hand-over waits for both the glide and that song's own cover.
-    property <bool> glide-done;
-    property <bool> art-came;
-    function commit(d: int, has: bool, ms: duration) {
-        root.swipe-ms = ms;
-        root.swipe-back = false;
-        root.swipe-blind = !has;
-        root.swipe-enter = false;
-        root.swipe-commit = d;
-        root.glide-done = false;
-        root.art-came = false;
-        glide.interval = ms;
-        glide.running = false;
-        glide.running = true;
-    }
-    glide := Timer { interval: 340ms; running: false; triggered => { self.running = false; root.glide-done = true; if root.art-came { root.end-swipe(); } } }
-    property <bool> art-flip: State.np-art-show-a;
-    changed art-flip => {
-        if root.swipe-commit != 0 {
-            root.art-came = true;
-            if root.glide-done { root.end-swipe(); }
-        }
-    }
-    // A song that brings no new cover (the same album's, or none): nothing to wait for.
-    property <int> art-kept: State.np-art-kept;
-    changed art-kept => {
-        if root.swipe-commit != 0 {
-            root.art-came = true;
-            if root.glide-done { root.end-swipe(); }
-        }
-    }
-    snap-timer := Timer { interval: 60ms; running: false; triggered => { self.running = false; root.swipe-snap = false; root.take-neighbours(); } }
-    // The arrival from the other side: one frame placed there, then in.
-    enter-timer := Timer {
-        interval: 34ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.swipe-ms = 420ms;
-            root.swipe-back = true;
-            root.swipe-enter = false;
-            root.swipe-commit = 0;
-            root.swipe-blind = false;
-            root.take-neighbours();
-        }
-    }
-    Timer { interval: 2500ms; running: root.swipe-commit != 0; triggered => { root.end-swipe(); } }
 
     TouchArea { }   // the sheet takes clicks on its backdrop
     // Room for the grab bar, or for another theme's title bar, which lies over this.
@@ -1394,220 +1271,40 @@ component NowPlaying inherits Rectangle {
         height: parent.height - self.y - State.safe-bottom;
         animate width { duration: Motion.sheet; easing: spring(0.12); }
 
-        // Artwork: two layers; a new cover slides in the way the song went
-        // and settles on a spring while the outgoing one drifts off and
-        // fades. Paused, the cover eases back a little.
+        // The cover: the strip of them (covers.slint). Paused, it eases back a little.
         art := Rectangle {
             width: root.art-size;
             height: root.art-size;
             y: max(8px, (parent.height - self.height - 24px - root.ctl-h) / 2);
-            // (A swipe moves it, see swipe-shift: held, it follows the finger with a
-            // little tilt; let go, it glides on to the next cover or springs back.)
-            x: (parent.width - self.width) / 2 + root.swipe-shift;
+            x: (parent.width - self.width) / 2;
             transform-scale: State.np-playing ? 1.0 : 0.88;
             animate transform-scale { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
-            // Let go: on at the finger's speed (ease-out whose start matches it), or
-            // back with a little give; the hand-over and the arrival's first pose jump.
-            animate x {
-                duration: root.swipe-held || root.swipe-snap || root.swipe-enter ? 0ms : Motion.full ? root.swipe-ms : 0ms;
-                easing: root.swipe-back ? cubic-bezier(0.22, 1.18, 0.4, 1) : cubic-bezier(0.33, 1, 0.68, 1);
-            }
             animate y { duration: Motion.sheet; easing: spring(0.12); }
-            opacity: root.swipe-alpha;
-            animate opacity { duration: root.swipe-enter || root.swipe-snap ? 0ms : root.swipe-blind ? root.swipe-ms * 0.8 : 300ms; easing: ease-out; }
-            Rectangle {
-                border-radius: root.cover-r;
-                drop-shadow-blur: Skin.glass ? 60px : 30px;
-                drop-shadow-offset-y: Skin.glass ? 26px : 10px;
-                drop-shadow-color: !Skin.glass ? (Skin.solid ? #00000080 : #00000000) : Theme.dark ? #000000a6 : #1b1e2a52;
-                background: Theme.base;
-                transform-scale: 0.86 + 0.14 * root.mid-now;
+            rail := CoverRail {
+                x: -main.x - parent.x;
+                width: main.width;
+                size: root.art-size;
+                radius: root.cover-r;
+                rim: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? Theme.text : Skin.now.face == Face.tiles ? Theme.accent : #ffffff21;
+                rim-width: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? 2px : 1px;
             }
-            Rectangle {
-                border-radius: root.cover-r;
-                clip: true;
-                transform-scale: 0.86 + 0.14 * root.mid-now;
-                if !State.np-has-art: Icon { source: Icons.note; width: parent.width * 0.3; height: self.width; tint: Theme.text-4; }
-                Image {
-                    // The new cover slides in the way the song went (Next from
-                    // the right, Previous from the left) on a soft spring while
-                    // the old one drifts the other way and fades.
-                    property <bool> current: State.np-art-show-a;
-                    property <bool> jump: self.current && State.np-art-entering && root.swipe-commit == 0 && !root.swipe-snap;
-                    property <length> slide: Motion.full ? parent.width * 0.22 * root.art-dir : 0;
-                    width: parent.width;
-                    height: parent.height;
-                    source: State.np-art-a;
-                    image-fit: cover;
-                    x: self.jump ? self.slide : self.current ? 0 : -self.slide * 0.45;
-                    opacity: State.np-has-art && self.current && !self.jump ? 1 : 0;
-                    transform-scale: self.jump ? 0.9 : self.current ? 1.0 : 1.05;
-                    // (Off to the side in a swipe, the new cover takes over at once: no
-                    // cross-fade still running when the strip hands over.)
-                    animate x { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.18); }
-                    animate opacity { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : 420ms; easing: ease-in-out; }
-                    animate transform-scale { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.2); }
-                }
-                Image {
-                    // The new cover slides in the way the song went (Next from
-                    // the right, Previous from the left) on a soft spring while
-                    // the old one drifts the other way and fades.
-                    property <bool> current: !State.np-art-show-a;
-                    property <bool> jump: self.current && State.np-art-entering && root.swipe-commit == 0 && !root.swipe-snap;
-                    property <length> slide: Motion.full ? parent.width * 0.22 * root.art-dir : 0;
-                    width: parent.width;
-                    height: parent.height;
-                    source: State.np-art-b;
-                    image-fit: cover;
-                    x: self.jump ? self.slide : self.current ? 0 : -self.slide * 0.45;
-                    opacity: State.np-has-art && self.current && !self.jump ? 1 : 0;
-                    transform-scale: self.jump ? 0.9 : self.current ? 1.0 : 1.05;
-                    // (Off to the side in a swipe, the new cover takes over at once: no
-                    // cross-fade still running when the strip hands over.)
-                    animate x { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.18); }
-                    animate opacity { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : 420ms; easing: ease-in-out; }
-                    animate transform-scale { duration: self.jump || root.swipe-snap || root.swipe-commit != 0 ? 0ms : Motion.sheet; easing: spring(0.2); }
-                }
-            }
-            if Skin.meter == Face.hills: VisualPicture { border-radius: root.cover-r; transform-scale: 0.86 + 0.14 * root.mid-now; }
-            Rectangle {
-                border-radius: root.cover-r;
-                border-width: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? 2px : 1px;
-                border-color: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? Theme.text : Skin.now.face == Face.tiles ? Theme.accent : #ffffff21;
-                transform-scale: 0.86 + 0.14 * root.mid-now;
-            }
-            if Skin.now.face == Face.apples && State.np-active: Bow { width: clamp(parent.width * 0.3, 60px, 130px); x: parent.width - self.width * 0.68; y: -self.height * 0.42; pen: 3px; transform-rotation: 20deg; opacity: root.narrow && root.panel ? 0 : root.mid-now; }
-            // The covers either side, riding along with a swipe: invisible at rest,
-            // they fade and grow in as they come toward the middle.
-            // (Only while the strip is off rest: at rest the next one would peek in.)
-            if State.touch && root.next-has && !root.swipe-blind: Rectangle {
-                x: root.pitch;
-                border-radius: root.cover-r;
-                clip: true;
-                opacity: 0.55 + 0.45 * root.mid-next;
-                transform-scale: 0.86 + 0.14 * root.mid-next;
-                visible: abs(root.moved) > 0.5px;
-                Image { width: parent.width; height: parent.height; source: root.next-img; image-fit: cover; }
-            }
-            if State.touch && root.prev-has && !root.swipe-blind: Rectangle {
-                x: -root.pitch;
-                border-radius: root.cover-r;
-                clip: true;
-                opacity: 0.55 + 0.45 * root.mid-prev;
-                transform-scale: 0.86 + 0.14 * root.mid-prev;
-                visible: abs(root.moved) > 0.5px;
-                Image { width: parent.width; height: parent.height; source: root.prev-img; image-fit: cover; }
-            }
+            if Skin.meter == Face.hills && rail.resting: VisualPicture { border-radius: root.cover-r; }
+            if Skin.now.face == Face.apples && State.np-active: Bow { width: clamp(parent.width * 0.3, 60px, 130px); x: parent.width - self.width * 0.68; y: -self.height * 0.42; pen: 3px; transform-rotation: 20deg; visible: rail.resting && !(root.narrow && root.panel); }
         }
-
-        // The cover's gestures (touch), locked to the first direction the finger
-        // goes: sideways changes the song (see swipe-shift), down drags the whole
-        // sheet (it follows the finger; let go past 110 px, or flick it down, and
-        // it closes). The finger's speed is followed as it moves (px per ms,
-        // smoothed over the last frames; a finger that rested before letting go
-        // has none). The area sits on the cover's resting place, not on the
-        // moving cover.
-        if State.touch: TouchArea {
-            property <int> axis;    // 0 not yet, 1 sideways, 2 down
-            property <float> v;     // the finger's speed along that axis, px/ms
-            property <length> last;
-            property <float> last-t;
+        // (On the cover's resting place, not on the moving cover.)
+        if State.touch: CoverSwipe {
             x: (parent.width - root.art-size) / 2;
             y: art.y;
             width: root.art-size;
             height: root.art-size;
-            function track(pos: length) {
-                let t = animation-tick() / 1ms;
-                let dt = t - self.last-t;
-                if dt >= 4 {
-                    let inst = (pos - self.last) / 1px / dt;
-                    self.v = dt > 50 ? inst : self.v * 0.35 + inst * 0.65;
-                    self.last = pos;
-                    self.last-t = t;
-                }
-            }
-            moved => {
-                // (The sheet moves with a down drag, so its offset is added back.)
-                let dx = self.mouse-x - self.pressed-x;
-                let dy = self.mouse-y - self.pressed-y;
-                if self.axis == 0 && (abs(dx) > 10px || abs(dy) > 10px) {
-                    self.axis = abs(dx) > abs(dy) ? 1 : dy > 0 ? 2 : 1;
-                    self.v = 0;
-                    self.last = self.axis == 1 ? dx : 0px;
-                    self.last-t = animation-tick() / 1ms;
-                }
-                if self.axis == 1 {
-                    self.track(dx);
-                    root.swipe-dx = dx;
-                    // A tick as the finger passes the point where letting go changes the song.
-                    let past = root.swipe-ok && abs(dx) > root.pitch * 0.4;
-                    if past != root.swipe-past {
-                        root.swipe-past = past;
-                        State.haptic(past ? 4 : 5);
-                    }
-                }
-                if self.axis == 2 {
-                    self.track(State.np-drag + dy);
-                    State.np-dragging = true;
-                    State.np-drag = max(0px, State.np-drag + dy);
-                }
-            }
-            pointer-event(e) => {
-                if e.kind == PointerEventKind.down {
-                    root.end-swipe();
-                    self.axis = 0;
-                    self.v = 0;
-                    root.swipe-dx = 0px;
-                    root.swipe-past = false;
-                    root.swipe-back = false;
-                    root.swipe-held = true;
-                } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
-                    // A finger that rested before letting go isn't flicking.
-                    let v = animation-tick() / 1ms - self.last-t > 70 ? 0 : self.v;
-                    let up = e.kind == PointerEventKind.up;
-                    if self.axis == 1 {
-                        let dx = root.swipe-dx;
-                        let dir = dx < 0 ? 1 : -1;   // 1 next, -1 previous
-                        // Where the flick would carry the strip, and a real flick: fast,
-                        // the way the drag went.
-                        let carried = abs(dx / 1px + v * 140) * 1px;
-                        let flick = abs(v) > 0.42 && (v < 0) == (dx < 0) && abs(dx) > 14px;
-                        let towards = (v < 0) == (dx < 0) || abs(v) < 0.2;
-                        if up && root.swipe-ok && towards && (flick || carried > root.pitch * 0.4) {
-                            let has = dir > 0 ? root.next-has : root.prev-has;
-                            let left = (has ? root.pitch : root.pitch * 0.6) - abs(dx);
-                            let speed = max(abs(v), 0.05);
-                            // An ease-out starting at the finger's speed: duration = 3 × distance ÷ speed.
-                            root.commit(dir, has, max(170, min(400, 3 * max(left, 20px) / 1px / speed)) * 1ms);
-                            State.haptic(1);
-                            State.swipe(dir);
-                        } else {
-                            root.swipe-ms = 440ms;
-                            root.swipe-back = true;
-                            if up && !root.swipe-ok && abs(dx) > 40px { State.haptic(3); }
-                        }
-                    }
-                    if self.axis == 2 {
-                        if up && (State.np-drag > 110px || (v > 0.5 && State.np-drag > 30px)) {
-                            State.haptic(0);
-                            State.np-expanded = false;
-                        }
-                        State.np-dragging = false;
-                        State.np-drag = 0px;
-                    }
-                    self.axis = 0;
-                    root.swipe-past = false;
-                    root.swipe-held = false;
-                    root.swipe-dx = 0px;
-                }
-            }
+            pitch: rail.pitch;
         }
 
         // (Over the cover's gestures, so the arrows get their presses.)
         if Skin.meter == Face.hills && State.np-active: Rectangle {
             x: art.x; y: art.y; width: art.width; height: art.height;
             transform-scale: art.transform-scale;
-            visible: abs(root.moved) < 0.5px && !(root.narrow && root.panel);
+            visible: rail.resting && !(root.narrow && root.panel);
             VisualStrip { y: parent.height - self.height; height: State.phone ? 40px : 26px; }
         }
         // controls on layered glass. On a phone: the title gets two lines, every
@@ -1924,7 +1621,7 @@ component MiniPlayer inherits Rectangle {
                 drop-shadow-offset-y: 4px;
                 drop-shadow-color: Skin.glass || Skin.solid ? #00000070 : #00000000;
                 background: Theme.base;
-                Artwork { source: State.np-art; has-image: State.np-has-art; radius: 18px; shimmer: false; }
+                CoverNow { radius: 18px; }
                 if Skin.now.face == Face.apples && State.np-active: Bow { width: 34px; x: parent.width - 23px; y: -9px; pen: 1.5px; transform-rotation: 20deg; }
             }
             VerticalLayout {
@@ -2186,6 +1883,8 @@ export component AppWindow inherits Window {
     // Mirrors the sheet's position (its animated y), read by np-covers.
     property <length> np-y: State.np-expanded ? State.np-drag : self.height + 40px;
     animate np-y { duration: State.np-dragging ? 0ms : Motion.sheet; easing: spring(0.1); }
+
+    RailMotion { }
 
     keys := FocusScope {
         key-pressed(e) => {

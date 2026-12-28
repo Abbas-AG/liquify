@@ -2,7 +2,7 @@
 //! pointer events. The backend hit-tests through transforms, as the GPU
 //! renderer does, so the double-click bugs reproduce here.
 
-use super::slint_ui::{AppWindow, GameOption, Games, HeartPlace, Hearts, MenuEntry, Row as UiRow, State};
+use super::slint_ui::{AppWindow, Cover, GameOption, Games, HeartPlace, Hearts, MenuEntry, Row as UiRow, State};
 use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
@@ -328,37 +328,49 @@ fn touch_tap_plays_a_song_once_and_a_long_press_opens_its_menu() {
     assert_eq!(taken(&log), ["row-menu grid-rows 1"], "a long press opens the row's menu only");
 }
 
-/// A swipe to a song that brings no new cover (the same album's): the cover that flew off
-/// comes back at once. It used to leave an empty place for 2.5 seconds.
+/// Each cover on the strip stays its own song's: a swipe carries the next one in under the
+/// finger and it stays where it lands, whatever the player reports meanwhile (covers.rs).
 #[test]
-fn a_swipe_to_a_song_with_the_same_cover_shows_it_again_at_once() {
+fn a_swipe_carries_the_covers_along_and_they_stay_where_they_land() {
     let (ui, _log) = app();
     let s = ui.global::<State>();
     s.set_touch(true);
     ui.window().set_size(slint::LogicalSize::new(422.0, 944.0));
     s.set_np_active(true);
     s.set_np_playing(true);
-    s.set_np_has_art(true);
-    s.set_np_can_next(true);
+    let tile = |at: i32| Cover { at, title: format!("Song {at}").into(), has: true, ..Default::default() };
+    s.set_covers(ModelRc::new(VecModel::from(vec![tile(-1), tile(0), tile(1)])));
+    s.set_cover_next(true);
     s.set_np_expanded(true);
-    let swiped = Rc::new(RefCell::new(0));
-    {
-        let n = swiped.clone();
-        s.on_swipe(move |d| *n.borrow_mut() += d);
-    }
+    let ui2 = ui.as_weak();
+    s.on_swipe(move |d| {
+        let ui = ui2.unwrap();
+        let s = ui.global::<State>();
+        s.set_cover_at(s.get_cover_at() + d);
+    });
     settle();
-    let cover = || ElementHandle::find_by_element_id(&ui, "NowPlaying::art").next().expect("the cover");
-    let rest = rect(&cover());
-    let (x, y) = center(&cover());
+    let cover = |at: i32| ElementHandle::find_by_accessible_label(&ui, &format!("Cover of Song {at}")).next().map(|e| center(&e));
+    let (x, y) = cover(0).expect("the playing song's cover");
+    assert!(cover(1).is_none(), "the next one waits out of sight");
     drag(&ui, x + 100.0, y, x - 100.0, y);
-    assert_eq!(*swiped.borrow(), 1, "on to the next song");
-    mock_elapsed_time(Duration::from_millis(450));
-    assert!(cover().computed_opacity() < 0.01, "off it flies: the next cover isn't known");
-    s.set_np_art_kept(s.get_np_art_kept() + 1);
-    mock_elapsed_time(Duration::from_millis(16));
-    mock_elapsed_time(Duration::from_millis(50));
-    mock_elapsed_time(Duration::from_millis(600));
-    assert!(cover().computed_opacity() > 0.99 && (rect(&cover()).0 - rest.0).abs() < 1.0, "back in its place");
+    assert_eq!(s.get_cover_at(), 1, "on to the next song");
+    // Let go, the strip goes on from where the finger left it.
+    let (left, mut last) = (cover(0).unwrap().0, cover(1).unwrap().0);
+    assert!(left < x - 60.0 && last > x + 60.0, "{left} {last}");
+    for _ in 0..40 {
+        mock_elapsed_time(Duration::from_millis(16));
+        let now = cover(1).unwrap().0;
+        assert!(now <= last + 0.01 && now >= x - 0.5, "straight to its place: {last} {now}");
+        last = now;
+    }
+    assert!((last - x).abs() < 0.5, "in its place");
+    assert!(cover(0).is_none());
+    // Nothing that way: it gives a little and comes back.
+    s.set_cover_next(false);
+    drag(&ui, x + 100.0, y, x - 100.0, y);
+    assert_eq!(s.get_cover_at(), 1);
+    settle();
+    assert!((cover(1).unwrap().0 - x).abs() < 0.5);
 }
 
 /// Live bug (0.2.0, phone): "Spotify is busy" sat in Search's title row and pushed the
