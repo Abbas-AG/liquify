@@ -249,11 +249,46 @@ fn downscale(img: DynamicImage, size: u32) -> RgbaImage {
     }
     let to = |n: u32| ((n as f32 * k).round() as u32).max(1);
     // Lanczos3 keeps covers crisp (bilinear softens text and edges at the 2-10x reductions
-    // thumbnails need), but it's slow over many pixels: 40 ms for a row's cover on a phone.
-    // A plain average takes the picture down to 2 to 3 times the size first.
-    let f = (0.5 / k) as u32;
-    let img = if f >= 2 { img.thumbnail_exact((w / f).max(1), (h / f).max(1)) } else { img };
-    img.resize_exact(to(w), to(h), FilterType::Lanczos3).into_rgba8()
+    // thumbnails need). It runs once per size, off the UI thread.
+    lanczos(&img.into_rgba8(), to(w), to(h))
+}
+
+/// `img` made smaller, by Lanczos3 (image's own gives the same picture, but took a phone three
+/// times as long: a start spent a second of two cores on it).
+fn lanczos(img: &RgbaImage, w: u32, h: u32) -> RgbaImage {
+    // Fewer rows, and the picture laid on its side: done twice, it's smaller both ways and
+    // upright. (Whole rows at a time, four together: the compiler does many bytes at once.) A
+    // value keeps four more bits than a byte, and goes past its ends, until the end.
+    fn fewer_rows<T: Copy + Into<i32>>(px: &[T], w: usize, h: usize, to: usize, bits: u32) -> Vec<i16> {
+        let scale = h as f32 / to as f32;
+        let sinc = |x: f32| if x == 0.0 { 1.0 } else { x.sin() / x };
+        let lanczos3 = |x: f32| if x.abs() < 3.0 { sinc(x * PI) * sinc(x * PI / 3.0) } else { 0.0 };
+        let (mut out, mut sums) = (vec![0; to * w * 4], vec![0i32; w * 4]);
+        for y in 0..to {
+            let mid = (y as f32 + 0.5) * scale;
+            let rows = (mid - 3.0 * scale).max(0.0) as usize..((mid + 3.0 * scale).ceil() as usize).min(h);
+            let weight = |r: usize| lanczos3((r as f32 + 0.5 - mid) / scale);
+            let all: f32 = rows.clone().map(weight).sum();
+            // (Past the last one: the last one again, for nothing.)
+            let tap = |r: usize| (&px[r.min(rows.end - 1) * w * 4..][..w * 4], if r < rows.end { (weight(r) / all * 16384.0).round() as i32 } else { 0 });
+            sums.fill(1 << bits >> 1);
+            for r in rows.clone().step_by(4) {
+                let ((a, i), (b, j), (c, k), (d, l)) = (tap(r), tap(r + 1), tap(r + 2), tap(r + 3));
+                for ((((s, &a), &b), &c), &d) in sums.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+                    *s += a.into() * i + b.into() * j + c.into() * k + d.into() * l;
+                }
+            }
+            for (x, s) in sums.as_chunks::<4>().0.iter().enumerate() {
+                out[(x * to + y) * 4..][..4].copy_from_slice(&s.map(|v| (v >> bits) as i16));
+            }
+        }
+        out
+    }
+    use std::f32::consts::PI;
+    let (w0, h0) = (img.width() as usize, img.height() as usize);
+    let side = fewer_rows(img.as_raw(), w0, h0, h as usize, 10);
+    let out = fewer_rows(&side, h as usize, w0, w as usize, 14);
+    RgbaImage::from_raw(w, h, out.into_iter().map(|v| ((v + 8) >> 4).clamp(0, 255) as u8).collect()).unwrap_or_default()
 }
 
 /// Side of the backdrop image, in pixels.
@@ -417,10 +452,17 @@ mod tests {
         assert_eq!(downscale(img(3000, 300), 96).dimensions(), (288, 29));
         assert_eq!(downscale(img(60, 60), 96).dimensions(), (60, 60));
         assert_eq!(downscale(img(640, 640), 96).dimensions(), (96, 96));
-        let big = img(544, 544);
-        let (two, one) = (downscale(big.clone(), 96), big.resize_exact(96, 96, FilterType::Lanczos3).into_rgba8());
-        let off: u32 = two.iter().zip(one.iter()).map(|(a, b)| a.abs_diff(*b) as u32).sum();
-        assert!(off / two.len() as u32 <= 3, "off by {} on average", off as f32 / two.len() as f32);
+        // The same picture as image's own Lanczos3 (`--release --nocapture` shows the time).
+        for (big, w, h) in [(img(544, 544), 96, 96), (img(800, 800), 630, 630), (img(853, 479), 171, 96), (img(97, 97), 96, 96)] {
+            let big = big.into_rgba8();
+            let t = std::time::Instant::now();
+            let ours = lanczos(&big, w, h);
+            let took = t.elapsed();
+            let theirs = image::imageops::resize(&big, w, h, FilterType::Lanczos3);
+            println!("{}x{} to {w}x{h}: {took:?}, image's {:?}", big.width(), big.height(), t.elapsed() - took);
+            assert_eq!(ours.dimensions(), (w, h));
+            assert!(ours.iter().zip(theirs.iter()).all(|(a, b)| a.abs_diff(*b) <= 1));
+        }
     }
 
     #[test]
