@@ -197,3 +197,10 @@ loop and Liquify was gone, at start or in the middle of a song.
   `Tube` and `RedOnly` (see `femtovg/LIQUIFY-PATCH.md`); `glass-tint` is the tube's colour.
 - `widgets/fluent/scrollview.slint`: global `ScrollBarLook` (exported from `std-widgets.slint`)
   picks one of four other scroll bars; 0 is the glass capsule.
+
+## Liquify 0.8: a phone's start
+
+- `android-activity` 0.6.1 (`native_activity/glue.rs`): `onNativeWindowRedrawNeeded` returns
+  once the app has drawn (1.5 s at most), as its documentation asks. Android puts the splash
+  screen away then: it showed a black window for ~0.4 s before the first frame.
+- `i-slint-backend-android-activity`: `frame_period_ms`; the Java helper keeps phones upright.

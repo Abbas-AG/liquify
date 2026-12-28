@@ -1203,6 +1203,8 @@ export component GlassField inherits Rectangle {
     callback cleared();
     public function focus-input() { input.focus(); }
     public function select-all() { input.select-all(); }
+    // (A phone's keyboard goes.)
+    public function let-go() { input.clear-focus(); }
     forward-focus: input;
     height: 48px;
     property <float> focus-t: input.has-focus ? 1 : 0;

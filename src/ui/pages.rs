@@ -375,6 +375,7 @@ fn home_youtube(c: &mut Ctx) {
             match r {
                 Ok(shelves) => {
                     c.home_youtube_at = Some(std::time::Instant::now());
+                    let shelves = keep_places(&c.home_youtube_shelves, shelves);
                     c.home_youtube_shelves = shelves.clone();
                     c.home_youtube = youtube_sections(c, shelves);
                     set_error(c, "");
@@ -385,6 +386,29 @@ fn home_youtube(c: &mut Ctx) {
             }
         },
     );
+}
+
+/// Fresh shelves where the ones on screen are, their songs and cards too: what's under a
+/// finger stays there when the answer comes. What's new in a shelf comes after what stays.
+fn keep_places(old: &[youtube::Shelf], mut new: Vec<youtube::Shelf>) -> Vec<youtube::Shelf> {
+    const RADIO: &str = "Because you played ";
+    let place = |s: &youtube::Shelf| old.iter().position(|o| o.0 == s.0 || (o.0.starts_with(RADIO) && s.0.starts_with(RADIO)));
+    for shelf in &mut new {
+        if let Some(was) = place(shelf).map(|i| &old[i]) {
+            shelf.2.sort_by_key(|c| was.2.iter().position(|o| o.uri == c.uri).unwrap_or(usize::MAX));
+            shelf.3.sort_by_key(|t| was.3.iter().position(|o| o.uri == t.uri).unwrap_or(usize::MAX));
+        }
+    }
+    // The shelves that stay share their places among themselves, in the order they had.
+    let slots: Vec<usize> = (0..new.len()).filter(|&i| place(&new[i]).is_some()).collect();
+    let mut order = slots.clone();
+    order.sort_by_key(|&i| place(&new[i]));
+    let mut out: Vec<Option<youtube::Shelf>> = new.into_iter().map(Some).collect();
+    let stay: Vec<_> = order.into_iter().map(|i| out[i].take()).collect();
+    for (slot, shelf) in slots.into_iter().zip(stay) {
+        out[slot] = shelf;
+    }
+    out.into_iter().flatten().collect()
 }
 
 /// Home's YouTube Music sections, with the account's likes and the saved songs' tiles first.
@@ -657,6 +681,23 @@ fn with_hidden(hidden: &[Track], tracks: Vec<Track>) -> Vec<Track> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Live (0.8): half a second after the start Home's songs changed places under the finger.
+    #[test]
+    fn a_fresh_home_leaves_what_stays_where_it_is() {
+        let song = |id: &str| Track { uri: format!("youtube:{id}"), ..Default::default() };
+        let shelf = |title: &str, ids: &str| (title.to_string(), "rows".to_string(), vec![], ids.split(' ').map(song).collect::<Vec<_>>());
+        let old = [shelf("Because you played One", "a b c d"), shelf("Quick picks", "e f"), shelf("Gone", "g")];
+        let new = vec![shelf("Quick picks", "f x e"), shelf("New", "n"), shelf("Because you played One", "c y a b")];
+        let got = keep_places(&old, new.clone());
+        let seen: Vec<String> = got.iter().map(|s| format!("{}: {}", s.0, s.3.iter().map(|t| t.uri.trim_start_matches("youtube:")).collect::<Vec<_>>().join(" "))).collect();
+        assert_eq!(seen, ["Because you played One: a b c y", "New: n", "Quick picks: e f x"]);
+        // Nothing on screen yet: as it came. Another song's radio takes the place of the last one's.
+        assert_eq!(keep_places(&[], new.clone()).len(), 3);
+        let got = keep_places(&old, vec![shelf("Quick picks", "e"), shelf("Because you played Two", "z")]);
+        assert_eq!(got[0].0, "Because you played Two");
+    }
+
 
     #[test]
     fn a_local_album_has_one_card_however_its_songs_are_sorted() {

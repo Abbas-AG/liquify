@@ -203,6 +203,9 @@ pub(crate) struct Ctx {
     pub nav_gen: u64,
     lists: HashMap<String, ListData>,
     art_inflight: HashSet<(String, usize)>,
+    /// The size (physical px) each list's cards are drawn at: a list that's filled again has
+    /// its covers at once.
+    card_px: HashMap<String, u32>,
     /// Artwork waiting to load, newest last: rows load newest first, so after
     /// a fast scroll the rows on screen get theirs first, not the ones
     /// scrolled past (a fling through Liked Songs queued hundreds: the rows
@@ -330,6 +333,9 @@ impl ImageCache {
         *self = Self::default();
     }
 }
+
+/// A row's cover, logical px.
+pub(crate) const ROW_ART: f32 = if cfg!(target_os = "android") { 48.0 } else { 42.0 };
 
 /// Pixels a list's covers may hold: more than any screen shows, so what's in view stays.
 const ROW_COVERS: usize = 12 << 20;
@@ -672,7 +678,7 @@ impl Ctx {
     }
 
     fn ui_card(&mut self, list: &str, i: usize, c: &Card) -> UiCard {
-        let size = self.thumb_px(176.0);
+        let size = self.card_px.get(list).copied().unwrap_or_else(|| self.art_px(176.0));
         let cached = self.images.get(&(c.art.key(), size));
         let liked = c.kind == CardKind::Liked || (c.uri == crate::core::youtube::LIKED_MUSIC && c.art.is_none());
         let img = cached.or_else(|| liked.then(liked_cover));
@@ -691,7 +697,7 @@ impl Ctx {
     }
 
     fn ui_row(&mut self, list: &str, i: usize, t: &Track) -> UiRow {
-        let size = self.thumb_px(42.0);
+        let size = self.art_px(ROW_ART);
         let img = self.images.get(&(t.art.key(), size));
         let active = self.np.active() && t.plays_as(&self.np.target);
         let artists = if t.is_local() && t.artists.is_empty() { "Unknown artist".to_string() } else { t.artist_names() };
@@ -736,6 +742,11 @@ impl Ctx {
         self.ui().map(|u| px(&u, logical)).unwrap_or(logical as u32 * 2)
     }
 
+    /// The size a cover drawn at `logical` is decoded at (and kept under).
+    fn art_px(&self, logical: f32) -> u32 {
+        self.thumb_px(logical.max(32.0)).div_ceil(16) * 16
+    }
+
     /// Lazy artwork for a card/row that just became visible.
     /// `logical`: the size it's drawn at, so it's decoded at exactly the
     /// pixels it covers (16 px steps; a larger texture minified without
@@ -751,7 +762,10 @@ impl Ctx {
             None => None,
         };
         let Some(art) = art.filter(|a| !a.is_none()) else { return };
-        let size = self.thumb_px(logical.max(32.0)).div_ceil(16) * 16;
+        let size = self.art_px(logical);
+        if matches!(self.lists.get(list), Some(ListData::Cards { .. })) && self.card_px.get(list) != Some(&size) {
+            self.card_px.insert(list.to_string(), size);
+        }
         if let Some(img) = self.images.get(&(art.key(), size)) {
             self.apply_art(list, idx, img);
             return;
@@ -1124,6 +1138,8 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
             });
         }
         s.set_grain(to_image(&crate::core::art::grain_tile()));
+        #[cfg(target_os = "android")]
+        nowplaying::last_light(&s);
         s.set_volume(settings.local_volume as i32);
         s.set_greeting(ss(home_greeting()));
         s.set_logged_in(svc.spotify.has_refresh_token());
@@ -1141,6 +1157,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         nav_gen: 0,
         lists: HashMap::new(),
         art_inflight: HashSet::new(),
+        card_px: HashMap::new(),
         art_queue: Vec::new(),
         art_running: 0,
         images: ImageCache::default(),

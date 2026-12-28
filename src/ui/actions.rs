@@ -118,7 +118,7 @@ pub(crate) fn wire(ui: &AppWindow) {
         });
     });
     s.on_card_art(|list, i, size| on(move |c| c.request_art(&list, i as usize, size)));
-    s.on_row_art(|list, i| on(move |c| c.request_art(&list, i as usize, 42.0)));
+    s.on_row_art(|list, i| on(move |c| c.request_art(&list, i as usize, super::ROW_ART)));
     s.on_play_row(|list, i| on(move |c| play_row(c, &list, i as usize)));
     s.on_row_menu(|list, i, x, y| on(move |c| open_row_menu(c, &list, i as usize, x, y)));
     s.on_add_row_to_playlist(|list, i, x, y| on(move |c| add_to_playlist_picker(c, &list, i.max(0) as usize, x, y)));

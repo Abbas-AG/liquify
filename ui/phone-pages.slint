@@ -658,7 +658,7 @@ export component PhoneSearch inherits Rectangle {
         placeholder: "Songs, artists, albums";
         text: State.search-text;
         edited(t) => { State.search-text = t; State.search(t); }
-        accepted(t) => { State.search(t); }
+        accepted(t) => { field.let-go(); State.search(t); }
         cleared => { State.search-text = ""; State.search(""); }
     }
     Chips {
@@ -671,9 +671,11 @@ export component PhoneSearch inherits Rectangle {
         picked(v) => { if root.asked { State.search-filter = v; } else { State.set-music-source(v); } }
     }
     fl := Flickable {
-        y: State.safe-top + 170px;
+        y: State.safe-top + 166px;
         height: parent.height - self.y;
         content-height: lay.preferred-height;
+        // Looking through what's found: the keyboard makes room.
+        flicked => { if field.focused { field.let-go(); } }
         lay := VerticalLayout {
             width: fl.width;
             padding-top: 6px;
@@ -732,6 +734,7 @@ export component PhoneSearch inherits Rectangle {
             if root.asked && (f == "all" || f == "songs") && State.search-browsed.length > 0: PhSongs { title: "Songs you've browsed"; rows: State.search-browsed; all: f != "all"; }
         }
     }
+    HeadShade { y: fl.y; solid: 0px; scrolled: -fl.content-y; }
 }
 
 // What's downloading (or being saved as MP3) now.

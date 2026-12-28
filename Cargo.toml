@@ -149,3 +149,5 @@ i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }
 # Slint's Android backend drawing with the femtovg renderer above instead of Skia, plus a
 # pointer hook, a vsync-aligned clock and a frame-rate vote (vendor/LIQUIFY-SLINT-PATCH.md).
 i-slint-backend-android-activity = { path = "vendor/i-slint-backend-android-activity" }
+# 0.6.1; the window counts as drawn once it is (no black gap after the splash screen).
+android-activity = { path = "vendor/android-activity" }

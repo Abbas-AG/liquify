@@ -532,10 +532,29 @@ fn show_light(c: &mut Ctx) {
     c.bg_slot_a = !c.bg_slot_a;
     s.set_bg_show_a(c.bg_slot_a);
     s.set_bg_has_art(true);
-    let [r, g, b] = palette.accent;
+    colour(&s, palette.accent, palette.base);
+    #[cfg(target_os = "android")]
+    c.svc.rt.spawn_blocking(move || std::fs::write(light_file(), [palette.accent, palette.base].concat()));
+}
+
+fn colour(s: &State, [r, g, b]: [u8; 3], [r2, g2, b2]: [u8; 3]) {
     s.set_accent(slint::Color::from_rgb_u8(r, g, b));
-    let [r, g, b] = palette.base;
-    s.set_base(slint::Color::from_rgb_u8(r, g, b));
+    s.set_base(slint::Color::from_rgb_u8(r2, g2, b2));
+}
+
+/// A phone starts in the colours it was closed in (the last song's), not in others that turn
+/// into them once its cover is read again.
+#[cfg(target_os = "android")]
+pub(crate) fn last_light(s: &State) {
+    if let Some([r, g, b, r2, g2, b2]) = std::fs::read(light_file()).ok().and_then(|v| <[u8; 6]>::try_from(v).ok()) {
+        colour(s, [r, g, b], [r2, g2, b2]);
+        s.set_bg_has_art(true);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn light_file() -> std::path::PathBuf {
+    crate::core::config::cache_dir().join("light")
 }
 
 /// Artist names as shown: each once ("A, B, A" from a player's report is "A, B").
