@@ -1081,28 +1081,37 @@ impl Player {
         let (me, t) = (self.clone(), t.clone());
         // Its address at once (one small request): a quick Next has no more to wait for.
         self.warm(&t);
+        static ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         tokio::spawn(async move {
-            // (Skipping through songs doesn't download each one's next.)
-            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-            if me.inner.lock().queue.peek_next().is_none_or(|n| n.uri != t.uri) {
-                return;
-            }
-            match me.youtube.song_audio(&t, Some(youtube::AS_NEXT)).await.and_then(|p| p.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))) {
-                Ok(p) => {
-                    let after = {
-                        let g = me.inner.lock();
-                        if g.queue.peek_next().is_none_or(|n| n.uri != t.uri) {
+            // (Skipping through songs doesn't download each one's next. Later: the network was
+            // away, or something else wanted it; without the song in time there's a gap.)
+            for wait in [1, 3, 5, 10, 15, 30, 30, 60, 60] {
+                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                let still = || me.inner.lock().queue.peek_next().is_some_and(|n| n.uri == t.uri);
+                if !still() || (wait > 1 && ASKED.load(std::sync::atomic::Ordering::Relaxed) != n) {
+                    return;
+                }
+                match me.youtube.song_audio(&t, Some(youtube::AS_NEXT)).await.and_then(|p| p.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))) {
+                    Ok(p) => {
+                        if !still() {
                             return;
                         }
-                        g.queue.upcoming(2).get(1).map(|t| (*t).clone())
-                    };
-                    me.local.set_next(Some(p));
-                    // (And the one after: its address now, so two quick Nexts don't wait.)
-                    if let Some(a) = after {
-                        me.warm(&a);
+                        let after = me.inner.lock().queue.upcoming(2).get(1).map(|t| (*t).clone());
+                        me.local.set_next(Some(p));
+                        // (And the one after: its address now, so two quick Nexts don't wait.)
+                        if let Some(a) = after {
+                            me.warm(&a);
+                        }
+                        return;
+                    }
+                    Err(e) => {
+                        log::info!("“{}” not downloaded ahead ({e:#})", t.title);
+                        if !youtube::offline(&e) && !youtube::overtaken(&e) {
+                            return;
+                        }
                     }
                 }
-                Err(e) => log::info!("YouTube Music: next song not downloaded ahead ({e:#})"),
             }
         });
     }
