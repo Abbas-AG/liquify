@@ -233,7 +233,7 @@ pub fn pretend_growing(path: &std::path::Path, on: bool) {
     g.remove(path);
     if on {
         let len = path.metadata().unwrap().len();
-        g.insert(path.to_path_buf(), Arc::new(Partial { len, starts: vec![0], state: std::sync::Mutex::new((vec![len], Some(Ok(())))), part: path.to_path_buf(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default() }));
+        g.insert(path.to_path_buf(), Arc::new(Partial { len, starts: vec![0], state: std::sync::Mutex::new((vec![len], Some(Ok(())))), part: path.to_path_buf(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default(), dropped: Default::default() }));
     }
 }
 
@@ -1306,6 +1306,8 @@ impl YouTube {
         let name = format!("{id}@{at}");
         let path = dir().join(format!("{name}.m4a"));
         *FIRST.lock() = Some(name.clone());
+        // (Jumping about in a long song: the earlier ones are over.)
+        PARTIALS.lock().iter().filter(|(p, _)| begins_at(p) > 0).for_each(|(_, d)| d.dropped.store(true, std::sync::atomic::Ordering::Relaxed));
         self.0.places.lock().insert(name.clone(), place);
         let mut done = self.download_task(&name);
         loop {
@@ -1483,7 +1485,7 @@ impl YouTube {
         let file = std::fs::File::create(&part_path)?;
         write_at(&file, &head, 0)?;
         // (How long it gets isn't known until it's all in: see `prefix`.)
-        let partial = Arc::new(Partial { len: u64::MAX, starts: vec![0], state: std::sync::Mutex::new((vec![head.len() as u64], None)), part: part_path.clone(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default() });
+        let partial = Arc::new(Partial { len: u64::MAX, starts: vec![0], state: std::sync::Mutex::new((vec![head.len() as u64], None)), part: part_path.clone(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default(), dropped: Default::default() });
         PARTIALS.lock().insert(path.clone(), partial.clone());
         let n = audio.pieces.len();
         let addresses = tokio::sync::Mutex::new(audio.pieces);
@@ -1595,7 +1597,7 @@ impl YouTube {
         let file = Arc::new(file);
         let starts = part_starts(len);
         let parts = starts.len() as u64;
-        let partial = Arc::new(Partial { len, state: std::sync::Mutex::new((std::iter::once(head.len() as u64).chain(vec![0; starts.len() - 1]).collect(), None)), starts, part: part_path.clone(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default() });
+        let partial = Arc::new(Partial { len, state: std::sync::Mutex::new((std::iter::once(head.len() as u64).chain(vec![0; starts.len() - 1]).collect(), None)), starts, part: part_path.clone(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default(), dropped: Default::default() });
         PARTIALS.lock().insert(path.clone(), partial.clone());
         let fetch = |i: u64| {
             let (address, file, partial) = (address.clone(), file.clone(), partial.clone());
@@ -1932,6 +1934,8 @@ struct Partial {
     left: std::sync::atomic::AtomicU64,
     /// How far it was read.
     heard: std::sync::atomic::AtomicU64,
+    /// Nobody will play it: it ends with the part it's at.
+    dropped: std::sync::atomic::AtomicBool,
 }
 
 /// A song of `len` bytes in parts: its first quarter of a megabyte (~15 s), the rest in up to
@@ -1948,6 +1952,7 @@ impl Partial {
     /// Waits while `at` is further ahead of what's played than [`AHEAD`].
     async fn its_turn(&self, name: &str, at: u64) -> Result<()> {
         let heard = || self.heard.load(std::sync::atomic::Ordering::Relaxed);
+        let dropped = || self.dropped.load(std::sync::atomic::Ordering::Relaxed);
         let (mut last, mut since) = (heard(), std::time::Instant::now());
         while at > heard() + AHEAD && !WHOLE.lock().contains(name) {
             // (Others may have the network meanwhile.)
@@ -1958,8 +1963,11 @@ impl Partial {
             } else if since.elapsed() > UNHEARD {
                 bail!("left where it was");
             }
+            if dropped() {
+                break;
+            }
         }
-        Ok(())
+        if dropped() { Err(anyhow!("another jump took its place")) } else { Ok(()) }
     }
     fn done(&self, i: u64) -> u64 {
         self.state.lock().map(|g| g.0[i as usize]).unwrap_or(0)
@@ -2513,7 +2521,7 @@ mod tests {
 
     #[test]
     fn going_on_from_the_middle_needs_the_song_up_to_there() {
-        let p = |len| Partial { len, starts: vec![0], state: std::sync::Mutex::new((vec![0], None)), part: PathBuf::new(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default() };
+        let p = |len| Partial { len, starts: vec![0], state: std::sync::Mutex::new((vec![0], None)), part: PathBuf::new(), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default(), dropped: Default::default() };
         let song = p(4_000_000);
         assert_eq!(song.needed(0, 0), START_BYTES);
         assert_eq!(song.needed(100_000, 200_000), 2_000_000 + 2 * START_BYTES);
@@ -2653,7 +2661,7 @@ mod tests {
         let data: Vec<u8> = (0..10_000u32).map(|i| (i % 251) as u8).collect();
         std::fs::write(&part, vec![0u8; data.len()]).unwrap();
         let size = 3_000;
-        let p = Arc::new(Partial { len: data.len() as u64, starts: vec![0, size, 2 * size, 3 * size], part: part.clone(), state: std::sync::Mutex::new((vec![0; 4], None)), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default() });
+        let p = Arc::new(Partial { len: data.len() as u64, starts: vec![0, size, 2 * size, 3 * size], part: part.clone(), state: std::sync::Mutex::new((vec![0; 4], None)), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default(), dropped: Default::default() });
         let reader = 0;
         let mut g = Growing { reader, file: std::fs::File::open(&part).unwrap(), pos: 0, partial: p.clone() };
         // The last parts come in first, the first one last: reads wait for it.
@@ -2678,11 +2686,11 @@ mod tests {
         g.read_to_end(&mut tail).unwrap();
         assert_eq!(tail, data[9_990..]);
         // A download that fails ends the reads with its error.
-        let p2 = Arc::new(Partial { len: 10, starts: vec![0], part: part.clone(), state: std::sync::Mutex::new((vec![0], None)), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default() });
+        let p2 = Arc::new(Partial { len: 10, starts: vec![0], part: part.clone(), state: std::sync::Mutex::new((vec![0], None)), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default(), dropped: Default::default() });
         p2.finish(Err("cut".into()));
         assert!(p2.wait_past(0, reader).is_err());
         // Another song plays: a read still waiting ends at once.
-        let p3 = Arc::new(Partial { len: 10, starts: vec![0], part: part.clone(), state: std::sync::Mutex::new((vec![0], None)), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default() });
+        let p3 = Arc::new(Partial { len: 10, starts: vec![0], part: part.clone(), state: std::sync::Mutex::new((vec![0], None)), cv: std::sync::Condvar::new(), left: Default::default(), heard: Default::default(), dropped: Default::default() });
         PARTIALS.lock().insert(part.clone(), p3.clone());
         let waiting = std::thread::spawn(move || p3.wait_past(0, reader).is_err());
         std::thread::sleep(Duration::from_millis(50));

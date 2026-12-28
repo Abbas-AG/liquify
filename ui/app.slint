@@ -20,7 +20,10 @@ global Fmt {
         let s = floor(ms / 1000);
         let m = floor(s / 60);
         let r = mod(s, 60);
-        return m + ":" + (r < 10 ? "0" : "") + r;
+        // (As the lists write it: 1:21:05.)
+        let h = floor(m / 60);
+        let n = mod(m, 60);
+        return (h > 0 ? h + ":" + (n < 10 ? "0" : "") : "") + n + ":" + (r < 10 ? "0" : "") + r;
     }
 }
 
@@ -979,7 +982,7 @@ component PlayerBar inherits Rectangle {
             }
             if root.size-class > 0: HorizontalLayout {
                 spacing: 10px;
-                Text { font-family: Theme.digit-font; width: 40px; text: Fmt.time(bar.dragging ? bar.preview * State.np-duration-ms : State.np-position-s * 1000); color: root.task ? #ffffff : Theme.digit-ink; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
+                Text { font-family: Theme.digit-font; width: State.np-duration-ms < 3600000 ? 40px : 52px; text: Fmt.time(bar.dragging ? bar.preview * State.np-duration-ms : State.np-position-s * 1000); color: root.task ? #ffffff : Theme.digit-ink; font-size: 11.5px; horizontal-alignment: right; vertical-alignment: center; }
                 bar := GlassSlider {
                     label: "Position";
                     progress-slot: 1;
@@ -991,7 +994,7 @@ component PlayerBar inherits Rectangle {
                     bubble-text: Fmt.time(self.preview * State.np-duration-ms);
                     changed(v) => { State.seek(v * State.np-duration-ms); }
                 }
-                Text { font-family: Theme.digit-font; width: 40px; text: Fmt.time(State.np-duration-ms); color: root.task ? #ffffff : Theme.digit-ink; font-size: 11.5px; vertical-alignment: center; }
+                Text { font-family: Theme.digit-font; width: State.np-duration-ms < 3600000 ? 40px : 52px; text: Fmt.time(State.np-duration-ms); color: root.task ? #ffffff : Theme.digit-ink; font-size: 11.5px; vertical-alignment: center; }
             }
         }
         // extras
