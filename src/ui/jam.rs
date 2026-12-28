@@ -577,7 +577,7 @@ fn heard(np: &crate::playback::NowPlaying) -> (i64, i64) {
 fn exact(t: &Track, on_youtube: bool) -> Track {
     let t = jam::shared(t);
     match youtube::id_of(&t) {
-        Some(id) if on_youtube && !t.is_local() => Track { uri: format!("ytmusic:track:{id}"), id, ..t },
+        Some(id) if on_youtube && !t.is_local() => Track { uri: youtube::uri_of(&id), id, ..t },
         _ => t,
     }
 }

@@ -85,6 +85,12 @@ pub fn video_id(uri: &str) -> Option<&str> {
     uri.strip_prefix("ytmusic:track:").or_else(|| uri.strip_prefix("soundcloud:track:")).filter(|id| !id.is_empty())
 }
 
+/// The song behind an ID [`id_of`] gives: a match can be SoundCloud's.
+pub fn uri_of(id: &str) -> String {
+    let place = if soundcloud::number(id).is_some() { "soundcloud" } else { "ytmusic" };
+    format!("{place}:track:{id}")
+}
+
 /// The browse ID behind a `ytmusic:<kind>:` URI.
 fn browse_id(uri: &str) -> &str {
     uri.splitn(3, ':').nth(2).unwrap_or("")
@@ -298,11 +304,7 @@ pub fn offline(e: &anyhow::Error) -> bool {
     e.contains("Couldn't reach") || e.contains("cut off")
 }
 
-/// YouTube Music doesn't answer searches for now (too many came from this network): nothing
-/// to wait for, the song plays from elsewhere.
-pub fn busy(e: &anyhow::Error) -> bool {
-    format!("{e:#}").contains(BUSY)
-}
+/// Said when YouTube Music refused a search (too many came from this network).
 const BUSY: &str = "isn't answering searches right now";
 /// Refused for asking too much, it's left alone for this long (asking on keeps it closed).
 const BUSY_FOR: Duration = Duration::from_secs(10 * 60);
@@ -887,6 +889,21 @@ impl YouTube {
                 None => r,
             },
         }
+    }
+
+    /// `t` as YouTube Music or else SoundCloud has it, to play where Spotify can't.
+    pub async fn stand_in(&self, t: &Track) -> Result<Option<Track>> {
+        let id = match self.match_song(t).await {
+            Ok(Some(id)) => id,
+            r => match soundcloud::find(&self.0.http, t).await {
+                Ok(Some(id)) => {
+                    remember_match(&t.uri, &id);
+                    id
+                }
+                _ => return r.map(|_| None),
+            },
+        };
+        Ok(Some(Track { uri: uri_of(&id), ..t.clone() }))
     }
 
     /// `t`'s audio from SoundCloud, remembered as its match.
@@ -2210,6 +2227,13 @@ mod tests {
     }
 
     #[test]
+    fn a_match_keeps_its_service() {
+        assert_eq!(uri_of("dQw4w9WgXcQ"), "ytmusic:track:dQw4w9WgXcQ");
+        assert_eq!(uri_of("sc.12"), "soundcloud:track:sc.12");
+        assert_eq!(video_id(&uri_of("sc.12")), Some("sc.12"));
+    }
+
+    #[test]
     fn a_search_row_is_a_song_with_its_artist_album_and_length() {
         let r = json!({
             "flexColumns": [
@@ -2307,7 +2331,7 @@ mod tests {
     #[test]
     fn a_refused_search_is_told_from_a_network_away() {
         let e = anyhow!("YouTube Music {BUSY}");
-        assert!(busy(&e) && !offline(&e) && !refused(&e));
+        assert!(!offline(&e) && !refused(&e));
     }
 
     #[test]
@@ -2409,6 +2433,30 @@ mod live {
         assert!(path.starts_with(kept_dir()));
         remove_download(&song.uri);
         assert!(!is_downloaded(&song.uri) && !kept_dir().join(format!("{id}.m4a")).exists());
+    }
+
+    /// A SoundCloud song downloads, becomes an MP3 of its whole length, and stands in for a
+    /// Spotify song. Also needs `XDG_DATA_HOME=<scratch>`, `XDG_CACHE_HOME=<scratch>`.
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn a_soundcloud_song_downloads() {
+        crate::install_crypto_provider();
+        let yt = YouTube::new();
+        let song = soundcloud::search(&yt.0.http, "phonk").await.unwrap().tracks.into_iter().find(|t| t.playable && !soundcloud::is_protected(&t.id) && t.duration_ms > 60_000).unwrap();
+        yt.download_song(&song).await.unwrap();
+        assert!(is_downloaded(&song.uri));
+        let kept = audio_path(&id_of(&song).unwrap());
+        assert!(kept.starts_with(kept_dir()));
+        let out = kept_dir().join("test.mp3");
+        super::super::mp3::export(&kept, &out, &song, None).unwrap();
+        let ms = lofty::file::AudioFile::properties(&lofty::read_from_path(&out).unwrap()).duration().as_millis() as u64;
+        println!("“{}” {} ms, its MP3 {ms} ms", song.title, song.duration_ms);
+        assert!(ms.abs_diff(song.duration_ms) < 1500);
+        remove_download(&song.uri);
+        assert!(!is_downloaded(&song.uri) && !kept.exists());
+        let away = Track { uri: "spotify:track:liquifystandin".into(), title: "Midnight City".into(), artists: vec![("M83".into(), String::new())], duration_ms: 243_960, ..Default::default() };
+        remember_match(&away.uri, "sc.19087066");
+        assert_eq!(yt.stand_in(&away).await.unwrap().unwrap().uri, "soundcloud:track:sc.19087066");
     }
 
     #[tokio::test]

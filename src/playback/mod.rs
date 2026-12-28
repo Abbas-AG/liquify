@@ -355,6 +355,11 @@ fn inner_retry(t: &Track) -> bool {
     true
 }
 
+/// The streaming service `uri` is from, by name.
+fn service(uri: &str) -> &'static str {
+    if soundcloud::is_soundcloud(uri) { "SoundCloud" } else { "YouTube Music" }
+}
+
 /// The file `t` plays from on Liquify's own engine.
 fn media_path(t: &Track) -> PathBuf {
     if t.is_local() { PathBuf::from(&t.path) } else { youtube::id_of(t).map(|id| youtube::audio_path(&id)).unwrap_or_default() }
@@ -912,11 +917,10 @@ impl Player {
             return self.notice(Notice::Info("That song isn't available on Spotify here; skipping it.".into()));
         };
         let t = tracks[index].clone();
-        match self.youtube.match_song(&t).await {
-            Ok(Some(id)) => {
+        match self.youtube.stand_in(&t).await {
+            Ok(Some(alt)) => {
                 let _ = self.engine_cmd(json!({"command": "pause"})).await;
-                let alt = Track { uri: format!("ytmusic:track:{id}"), ..t.clone() };
-                self.notice(Notice::Info(format!("“{}” plays from YouTube Music: Spotify couldn't play it here", t.title)));
+                self.notice(Notice::Info(format!("“{}” plays from {}: Spotify couldn't play it here", t.title, service(&alt.uri))));
                 if let Err(e) = self.play_stand_in(tracks, index, context, alt).await {
                     log::warn!("YouTube Music in Spotify's place: {e:#}");
                 }
@@ -1770,11 +1774,10 @@ impl Player {
                 };
                 if config::load_settings().youtube_fallback
                     && let Some((tracks, i, context)) = row
-                    && let Ok(Some(id)) = me.youtube.match_song(&tracks[i]).await
+                    && let Ok(Some(alt)) = me.youtube.stand_in(&tracks[i]).await
                     && stuck(&me)
                 {
-                    let alt = Track { uri: format!("ytmusic:track:{id}"), ..tracks[i].clone() };
-                    me.notice(Notice::Info(format!("Spotify's player didn't start “{title}”: it plays from YouTube Music")));
+                    me.notice(Notice::Info(format!("Spotify's player didn't start “{title}”: it plays from {}", service(&alt.uri))));
                     if me.play_stand_in(tracks, i, context, alt).await.is_ok() {
                         return;
                     }
@@ -1952,7 +1955,7 @@ impl Player {
     /// own, and the list goes on from the next row when it's over.
     pub async fn play_stand_in(&self, tracks: Vec<Track>, index: usize, context: Option<String>, alt: Track) -> Result<()> {
         let (uri, title) = (alt.uri.clone(), alt.title.clone());
-        if youtube::is_youtube(&alt.uri) {
+        if youtube::is_streamed(&alt.uri) {
             // Liquify's own engine plays it (shown as the list's song: its cover, its
             // heart); when it's over the Spotify list goes on (see `on_local`).
             let shown = Track { uri: alt.uri.clone(), id: alt.id.clone(), ..tracks[index].clone() };
@@ -2002,7 +2005,7 @@ impl Player {
             g.pending_start = None;
             g.np.source = Source::YouTube;
             g.np.restored = false;
-            g.np.quality = if soundcloud::is_soundcloud(&t.uri) { "SoundCloud" } else { "YouTube Music" }.into();
+            g.np.quality = service(&t.uri).into();
             g.np.full_control = false;
             g.np.ad = false;
             g.np.can_next = true;
