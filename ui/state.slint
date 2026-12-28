@@ -48,6 +48,7 @@ export struct Cover {
 }
 
 export struct Section {
+    over: string,      // "Because you played", over the song's title
     title: string,
     list: string,
     style: string,     // "cards" | "quick" | "rows"
@@ -213,6 +214,10 @@ export global State {
     // ------------------------------------------------------------ detail page
     in property <string> d-kind;            // Album | Playlist | Artist | Liked Songs | …
     in property <int> d-gen;                // bumped for each list opened (back to its top)
+    // A phone's: how far it's scrolled, all of an artist's songs shown, and where to go back to.
+    in-out property <length> d-scroll;
+    in-out property <bool> d-every;
+    in-out property <length> d-back-to;
     in property <string> d-title;
     in property <string> d-liked;           // Liked Songs' tab: all | spotify | youtube | device
     callback set-liked-tab(string);

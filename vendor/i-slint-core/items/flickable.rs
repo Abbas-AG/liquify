@@ -11,6 +11,7 @@ use super::{
     VoidArg,
 };
 use crate::animations::Instant;
+use crate::animations::simulations::android::AndroidFlick;
 use crate::animations::simulations::ease_in_out_sine::EaseInOutSine;
 use crate::animations::simulations::rubber_band;
 use crate::animations::simulations::spring::SpringPhysicalParameters;
@@ -62,6 +63,10 @@ use num_traits::Float;
 mod animation;
 mod velocity_tracker;
 use animation::{FlickAnimation, FlickAnimationParameter};
+
+/// LIQUIFY-PATCH: how fast (logical px a second) the content must still go for a touch to be the
+/// one that stops it, not a press on what's under it.
+const GLIDE_STOPPED: f32 = 60.;
 
 /// Fixed-duration animation used for wheel scrolling, where we don't have enough phase
 /// information to derive a fling velocity.
@@ -119,6 +124,8 @@ pub struct Flickable {
 
     pub interactive: Property<bool>,
     pub mouse_drag_pan_enabled: Property<bool>,
+    /// LIQUIFY-PATCH (see builtin_elements.rs)
+    pub snap_x: Property<LogicalLength>,
 
     // Not public api yet
     bounce: Property<AutoBool>,
@@ -1025,6 +1032,39 @@ impl FlickableDataInner {
         )
     }
 
+    /// LIQUIFY-PATCH: glides to a step of `snap-x`, let go with `velocity`; None: it's on one.
+    fn snap(
+        flick: Pin<&Flickable>,
+        geo: &LogicalRect,
+        velocity: f32,
+    ) -> Option<Rc<RefCell<dyn PositionSimulation>>> {
+        let content = flick.content(Dimension::X);
+        let glide = AndroidFlick::snapping(
+            content.get().0 as f32,
+            velocity,
+            flick.snap_x().get() as f32,
+            geo.width_length().get() as f32,
+            flick.content_width().get() as f32,
+        )?;
+        Some(Self::set_simulation(&content, glide) as Rc<RefCell<dyn PositionSimulation>>)
+    }
+
+    /// LIQUIFY-PATCH: a touch stopped the content between two steps, and is gone again.
+    fn settle(&mut self, flick: Pin<&Flickable>, flick_rc: &ItemRc) {
+        if self.running_animation.is_some() || flick.snap_x().get() <= 0 as Coord {
+            return;
+        }
+        let geo = Flickable::geometry_without_virtual_keyboard(flick_rc);
+        if let Some(simulation) = Self::snap(flick, &geo, 0.) {
+            self.running_animation = Some(RunningSimulation {
+                weak: flick_rc.downgrade(),
+                x_simulation: Some(simulation),
+                y_simulation: None,
+                source: SimulationSource::InputEvent,
+            });
+        }
+    }
+
     /// Springs the content back on one axis and adds the simulation to the running ones.
     fn start_spring_back(
         &mut self,
@@ -1086,7 +1126,11 @@ impl FlickableDataInner {
                 }
                 let velocity = velocity.filter(|velocity| {
                     velocity.abs() >= FlickAnimation::minimum_flick_velocity_animation()
-                })?;
+                });
+                if matches!(dimension, Dimension::X) && flick.snap_x().get() > 0 as Coord {
+                    return Self::snap(flick, &geo, velocity.unwrap_or(0.));
+                }
+                let velocity = velocity?;
                 let (retained_velocity, content) = match dimension {
                     Dimension::X => (
                         self.retained_velocity.x,
@@ -1271,6 +1315,16 @@ impl FlickableData {
                 let content_y = (Flickable::FIELD_OFFSETS.content_y()).apply_pin(flick);
                 content_y.remove_binding(); // Stop animation by removing the binding
 
+                // LIQUIFY-PATCH: a touch that stops a glide does only that: what happens to be
+                // under it isn't pressed.
+                if inner.capture_events.is_none()
+                    && event.is_from_touch()
+                    && inner.retained_velocity.x.abs().max(inner.retained_velocity.y.abs())
+                        > GLIDE_STOPPED
+                {
+                    inner.capture_events = Some(CaptureEvents::MouseStart);
+                }
+
                 if inner.capture_events.is_some() {
                     InputEventFilterResult::Intercept
                 } else {
@@ -1283,6 +1337,7 @@ impl FlickableData {
                     InputEventFilterResult::Intercept
                 } else {
                     inner.move_within_limits_if_outside(flick, flick_rc);
+                    inner.settle(flick, flick_rc);
                     InputEventFilterResult::ForwardEvent
                 }
             }
@@ -1433,6 +1488,7 @@ impl FlickableData {
                     } else if c == CaptureEvents::MouseStart {
                         inner.capture_events = None;
                         inner.move_within_limits_if_outside(flick, flick_rc);
+                        inner.settle(flick, flick_rc);
                         InputEventResult::EventAccepted
                     } else {
                         // an accepted wheel event is followed by an Exit, so the wheel states must survive it

@@ -317,11 +317,11 @@ fn home_local(c: &mut Ctx) {
             c.home_local.clear();
             if !hist.is_empty() {
                 let m = c.set_rows("home:history", hist, None);
-                c.home_local.push(UiSection { title: ss("Played on Liquify"), list: ss("home:history"), style: ss("rows"), cards: empty_cards(), rows: m });
+                c.home_local.push(UiSection { over: ss(""), title: ss("Played on Liquify"), list: ss("home:history"), style: ss("rows"), cards: empty_cards(), rows: m });
             }
             if !albums.is_empty() {
                 let m = c.set_cards("home:local", albums.into_iter().take(20).collect());
-                c.home_local.push(UiSection { title: ss(if cfg!(target_os = "android") { "On this phone" } else { "On this computer" }), list: ss("home:local"), style: ss("cards"), cards: m, rows: empty_rows() });
+                c.home_local.push(UiSection { over: ss(""), title: ss(if cfg!(target_os = "android") { "On this phone" } else { "On this computer" }), list: ss("home:local"), style: ss("cards"), cards: m, rows: empty_rows() });
             }
             render_home(c);
         },
@@ -411,6 +411,11 @@ fn keep_places(old: &[youtube::Shelf], mut new: Vec<youtube::Shelf>) -> Vec<yout
     out.into_iter().flatten().collect()
 }
 
+/// What comes before a song's title in a shelf's, and the rest: a phone has a line for each.
+fn over(title: &str) -> (&str, &str) {
+    ["Because you played", "More like", "Trending now:"].iter().find_map(|o| Some((*o, title.strip_prefix(o)?.trim_start()))).unwrap_or(("", title))
+}
+
 /// Home's YouTube Music sections, with the account's likes and the saved songs' tiles first.
 fn youtube_sections(c: &mut Ctx, shelves: Vec<youtube::Shelf>) -> Vec<UiSection> {
     let mut secs = vec![];
@@ -420,16 +425,17 @@ fn youtube_sections(c: &mut Ctx, shelves: Vec<youtube::Shelf>) -> Vec<UiSection>
     }
     if !quick.is_empty() {
         let m = c.set_cards("home:yt-quick", quick);
-        secs.push(UiSection { title: ss("Your music"), list: ss("home:yt-quick"), style: ss("quick"), cards: m, rows: empty_rows() });
+        secs.push(UiSection { over: ss(""), title: ss("Your music"), list: ss("home:yt-quick"), style: ss("quick"), cards: m, rows: empty_rows() });
     }
     for (i, (title, style, cards, rows)) in shelves.into_iter().enumerate() {
         let list = format!("home:yt{i}");
+        let (over, title) = over(&title);
         secs.push(if style == "rows" {
             let m = c.set_rows(&list, rows, None);
-            UiSection { title: ss(&title), list: ss(&list), style: ss(&style), cards: empty_cards(), rows: m }
+            UiSection { over: ss(over), title: ss(title), list: ss(&list), style: ss(&style), cards: empty_cards(), rows: m }
         } else {
             let m = c.set_cards(&list, cards);
-            UiSection { title: ss(&title), list: ss(&list), style: ss(&style), cards: m, rows: empty_rows() }
+            UiSection { over: ss(over), title: ss(title), list: ss(&list), style: ss(&style), cards: m, rows: empty_rows() }
         });
     }
     secs
@@ -478,13 +484,13 @@ fn home_spotify(c: &mut Ctx) {
             let others: Vec<Card> = others.into_iter().map(|(c, _)| c.clone()).take(20).collect();
             c.home_spotify[2] = (!made.is_empty()).then(|| {
                 let m = c.set_cards("home:made", made);
-                UiSection { title: ss("Made for you"), list: ss("home:made"), style: ss("cards"), cards: m, rows: empty_rows() }
+                UiSection { over: ss(""), title: ss("Made for you"), list: ss("home:made"), style: ss("cards"), cards: m, rows: empty_rows() }
             });
             c.home_spotify[4] = (!others.is_empty()).then(|| {
                 let m = c.set_cards("home:playlists", others);
-                UiSection { title: ss("Playlists"), list: ss("home:playlists"), style: ss("cards"), cards: m, rows: empty_rows() }
+                UiSection { over: ss(""), title: ss("Playlists"), list: ss("home:playlists"), style: ss("cards"), cards: m, rows: empty_rows() }
             });
-            done(c, 0, Some(UiSection { title: ss("Jump back in"), list: ss("home:quick"), style: ss("quick"), cards: m, rows: empty_rows() }), None);
+            done(c, 0, Some(UiSection { over: ss(""), title: ss("Jump back in"), list: ss("home:quick"), style: ss("quick"), cards: m, rows: empty_rows() }), None);
         }
         Err(e) => done(c, 0, None, Some(e.to_string())),
     });
@@ -494,7 +500,7 @@ fn home_spotify(c: &mut Ctx) {
             let cards = album_cards_of(&t);
             let sec = (!cards.is_empty()).then(|| {
                 let m = c.set_cards("home:recent", cards.into_iter().take(14).collect());
-                UiSection { title: ss("Recently played"), list: ss("home:recent"), style: ss("cards"), cards: m, rows: empty_rows() }
+                UiSection { over: ss(""), title: ss("Recently played"), list: ss("home:recent"), style: ss("cards"), cards: m, rows: empty_rows() }
             });
             done(c, 1, sec, None);
         }
@@ -504,8 +510,8 @@ fn home_spotify(c: &mut Ctx) {
     c.spawn_page(async move { catalog::top_tracks(&sp3).await }, move |c, r| match r {
         Ok((title, t)) => {
             let sec = (!t.is_empty()).then(|| {
-                let m = c.set_rows("home:repeat", t.into_iter().take(6).collect(), None);
-                UiSection { title: ss(&title), list: ss("home:repeat"), style: ss("rows"), cards: empty_cards(), rows: m }
+                let m = c.set_rows("home:repeat", t.into_iter().take(catalog::SHELF_SONGS).collect(), None);
+                UiSection { over: ss(""), title: ss(&title), list: ss("home:repeat"), style: ss("rows"), cards: empty_cards(), rows: m }
             });
             if sec.is_some() {
                 c.load_liked_flags("home:repeat", None);
@@ -519,7 +525,7 @@ fn home_spotify(c: &mut Ctx) {
         Ok((title, a)) => {
             let sec = (!a.is_empty()).then(|| {
                 let m = c.set_cards("home:artists", a);
-                UiSection { title: ss(&title), list: ss("home:artists"), style: ss("artists"), cards: m, rows: empty_rows() }
+                UiSection { over: ss(""), title: ss(&title), list: ss("home:artists"), style: ss("artists"), cards: m, rows: empty_rows() }
             });
             done(c, 5, sec, None);
         }
@@ -529,7 +535,7 @@ fn home_spotify(c: &mut Ctx) {
         Ok(a) => {
             let sec = (!a.is_empty()).then(|| {
                 let m = c.set_cards("home:albums", a.into_iter().take(20).collect());
-                UiSection { title: ss("Saved albums"), list: ss("home:albums"), style: ss("cards"), cards: m, rows: empty_rows() }
+                UiSection { over: ss(""), title: ss("Saved albums"), list: ss("home:albums"), style: ss("cards"), cards: m, rows: empty_rows() }
             });
             done(c, 6, sec, None);
         }

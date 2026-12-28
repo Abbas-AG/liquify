@@ -210,7 +210,7 @@ pub async fn home(http: &reqwest::Client, seed: Option<Track>) -> Result<Vec<She
     let (radio, v) = tokio::join!(radio, get(http, "/mixed-selections", &[("limit", "12")]));
     let mut out: Vec<Shelf> = vec![];
     if let Some((title, songs)) = radio.filter(|(_, s)| !s.is_empty()) {
-        out.push((title, "rows".into(), vec![], songs.into_iter().take(6).collect()));
+        out.push((title, "rows".into(), vec![], songs.into_iter().take(super::catalog::SHELF_SONGS).collect()));
     }
     let shelves: Vec<Shelf> = v?["collection"]
         .as_array()
@@ -224,7 +224,7 @@ pub async fn home(http: &reqwest::Client, seed: Option<Track>) -> Result<Vec<She
         && let Ok((h, songs)) = playlist(http, &c.uri).await
         && !songs.is_empty()
     {
-        out.push((format!("Trending now: {}", h.title), "rows".into(), vec![], songs.into_iter().take(6).collect()));
+        out.push((format!("Trending now: {}", h.title), "rows".into(), vec![], songs.into_iter().take(super::catalog::SHELF_SONGS).collect()));
     }
     out.extend(shelves);
     Ok(out)

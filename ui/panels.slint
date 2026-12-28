@@ -1,4 +1,4 @@
-import { State, Row } from "state.slint";
+import { State, Row, LyricLine } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Face } from "looks.slint";
 import { Tap } from "glass.slint";
@@ -70,38 +70,54 @@ export component LyricsPanel inherits Rectangle {
     }
     // ... under a finger they scroll, and find the song again a few seconds after it's gone.
     if State.lyrics.length > 0 && State.lyrics-synced && State.touch: words := Flickable {
-        property <length> above: self.height * 0.36;
-        property <int> line: max(0, State.lyric-index);
+        property <length> above: self.height * 0.3;
+        property <length> sung;     // where the line being sung is
         property <bool> own;        // the finger's now, not the song's
-        function follow(how: ScrollBehavior) { self.scroll-to({ x: 0px, y: self.line * root.line-h }, how); }
-        content-height: self.height + (State.lyrics.length - 1) * root.line-h;
-        init => { self.follow(ScrollBehavior.instant); }
-        changed line => { if !self.own { self.follow(Motion.full ? ScrollBehavior.smooth : ScrollBehavior.instant); } }
-        changed height => { if !self.own { self.follow(ScrollBehavior.instant); } }
+        // Lines are as tall as their words need, and say where they are once they're laid out:
+        // anew for another song's, or in another space.
+        property <bool> laid;
+        property <bool> settled;
+        property <[LyricLine]> all: State.lyrics;
+        changed all => { self.own = false; self.settled = false; self.laid = false; }
+        changed height => { self.settled = false; self.laid = false; }
+        function follow(how: ScrollBehavior) { self.scroll-to({ x: 0px, y: self.sung }, how); }
+        function sing(at: length) {
+            self.sung = at - self.above;
+            if !self.own { self.follow(self.settled && Motion.full ? ScrollBehavior.smooth : ScrollBehavior.instant); }
+            self.settled = true;
+        }
+        content-height: lines.preferred-height;
         flicked => { self.own = true; back.restart(); }
+        Timer { interval: 1ms; running: !words.laid; triggered => { words.laid = true; } }
         back := Timer {
             interval: 3.5s;
             running: false;
             triggered => { self.running = false; words.own = false; words.follow(ScrollBehavior.smooth); }
         }
-        for l[i] in State.lyrics: Tap {
-            y: words.above + i * root.line-h;
-            height: root.line-h;
-            clicked => { State.haptic(0); words.own = false; back.running = false; State.lyric-seek(l.ms); }
-            Text {
-                width: parent.width;
-                height: root.line-h;
-                text: l.text == "" ? "♪" : l.text;
-                font-family: Theme.display-font;
-                font-size: Skin.now.face == Face.llama ? 20px : 23px;
-                font-weight: Skin.glass ? 740 : Skin.type.section-weight;
-                wrap: word-wrap;
-                overflow: elide;
-                vertical-alignment: center;
-                horizontal-alignment: State.lyrics-rtl ? right : left;
-                property <float> k: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.32 : 0.5;
-                animate k { duration: 300ms; }
-                color: Theme.text.with-alpha(self.k);
+        lines := VerticalLayout {
+            visible: words.settled;
+            padding-top: words.above;
+            padding-bottom: words.height - words.above;
+            for l[i] in State.lyrics: Tap {
+                property <bool> now: words.laid && i == max(0, State.lyric-index);
+                changed now => { if self.now { words.sing(self.y); } }
+                height: said.preferred-height + 20px;
+                clicked => { State.haptic(0); words.own = false; back.running = false; State.lyric-seek(l.ms); }
+                said := Text {
+                    y: 10px;
+                    width: parent.width;
+                    text: l.text == "" ? "♪" : l.text;
+                    font-family: Theme.display-font;
+                    font-size: Skin.now.face == Face.llama ? 20px : 23px;
+                    font-weight: Skin.glass ? 740 : Skin.type.section-weight;
+                    wrap: word-wrap;
+                    horizontal-alignment: State.lyrics-rtl ? right : left;
+                    property <float> k: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.32 : 0.5;
+                    animate k { duration: 300ms; }
+                    // (Out softly at the panel's edges.)
+                    property <length> y0: parent.y + words.content-y;
+                    color: Theme.text.with-alpha(self.k * clamp(min(self.y0 + parent.height, words.height - self.y0) / 56px, 0, 1));
+                }
             }
         }
     }
@@ -197,7 +213,7 @@ export component QueuePanel inherits Rectangle {
                     }
                 }
             }
-            if State.phone: Songs { y: 0; rows: State.queue-rows; plain: true; side: root.side; cut: State.queue-can-move ? 34px : 0px; above: -list.content-y; view: list.height; from: root.from; to: root.to; }
+            if State.phone: Songs { y: 0; rows: State.queue-rows; plain: true; soft: true; side: root.side; cut: State.queue-can-move ? 34px : 0px; above: -list.content-y; view: list.height; from: root.from; to: root.to; }
             // (One place to take hold for all of a phone's lines.)
             if State.phone && State.queue-can-move: TouchArea {
                 x: parent.width - self.width;

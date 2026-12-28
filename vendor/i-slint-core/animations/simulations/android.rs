@@ -131,6 +131,40 @@ impl AndroidFlick {
         result
     }
 
+    /// LIQUIFY-PATCH: from `at`, let go with `velocity`, to a multiple of `snap` (`Flickable`'s
+    /// `snap-x`). Steps wider than half the `view` go by one at a time; of narrower ones it's the
+    /// one closest to where the glide would have ended.
+    pub fn snapping(at: f32, velocity: f32, snap: f32, view: f32, content: f32) -> Option<Self> {
+        let (time, glide) = if velocity == 0. {
+            (Duration::ZERO, 0.)
+        } else {
+            spline::parameters(velocity, DEFAULT_FRICTION)
+        };
+        let steps = if snap * 2. <= view || velocity == 0. {
+            ((at + glide) / snap).round()
+        } else if velocity < 0. {
+            (at / snap).floor()
+        } else {
+            (at / snap).ceil()
+        };
+        let target = (steps * snap).clamp((view - content).min(0.), 0.);
+        let distance = target - at;
+        if distance.abs() < 0.5 {
+            return None;
+        }
+        // As fast as the finger left it, unless that would take too long or be over at once.
+        let onward = glide * distance > 0.;
+        let secs = if onward { time.as_secs_f32() * distance / glide } else { 0. };
+        let mut flick = Self::new_with_distance(
+            at,
+            alloc::boxed::Box::pin(crate::Property::new(target)),
+            distance,
+            Duration::from_secs_f32(secs.clamp(0.26, 0.55)),
+        );
+        flick.wheel = !onward;
+        Some(flick)
+    }
+
     fn sample(&self, elapsed: Duration) -> (f32, f32) {
         if self.finished || elapsed >= self.duration {
             return (self.distance, 0.);
@@ -192,6 +226,26 @@ impl PositionSimulation for AndroidFlick {
 mod tests {
     use super::*;
     use crate::animations::simulations::test_limit_property;
+
+    #[test]
+    fn snapping_ends_on_a_step() {
+        let end = |at, velocity, snap| {
+            AndroidFlick::snapping(at, velocity, snap, 360., 1000.).map_or(at, |f| at + f.distance)
+        };
+        // Pages: the next one for a flick, however fast; the nearest one without.
+        assert_eq!(end(-50., -4000., 316.), -316.);
+        assert_eq!(end(-320., -300., 316.), -632.);
+        assert_eq!(end(-300., 900., 316.), 0.);
+        assert_eq!(end(-150., 0., 316.), 0.);
+        assert_eq!(end(-170., 0., 316.), -316.);
+        // Never past the content's end, and nowhere from a step.
+        assert_eq!(end(-600., -900., 316.), -632.);
+        assert_eq!(end(-635., -900., 316.), -640.);
+        assert!(AndroidFlick::snapping(-316., 0., 316., 360., 1000.).is_none());
+        // Cards: as far as the flick carries, then the closest.
+        let far = end(-10., -2000., 156.);
+        assert!(far < -156. && far % 156. == 0. || far == -640., "{far}");
+    }
 
     #[test]
     fn completion_at_exact_duration() {

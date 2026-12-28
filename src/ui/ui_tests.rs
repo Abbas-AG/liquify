@@ -2,8 +2,10 @@
 //! pointer events. The backend hit-tests through transforms, as the GPU
 //! renderer does, so the double-click bugs reproduce here.
 
-use super::slint_ui::{AppWindow, Cover, GameOption, Games, HeartPlace, Hearts, MenuEntry, Row as UiRow, State};
+use super::slint_ui::{AppWindow, Cover, GameOption, Games, HeartPlace, Hearts, MenuEntry, Row as UiRow, Section, State};
 use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
+use i_slint_core::input::TouchPhase;
+use i_slint_core::platform::InternalEvent;
 use slint::platform::{PointerEventButton, WindowEvent};
 use slint::{ComponentHandle, LogicalPosition, ModelRc, VecModel};
 use std::cell::RefCell;
@@ -67,6 +69,30 @@ fn settle() {
 fn pointer(ui: &AppWindow, x: f32, y: f32, event: fn(LogicalPosition) -> WindowEvent) {
     ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(x, y) });
     ui.window().dispatch_event(event(LogicalPosition::new(x, y)));
+}
+
+fn touch(ui: &AppWindow, x: f32, y: f32, phase: TouchPhase) {
+    let position = i_slint_core::lengths::LogicalPoint::new(x, y);
+    ui.window().dispatch_event(WindowEvent::internal(InternalEvent::Touch { id: 0, position, phase, event_time: None, history: Default::default() }));
+}
+
+/// A finger put down at (x, y) and lifted.
+fn tap(ui: &AppWindow, x: f32, y: f32) {
+    touch(ui, x, y, TouchPhase::Started);
+    mock_elapsed_time(Duration::from_millis(60));
+    touch(ui, x, y, TouchPhase::Ended);
+}
+
+/// A finger from one point to another in `ms`, and off.
+fn swipe(ui: &AppWindow, from: (f32, f32), to: (f32, f32), ms: u64) {
+    touch(ui, from.0, from.1, TouchPhase::Started);
+    let steps = ms / 8;
+    for i in 1..=steps {
+        mock_elapsed_time(Duration::from_millis(8));
+        let k = i as f32 / steps as f32;
+        touch(ui, from.0 + (to.0 - from.0) * k, from.1 + (to.1 - from.1) * k, TouchPhase::Moved);
+    }
+    touch(ui, to.0, to.1, TouchPhase::Ended);
 }
 
 /// A click at (x, y) held for `hold_ms`: long enough for a press animation
@@ -439,12 +465,65 @@ fn a_phones_long_list_builds_only_what_is_on_the_screen() {
     let (i, y) = shown().into_iter().find(|(_, y)| *y > 300.0).unwrap();
     click(&ui, 150.0, y + 32.0, 60);
     assert_eq!(taken(&log), [format!("play-row detail {i}")]);
+    // A touch that stops it while it glides does only that; the next one plays.
+    swipe(&ui, (200.0, 700.0), (200.0, 400.0), 80);
+    mock_elapsed_time(Duration::from_millis(100));
+    let gliding = s.get_d_scroll();
+    mock_elapsed_time(Duration::from_millis(30));
+    assert!(s.get_d_scroll() < gliding - 10.0, "it glides on: {gliding} -> {}", s.get_d_scroll());
+    tap(&ui, 150.0, 500.0);
+    let stopped = s.get_d_scroll();
+    settle();
+    assert_eq!((s.get_d_scroll(), taken(&log)), (stopped, vec![]), "stopped, nothing played");
+    tap(&ui, 150.0, 500.0);
+    settle();
+    assert_eq!(taken(&log).len(), 1, "a tap on it at rest plays");
+    // Back on it: where it was left.
+    s.set_d_scroll(0.0);
+    s.set_d_back_to(2000.0);
+    settle();
+    assert_eq!((s.get_d_scroll(), s.get_d_back_to()), (-2000.0, 0.0));
     // A shorter list in its place (another playlist, a search in it).
     let rows: Vec<UiRow> = (0..3).map(|i| UiRow { title: format!("Song {i}").into(), list: "detail".into(), index: i, ..Default::default() }).collect();
     s.set_d_rows(ModelRc::new(VecModel::from(rows)));
     s.set_d_gen(s.get_d_gen() + 1);
+    s.set_d_scroll(0.0);
     settle();
     assert_eq!(shown().iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1, 2]);
+}
+
+/// Songs on one of Home's shelves stand four under each other and go by a column at a time.
+#[test]
+fn a_shelfs_songs_go_by_a_column_at_a_time() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    s.set_music_source("youtube".into());
+    ui.window().set_size(slint::LogicalSize::new(400.0, 860.0));
+    let rows: Vec<UiRow> = (0..12).map(|i| UiRow { title: format!("Song {i}").into(), list: "home:yt0".into(), index: i, ..Default::default() }).collect();
+    let shelf = Section { over: "Because you played".into(), title: "One".into(), style: "rows".into(), rows: ModelRc::new(VecModel::from(rows)), ..Default::default() };
+    s.set_home_sections(ModelRc::new(VecModel::from(vec![shelf])));
+    s.set_page("home".into());
+    settle();
+    let place = |i: i32| {
+        let line = |e: &ElementHandle| visible(e) && e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem);
+        ElementHandle::find_by_accessible_label(&ui, &format!("Song {i}")).find(line).map(|e| rect(&e))
+    };
+    let (x, y, w, _) = place(0).unwrap();
+    assert_eq!((x, place(3).unwrap().1), (0.0, y + 3.0 * 64.0));
+    assert_eq!((place(4).unwrap().0, place(4).unwrap().1), (w, y), "the next column begins beside it");
+    // (from, to, how long): the song that's first then.
+    for (from, to, ms, first) in [(300.0, 180.0, 64, 4), (300.0, 200.0, 64, 8), (300.0, 100.0, 64, 8), (100.0, 160.0, 48, 4), (100.0, 300.0, 40, 0)] {
+        swipe(&ui, (from, y + 30.0), (to, y + 30.0), ms);
+        settle();
+        let at = place(first).unwrap().0;
+        // (The last column ends at the screen's edge.)
+        assert!((at - if first == 8 { 400.0 - w } else { 0.0 }).abs() < 0.6, "song {first} is at {at}");
+    }
+    assert_eq!(taken(&log), Vec::<String>::new());
+    tap(&ui, 150.0, y + 90.0);
+    settle();
+    assert_eq!(taken(&log), ["play-row home:yt0 1"]);
 }
 
 /// Live bug (0.3.0, phone): YouTube Music's button kept the width of "Sign in" once it said

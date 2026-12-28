@@ -330,6 +330,8 @@ pub struct PlaylistView {
 pub const PLAYLIST_FIRST: usize = 100;
 /// Rows per follow-up step (three metadata batches in parallel).
 pub const PLAYLIST_STEP: usize = 300;
+/// Songs on one of Home's shelves (a phone has four under each other, the rest beside them).
+pub const SHELF_SONGS: usize = if cfg!(target_os = "android") { 12 } else { 6 };
 
 fn playlist_header(v: &Value, my_id: &str, total_ms: Option<u64>, count: usize) -> Header {
     let owner = v["owner"]["display_name"].as_str().or(v["owner"]["id"].as_str()).unwrap_or("");

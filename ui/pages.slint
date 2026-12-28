@@ -320,7 +320,7 @@ export component HomePage inherits Rectangle {
                 height: sec.preferred-height;
               sec := VerticalLayout {
                 spacing: 14px;
-                SectionTitle { text: s.title; }
+                SectionTitle { text: s.over == "" ? s.title : s.over + " " + s.title; }
                 if s.style == "quick": quick := Rectangle {
                     property <int> cols: State.width-class == 0 ? 1 : State.width-class == 1 ? 2 : 3;
                     height: ceil(s.cards.length / cols) * 74px;

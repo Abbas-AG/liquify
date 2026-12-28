@@ -127,6 +127,13 @@ pub enum Page {
     Games,
 }
 
+/// How a phone's list was left (ui/phone-pages.slint).
+#[derive(Clone, Copy, Default)]
+struct Left {
+    scroll: f32,
+    every: bool,
+}
+
 impl Page {
     fn slint_name(&self) -> &'static str {
         match self {
@@ -197,8 +204,8 @@ pub(crate) struct Ctx {
     pub ui: slint::Weak<AppWindow>,
     pub svc: Services,
     pub page: Page,
-    back: Vec<Page>,
-    fwd: Vec<Page>,
+    back: Vec<(Page, Left)>,
+    fwd: Vec<(Page, Left)>,
     /// Bumped on every navigation; late results for older pages are dropped.
     pub nav_gen: u64,
     lists: HashMap<String, ListData>,
@@ -1007,12 +1014,13 @@ impl Ctx {
         let slide = !(tab(&page) && tab(&self.page)) && !matches!((&page, &self.page), (Page::Liked(_), Page::Liked(_)));
         if push && self.page != page && phone::is_place(&page) && self.ui().is_some_and(|ui| ui.global::<State>().get_phone()) {
             // A phone's places aren't a trail: Back from any of them is Home, then out.
-            self.back = if page == Page::Home { vec![] } else { vec![Page::Home] };
+            self.back = if page == Page::Home { vec![] } else { vec![(Page::Home, Left::default())] };
             self.fwd.clear();
             self.page = page.clone();
         } else if push && self.page != page {
+            let left = self.left();
             let prev = std::mem::replace(&mut self.page, page.clone());
-            self.back.push(prev);
+            self.back.push((prev, left));
             if self.back.len() > 50 {
                 self.back.remove(0);
             }
@@ -1032,6 +1040,11 @@ impl Ctx {
         s.set_np_expanded(false);
         // enter transition: jump to the "entering" pose, then animate in
         s.set_entering(slide);
+        if page.slint_name() == "detail" {
+            s.set_d_scroll(0.0);
+            s.set_d_every(false);
+            s.set_d_back_to(0.0);
+        }
         s.set_page(ss(page.slint_name()));
         slint::Timer::single_shot(std::time::Duration::from_millis(16), || {
             on(|c| {
@@ -1048,24 +1061,43 @@ impl Ctx {
     }
 
     pub fn go_back(&mut self) {
-        if let Some(p) = self.back.pop() {
+        if let Some((p, left)) = self.back.pop() {
+            let here = self.left();
             let cur = std::mem::replace(&mut self.page, p.clone());
-            self.fwd.push(cur);
+            self.fwd.push((cur, here));
             self.navigate_dir(p, false, -1);
+            self.return_to(left);
         }
     }
 
     pub fn go_forward(&mut self) {
-        if let Some(p) = self.fwd.pop() {
+        if let Some((p, left)) = self.fwd.pop() {
+            let here = self.left();
             let cur = std::mem::replace(&mut self.page, p.clone());
-            self.back.push(cur);
+            self.back.push((cur, here));
             self.navigate(p, false);
+            self.return_to(left);
         }
     }
 
     pub fn reload(&mut self) {
-        let p = self.page.clone();
+        let (p, left) = (self.page.clone(), self.left());
         self.navigate(p, false);
+        self.return_to(left);
+    }
+
+    /// Where the open list stands, to find it like that again.
+    fn left(&self) -> Left {
+        let Some(ui) = self.ui().filter(|_| self.page.slint_name() == "detail") else { return Left::default() };
+        let s = ui.global::<State>();
+        Left { scroll: -s.get_d_scroll(), every: s.get_d_every() }
+    }
+
+    fn return_to(&self, left: Left) {
+        let Some(ui) = self.ui() else { return };
+        let s = ui.global::<State>();
+        s.set_d_every(left.every);
+        s.set_d_back_to(left.scroll);
     }
 }
 

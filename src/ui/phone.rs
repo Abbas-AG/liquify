@@ -35,8 +35,8 @@ pub(super) fn playing(c: &mut Ctx) {
 /// Where an entry stands in a phone's sheet: what's asked for most first; what leaves Liquify
 /// or takes something away last.
 pub(super) fn rank(id: &str) -> usize {
-    const ORDER: [&str; 18] = [
-        "next", "queue", "add-spotify", "add-local", "np:sleep", "album", "artist", "radio", "share", "download", "mp3", "np:sound", "np:jam", "heart", "open-web", "open-youtube", "open-soundcloud",
+    const ORDER: [&str; 19] = [
+        "like", "next", "queue", "add-spotify", "add-local", "np:sleep", "album", "artist", "radio", "share", "download", "mp3", "np:sound", "np:jam", "heart", "open-web", "open-youtube", "open-soundcloud",
         "youtube-music",
     ];
     ORDER.iter().position(|o| *o == id).unwrap_or(ORDER.len())

@@ -468,7 +468,9 @@ fn show_covers(c: &mut Ctx) {
     // mini player's covers (52 and 104 px) get a copy of their own size: the large one, shrunk
     // by the GPU, looked rough.
     let (size, small) = if s.get_phone() {
-        (ui.window().size().to_logical(ui.window().scale_factor()).width - 48.0, 52.0)
+        // (Android's window comes after the first cover is asked for: until then it has no width.)
+        let wide = ui.window().size().to_logical(ui.window().scale_factor()).width;
+        (if wide > 200.0 { wide - 48.0 } else { 400.0 }, 52.0)
     } else {
         (560.0, 112.0)
     };

@@ -126,11 +126,14 @@ export component PhoneHead inherits HorizontalLayout {
 
 component ShelfTitle inherits Rectangle {
     in property <string> text;
-    height: 26px;
+    in property <string> over;      // a word in front of a song's title, on a line of its own
+    height: root.over == "" ? 26px : 45px;
+    if root.over != "": Text { x: Phone.side; y: 0; height: 17px; text: root.over; font-size: 13px; color: Theme.text-3; vertical-alignment: center; }
     Text {
         x: Phone.side;
+        y: parent.height - self.height;
         width: parent.width - 2 * Phone.side;
-        height: parent.height;
+        height: 26px;
         text: root.text;
         font-family: Theme.display-font;
         font-size: Skin.glass ? 20px : Skin.type.section-size;
@@ -172,6 +175,7 @@ export component SongRow inherits Rectangle {
     in property <bool> numbered;        // an album's songs: their number, not the same cover each
     in property <bool> add-button;      // "Recommended songs": puts it in the open list
     in property <bool> plain;           // the queue's: no heart, no "⋯"
+    in property <bool> brief;           // on a shelf: no heart (its sheet has "Like")
     in property <length> cut: 0px;      // room kept free at the end (the queue's grip)
     in property <length> side: Phone.side;
     callback add();
@@ -266,7 +270,7 @@ export component SongRow inherits Rectangle {
         x: root.width - self.width - root.side + 11px - root.cut;
         width: self.preferred-width;
         // The heart: a tap likes it, a long press asks where (hearts.slint).
-        if !root.add-button && !root.plain: heart := RowIcon {
+        if !root.add-button && !root.plain && !root.brief: heart := RowIcon {
             property <bool> asked;
             accessible-label: root.data.title + ". " + Hearts.describe(root.data.places, root.data.liked, root.data.waiting, 0);
             icon: root.data.liked ? Icons.heart-fill : Icons.heart;
@@ -353,6 +357,7 @@ export component Songs inherits Ring {
     in property <int> from: -1;
     in property <int> to;
     in property <int> cap: 1000000;     // no more than these
+    in property <bool> soft;            // lines go out at the list's two edges
     n: min(root.rows.length, root.cap);
     line: 64px;
     for slot in root.count: Rectangle {
@@ -362,6 +367,7 @@ export component Songs inherits Ring {
         init => { self.i = self.want; }
         y: self.i * root.line;
         height: root.line;
+        opacity: root.soft ? clamp(min(root.above + root.view - self.y, self.y + root.line - root.above) / root.line, 0, 1) : 1;
         SongRow {
             y: root.from < 0 || parent.i == root.from ? 0px : parent.i > root.from && parent.i <= root.to ? -root.line : parent.i < root.from && parent.i >= root.to ? root.line : 0px;
             // (Let go, the lines are in their new places at once.)
@@ -422,6 +428,30 @@ component PhCards inherits Rectangle {
             init => { self.built = self.near; }
             changed near => { if self.near { self.built = true; } }
             if self.built: PhCard { card: c; art: root.art; }
+        }
+    }
+}
+
+// Songs on a shelf: four under each other, the next four a swipe away.
+component PhColumns inherits Rectangle {
+    in property <[Row]> rows;
+    property <int> columns: ceil(root.rows.length / 4);
+    // (The next column looks in from the side.)
+    property <length> step: root.columns > 1 ? root.width - 46px : root.width;
+    height: min(root.rows.length, 4) * 64px;
+    fl := Flickable {
+        content-width: max(self.width, root.columns * root.step);
+        snap-x: root.step;
+        for col in root.columns: Rectangle {
+            x: col * root.step;
+            width: root.step;
+            property <bool> near: self.x + fl.content-x < fl.width + 60px;
+            property <bool> built;
+            init => { self.built = self.near; }
+            changed near => { if self.near { self.built = true; } }
+            if self.built: Rectangle {
+                for k in min(4, root.rows.length - col * 4): SongRow { y: k * 64px; brief: true; data: root.rows[col * 4 + k]; }
+            }
         }
     }
 }
@@ -576,15 +606,16 @@ export component PhoneHome inherits Rectangle {
             if !State.spotify-loading && State.error-kind != "" && (State.logged-in || State.music-source != "spotify"): PhProblem { }
             for s[si] in State.home-sections: shelf := Rectangle {
                 property <length> art: s.style == "artists" ? 116px : Phone.card;
-                property <int> rows: s.style == "quick" ? ceil(min(s.cards.length, 8) / 2) : s.rows.length;
-                height: 36px + (s.style == "quick" ? self.rows * 64px - 8px : s.style == "rows" ? self.rows * 64px : self.art + 48px);
+                property <int> rows: s.style == "quick" ? ceil(min(s.cards.length, 8) / 2) : min(s.rows.length, 4);
+                property <length> head: s.over == "" ? 36px : 55px;
+                height: self.head + (s.style == "quick" ? self.rows * 64px - 8px : s.style == "rows" ? self.rows * 64px - 4px : self.art + 48px);
                 property <bool> near: self.y + fl.content-y < fl.height + 260px;
                 property <bool> built;
                 init => { self.built = self.near; }
                 changed near => { if self.near { self.built = true; } }
-                ShelfTitle { y: 0; text: s.title; }
+                ShelfTitle { y: 0; over: s.over; text: s.title; }
                 if self.built && s.style == "quick": Rectangle {
-                    y: 36px;
+                    y: shelf.head;
                     for c[i] in s.cards: PhQuick {
                         property <length> w: (parent.width - 2 * Phone.side - 8px) / 2;
                         visible: i < 8;
@@ -594,8 +625,8 @@ export component PhoneHome inherits Rectangle {
                         card: c;
                     }
                 }
-                if self.built && (s.style == "cards" || s.style == "artists"): PhCards { y: 36px; cards: s.cards; art: shelf.art; }
-                if self.built && s.style == "rows": VerticalLayout { y: 32px; alignment: start; for r in s.rows: SongRow { data: r; } }
+                if self.built && (s.style == "cards" || s.style == "artists"): PhCards { y: shelf.head; cards: s.cards; art: shelf.art; }
+                if self.built && s.style == "rows": PhColumns { y: shelf.head - 4px; rows: s.rows; }
             }
         }
         // (Liquify Frozen, with its snow on: a string of lights over the top edge.)
@@ -927,16 +958,27 @@ export component PhoneDetail inherits Rectangle {
     property <bool> reco: State.d-reco-title != "" && root.nrows > 0 && State.find == "";
     property <int> nreco: root.reco ? State.d-reco.length : 0;
     property <bool> cards: State.d-cards.length > 0;
-    property <bool> find: State.page == "detail" && State.find-can;
-    property <bool> find-wanted: root.find && State.find-wanted;
-    changed find-wanted => { if self.find-wanted { fl.content-y = 0px; } }
+    // "Find in this list" has a place of its own on a long list; on a short one it's asked for.
+    property <bool> finding;
+    property <bool> find: State.page == "detail" && State.find-can && (root.finding || State.find != "" || root.nrows >= 30);
+    property <bool> find-wanted: State.page == "detail" && State.find-wanted;
+    changed find-wanted => { if self.find-wanted { root.finding = true; fl.content-y = 0px; } }
     property <bool> numbered: State.d-kind == "Album" || State.d-kind == "Single" || State.d-kind == "Compilation" || State.d-kind == "Local album";
     property <length> scrolled: -fl.content-y;
     property <int> list-gen: State.d-gen;
-    changed list-gen => { fl.content-y = 0px; root.every = false; }
+    changed list-gen => { root.finding = false; }
+    // Back on a list: to where it was left, once it's that long again.
+    property <length> end: max(0px, fl.content-height - fl.height);
+    property <bool> reaches: State.d-back-to > 0px && root.end >= State.d-back-to;
+    changed reaches => { if self.reaches { root.go-back-to(); } }
+    function go-back-to() {
+        fl.content-y = -min(State.d-back-to, root.end);
+        State.d-back-to = 0px;
+    }
+    // (Shorter than it was, or its recommended songs aren't here yet: as far as it goes.)
+    Timer { interval: 300ms; running: State.d-back-to > 0px && root.nrows > 0; triggered => { root.go-back-to(); } }
     // An artist's songs: the first five, or their albums lie under a hundred of them.
-    property <bool> every;
-    property <bool> five: State.d-kind == "Artist" && root.cards && root.nrows > 6 && !root.every;
+    property <bool> five: State.d-kind == "Artist" && root.cards && root.nrows > 6 && !State.d-every;
     property <length> art: min(224px, root.width - 150px);
     property <length> bar-h: State.safe-top + 56px;
     // Where the big title has gone under the bar.
@@ -950,7 +992,9 @@ export component PhoneDetail inherits Rectangle {
         background: @linear-gradient(180deg, root.tint.with-alpha(Theme.dark ? 0.6 : 0.3) 0%, root.tint.with-alpha(Theme.dark ? 0.34 : 0.17) 45%, root.tint.with-alpha(0) 100%);
     }
     fl := Flickable {
+        content-y <=> State.d-scroll;
         content-height: foot.y + foot.height;
+        flicked => { State.d-back-to = 0px; }
         head := VerticalLayout {
             y: 0;
             height: self.preferred-height;
@@ -1028,7 +1072,7 @@ export component PhoneDetail inherits Rectangle {
             height: root.five ? 44px : 0px;
             visible: root.five;
             accessible-label: "Show all songs";
-            clicked => { State.haptic(0); root.every = true; }
+            clicked => { State.haptic(0); State.d-every = true; }
             Text { x: Phone.side; height: parent.height; text: "Show all " + root.nrows; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
         }
         reco := Rectangle {

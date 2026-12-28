@@ -1484,8 +1484,11 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
         }
         e.push(menu_entry("queue-remove", "Remove from queue", ic.get_close(), true));
     }
+    let on_album = [Page::Album(t.album_id.clone()), Page::LocalAlbum(t.album_id.clone())].contains(&c.page);
     if t.is_local() {
-        e.push(menu_entry("album", "Go to album", ic.get_album(), false));
+        if !on_album {
+            e.push(menu_entry("album", "Go to album", ic.get_album(), false));
+        }
         e.push(menu_entry("add-local", "Add to local playlist…", ic.get_playlist(), false));
         if list == "detail" && c.detail.local_playlist.is_some() {
             e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
@@ -1495,10 +1498,10 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
         }
     } else if crate::core::youtube::is_streamed(&t.uri) {
         e.push(menu_entry("radio", "Start radio", ic.get_radio(), false));
-        if !t.album_id.is_empty() {
+        if !t.album_id.is_empty() && !on_album {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
         }
-        if t.artists.first().is_some_and(|(_, id)| !id.is_empty()) {
+        if t.artists.first().is_some_and(|(_, id)| !id.is_empty() && c.page != Page::Artist(id.clone())) {
             e.push(menu_entry("artist", "Go to artist", ic.get_artist(), false));
         }
         if crate::core::soundcloud::is_soundcloud(&t.uri) {
@@ -1507,10 +1510,10 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
             e.push(menu_entry("open-youtube", "Open in YouTube Music", ic.get_globe(), false));
         }
     } else {
-        if !t.album_id.is_empty() {
+        if !t.album_id.is_empty() && !on_album {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
         }
-        if t.artists.first().is_some_and(|(_, id)| !id.is_empty()) {
+        if t.artists.first().is_some_and(|(_, id)| !id.is_empty() && c.page != Page::Artist(id.clone())) {
             e.push(menu_entry("artist", "Go to artist", ic.get_artist(), false));
         }
         e.push(menu_entry("add-spotify", "Add to playlist…", ic.get_playlist(), false));
@@ -1526,7 +1529,7 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
     // (A finger has no right click on the heart: here is the way to its card, too. With no
     // account a like has one place to be.)
     let signed = super::hearts::signed(c);
-    if !phone {
+    if !phone || list.starts_with("home:") {
         let (liked, _, _) = c.heart_of(list, t.target(), signed);
         e.push(menu_entry("like", if liked { "Remove like" } else { "Like" }, if liked { ic.get_heart_fill() } else { ic.get_heart() }, false));
     }
