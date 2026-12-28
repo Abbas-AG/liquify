@@ -850,11 +850,11 @@ impl Player {
     /// The queue's current song `t` can't play (`why`): the next one does, unless several in
     /// a row couldn't (then something else is wrong).
     fn skip_unplayable(&self, t: &Track, why: &str) {
-        let next = {
+        let (next, stand_in) = {
             let mut g = self.inner.lock();
             let recent = g.broken.1.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(60));
             g.broken = (if recent { g.broken.0 + 1 } else { 1 }, Some(Instant::now()));
-            if g.broken.0 <= 4 { g.queue.next(false).cloned() } else { None }
+            if g.broken.0 <= 4 { (g.queue.next(false).cloned(), g.stand_in.is_some()) } else { (None, false) }
         };
         match next {
             Some(n) => {
@@ -863,7 +863,7 @@ impl Player {
                 self.notice(Notice::QueueChanged);
             }
             // In place of a Spotify song: its list goes on.
-            None if self.inner.lock().stand_in.is_some() && self.inner.lock().broken.0 <= 4 => {
+            None if stand_in => {
                 self.notice(Notice::Info(format!("“{}” {why}: skipped", t.title)));
                 self.stand_in_over();
             }
