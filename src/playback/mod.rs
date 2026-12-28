@@ -14,6 +14,7 @@ pub mod effects;
 pub mod elsewhere;
 pub mod level;
 pub mod local;
+pub mod opusfile;
 pub mod output;
 pub mod queue;
 #[cfg(not(target_os = "linux"))]
@@ -1695,7 +1696,7 @@ impl Player {
                 log::info!("Spotify went past a song it keeps from this country; playing it in its place");
                 let me = self.clone();
                 tokio::spawn(async move {
-                    if let Err(e) = me.play_index(tracks, row, context).await {
+                    if let Err(e) = me.go_to(tracks, row, context).await {
                         log::warn!("playing a song Spotify keeps from this country: {e:#}");
                     }
                 });
@@ -1829,7 +1830,10 @@ impl Player {
                 };
                 if go_on {
                     me.notice(Notice::Info(format!("Spotify's player didn't start “{title}”: skipped")));
+                    let broken = me.inner.lock().broken;
                     let _ = me.next().await;
+                    // (That wasn't the person pressing Next: the count goes on.)
+                    me.inner.lock().broken = broken;
                 } else {
                     me.notice(Notice::Error(format!("Spotify's player didn't start “{title}”. Try again in a moment.")));
                 }
@@ -2133,7 +2137,7 @@ impl Player {
         let me = self.clone();
         let back = (si.tracks.clone(), si.next - 1, si.context.clone());
         tokio::spawn(async move {
-            if let Err(e) = me.play_index(si.tracks, next, si.context).await {
+            if let Err(e) = me.go_to(si.tracks, next, si.context).await {
                 log::warn!("going on with the list after another version: {e:#}");
             }
             me.inner.lock().back_to = Some(back);
@@ -2150,6 +2154,12 @@ impl Player {
     /// listener's own copy or YouTube Music (see elsewhere.rs), and the list goes on after
     /// it. Shown at once either way.
     pub async fn play_index(&self, tracks: Vec<Track>, index: usize, context: Option<String>) -> Result<()> {
+        self.inner.lock().broken.0 = 0;
+        self.go_to(tracks, index, context).await
+    }
+
+    /// [`Player::play_index`], not by the person: songs skipped before it still count.
+    async fn go_to(&self, tracks: Vec<Track>, index: usize, context: Option<String>) -> Result<()> {
         let t = tracks.get(index).cloned().ok_or_else(|| anyhow!("Nothing to play"))?;
         if !is_banned(&t) || self.own(&t) || self.from_downloads(&tracks, context.as_deref()) {
             return self.play_list(tracks, index, context).await;
@@ -2387,6 +2397,7 @@ impl Player {
     /// song the swipe showed plays (shown at once), and back always goes to the previous
     /// song: a swipe never just restarts the current one, as the Previous button does.
     pub async fn swipe(&self, dir: i32) -> Result<()> {
+        self.inner.lock().broken.0 = 0;
         if self.source() == Source::Local {
             if dir > 0 {
                 return self.next().await;
@@ -2814,6 +2825,7 @@ impl Player {
     }
 
     pub async fn next(&self) -> Result<()> {
+        self.inner.lock().broken.0 = 0;
         match self.source() {
             Source::Local => {
                 let (last, next) = {
@@ -2868,6 +2880,7 @@ impl Player {
     }
 
     pub async fn prev(&self) -> Result<()> {
+        self.inner.lock().broken.0 = 0;
         match self.source() {
             Source::Local => {
                 // Like every player: restart the track unless we're at its start.
@@ -3496,7 +3509,7 @@ mod tests {
                 let (n, e, pos) = (p.now(), p.local.state(), p.local.position());
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 let (n2, pos2) = (p.now(), p.local.position());
-                let same = p.inner.lock().queue.current().is_some_and(|t| t.uri == n.target && e.path.as_ref().is_some_and(|f| plays_from(t, f)));
+                let same = p.inner.lock().queue.current().is_some_and(|t| t.target() == n.target && e.path.as_ref().is_some_and(|f| plays_from(t, f)));
                 let moves = pos2 > pos + 150 && pos2 < pos + 1500;
                 // (A seek while paused is where Play goes on: the engine hears of it then.)
                 let told = n2.restored || n2.position_now().abs_diff(pos2) < 600;

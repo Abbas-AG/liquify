@@ -19,6 +19,7 @@
 use super::ahead::Ahead;
 use super::level::Leveller;
 use parking_lot::Mutex;
+use super::opusfile;
 use super::output::{self, Output};
 use rodio::{Decoder, Player, Source};
 use std::io::BufReader;
@@ -192,7 +193,7 @@ fn stream(path: &Path, mut o: Opened, ms: u64) -> (super::dsp::FxSource<Ahead>, 
 }
 
 struct Opened {
-    dec: Guard<Decoder<BufReader<Box<dyn Media>>>>,
+    dec: Guard<Box<dyn Source + Send>>,
     rate: u32,
     channels: u16,
     duration_ms: u64,
@@ -211,20 +212,30 @@ fn open_file(path: &Path) -> Result<Opened, String> {
             (Box::new(file), len, true)
         }
     };
-    let mut b = Decoder::builder().with_data(BufReader::new(media)).with_byte_len(len).with_seekable(seekable).with_gapless(true);
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-        b = b.with_hint(ext);
-    }
     let name = || path.file_name().unwrap_or_default().to_string_lossy();
-    let dec = guarded(|| b.build())
-        .ok_or_else(|| format!("Can't decode {}: the file is damaged", name()))?
-        .map_err(|e| format!("Can't decode {}: {e}", name()))?;
+    let mut media = BufReader::new(media);
+    let dec: Box<dyn Source + Send> = if seekable && opusfile::is_opus(&mut media) {
+        let o = guarded(|| opusfile::OpusFile::open(media)).ok_or_else(|| format!("Can't decode {}: the file is damaged", name()))?;
+        Box::new(o.map_err(|e| format!("Can't decode {}: {e}", name()))?)
+    } else {
+        Box::new(symphonia(path, media, len, seekable)?)
+    };
     Ok(Opened {
         rate: dec.sample_rate().get(),
         channels: dec.channels().get(),
         duration_ms: dec.total_duration().map(|d| d.as_millis() as u64).unwrap_or(0),
         dec: Guard { dec, broken: false },
     })
+}
+
+/// Everything but Opus.
+fn symphonia(path: &Path, media: BufReader<Box<dyn Media>>, len: u64, seekable: bool) -> Result<Decoder<BufReader<Box<dyn Media>>>, String> {
+    let mut b = Decoder::builder().with_data(media).with_byte_len(len).with_seekable(seekable).with_gapless(true);
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        b = b.with_hint(ext);
+    }
+    let name = || path.file_name().unwrap_or_default().to_string_lossy();
+    guarded(|| b.build()).ok_or_else(|| format!("Can't decode {}: the file is damaged", name()))?.map_err(|e| format!("Can't decode {}: {e}", name()))
 }
 
 /// The whole song, decoded from its file (to measure it: see level.rs).
@@ -925,7 +936,7 @@ pub(super) mod tests {
             for _ in 0..6 {
                 s.spawn(|| while let Some(p) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
                     let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                    let long = |d: &mut Guard<Decoder<BufReader<Box<dyn Media>>>>| {
+                    let long = |d: &mut Guard<Box<dyn Source + Send>>| {
                         let per = d.sample_rate().get() as u64 * d.channels().get() as u64;
                         d.by_ref().count() as u64 * 1000 / per
                     };
