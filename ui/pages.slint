@@ -264,33 +264,16 @@ export component HomePage inherits Rectangle {
             width: fl.width;
             padding-left: Page.side;
             padding-right: Page.side;
-            padding-top: State.phone ? 14px : 28px;
+            padding-top: 28px;
             padding-bottom: Page.bottom;
-            spacing: State.phone ? 22px : 30px;
+            spacing: 30px;
             alignment: start;
             if State.frozen: ChristmasLights { }
-            if !State.phone: PageHeader { title: State.greeting; caption: State.date-text; }
-            // A phone has Wrapped and Downloads here (a computer, in the sidebar): on the
-            // date's line, so the greeting has the whole width ("Happy New Year's Eve").
-            if State.phone: VerticalLayout {
-                spacing: 4px;
-                HorizontalLayout {
-                    spacing: 8px;
-                    Caption { text: State.date-text.to-uppercase(); vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                    // (The narrowest phones: the date needs the room.)
-                    if Jam.stage == "": GlassButton { height: 38px; width: 38px; icon: Icons.people; has-icon: true; icon-size: 18px; label: "Jam: listen together"; clicked => { Jam.show(); } }
-                    if Jam.stage != "": JamChip { size: 32px; }
-                    if root.width >= 390px: GlassButton { height: 38px; text: "Wrapped"; clicked => { State.navigate("wrapped"); } }
-                    if root.width < 390px: GlassButton { height: 38px; width: 38px; icon: Icons.sparkle; has-icon: true; icon-size: 17px; label: "Wrapped"; clicked => { State.navigate("wrapped"); } }
-                    GlassButton { height: 38px; width: 38px; icon: Icons.import; has-icon: true; icon-size: 17px; label: "Downloads"; clicked => { State.navigate("downloads"); } }
-                }
-                PageHeader { title: State.greeting; }
-            }
+            PageHeader { title: State.greeting; caption: State.date-text; }
             SourceSwitch { }
             if !State.logged-in && State.music-source == "spotify": ContentCard {
                 height: hero.preferred-height;
                 border-radius: Theme.r-xl;
-                // The button sits beside the text; on a phone, beneath it.
                 hero := VerticalLayout {
                     padding: 22px;
                     spacing: 16px;
@@ -304,18 +287,15 @@ export component HomePage inherits Rectangle {
                                 text: State.login-stage == "browser"
                                     ? "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done (the button opens the page again)."
                                     : State.login-stage == "window"
-                                    ? (State.phone ? "Sign in on Spotify's page. Use your email there: Google's sign-in doesn't work inside apps." : "Sign in on Spotify's page in the small window that opened.")
-                                    : State.phone
-                                    ? "Sign in here with your Spotify email. Or scan the code on your computer: there, Liquify shows it in Settings → Account → Set up your phone. No password, and Google accounts work too."
+                                    ? "Sign in on Spotify's page in the small window that opened."
                                     : State.windows
                                     ? "Sign in once with your Spotify account, in your browser: your playlists and likes are then here, played from YouTube Music. Local music and YouTube Music work without an account."
                                     : "Sign in once with your Spotify account, in Liquify's window: that's all Liquify and its player need. Premium and Free both play inside Liquify. Local music works without an account.";
                                 font-size: 13.5px; color: Theme.text-2; wrap: word-wrap;
                             }
                         }
-                        if !State.phone: ConnectButton { y: (parent.height - self.height) / 2; }
+                        ConnectButton { y: (parent.height - self.height) / 2; }
                     }
-                    if State.phone: PhoneSignIn { }
                 }
             }
             // skeleton while the first load is in flight
@@ -607,9 +587,9 @@ export component DownloadsPage inherits Rectangle {
                 height: self.preferred-height;
                 padding-left: Page.side;
                 padding-right: Page.side;
-                padding-top: State.phone ? 14px : 28px;
+                padding-top: 28px;
                 padding-bottom: 8px;
-                spacing: State.phone ? 22px : 28px;
+                spacing: 28px;
                 alignment: start;
                 PageHeader { title: "Downloads"; caption: "On this device"; }
                 if State.dl-empty: EmptyState {
@@ -623,18 +603,18 @@ export component DownloadsPage inherits Rectangle {
                     clip: true;
                     background: Skin.glass ? @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%) : Theme.accent;
                     hero := VerticalLayout {
-                        padding: State.phone ? 22px : 32px;
+                        padding: 32px;
                         spacing: 4px;
                         Text {
                             text: State.dl-count;
                             font-family: Theme.display-font;
-                            font-size: State.phone ? 54px : 84px;
+                            font-size: 84px;
                             font-weight: 850;
                             letter-spacing: -2px;
                             color: Skin.glass ? #ffffff : Theme.on-accent;
                             overflow: elide;
                         }
-                        Text { text: State.dl-count-label; font-size: State.phone ? 18px : 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
+                        Text { text: State.dl-count-label; font-size: 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
                         Text { text: State.dl-summary; font-size: 14px; color: Skin.glass ? #ffffffb8 : Theme.on-accent; wrap: word-wrap; }
                     }
                 }
@@ -811,7 +791,7 @@ export component SearchPage inherits Rectangle {
     // Three sources don't fit beside the title: a line of their own.
     property <bool> narrow: State.width-class == 0;
     // Kept built (app.slint): back on it, typing goes to the field at once, as when it opened.
-    changed visible => { if self.visible && !State.phone { field.focus-input(); } }
+    changed visible => { if self.visible { field.focus-input(); } }
     property <bool> has-query: State.search-text != "";
     property <string> f: State.search-filter;
     property <bool> any-results: State.search-top.length + State.search-tracks.length + State.search-local-tracks.length + State.search-library-tracks.length
@@ -831,7 +811,7 @@ export component SearchPage inherits Rectangle {
             if root.narrow: SourceSwitch { }
             field := GlassField {
                 icon: Icons.search;
-                placeholder: State.music-source == "soundcloud" ? (State.phone ? "Search SoundCloud" : "Songs, artists and playlists on SoundCloud, a link to one, and your local files") : State.music-source == "youtube" ? (State.phone ? "Search YouTube Music" : "Songs, artists, albums and playlists on YouTube Music, and your local files") : State.phone ? "Songs, artists, albums and more" : "Songs, artists, albums, playlists and your local files";
+                placeholder: State.music-source == "soundcloud" ? ("Songs, artists and playlists on SoundCloud, a link to one, and your local files") : State.music-source == "youtube" ? ("Songs, artists, albums and playlists on YouTube Music, and your local files") : "Songs, artists, albums, playlists and your local files";
                 text: State.search-text;
                 edited(t) => { State.search-text = t; State.search(t); }
                 accepted(t) => { State.search(t); }
@@ -839,7 +819,7 @@ export component SearchPage inherits Rectangle {
                 // Typing at once on the desktop; on a phone that would pop the
                 // keyboard over the page (and the navigation) before anyone
                 // asked: a tap on the field brings it up there.
-                init => { if !State.phone { self.focus-input(); } }
+                init => { self.focus-input(); }
             }
             if root.has-query: HorizontalLayout {
                 alignment: start;
@@ -895,7 +875,7 @@ export component SearchPage inherits Rectangle {
             }
             if (f == "all" || f == "local" || f == "songs") && State.search-local-tracks.length > 0: Reveal {
                 order: 3;
-                SectionTitle { text: State.phone ? "On this phone" : "On this computer"; }
+                SectionTitle { text: "On this computer"; }
                 VerticalLayout { for r in State.search-local-tracks: TrackRow { data: r; } }
             }
             if (f == "all" || f == "artists") && State.search-artists.length > 0: Reveal { order: 4; SectionTitle { text: "Artists"; } ResultCards { cards: State.search-artists; art-size: 148px; } }
@@ -924,11 +904,9 @@ export component LibraryPage inherits Rectangle {
             padding-right: Page.side;
             PageHeader {
                 title: "Your Library";
-                // A phone keeps the whole title: the button is its icon there.
                 if State.library-tab == "playlists" && State.logged-in && !root.youtube: VerticalLayout {
                     alignment: center;
-                    if !State.phone: GlassButton { text: "New playlist"; icon: Icons.plus; has-icon: true; material: 2; height: 40px; clicked => { State.new-playlist(); } }
-                    if State.phone: GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.plus; icon-size: 18px; label: "New playlist"; clicked => { State.new-playlist(); } }
+                    GlassButton { text: "New playlist"; icon: Icons.plus; has-icon: true; material: 2; height: 40px; clicked => { State.new-playlist(); } }
                 }
             }
         }
@@ -960,9 +938,8 @@ export component LibraryPage inherits Rectangle {
             icon: Icons.library;
             title: "Your Spotify library lives here";
             text: "Sign in with Spotify to see your playlists, albums and artists.";
-            action: State.phone ? "" : State.login-label;
+            action: State.login-label;
             act => { State.login(); }
-            if State.phone: PhoneSignIn { padding-top: 8px; }
         }
         if root.signed-in && State.loading && State.grid-cards.length == 0: SkeletonGrid { }
         if !root.youtube && State.logged-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": SpotifyUnavailable {
@@ -1002,17 +979,16 @@ export component LocalPage inherits Rectangle {
                     GlassToolbar {
                         height: 44px;
                         ToolbarButton { label: "Rescan"; icon: Icons.refresh; size: 38px; icon-size: 17px; clicked => { State.rescan(); } }
-                        // A phone keeps the whole title: its buttons are their icons.
-                        // (On the Playlists tab: a playlist file. A phone can't pick files yet.)
-                        if State.local-tab != "playlists" || !State.phone: ToolbarButton {
-                            text: State.phone ? "" : "Import";
+                        // (On the Playlists tab: a playlist file.)
+                        ToolbarButton {
+                            text: "Import";
                             label: State.local-tab == "playlists" ? "Import a playlist file (M3U)" : "Import";
                             icon: Icons.import;
                             size: 38px;
                             icon-size: 16px;
                             clicked => { if State.local-tab == "playlists" { State.import-playlist(); } else { State.import-files(false); } }
                         }
-                        if State.local-tab == "playlists": ToolbarButton { text: State.phone ? "" : "New"; label: "New playlist"; icon: Icons.plus; size: 38px; icon-size: 16px; clicked => { State.new-playlist(); } }
+                        if State.local-tab == "playlists": ToolbarButton { text: "New"; label: "New playlist"; icon: Icons.plus; size: 38px; icon-size: 16px; clicked => { State.new-playlist(); } }
                     }
                 }
             }
@@ -1028,16 +1004,14 @@ export component LocalPage inherits Rectangle {
                 current: State.local-tab;
                 picked(v) => { State.set-local-tab(v); }
             }
-            // Beside the tabs there's no room on a phone (Settings → Library has it).
-            if !State.phone: Text { text: State.s-scan-status; color: Theme.text-3; font-size: 13px; vertical-alignment: center; }
+            Text { text: State.s-scan-status; color: Theme.text-3; font-size: 13px; vertical-alignment: center; }
         }
         if State.grid-empty != "" && State.grid-cards.length == 0 && State.grid-rows.length == 0: EmptyState {
             icon: State.local-tab == "playlists" ? Icons.playlist : Icons.folder;
             title: State.local-tab == "playlists" ? "No local playlists yet" : "Bring your music in";
             text: State.grid-empty;
-            // A phone reads its Music and Download folders (no folder picker there yet).
-            action: State.local-tab == "playlists" ? "New playlist" : State.phone ? "Look again" : "Choose folder";
-            act => { if State.local-tab == "playlists" { State.new-playlist(); } else if State.phone { State.rescan(); } else { State.add-music-dir(); } }
+            action: State.local-tab == "playlists" ? "New playlist" : "Choose folder";
+            act => { if State.local-tab == "playlists" { State.new-playlist(); } else { State.add-music-dir(); } }
         }
         // (A long scan of the music folders keeps the library busy.)
         if State.loading && State.grid-empty == "" && State.grid-cards.length == 0 && State.grid-rows.length == 0 && State.find == "": SkeletonGrid { }
@@ -1162,7 +1136,7 @@ component DetailHeader inherits Rectangle {
             }
         }
     }
-    if !State.phone: StatusPill { x: parent.width - self.width - (Skin.glass ? max(28px, State.chrome-right) : 28px); y: 33px; }
+    StatusPill { x: parent.width - self.width - (Skin.glass ? max(28px, State.chrome-right) : 28px); y: 33px; }
 }
 
 // "Recommended songs" with what they're based on, and Refresh for others.

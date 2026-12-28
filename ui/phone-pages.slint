@@ -1,4 +1,3 @@
-import { ListView } from "std-widgets.slint";
 import { State, Card, Row, Section } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
@@ -174,7 +173,9 @@ export component SongRow inherits Rectangle {
     in property <Row> data;
     in property <bool> numbered;        // an album's songs: their number, not the same cover each
     in property <bool> add-button;      // "Recommended songs": puts it in the open list
+    in property <bool> plain;           // the queue's: no heart, no "⋯"
     in property <length> cut: 0px;      // room kept free at the end (the queue's grip)
+    in property <length> side: Phone.side;
     callback add();
     height: 64px;
     property <color> on: Theme.accent;
@@ -208,13 +209,13 @@ export component SongRow inherits Rectangle {
                 if e.kind == PointerEventKind.cancel { root.held = false; }
             }
         }
-        if Skin.row == Face.ink || Skin.row == Face.ulm || Skin.row == Face.wood || Skin.row == Face.gloss: Rectangle { x: Phone.side; y: parent.height - 1px; width: parent.width - self.x; height: 1px; background: Skin.row == Face.gloss ? #dfe3e8 : Theme.separator.with-alpha(0.75); }
-        if Skin.row == Face.apples: Tile { x: Phone.side; y: parent.height - 2px; width: parent.width - 2 * Phone.side; height: 2px; tex: 13; colorize: #d98fa5; }
+        if Skin.row == Face.ink || Skin.row == Face.ulm || Skin.row == Face.wood || Skin.row == Face.gloss: Rectangle { x: root.side; y: parent.height - 1px; width: parent.width - self.x; height: 1px; background: Skin.row == Face.gloss ? #dfe3e8 : Theme.separator.with-alpha(0.75); }
+        if Skin.row == Face.apples: Tile { x: root.side; y: parent.height - 2px; width: parent.width - 2 * root.side; height: 2px; tex: 13; colorize: #d98fa5; }
         if Skin.row == Face.hills && Math.mod(root.data.index, 2) == 1: Rectangle { background: Theme.fill-1; opacity: 0.6; }
         Rectangle { background: Theme.fill-2; visible: ta.pressed; }
     }
     if !root.numbered: Artwork {
-        x: Phone.side;
+        x: root.side;
         y: 8px;
         width: 48px;
         height: 48px;
@@ -225,12 +226,12 @@ export component SongRow inherits Rectangle {
         if root.data.active: Rectangle { border-radius: 8px; background: #00000099; PlayingMark { ink: #ffffff; } }
     }
     if root.numbered: Rectangle {
-        x: Phone.side - 6px;
+        x: root.side - 6px;
         width: 34px;
         if !root.data.active: Text { text: root.data.number; font-family: Theme.digit-font; font-size: 14.5px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; }
         if root.data.active: PlayingMark { ink: root.on; }
     }
-    property <length> from: root.numbered ? Phone.side + 38px : Phone.side + 48px + 13px;
+    property <length> from: root.numbered ? root.side + 38px : root.side + 48px + 13px;
     Text {
         x: root.from;
         y: 12px;
@@ -262,11 +263,12 @@ export component SongRow inherits Rectangle {
         }
         Text { horizontal-stretch: 1; text: root.data.subtitle; color: Theme.text-3; font-size: 13px; vertical-alignment: center; overflow: elide; }
     }
+    if root.cut > 0px: Icon { x: parent.width - self.width - root.side; width: 18px; height: 18px; source: Icons.grip; tint: Theme.text-3; }
     end := HorizontalLayout {
-        x: root.width - self.width - Phone.side + 11px - root.cut;
+        x: root.width - self.width - root.side + 11px - root.cut;
         width: self.preferred-width;
         // The heart: a tap likes it, a long press asks where (hearts.slint).
-        if !root.add-button: heart := RowIcon {
+        if !root.add-button && !root.plain: heart := RowIcon {
             property <bool> asked;
             accessible-label: root.data.title + ". " + Hearts.describe(root.data.places, root.data.liked, root.data.waiting, 0);
             icon: root.data.liked ? Icons.heart-fill : Icons.heart;
@@ -299,7 +301,7 @@ export component SongRow inherits Rectangle {
                 State.like-row(root.data.list, root.data.index);
             }
         }
-        if !root.add-button: RowIcon {
+        if !root.add-button && !root.plain: RowIcon {
             width: 36px;
             accessible-label: "More for " + root.data.title;
             icon: Icons.more;
@@ -312,6 +314,65 @@ export component SongRow inherits Rectangle {
             size: 21px;
             tint: Theme.text;
             clicked => { State.haptic(1); root.add(); }
+        }
+    }
+}
+
+// ================================================================== Long lists
+// Which of a long list's lines are built: as many as fit on the screen, each moving on to the
+// other end as it leaves it. Nothing is built or thrown away while the page scrolls, and the
+// page knows exactly how far it has (a ListView only guesses, with a head taller than a line).
+component Ring inherits Rectangle {
+    in property <int> n;
+    in property <length> line;
+    in property <length> above;         // how much of the list has scrolled out
+    in property <length> view;          // the page's height
+    property <int> spare: 3;
+    out property <int> count: min(root.n, ceil(root.view / root.line) + root.spare);
+    out property <int> first;
+    height: root.n * root.line;
+    function look() {
+        let f = clamp(floor(root.above / root.line) - 1, 0, max(0, root.n - root.count));
+        if f != root.first { root.first = f; }
+    }
+    changed above => { root.look(); }
+    changed n => { root.look(); }
+    changed count => { root.look(); }
+    init => { root.look(); }
+    // The line a slot has: the one of first … first + count - 1 that's its own.
+    public pure function at(slot: int) -> int {
+        return root.count == 0 ? 0 : root.first + Math.mod(slot - root.first + root.first * root.count, root.count);
+    }
+}
+
+export component Songs inherits Ring {
+    in property <[Row]> rows;
+    in property <bool> numbered;
+    in property <bool> plain;
+    in property <length> side: Phone.side;
+    in property <length> cut;
+    // The queue: the song being moved, and its place if it's let go now.
+    in property <int> from: -1;
+    in property <int> to;
+    n: root.rows.length;
+    line: 64px;
+    for slot in root.count: Rectangle {
+        property <int> want: root.at(slot);
+        property <int> i;
+        changed want => { self.i = self.want; }
+        init => { self.i = self.want; }
+        y: self.i * root.line;
+        height: root.line;
+        SongRow {
+            y: root.from < 0 || parent.i == root.from ? 0px : parent.i > root.from && parent.i <= root.to ? -root.line : parent.i < root.from && parent.i >= root.to ? root.line : 0px;
+            // (Let go, the lines are in their new places at once.)
+            animate y { duration: root.from >= 0 ? Motion.track : 0ms; easing: ease-out; }
+            visible: parent.i != root.from;
+            data: root.rows[parent.i];
+            numbered: root.numbered;
+            plain: root.plain;
+            side: root.side;
+            cut: root.cut;
         }
     }
 }
@@ -329,6 +390,8 @@ component PhCard inherits Rectangle {
         accessible-label: root.card.title;
         clicked => { State.open-card(root.card); }
         Artwork {
+            x: 0;
+            y: 0;
             width: root.art;
             height: root.art;
             radius: 12px;
@@ -397,6 +460,21 @@ component PhLine inherits Rectangle {
     }
 }
 
+component Lines inherits Ring {
+    in property <[Card]> cards;
+    n: root.cards.length;
+    line: 72px;
+    for slot in root.count: Rectangle {
+        property <int> want: root.at(slot);
+        property <int> i;
+        changed want => { self.i = self.want; }
+        init => { self.i = self.want; }
+        y: self.i * root.line;
+        height: root.line;
+        PhLine { card: root.cards[parent.i]; }
+    }
+}
+
 // The best match of a search.
 component PhTop inherits Rectangle {
     in property <Card> card;
@@ -431,6 +509,17 @@ export global Ground {
         : (State.bg-has-art ? State.base.mix(#f7f7f9, 0.16) : State.frozen ? #e4eefa : #eeeef3);
 }
 
+// What scrolls up under a page's head, faded in the same way.
+component HeadShade2 inherits Rectangle {
+    in property <length> scrolled;
+    y: 0;
+    height: 16px;
+    property <float> k: clamp(root.scrolled / 24px, 0, 1);
+    visible: self.k > 0.01;
+    property <color> c: Skin.glass ? Ground.top : Theme.paper;
+    background: @linear-gradient(180deg, root.c.with-alpha(root.k) 0%, root.c.with-alpha(0) 100%);
+}
+
 // What scrolls up goes under the status bar, faded into the page.
 export component HeadShade inherits Rectangle {
     in property <length> scrolled;
@@ -458,6 +547,8 @@ component PhProblem inherits EmptyState {
 
 // ================================================================== Home
 export component PhoneHome inherits Rectangle {
+    property <int> top: State.top-wanted;
+    changed top => { if root.visible { fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.smooth); } }
     fl := Flickable {
         content-height: lay.preferred-height;
         lay := VerticalLayout {
@@ -729,7 +820,14 @@ export component PhoneLibrary inherits Rectangle {
     // (It keeps its place while another page is over it.)
     property <string> shown;
     property <string> now: State.page;
-    function look() { if State.page == "library" || State.page == "local" || State.page == "downloads" { root.shown = root.tab; } }
+    function look() {
+        if (State.page == "library" || State.page == "local" || State.page == "downloads") && root.shown != root.tab {
+            root.shown = root.tab;
+            fl.content-y = 0px;
+        }
+    }
+    property <int> top: State.top-wanted;
+    changed top => { if root.visible { fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.smooth); } }
     changed tab => { root.look(); }
     changed now => { root.look(); }
     init => { root.look(); }
@@ -800,33 +898,29 @@ export component PhoneLibrary inherits Rectangle {
             text: "Choose Download in a song's menu, or on an album or a playlist, and it plays here without a connection.";
         }
         if ((root.own && root.signed-in) || root.shown == "local") && State.loading && State.grid-cards.length == 0 && State.grid-rows.length == 0 && State.find == "": SkeletonRows { padding-left: 6px; count: 8; }
-        if !root.songs: ListView {
-            for i in State.grid-cards.length + 1: Rectangle {
-                height: i < State.grid-cards.length ? 72px : Phone.foot;
-                if i < State.grid-cards.length: PhLine { card: State.grid-cards[i]; }
-            }
-        }
-        if root.songs && !(root.shown == "downloads" && State.dl-empty): ListView {
-            for i in root.rows.length + 2: Rectangle {
-                height: i == 0 ? head.preferred-height : i <= root.rows.length ? 64px : Phone.foot;
-                head := VerticalLayout {
-                    y: 0;
-                    height: self.preferred-height;
-                    alignment: start;
-                    if i == 0 && root.shown == "downloads": VerticalLayout {
-                        padding-left: Phone.side;
-                        padding-right: Phone.side;
-                        padding-bottom: 14px;
-                        spacing: 14px;
-                        Text { text: State.dl-count + " " + State.dl-count-label + (State.dl-summary != "" ? " · " + State.dl-summary : ""); font-size: 13.5px; color: Theme.text-3; wrap: word-wrap; }
-                        PlayPair { play => { State.downloads-play(false); } shuffle => { State.downloads-play(true); } }
-                        if State.dl-visible: Running { }
-                    }
-                    if i == 0 && State.find-can && (State.page == "downloads" || State.page == "local"): FindLine { found: root.rows.length; first: root.rows; mp3: root.shown == "downloads"; }
+        fl := Flickable {
+            property <bool> list: root.songs && !(root.shown == "downloads" && State.dl-empty);
+            visible: root.songs ? self.list : State.grid-cards.length > 0;
+            content-height: (root.songs ? head.height + songs.height : cards.height) + Phone.foot;
+            head := VerticalLayout {
+                y: 0;
+                height: root.songs ? self.preferred-height : 0px;
+                alignment: start;
+                if root.shown == "downloads": VerticalLayout {
+                    padding-left: Phone.side;
+                    padding-right: Phone.side;
+                    padding-bottom: 14px;
+                    spacing: 14px;
+                    Text { text: State.dl-count + " " + State.dl-count-label + (State.dl-summary != "" ? " · " + State.dl-summary : ""); font-size: 13.5px; color: Theme.text-3; wrap: word-wrap; }
+                    PlayPair { play => { State.downloads-play(false); } shuffle => { State.downloads-play(true); } }
+                    if State.dl-visible: Running { }
                 }
-                if i >= 1 && i <= root.rows.length: SongRow { data: root.rows[i - 1]; }
+                if root.songs && State.find-can && (State.page == "downloads" || State.page == "local"): FindLine { found: root.rows.length; first: root.rows; mp3: root.shown == "downloads"; }
             }
+            songs := Songs { y: head.height; visible: root.songs; rows: root.songs ? root.rows : []; above: -fl.content-y - self.y; view: fl.height; }
+            cards := Lines { y: 0; visible: !root.songs; cards: root.songs ? [] : State.grid-cards; above: -fl.content-y; view: fl.height; }
         }
+        HeadShade2 { scrolled: -fl.content-y; }
     }
 }
 
@@ -836,18 +930,15 @@ export component PhoneDetail inherits Rectangle {
     property <bool> skeleton: State.loading && root.nrows == 0 && State.find == "";
     property <bool> reco: State.d-reco-title != "" && root.nrows > 0 && State.find == "";
     property <int> nreco: root.reco ? State.d-reco.length : 0;
-    property <int> rt: 1 + root.nrows;                          // the recommended songs' title
-    property <int> after: root.rt + (root.reco ? 1 + root.nreco : 0);
     property <bool> cards: State.d-cards.length > 0;
     property <bool> find: State.page == "detail" && State.find-can;
     property <bool> find-wanted: root.find && State.find-wanted;
-    changed find-wanted => { if self.find-wanted { lv.content-y = 0; } }
+    changed find-wanted => { if self.find-wanted { fl.content-y = 0px; } }
     property <bool> numbered: State.d-kind == "Album" || State.d-kind == "Single" || State.d-kind == "Compilation" || State.d-kind == "Local album";
-    property <length> scrolled: -lv.content-y;
+    property <length> scrolled: -fl.content-y;
     property <int> list-gen: State.d-gen;
-    changed list-gen => { lv.content-y = 0; }
+    changed list-gen => { fl.content-y = 0px; }
     property <length> art: min(224px, root.width - 150px);
-    property <length> head-h: 700px;
     property <length> bar-h: State.safe-top + 56px;
     // Where the big title has gone under the bar.
     property <float> gone: clamp((root.scrolled - root.art - 34px) / 40px, 0, 1);
@@ -859,108 +950,110 @@ export component PhoneDetail inherits Rectangle {
         visible: self.y + self.height > 0px;
         background: @linear-gradient(180deg, root.tint.with-alpha(Theme.dark ? 0.6 : 0.3) 0%, root.tint.with-alpha(Theme.dark ? 0.34 : 0.17) 45%, root.tint.with-alpha(0) 100%);
     }
-    lv := ListView {
-        // 0 the head · songs · [recommended: title, songs] · cards · room for the dock
-        for i in root.after + (root.cards ? 1 : 0) + 1: item := Rectangle {
-            property <int> ri: i - 1 - root.rt;
-            height: i == 0 ? root.head-h
-                : i <= root.nrows ? 64px
-                : root.reco && i == root.rt ? 84px
-                : root.reco && self.ri >= 0 && self.ri < root.nreco ? 64px
-                : root.cards && i == root.after ? 60px + Phone.card + 48px
-                : Phone.foot;
-            if i == 0: VerticalLayout {
-                y: 0;
-                height: self.preferred-height;
-                init => { root.head-h = self.preferred-height; }
-                changed preferred-height => { root.head-h = self.preferred-height; }
-                padding-top: root.bar-h + 4px;
-                spacing: 0px;
-                alignment: start;
+    fl := Flickable {
+        content-height: foot.y + foot.height;
+        head := VerticalLayout {
+            y: 0;
+            height: self.preferred-height;
+            padding-top: root.bar-h + 4px;
+            spacing: 0px;
+            alignment: start;
+            Rectangle {
+                height: root.art;
                 Rectangle {
+                    width: root.art;
                     height: root.art;
-                    Rectangle {
-                        width: root.art;
-                        height: root.art;
-                        border-radius: State.d-round ? self.width / 2 : Skin.glass ? 16px : Skin.r-art;
-                        background: Theme.base;
-                        drop-shadow-blur: 28px;
-                        drop-shadow-offset-y: 12px;
-                        drop-shadow-color: Skin.glass ? (Theme.dark ? #00000073 : #1b1e2a38) : Skin.solid ? #00000059 : #00000000;
-                        Artwork { source: State.d-image; has-image: State.d-has-image; round: State.d-round; radius: 16px; shimmer: false; fallback-icon: State.d-kind == "Artist" ? Icons.artist : Icons.album; }
-                    }
+                    border-radius: State.d-round ? self.width / 2 : Skin.glass ? 16px : Skin.r-art;
+                    background: Theme.base;
+                    drop-shadow-blur: 28px;
+                    drop-shadow-offset-y: 12px;
+                    drop-shadow-color: Skin.glass ? (Theme.dark ? #00000073 : #1b1e2a38) : Skin.solid ? #00000059 : #00000000;
+                    Artwork { source: State.d-image; has-image: State.d-has-image; round: State.d-round; radius: 16px; shimmer: false; fallback-icon: State.d-kind == "Artist" ? Icons.artist : Icons.album; }
                 }
-                Rectangle { height: 18px; }
-                if State.d-title == "": Rectangle { height: 30px; Shimmer { width: 220px; height: 26px; radius: 8px; } }
-                if State.d-title != "": HorizontalLayout {
-                    padding-left: Phone.side;
-                    padding-right: Phone.side;
-                    Text {
-                        text: State.d-title;
-                        font-family: Theme.display-font;
-                        font-size: State.d-title.character-count > 40 ? 21px : 25px;
-                        font-weight: Skin.glass ? 760 : Skin.type.title-weight;
-                        letter-spacing: Skin.glass ? -0.5px : Skin.type.title-spacing;
-                        color: Theme.text;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
-                    }
-                }
-                Text {
-                    height: 20px;
-                    text: State.d-title == "" ? "" : State.d-kind + (State.d-subtitle != "" ? " · " + State.d-subtitle : "");
-                    font-size: 14px;
-                    color: Theme.text-2;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-                if State.d-meta != "": Text { height: 20px; text: State.d-meta; font-size: 13px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
-                Rectangle { height: 16px; }
-                HorizontalLayout {
-                    padding-left: Phone.side;
-                    padding-right: Phone.side;
-                    PlayPair {
-                        can-shuffle: State.d-can-shuffle;
-                        starting: State.d-starting;
-                        play => { State.detail-play(); }
-                        shuffle => { State.detail-shuffle(); }
-                    }
-                }
-                Rectangle { height: 14px; }
-                if State.d-liked != "": VerticalLayout {
-                    padding-bottom: 10px;
-                    Chips {
-                        labels: ["All", "Spotify", "YouTube Music", "This phone"];
-                        values: ["all", "spotify", "youtube", "device"];
-                        current: State.d-liked;
-                        picked(v) => { State.set-liked-tab(v); }
-                    }
-                }
-                if root.find: FindLine { found: root.nrows; first: State.d-rows; }
-                if !root.find && State.d-rows-title != "": Rectangle { height: 40px; ShelfTitle { y: 6px; text: State.d-rows-title; } }
-                if root.skeleton: SkeletonRows { padding-left: 6px; count: 6; }
-                if !State.loading && root.nrows == 0 && !root.cards && State.error-kind != "": PhProblem { }
             }
-            if i >= 1 && i <= root.nrows: SongRow { data: State.d-rows[i - 1]; numbered: root.numbered; }
-            if root.reco && i == root.rt: Rectangle {
+            Rectangle { height: 18px; }
+            if State.d-title == "": Rectangle { height: 30px; Shimmer { width: 220px; height: 26px; radius: 8px; } }
+            if State.d-title != "": HorizontalLayout {
+                padding-left: Phone.side;
+                padding-right: Phone.side;
+                Text {
+                    text: State.d-title;
+                    font-family: Theme.display-font;
+                    font-size: State.d-title.character-count > 40 ? 21px : 25px;
+                    font-weight: Skin.glass ? 760 : Skin.type.title-weight;
+                    letter-spacing: Skin.glass ? -0.5px : Skin.type.title-spacing;
+                    color: Theme.text;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+            Text {
+                height: 20px;
+                text: State.d-title == "" ? "" : State.d-kind + (State.d-subtitle != "" ? " · " + State.d-subtitle : "");
+                font-size: 14px;
+                color: Theme.text-2;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if State.d-meta != "": Text { height: 20px; text: State.d-meta; font-size: 13px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+            Rectangle { height: 16px; }
+            HorizontalLayout {
+                padding-left: Phone.side;
+                padding-right: Phone.side;
+                PlayPair {
+                    can-shuffle: State.d-can-shuffle;
+                    starting: State.d-starting;
+                    play => { State.detail-play(); }
+                    shuffle => { State.detail-shuffle(); }
+                }
+            }
+            Rectangle { height: 14px; }
+            if State.d-liked != "": VerticalLayout {
+                padding-bottom: 10px;
+                Chips {
+                    labels: ["All", "Spotify", "YouTube Music", "This phone"];
+                    values: ["all", "spotify", "youtube", "device"];
+                    current: State.d-liked;
+                    picked(v) => { State.set-liked-tab(v); }
+                }
+            }
+            if root.find: FindLine { found: root.nrows; first: State.d-rows; }
+            if !root.find && State.d-rows-title != "": Rectangle { height: 40px; ShelfTitle { y: 6px; text: State.d-rows-title; } }
+            if root.skeleton: SkeletonRows { padding-left: 6px; count: 6; }
+            if !State.loading && root.nrows == 0 && !root.cards && State.error-kind != "": PhProblem { }
+        }
+        songs := Songs { y: head.height; rows: State.d-rows; numbered: root.numbered; above: root.scrolled - self.y; view: fl.height; }
+        reco := Rectangle {
+            y: songs.y + songs.height;
+            height: root.reco ? 84px + root.nreco * 64px : 0px;
+            if root.reco: Rectangle {
+                y: 0;
+                height: 84px;
                 ShelfTitle { y: 22px; width: parent.width - 80px; text: State.d-reco-title; }
                 Text { x: Phone.side; y: 50px; width: parent.width - 90px; text: State.d-reco-sub; font-size: 13px; color: Theme.text-3; overflow: elide; }
                 RowIcon { x: parent.width - self.width - Phone.side + 11px; accessible-label: "Other recommendations"; icon: Icons.refresh; tint: State.d-reco-loading ? Theme.text-4 : Theme.text-2; clicked => { State.haptic(0); State.reco-refresh(); } }
             }
-            if root.reco && item.ri >= 0 && item.ri < root.nreco: SongRow { data: State.d-reco[item.ri]; add-button: State.d-reco-add; add => { State.reco-add(item.ri); } }
-            if root.cards && i == root.after: Rectangle {
-                ShelfTitle { y: 22px; text: State.d-cards-title; }
-                PhCards { y: 58px; cards: State.d-cards; }
+            if root.reco: VerticalLayout {
+                y: 84px;
+                alignment: start;
+                for r[i] in State.d-reco: SongRow { data: r; add-button: State.d-reco-add; add => { State.reco-add(i); } }
             }
         }
+        shelf := Rectangle {
+            y: reco.y + reco.height;
+            height: root.cards ? 58px + Phone.card + 48px : 0px;
+            if root.cards: ShelfTitle { y: 22px; text: State.d-cards-title; }
+            if root.cards: PhCards { y: 58px; cards: State.d-cards; }
+        }
+        foot := Rectangle { y: shelf.y + shelf.height; height: Phone.foot; }
     }
     // The bar: back, and what's done with the list. Once the title is under it, it's the title's.
     Rectangle {
         y: 0;
         height: root.bar-h;
         background: (Skin.glass ? Ground.top.mix(root.tint, 0.62) : Theme.paper).with-alpha(root.gone);
-        TouchArea { enabled: root.gone > 0.5; clicked => { lv.content-y = 0; } }
+        TouchArea { enabled: root.gone > 0.5; clicked => { fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.smooth); } }
         RoundIcon { x: 8px; y: State.safe-top + 6px; label: "Back"; icon: Icons.back; clicked => { State.haptic(0); State.back(); } }
         Text { x: 60px; y: State.safe-top; width: tools.x - self.x - 6px; height: 56px; text: State.d-title; font-size: 16.5px; font-weight: 660; color: Theme.text.with-alpha(root.gone); vertical-alignment: center; overflow: elide; }
         tools := HorizontalLayout {

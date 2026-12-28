@@ -116,6 +116,10 @@ export global State {
     // gesture bar), set by the window from its safe-area insets.
     // A phone's Settings: the list of sections (true), or one open.
     in-out property <bool> settings-list: true;
+    // Its graphics chip is too slow for see-through glass (src/ui/phone.rs): GlassMaterial.
+    in property <bool> lite-glass;
+    in property <int> lab;                  // tuning only (android.rs): what isn't drawn
+    pure public function drawn(bit: int) -> bool { return Math.mod(floor(root.lab / bit), 2) == 0; }
     // The height of its dock (the player and the tabs) above the window's foot.
     in-out property <length> dock: 88px;
     // Bumped when the open tab is tapped again: to its top (Search: to typing).

@@ -16,7 +16,7 @@ pub(crate) mod interaction;
 mod net;
 mod nowplaying;
 mod pages;
-mod phone;
+pub(crate) mod phone;
 mod themes;
 mod updates;
 pub(crate) mod visualizer;
@@ -357,6 +357,16 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
     CTX.with(|c| match c.try_borrow_mut() {
         Ok(mut g) => g.as_mut().map(f),
         Err(_) => None,
+    })
+}
+
+/// TUNING (android.rs)
+#[cfg(target_os = "android")]
+pub(crate) fn set_lab(n: i32) {
+    on(move |c| {
+        if let Some(ui) = c.ui() {
+            ui.global::<State>().set_lab(n);
+        }
     })
 }
 

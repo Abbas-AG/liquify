@@ -62,8 +62,8 @@ component Dock inherits Rectangle {
     property <length> stands: (State.np-active ? 60px : 0px) + root.tabs-h + root.foot + root.below;
     init => { State.dock = root.stands; }
     changed stands => { State.dock = root.stands; }
-    out property <length> cover-x: self.x + 8px;
-    out property <length> cover-y: self.y + 8px;
+    out property <length> cover-x: self.x + 10px;
+    out property <length> cover-y: self.y + 9px;
     height: root.song-h + root.tabs-h + root.foot;
 
     GlassSurface { part: Part.bar; material: 2; radius: 26px; elevated: true; interactive: false; }
@@ -71,7 +71,7 @@ component Dock inherits Rectangle {
         y: 0;
         height: root.song-h;
         clip: true;
-        CoverNow { x: 8px; y: 8px; width: 44px; height: 44px; radius: 18px; visible: root.up < 0.001; }
+        CoverNow { x: 10px; y: 9px; width: 42px; height: 42px; radius: 11px; visible: root.up < 0.001; }
         strip := Rectangle {
             property <length> step: self.width + 24px;
             x: 64px;
@@ -83,9 +83,11 @@ component Dock inherits Rectangle {
                 property <float> off: t.at - Rail.pos;
                 x: self.off * strip.step;
                 visible: abs(self.off) < 1;
-                Text { y: 11px; height: 20px; text: t.title; font-size: 14.5px; font-weight: 600; color: Theme.text; vertical-alignment: center; overflow: elide; }
+                Text { x: 0; y: 11px; width: parent.width; height: 20px; text: t.title; font-size: 14.5px; font-weight: 600; color: Theme.text; vertical-alignment: center; overflow: elide; }
                 Text {
+                    x: 0;
                     y: 31px;
+                    width: parent.width;
                     height: 17px;
                     text: Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : t.artist;
                     font-size: 12.5px;
@@ -143,7 +145,8 @@ component Sheet inherits Rectangle {
     property <bool> pulling;
     animate pull { duration: root.pulling ? 0ms : Motion.layout; easing: cubic-bezier(0.25, 1, 0.5, 1); }
     property <length> line: 54px;
-    property <length> head: State.menu-title != "" ? 88px : 26px;
+    property <bool> tall: State.menu-sub != "" || State.menu-has-image;
+    property <length> head: State.menu-title == "" ? 26px : root.tall ? 88px : 62px;
     property <length> all: State.menu-entries.length * root.line;
     property <length> foot: State.safe-bottom + 10px;
     property <length> h: min(root.head + root.all + root.foot, root.height * 0.8);
@@ -178,9 +181,9 @@ component Sheet inherits Rectangle {
         Rectangle { y: 9px; width: 36px; height: 4px; border-radius: 2px; background: Theme.text-4; }
         if State.menu-title != "": Rectangle {
             y: 22px;
-            height: 58px;
+            height: root.tall ? 58px : 34px;
             if State.menu-has-image: Rectangle { x: 20px; y: 5px; width: 48px; height: 48px; border-radius: Skin.glass ? 9px : min(Skin.r-art, 9px); clip: true; Image { width: 100%; height: 100%; source: State.menu-image; image-fit: cover; } }
-            Text { x: State.menu-has-image ? 82px : 22px; y: State.menu-sub == "" ? 18px : 8px; width: parent.width - self.x - 20px; height: 22px; text: State.menu-title; font-size: 16.5px; font-weight: 660; color: Theme.text; vertical-alignment: center; overflow: elide; }
+            Text { x: State.menu-has-image ? 82px : 22px; y: !root.tall ? 4px : State.menu-sub == "" ? 18px : 8px; width: parent.width - self.x - 20px; height: 22px; text: State.menu-title; font-size: 16.5px; font-weight: 660; color: Theme.text; vertical-alignment: center; overflow: elide; }
             Text { x: State.menu-has-image ? 82px : 22px; y: 31px; width: parent.width - self.x - 20px; height: 18px; text: State.menu-sub; font-size: 13.5px; color: Theme.text-3; vertical-alignment: center; overflow: elide; }
         }
         list := Flickable {
@@ -234,7 +237,7 @@ component Player inherits Rectangle {
     property <float> small: clamp(2.2 * root.q - 1.2, 0, 1);    // ... and only the small one
 
     property <length> top: State.safe-top + 6px;
-    property <length> side: 26px;
+    property <length> side: 24px;
     // From the foot up; a tall phone has room between them.
     property <length> art: max(120px, min(self.width - 2 * root.side, self.height - root.top - 48px - 306px - max(State.safe-bottom, 10px)));
     property <length> air: clamp((self.height - root.top - 48px - 306px - max(State.safe-bottom, 10px) - root.art) / 7, 0px, 16px);
@@ -244,18 +247,18 @@ component Player inherits Rectangle {
     property <length> name-y: root.bar-y - 62px - root.air;
     property <length> art-y: root.top + 48px + max(6px, (root.name-y - root.top - 48px - root.art) / 2);
     // Where the cover is: in the dock, large, or small over the lyrics.
-    property <float> rest: State.np-playing || State.np-buffering ? 1 : 0.9;
+    property <float> rest: State.np-playing || State.np-buffering ? 1 : 0.92;
     animate rest { duration: Motion.full ? 600ms : 0ms; easing: spring(0.2); }
     property <length> fs: root.art * root.rest * (1 - root.q) + 52px * root.q;
     property <length> fx: (self.width - root.fs) / 2 * (1 - root.q) + root.side * root.q;
     property <length> fy: (root.art-y + (root.art - root.art * root.rest) / 2) * (1 - root.q) + (root.top + 52px) * root.q;
-    property <length> cs: 44px + (root.fs - 44px) * root.open;
+    property <length> cs: 42px + (root.fs - 42px) * root.open;
     property <length> cx: root.from-x + (root.fx - root.from-x) * root.open;
     property <length> cy: root.from-y + (root.fy - root.from-y) * root.open;
     property <bool> settled: root.open > 0.999 && root.q < 0.001;
 
-    Backdrop { stage: true; }
-    BassLight { cx: parent.width / 2; cy: root.art-y + root.art / 2; size: root.art * 2.2; strength: 1.1; }
+    Backdrop { stage: true; visible: State.drawn(1); }
+    if State.drawn(2): BassLight { cx: parent.width / 2; cy: root.art-y + root.art / 2; size: root.art * 2.2; strength: 1.1; }
     // Anywhere on the page: sideways for the next song, down to close.
     CoverSwipe {
         height: root.panel ? root.top + 112px : root.bar-y;
@@ -265,7 +268,7 @@ component Player inherits Rectangle {
     }
 
     RoundIcon { x: 12px; y: root.top + 2px; label: "Close the player"; icon: Icons.chevron-down; size: 24px; tint: Skin.glass ? Theme.text : Skin.stage-ink; clicked => { State.haptic(0); State.np-expanded = false; } }
-    Text {
+    from := Text {
         x: 66px;
         y: root.top + 2px;
         width: parent.width - 132px;
@@ -291,8 +294,8 @@ component Player inherits Rectangle {
         width: heart.x - root.side - 8px;
         height: 58px;
         visible: self.near * root.big > 0.01;
-        Text { y: 2px; height: 31px; text: t.title; font-family: Theme.display-font; font-size: t.title.character-count > 26 ? 20px : 23px; font-weight: Skin.glass ? 740 : Skin.type.section-weight; letter-spacing: -0.3px; color: Theme.text.with-alpha(parent.near * root.big); vertical-alignment: center; overflow: elide; }
-        Text { y: 34px; height: 21px; text: t.artist; font-size: 16px; color: Theme.text.with-alpha(0.66 * parent.near * root.big); vertical-alignment: center; overflow: elide; }
+        Text { x: 0; y: 2px; width: parent.width; height: 31px; text: t.title; font-family: Theme.display-font; font-size: t.title.character-count > 26 ? 20px : 23px; font-weight: Skin.glass ? 740 : Skin.type.section-weight; letter-spacing: -0.3px; color: Theme.text.with-alpha(parent.near * root.big); vertical-alignment: center; overflow: elide; }
+        Text { x: 0; y: 34px; width: parent.width; height: 21px; text: t.artist; font-size: 16px; color: Theme.text.with-alpha(0.66 * parent.near * root.big); vertical-alignment: center; overflow: elide; }
     }
     Tap {
         x: root.side;
@@ -316,8 +319,8 @@ component Player inherits Rectangle {
         y: root.top + 52px;
         width: parent.width - self.x - root.side;
         height: 52px;
-        Text { y: 4px; height: 23px; text: State.np-title; font-size: 16px; font-weight: 660; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(root.small); vertical-alignment: center; overflow: elide; }
-        Text { y: 27px; height: 19px; text: State.np-artist; font-size: 13.5px; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(0.66 * root.small); vertical-alignment: center; overflow: elide; }
+        Text { x: 0; y: 4px; width: parent.width; height: 23px; text: State.np-title; font-size: 16px; font-weight: 660; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(root.small); vertical-alignment: center; overflow: elide; }
+        Text { x: 0; y: 27px; width: parent.width; height: 19px; text: State.np-artist; font-size: 13.5px; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(0.66 * root.small); vertical-alignment: center; overflow: elide; }
     }
     // The lyrics or the queue, between the small cover and the controls.
     if root.q > 0.01: Rectangle {
@@ -326,7 +329,7 @@ component Player inherits Rectangle {
         clip: true;
         if !Skin.glass: GlassSurface { x: 12px; width: parent.width - 24px; height: parent.height - 6px; part: Part.panel; }
         Rectangle {
-            x: State.np-panel == "queue" && Skin.glass ? 0px : root.side;
+            x: State.np-panel == "queue" ? (Skin.glass ? 0px : 12px) : root.side;
             width: parent.width - 2 * self.x;
             y: (1 - root.q) * 80px;
             height: parent.height;
@@ -336,6 +339,7 @@ component Player inherits Rectangle {
     }
 
     pbar := GlassSlider {
+        visible: State.drawn(32);
         x: root.side;
         y: root.bar-y;
         width: parent.width - 2 * root.side;
@@ -358,7 +362,7 @@ component Player inherits Rectangle {
         alignment: space-between;
         Mode { label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; on: State.shuffle; active: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
         StepKey { width: 64px; size: 32px; accessible-label: "Previous"; icon: Icons.prev; active: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
-        VerticalLayout { alignment: center; PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
+        VerticalLayout { alignment: center; visible: State.drawn(16); PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
         StepKey { width: 64px; size: 32px; accessible-label: "Next"; icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
         Mode { label: State.repeat == "one" ? "Repeat one" : State.repeat == "all" ? "Repeat (on)" : "Repeat"; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; on: State.repeat != "off"; active: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
     }
@@ -369,7 +373,7 @@ component Player inherits Rectangle {
         y: root.foot-y;
         width: parent.width - 160px;
         height: 52px;
-        text: Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : State.sleep-at != "" ? "Pauses at " + State.sleep-at : State.np-quality;
+        text: Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : State.sleep-at != "" ? "Pauses at " + State.sleep-at : State.np-quality == from.text ? "" : State.np-quality;
         font-size: 12.5px;
         color: Jam.stage != "" || State.sleep-at != "" ? Theme.accent : Theme.text-3;
         horizontal-alignment: center;
@@ -389,8 +393,9 @@ component Player inherits Rectangle {
         side-by-side: root.settled;
         drift: 0px;
         // (Concentric with the dock's corner, then the large cover's own.)
-        radius: !Skin.glass ? min(Skin.r-art, root.cs * 0.12) : 18px * (1 - root.open) + root.open * (22px * (1 - root.q) + 10px * root.q);
-        shade: Skin.glass ? 44px * root.open * (1 - root.q) : 14px;
+        radius: !Skin.glass ? min(Skin.r-art, root.cs * 0.12) : 11px * (1 - root.open) + root.open * (22px * (1 - root.q) + 10px * root.q);
+        shade: !State.drawn(4) ? 0px : Skin.glass ? 44px * root.open * (1 - root.q) : 14px;
+        visible: State.drawn(8);
     }
     if Skin.meter == Face.hills && root.settled && rail.resting && State.np-active: Rectangle {
         x: root.fx; y: root.fy; width: root.fs; height: root.fs;

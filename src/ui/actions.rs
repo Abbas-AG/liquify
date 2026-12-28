@@ -575,6 +575,7 @@ pub(crate) fn wire(ui: &AppWindow) {
                 "notifications" => s.notifications = v,
                 "blur" => s.window_blur = v,
                 "reduce-transparency" => s.reduce_transparency = v,
+                "real-glass" => s.lite_glass = Some(!v),
                 "reduce-motion" => s.reduce_motion = v,
                 "bass-viz" => s.bass_visualizer = v,
                 "frozen" => s.frozen_theme = v,
@@ -1493,7 +1494,7 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
             e.push(menu_entry("folder", "Show in folder", ic.get_folder(), false));
         }
     } else if crate::core::youtube::is_streamed(&t.uri) {
-        e.push(menu_entry("radio", "Start radio", ic.get_queue(), false));
+        e.push(menu_entry("radio", "Start radio", ic.get_radio(), false));
         if !t.album_id.is_empty() {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
         }
@@ -1531,12 +1532,11 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
     // Any song but a file already here (a Spotify one through its match on YouTube Music).
     if crate::core::youtube::can_download(&t) {
         let kept = crate::core::youtube::is_downloaded(&t.uri);
-        e.push(menu_entry("mp3", "Save as MP3", ic.get_import(), false));
+        e.push(menu_entry("mp3", "Save as MP3", ic.get_file(), false));
         e.push(menu_entry("download", if kept { "Remove download" } else { "Download" }, if kept { ic.get_close() } else { ic.get_import() }, kept));
     }
     if phone {
-        // What takes something away, or leaves Liquify, comes last.
-        e.sort_by_key(|m| (m.id.starts_with("open-") || m.id == "youtube-music", m.danger));
+        e.sort_by_key(|m| super::phone::rank(&m.id));
     }
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
@@ -2465,6 +2465,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_s_discord(st.discord_status);
     s.set_s_pause_on_sleep(st.pause_on_sleep);
     s.set_reduce_transparency(st.reduce_transparency);
+    s.set_lite_glass(st.lite_glass == Some(true));
     s.set_s_free_web_player(st.free_web_player);
     s.set_s_block_ads(st.block_ads);
     s.set_s_youtube_fallback(st.youtube_fallback);

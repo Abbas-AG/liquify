@@ -364,7 +364,7 @@ component PlayerBar inherits Rectangle {
     property <color> ink-2: root.task ? #e3ecff : Theme.text-2;
     property <color> ink-on: root.task ? #b9f58c : Theme.accent;
     in property <int> size-class;   // 0 compact, 1 medium, 2 wide
-    // Glass that comes out of the bar (a message, the network pill on a phone): drawn as one
+    // Glass that comes out of the bar (a message, what's downloading): drawn as one
     // body with it, so it rises out of the bar as a drop and sinks back into it.
     in property <length> join-a-x;
     in property <length> join-a-y;
@@ -554,13 +554,13 @@ component PlayerBar inherits Rectangle {
                             background: Theme.accent.with-alpha(0.25);
                             ad-text := Text { text: "AD"; color: root.ink; font-size: 10px; font-weight: 800; letter-spacing: 0.6px; horizontal-alignment: center; vertical-alignment: center; }
                         }
-                        // The artist's name opens their page (on a phone the bar opens Now Playing).
+                        // The artist's name opens their page (under a finger the bar opens Now Playing).
                         bar-artist := Tap {
                             height: bar-artist-t.preferred-height;
                             active: !State.touch && State.np-has-artist;
                             accessible-label: "Go to " + State.np-artist;
                             clicked => { State.open-np-artist(); }
-                            bar-artist-t := TickerText { width: parent.width; text: State.phone && Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : State.np-active ? State.np-artist : "Pick something to play"; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: State.phone && Jam.stage != "" ? root.ink-on : bar-artist.has-hover && bar-artist.active ? root.ink : root.ink-2; font-size: 12.5px; }
+                            bar-artist-t := TickerText { width: parent.width; text: State.np-active ? State.np-artist : "Pick something to play"; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: bar-artist.has-hover && bar-artist.active ? root.ink : root.ink-2; font-size: 12.5px; }
                         }
                     }
                 }
@@ -577,7 +577,7 @@ component PlayerBar inherits Rectangle {
                 spacing: 8px;
                 if root.size-class > 0: ToolbarButton { y: 5px; ground: root.ink; ground-on: root.ink-on; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
                 if root.size-class > 0: ToolbarButton { y: 2px; ground: root.ink; ground-on: root.ink-on; label: "Previous"; icon: Icons.prev; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-prev; clicked => { State.prev(); } }
-                // Compact (the phone's mini player too): Liked Songs before play.
+                // Compact: Liked Songs before play.
                 if root.size-class == 0 && State.np-can-like: NowHeart { idle: root.ink-2;
                     y: State.touch ? 0px : 2px;
                     size: State.touch ? 44px : 40px;
@@ -645,7 +645,7 @@ component PlayerBar inherits Rectangle {
             VolumeHover { ground: root.ink; y: (parent.height - self.height) / 2; }
             // (Only with room for it: narrower, the transport's side would be pushed under the
             // buttons. The full player and the M key have it too.)
-            if !State.phone && root.width >= 860px: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
+            if root.width >= 860px: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
         }
     }
     // progress along the bottom edge in compact mode
@@ -669,9 +669,8 @@ component PlayerBar inherits Rectangle {
 component NowPlaying inherits Rectangle {
     property <bool> panel: State.np-panel != "";
     property <bool> narrow: self.width < 900px;
-    // The controls panel (on a phone its real height: the title's block keeps two
-    // lines' height, so it doesn't change from song to song).
-    property <length> ctl-h: State.phone || !Skin.glass ? ctl.preferred-height : 264px;
+    // The controls panel.
+    property <length> ctl-h: !Skin.glass ? ctl.preferred-height : 264px;
     property <length> art-size: max(140px, narrow
         ? min(self.width - 80px, self.height - 80px - ctl-h - 60px - (Skin.glass ? 0px : root.drop))
         : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px) - (Skin.glass ? 0px : root.drop));
@@ -682,7 +681,7 @@ component NowPlaying inherits Rectangle {
 
     TouchArea { }   // the sheet takes clicks on its backdrop
     // Room for the grab bar, or for another theme's title bar, which lies over this.
-    property <length> drop: State.phone ? 0px : Skin.glass ? 18px : Skin.top;
+    property <length> drop: Skin.glass ? 18px : Skin.top;
     Backdrop {
         stage: true;
         taken: root.panel ? 450px : 0px;
@@ -694,21 +693,21 @@ component NowPlaying inherits Rectangle {
     BassLight { cx: parent.width / 2; cy: main.y + art.y + art.height / 2; size: max(root.art-size * 2.4, min(parent.width, parent.height)); strength: 1.25; }
 
     // Its header's empty parts move the window, as the pages' title row does.
-    if !State.phone: TouchArea {
+    TouchArea {
         height: 76px;
         mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
         pointer-event(e) => {
             if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
         }
     }
-    // header (on a phone, beneath the status bar)
+    // header
     HorizontalLayout {
         // (A computer: below the window's grab bar, which stays over the full player.)
-        y: (Skin.glass || State.phone ? 16px : 12px) + State.safe-top + root.drop;
+        y: (Skin.glass ? 16px : 12px) + State.safe-top + root.drop;
         height: 44px;
         padding-left: 18px;
         // (Clear of the window's own buttons, top right.)
-        padding-right: State.phone || !Skin.glass ? 18px : State.chrome-right;
+        padding-right: !Skin.glass ? 18px : State.chrome-right;
         spacing: 10px;
         GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.chevron-down; icon-size: 20px; clicked => { State.np-expanded = false; } }
         VerticalLayout {
@@ -717,10 +716,7 @@ component NowPlaying inherits Rectangle {
             Text { text: "PLAYING FROM"; color: Skin.stage-ink == Theme.text ? Theme.text-3 : Skin.stage-ink.with-alpha(0.8); font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
             Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? State.np-service : "Liquify"; color: Skin.glass ? Theme.text : Skin.stage-ink; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
         }
-        // The mini player is a small desktop window: on a phone, an empty place
-        // keeps the title centred.
-        if !State.phone: GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
-        if State.phone: Rectangle { width: 44px; height: 44px; }
+        GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
     }
 
     main := Rectangle {
@@ -764,17 +760,14 @@ component NowPlaying inherits Rectangle {
             x: art.x; y: art.y; width: art.width; height: art.height;
             transform-scale: art.transform-scale;
             visible: rail.resting && !(root.narrow && root.panel);
-            VisualStrip { y: parent.height - self.height; height: State.phone ? 40px : 26px; }
+            VisualStrip { y: parent.height - self.height; height: 26px; }
         }
-        // controls on layered glass. On a phone: the title gets two lines, every
-        // button a touch area of 52–60 px around an icon of the same size as before,
-        // the transport spreads across the panel, the volume has a row of its own
-        // (clear of the play button) and lyrics, queue and album sit along the foot.
+        // controls on layered glass
         GlassSurface {
             x: (parent.width - self.width) / 2;
-            y: art.y + art.height * (State.np-playing ? 1 : 0.94) + (State.phone ? 22px : 26px);
+            y: art.y + art.height * (State.np-playing ? 1 : 0.94) + 26px;
             animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
-            width: min(parent.width - (State.phone ? 28px : 48px), 640px);
+            width: min(parent.width - 48px, 640px);
             height: ctl.preferred-height;
             part: Part.deck;
             // (In a narrow window lyrics or queue lie over it, and would leave its edges out.)
@@ -785,17 +778,17 @@ component NowPlaying inherits Rectangle {
             elevated: true;
             interactive: true;
             ctl := VerticalLayout {
-                padding: State.phone ? 18px : 22px;
-                padding-top: State.phone ? 14px : 18px;
-                padding-bottom: State.phone ? 6px : 16px;
-                spacing: State.phone ? 6px : 10px;
+                padding: 22px;
+                padding-top: 18px;
+                padding-bottom: 16px;
+                spacing: 10px;
                 HorizontalLayout {
-                    spacing: State.phone ? 4px : 10px;
+                    spacing: 10px;
                     VerticalLayout {
                         horizontal-stretch: 1;
                         spacing: 3px;
                         alignment: end;
-                        TickerText { lines: State.phone ? 2 : 1; text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: root.art-dir; fg: Theme.text; font-family: Theme.display-font; font-size: Skin.now.face == Face.llama ? 20px : State.phone ? 22px : 24px; font-weight: Skin.glass ? 800 : Skin.type.section-weight; letter-spacing: -0.3px; }
+                        TickerText { lines: 1; text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: root.art-dir; fg: Theme.text; font-family: Theme.display-font; font-size: Skin.now.face == Face.llama ? 20px : 24px; font-weight: Skin.glass ? 800 : Skin.type.section-weight; letter-spacing: -0.3px; }
                         artist := Tap {
                             height: artist-t.preferred-height;
                             active: State.np-has-artist;
@@ -808,8 +801,8 @@ component NowPlaying inherits Rectangle {
                         // (Else it takes half the line from the title.)
                         horizontal-stretch: 0;
                         spacing: 0px;
-                        if !State.np-youtube: ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
-                        NowHeart { y: parent.height - self.height; idle: Theme.text; size: State.phone ? 52px : 40px; icon-size: 20px; }
+                        if !State.np-youtube: ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
+                        NowHeart { y: parent.height - self.height; idle: Theme.text; size: 40px; icon-size: 20px; }
                     }
                 }
                 VerticalLayout {
@@ -829,18 +822,17 @@ component NowPlaying inherits Rectangle {
                     }
                 }
                 HorizontalLayout {
-                    alignment: State.phone ? space-between : center;
-                    spacing: State.phone ? 0px : 16px;
-                    property <length> big: State.phone ? 72px : 68px;
-                    property <length> mid: State.phone ? 60px : 52px;
-                    property <length> small: State.phone ? 52px : 40px;
+                    alignment: center;
+                    spacing: 16px;
+                    property <length> big: 68px;
+                    property <length> mid: 52px;
+                    property <length> small: 40px;
                     ToolbarButton { y: (parent.big - self.height) / 2; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: parent.small; icon-size: 20px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
                     ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.prev; size: parent.mid; icon-size: 27px; enabled: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
                     PlayButton { size: parent.big; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } }
                     ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.next; size: parent.mid; icon-size: 27px; enabled: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
                     ToolbarButton { y: (parent.big - self.height) / 2; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; size: parent.small; icon-size: 20px; active: State.repeat != "off"; dot: State.repeat != "off"; enabled: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
                 }
-                if State.phone: Rectangle { height: 8px; }
                 HorizontalLayout {
                     spacing: 10px;
                     Icon { y: (parent.height - self.height) / 2; source: Icons.volume-low; width: 16px; height: 16px; tint: Theme.text-3; }
@@ -855,20 +847,12 @@ component NowPlaying inherits Rectangle {
                         changed(v) => { State.set-volume(round(v * 100)); }
                     }
                     Icon { y: (parent.height - self.height) / 2; source: Icons.volume; width: 16px; height: 16px; tint: Theme.text-3; }
-                    if !State.phone: Rectangle { width: 8px; }
-                    if !State.phone: ToolbarButton { label: "Lyrics"; y: (parent.height - self.height) / 2; icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
-                    if !State.phone: ToolbarButton { label: "Queue"; y: (parent.height - self.height) / 2; icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
-                    if !State.phone: ToolbarButton { label: Jam.active ? "Jam (on)" : "Jam"; y: (parent.height - self.height) / 2; icon: Icons.people; size: 36px; icon-size: 18px; active: Jam.active; dot: Jam.active; clicked => { Jam.show(); } }
-                    if !State.phone: ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; y: (parent.height - self.height) / 2; icon: Icons.moon; size: 36px; icon-size: 18px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
-                    if !State.phone && State.np-has-album: ToolbarButton { label: "Album"; y: (parent.height - self.height) / 2; icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
-                }
-                if State.phone: HorizontalLayout {
-                    alignment: space-around;
-                    ToolbarButton { label: "Lyrics"; icon: Icons.lyrics; size: 52px; icon-size: 19px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.haptic(0); State.set-panel("lyrics"); } }
-                    ToolbarButton { label: "Queue"; icon: Icons.queue; size: 52px; icon-size: 19px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.haptic(0); State.set-panel("queue"); } }
-                    ToolbarButton { label: Jam.active ? "Jam (on)" : "Jam"; icon: Icons.people; size: 52px; icon-size: 19px; active: Jam.active; dot: Jam.active; clicked => { State.haptic(0); Jam.show(); } }
-                    ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; icon: Icons.moon; size: 52px; icon-size: 19px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
-                    if State.np-has-album: ToolbarButton { label: "Album"; icon: Icons.album; size: 52px; icon-size: 19px; clicked => { State.np-expanded = false; State.open-np-album(); } }
+                    Rectangle { width: 8px; }
+                    ToolbarButton { label: "Lyrics"; y: (parent.height - self.height) / 2; icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
+                    ToolbarButton { label: "Queue"; y: (parent.height - self.height) / 2; icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
+                    ToolbarButton { label: Jam.active ? "Jam (on)" : "Jam"; y: (parent.height - self.height) / 2; icon: Icons.people; size: 36px; icon-size: 18px; active: Jam.active; dot: Jam.active; clicked => { Jam.show(); } }
+                    ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; y: (parent.height - self.height) / 2; icon: Icons.moon; size: 36px; icon-size: 18px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
+                    if State.np-has-album: ToolbarButton { label: "Album"; y: (parent.height - self.height) / 2; icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
                 }
             }
         }

@@ -140,6 +140,11 @@ pub struct Settings {
     pub free_web_player: bool,
     /// Pause playback when the system goes to sleep.
     pub pause_on_sleep: bool,
+    /// The phone's graphics chip can't draw see-through glass at the screen's pace: found out
+    /// once (android.rs), or chosen in Settings. None: not looked at yet.
+    pub lite_glass: Option<bool>,
+    /// Snow was turned off on phones once, with 0.8's calmer look (see android.rs).
+    pub phone_calm: bool,
     /// Accessibility: no backdrop blur, more opaque glass (also lighter on the GPU).
     pub reduce_transparency: bool,
     /// Accessibility: no springs or slides; changes happen instantly.
@@ -249,6 +254,8 @@ impl Default for Settings {
             phone_idle_30: cfg!(target_os = "android"),
             free_web_player: false,
             pause_on_sleep: true,
+            lite_glass: None,
+            phone_calm: cfg!(target_os = "android"),
             reduce_transparency: false,
             reduce_motion: false,
             // It redraws the whole window with the beat: on a phone that is heat and
@@ -257,7 +264,8 @@ impl Default for Settings {
             visual: 1,
             frozen_theme: true,
             theme: String::new(),
-            snowfall: true,
+            // (It redraws the whole screen all the time: a phone's battery.)
+            snowfall: !cfg!(target_os = "android"),
             hearts_to: String::new(),
             tune_best: 0,
             appearance: 0,

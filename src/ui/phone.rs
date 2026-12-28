@@ -26,10 +26,18 @@ pub(super) fn playing(c: &mut Ctx) {
         menu_entry("np:jam", if ui.global::<Jam>().get_active() { "Your Jam" } else { "Listen together (Jam)" }, ic.get_people(), false),
         menu_entry("np:sound", "Equalizer and effects", ic.get_bars(), false),
     ];
-    // (Before the ways out of Liquify.)
-    let at = e.iter().position(|m| m.id.starts_with("open-") || m.id == "youtube-music").unwrap_or(e.len());
-    e.splice(at..at, own);
+    e.extend(own);
+    e.sort_by_key(|m| rank(&m.id));
     s.set_menu_entries(ModelRc::new(VecModel::from(e)));
+}
+
+/// Where an entry stands in a phone's sheet: what's asked for most first; what leaves Liquify
+/// or takes something away last.
+pub(super) fn rank(id: &str) -> usize {
+    const ORDER: [&str; 17] = [
+        "next", "queue", "add-spotify", "add-local", "np:sleep", "album", "artist", "radio", "download", "mp3", "np:sound", "np:jam", "heart", "open-web", "open-youtube", "open-soundcloud", "youtube-music",
+    ];
+    ORDER.iter().position(|o| *o == id).unwrap_or(ORDER.len())
 }
 
 /// The open list's: everything its page has no button for.
@@ -125,6 +133,20 @@ pub(super) fn pick(c: &mut Ctx, id: &str) -> bool {
         },
     }
     true
+}
+
+/// How long this phone's graphics chip took for a frame with see-through glass on it, against
+/// the time a frame has (android.rs asks once). Too slow: glass is only its rim from now on.
+#[cfg(target_os = "android")]
+pub(crate) fn glass_took(ms: f64, frame: f64) {
+    super::on(move |c| {
+        let slow = ms > frame * 0.85;
+        log::info!("see-through glass takes {ms:.1} of a frame's {frame:.1} ms: {}", if slow { "rim glass from now on" } else { "fine" });
+        super::actions::update_settings(c, |s| s.lite_glass = Some(slow));
+        if let Some(ui) = c.ui() {
+            ui.global::<State>().set_lite_glass(slow);
+        }
+    });
 }
 
 /// The three places of a phone's dock, each with what lies in it: the way back from any of

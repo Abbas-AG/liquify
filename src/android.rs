@@ -153,10 +153,18 @@ const FALLBACK_FONTS: [&str; 10] = [
     "NotoSansGeorgian-VF.ttf",
 ];
 
-/// GPU time per frame, measured on the GPU's own clock (EXT_disjoint_timer_query), for
-/// tuning: on with `adb shell setprop debug.liquify.gputime 1` before Liquify starts; it
-/// logs the distribution every 120 frames. Off, it costs nothing.
+/// GPU time per frame: on the GPU's own clock (EXT_disjoint_timer_query), or for a driver
+/// without one, waiting for it. Asked for once on each phone (`GLASS_FRAMES`), and for tuning
+/// with `adb shell setprop debug.liquify.gputime 1` before Liquify starts, which logs the
+/// distribution every 120 frames. Off, it costs nothing.
 struct GpuTimer {
+    clock: Option<GpuClock>,
+    finish: unsafe extern "C" fn(),
+    begun: std::time::Instant,
+    ms: Vec<f64>,
+}
+
+struct GpuClock {
     generate: unsafe extern "C" fn(i32, *mut u32),
     begin: unsafe extern "C" fn(u32, u32),
     end: unsafe extern "C" fn(u32),
@@ -165,13 +173,17 @@ struct GpuTimer {
     /// Queries in flight (the GPU answers a few frames later), oldest first.
     pending: std::collections::VecDeque<u32>,
     free: Vec<u32>,
-    ms: Vec<f64>,
 }
+
+/// Frames with real glass timed before deciding whether this phone keeps it (the first ones
+/// prepare shaders and textures, so the middle one counts).
+const GLASS_FRAMES: usize = 60;
 
 impl GpuTimer {
     const TIME_ELAPSED: u32 = 0x88BF;
     const RESULT: u32 = 0x8866;
     const RESULT_AVAILABLE: u32 = 0x8867;
+    const EXTENSIONS: u32 = 0x1F03;
 
     fn new(get_proc_address: &dyn Fn(&std::ffi::CStr) -> *const std::ffi::c_void) -> Option<Self> {
         let f = |name: &std::ffi::CStr| {
@@ -179,49 +191,75 @@ impl GpuTimer {
             (!p.is_null()).then_some(p)
         };
         unsafe {
+            let get_string: unsafe extern "C" fn(u32) -> *const std::ffi::c_char = std::mem::transmute(f(c"glGetString")?);
+            let all = get_string(Self::EXTENSIONS);
+            let has = !all.is_null() && std::ffi::CStr::from_ptr(all).to_string_lossy().contains("GL_EXT_disjoint_timer_query");
+            let clock = || {
+                Some(GpuClock {
+                    generate: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glGenQueriesEXT")?),
+                    begin: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glBeginQueryEXT")?),
+                    end: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glEndQueryEXT")?),
+                    get_u32: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glGetQueryObjectuivEXT")?),
+                    get_u64: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glGetQueryObjectui64vEXT")?),
+                    pending: Default::default(),
+                    free: vec![],
+                })
+            };
             Some(Self {
-                generate: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glGenQueriesEXT")?),
-                begin: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glBeginQueryEXT")?),
-                end: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glEndQueryEXT")?),
-                get_u32: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glGetQueryObjectuivEXT")?),
-                get_u64: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glGetQueryObjectui64vEXT")?),
-                pending: Default::default(),
-                free: vec![],
+                clock: has.then(clock).flatten(),
+                finish: std::mem::transmute::<*const std::ffi::c_void, _>(f(c"glFinish")?),
+                begun: std::time::Instant::now(),
                 ms: vec![],
             })
         }
     }
 
     fn begin_frame(&mut self) {
-        let id = self.free.pop().unwrap_or_else(|| {
+        let Some(c) = &mut self.clock else {
+            unsafe { (self.finish)() };
+            self.begun = std::time::Instant::now();
+            return;
+        };
+        let id = c.free.pop().unwrap_or_else(|| {
             let mut id = 0;
-            unsafe { (self.generate)(1, &mut id) };
+            unsafe { (c.generate)(1, &mut id) };
             id
         });
-        unsafe { (self.begin)(Self::TIME_ELAPSED, id) };
-        self.pending.push_back(id);
+        unsafe { (c.begin)(Self::TIME_ELAPSED, id) };
+        c.pending.push_back(id);
     }
 
     fn end_frame(&mut self) {
-        unsafe { (self.end)(Self::TIME_ELAPSED) };
-        while let Some(&id) = self.pending.front() {
+        let Some(c) = &mut self.clock else {
+            unsafe { (self.finish)() };
+            self.ms.push(self.begun.elapsed().as_secs_f64() * 1e3);
+            return;
+        };
+        unsafe { (c.end)(Self::TIME_ELAPSED) };
+        while let Some(&id) = c.pending.front() {
             let mut ready = 0;
-            unsafe { (self.get_u32)(id, Self::RESULT_AVAILABLE, &mut ready) };
+            unsafe { (c.get_u32)(id, Self::RESULT_AVAILABLE, &mut ready) };
             if ready == 0 {
                 break;
             }
             let mut ns = 0u64;
-            unsafe { (self.get_u64)(id, Self::RESULT, &mut ns) };
-            self.pending.pop_front();
-            self.free.push(id);
+            unsafe { (c.get_u64)(id, Self::RESULT, &mut ns) };
+            c.pending.pop_front();
+            c.free.push(id);
             self.ms.push(ns as f64 / 1e6);
         }
-        if self.ms.len() >= 120 {
-            let mut v = std::mem::take(&mut self.ms);
-            v.sort_by(|a, b| a.total_cmp(b));
-            let p = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
-            log::info!("GPU per frame: p50 {:.2} p90 {:.2} max {:.2} ms ({} frames)", p(0.5), p(0.9), v[v.len() - 1], v.len());
+    }
+
+    /// (middle, 90th of 100, longest) of the frames so far, once there are `n`; then it
+    /// starts again.
+    fn took(&mut self, n: usize) -> Option<(f64, f64, f64)> {
+        if self.ms.len() < n {
+            return None;
         }
+        let mut v = std::mem::take(&mut self.ms);
+        v.sort_by(|a, b| a.total_cmp(b));
+        let p = |q: f64| v[((v.len() - 1) as f64 * q).round() as usize];
+        Some((p(0.5), p(0.9), v[v.len() - 1]))
     }
 }
 
@@ -367,6 +405,12 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         settings.phone_idle_30 = true;
         let _ = config::save_settings(&settings);
     }
+    // Once: 0.8's phone is still when nothing moves; snow is there for whoever turns it on.
+    if !settings.phone_calm {
+        settings.snowfall = false;
+        settings.phone_calm = true;
+        let _ = config::save_settings(&settings);
+    }
     let library = Arc::new(Mutex::new(Library::open(&config::data_dir().join("library.sqlite3"))?));
     let spotify = Arc::new(Spotify::new());
     let art = Arc::new(ArtCache::new(spotify.http().clone(), config::cache_dir().join("art")));
@@ -450,20 +494,40 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
 
     let mut first = true;
     let measure_gpu = property("debug.liquify.gputime").is_some_and(|v| v == "1");
+    // (Another theme draws no glass; Reduce transparency none either.)
+    let mut trial = settings.lite_glass.is_none() && !settings.reduce_transparency && settings.theme.is_empty();
     let mut gpu: Option<GpuTimer> = None;
+    if measure_gpu {
+        // TUNING: which parts aren't drawn (State.lab).
+        thread_local!(static LAB: slint::Timer = slint::Timer::default());
+        LAB.with(|t| t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(400), || crate::ui::set_lab(property("debug.liquify.lab").and_then(|v| v.trim().parse().ok()).unwrap_or(0))));
+    }
     let _ = window.window().set_rendering_notifier(move |state, api| {
-        if measure_gpu
+        if (measure_gpu || trial)
             && matches!(state, slint::RenderingState::RenderingSetup)
             && let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api
         {
             gpu = GpuTimer::new(get_proc_address);
-            log::info!("GPU timing {}", if gpu.is_some() { "on" } else { "unavailable" });
+            log::info!("GPU timing {}", gpu.as_ref().map_or("unavailable", |g| if g.clock.is_some() { "on its own clock" } else { "by waiting for it" }));
         }
         if let Some(g) = gpu.as_mut() {
             match state {
                 slint::RenderingState::BeforeRendering => g.begin_frame(),
-                slint::RenderingState::AfterRendering => g.end_frame(),
+                slint::RenderingState::AfterRendering => {
+                    g.end_frame();
+                    if trial {
+                        if let Some((ms, ..)) = g.took(GLASS_FRAMES) {
+                            trial = false;
+                            crate::ui::phone::glass_took(ms, i_slint_backend_android_activity::frame_period_ms().unwrap_or(16.7));
+                        }
+                    } else if let Some((p50, p90, max)) = g.took(120) {
+                        log::info!("GPU per frame: p50 {p50:.2} p90 {p90:.2} max {max:.2} ms");
+                    }
+                }
                 _ => {}
+            }
+            if !measure_gpu && !trial {
+                gpu = None;
             }
         }
         if first && matches!(state, slint::RenderingState::AfterRendering) {

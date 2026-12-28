@@ -99,7 +99,11 @@ export component GlassMaterial inherits Rectangle {
     // On a touch screen (a phone's tiled GPU), Clear glass is rim glass (5):
     // the same rim, light and tint without reading what's beneath, which
     // would cost a copy of the whole frame each (see vendor/femtovg glass.rs).
-    glass-material: State.reduce-transparency || !Skin.glass ? 0 : State.touch && material == 1 ? 5 : material;
+    // A phone too slow for the real thing (`lite-glass`: src/ui/phone.rs) has all of it as rim
+    // glass, over a solid body.
+    property <bool> tinted: root.tint.to-hsv().alpha > 0;
+    property <bool> solid: State.lite-glass && root.material == 2 && !root.tinted && !State.reduce-transparency && Skin.glass;
+    glass-material: State.reduce-transparency || !Skin.glass || root.solid ? 0 : (State.touch && root.material == 1) || (State.lite-glass && root.material == 2) ? 5 : root.material;
     glass-dark: Theme.dark;
     // The bass visualizer: with each beat the glass swells a little wider than
     // tall and its lens bends the light more, then settles (State.bass rises
@@ -130,11 +134,19 @@ export component GlassMaterial inherits Rectangle {
     glass-glow-x: gx;
     glass-glow-y: gy;
     // Reduce Transparency: an opaque body with a hairline instead.
-    background: !State.reduce-transparency || !Skin.glass ? transparent : tint.to-hsv().alpha > 0 ? tint : material == 1 ? Theme.solid-2 : Theme.solid;
+    background: root.solid ? Theme.solid : !State.reduce-transparency || !Skin.glass ? transparent : root.tinted ? tint : material == 1 ? Theme.solid-2 : Theme.solid;
     border-width: State.reduce-transparency && Skin.glass ? 1px : 0px;
     border-color: Theme.separator;
     // Invisible glass draws nothing (its pass would still run otherwise).
     visible: self.opacity > 0.001;
+    if root.solid: Rectangle {
+        border-radius: root.radius;
+        glass-material: 5;
+        glass-dark: Theme.dark;
+        glass-specular: root.glass-specular;
+        glass-light-angle: root.glass-light-angle;
+        glass-refraction: root.refraction;
+    }
     if !Skin.glass: PlateView { plate: Skin.plate(root.part); radius: Skin.corner(root.part, min(root.width, root.height)); down: root.down; }
 }
 
@@ -1184,6 +1196,7 @@ export component GlassField inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
     in property <image> icon;
+    in property <bool> flat: State.phone && Skin.glass;     // (On a phone's page there's nothing to see through it.)
     out property <bool> focused: input.has-focus;
     callback edited(string);
     callback accepted(string);
@@ -1194,7 +1207,8 @@ export component GlassField inherits Rectangle {
     height: 48px;
     property <float> focus-t: input.has-focus ? 1 : 0;
     animate focus-t { duration: input.has-focus ? Motion.press : Motion.release; easing: spring(0.3); }
-    GlassSurface {
+    if root.flat: Rectangle { border-radius: 14px; background: Theme.fill-2; }
+    if !root.flat: GlassSurface {
         material: 2;
         part: Part.well;
         radius: root.height / 2;
@@ -1215,7 +1229,7 @@ export component GlassField inherits Rectangle {
         if self.foot: Rectangle { y: parent.height - 2px; height: 2px; background: Theme.accent; }
     }
     if Skin.glass: Rectangle {
-        border-radius: root.height / 2;
+        border-radius: root.flat ? 14px : root.height / 2;
         border-width: 1.5px;
         border-color: Theme.accent.with-alpha(0.75 * root.focus-t);
     }

@@ -130,6 +130,12 @@ pub(crate) fn call_volume_hook(v: f32) {
     });
 }
 
+/// Liquify patch: the time between two of the screen's frames, as measured (None before two came).
+pub fn frame_period_ms() -> Option<f64> {
+    let ns = vsync::VSYNC_PERIOD_NS.load(std::sync::atomic::Ordering::Acquire);
+    (ns > 0).then_some(ns as f64 / 1e6)
+}
+
 /// Liquify patch: the phone's media volume (0…1), None before the window is up. UI thread.
 pub fn media_volume() -> Option<f32> {
     CURRENT_WINDOW.with(|w| w.borrow().upgrade().and_then(|w| w.java_helper.media_volume().ok()))
