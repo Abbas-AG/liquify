@@ -368,7 +368,7 @@ fn media_path(t: &Track) -> PathBuf {
 /// `path` is `t`'s file: a YouTube Music song's by its video, wherever it is (a download made
 /// or removed meanwhile moves it, and the song playing was taken for another one).
 fn plays_from(t: &Track, path: &Path) -> bool {
-    media_path(t) == path || (!t.is_local() && youtube::is_audio_file(path) && youtube::id_of(t).is_some_and(|id| path.file_stem().is_some_and(|s| *s == *id)))
+    media_path(t) == path || (!t.is_local() && youtube::is_audio_file(path) && youtube::id_of(t).is_some_and(|id| youtube::song_in(path) == Some(&id)))
 }
 
 /// Where `target` (a song's ID, or one Spotify plays it under) is in `tracks`.
@@ -1076,7 +1076,7 @@ impl Player {
             if me.inner.lock().queue.peek_next().is_none_or(|n| n.uri != t.uri) {
                 return;
             }
-            match me.youtube.song_audio(&t, None).await.and_then(|p| p.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))) {
+            match me.youtube.song_audio(&t, Some(youtube::AS_NEXT)).await.and_then(|p| p.ok_or_else(|| anyhow!("YouTube Music doesn't have it"))) {
                 Ok(p) => {
                     let after = {
                         let g = me.inner.lock();
@@ -2648,7 +2648,7 @@ impl Player {
 
     pub async fn play(&self) -> Result<()> {
         match self.source() {
-            Source::Local if self.inner.lock().np.restored => {
+            Source::Local if self.inner.lock().np.restored || self.gone() => {
                 // The song shown since the start: it goes on where it stopped.
                 let (t, pos) = {
                     let mut g = self.inner.lock();
@@ -2730,6 +2730,12 @@ impl Player {
             }
             Source::None => Err(anyhow!("Pick something to play")),
         }
+    }
+
+    /// The song paused was still downloading, and that was given up meanwhile.
+    fn gone(&self) -> bool {
+        let playing = self.now().playing;
+        self.local.state().path.is_some_and(|p| !playing && youtube::is_audio_file(&p) && !p.exists() && !youtube::downloading(&p))
     }
 
     pub async fn pause(&self) -> Result<()> {
@@ -2893,17 +2899,25 @@ impl Player {
         self.publish();
         match self.source() {
             Source::Local => {
-                // A YouTube Music song still downloading plays from its start only: the
-                // seek waits until it's all in (usually well under a second).
-                let id = self.inner.lock().queue.current().and_then(youtube::id_of);
-                if let Some(id) = id.filter(|id| youtube::downloading(&youtube::audio_path(id))) {
-                    let me = self.clone();
-                    tokio::spawn(async move {
-                        // (Still that song: the next one isn't moved.)
-                        if me.youtube.audio_file(&id).await.is_ok() && me.source() == Source::Local && me.inner.lock().queue.current().and_then(youtube::id_of) == Some(id) {
-                            me.local.seek(ms);
-                        }
-                    });
+                // A streamed song that isn't all in yet starts again there, as soon as it's in
+                // up to that place (one asked for this moment too: its seek was lost).
+                let (song, on, fresh) = {
+                    let g = self.inner.lock();
+                    (g.queue.current().cloned(), g.np.playing, g.loading && !g.resuming)
+                };
+                if let Some(t) = song.as_ref().filter(|t| on && !t.is_local() && !media_path(t).exists()) {
+                    self.load_own_from(t, ms.max(1));
+                    if fresh {
+                        // (Its first start still: it counts as played.)
+                        self.inner.lock().resuming = false;
+                    }
+                    return Ok(());
+                }
+                // (Paused: Play goes on from there.)
+                if song.is_some_and(|t| !t.is_local() && !media_path(&t).exists()) {
+                    let mut g = self.inner.lock();
+                    g.np.restored = true;
+                    g.np.buffering = false;
                     return Ok(());
                 }
                 self.local.seek(ms);
@@ -3404,6 +3418,86 @@ mod tests {
         assert_eq!(faults, 0);
     }
 
+    /// A restless listener, in a sealed sound box: anything pressed at any moment, and after each
+    /// burst what's shown is what plays. LIQUIFY_TEST_LIST, LIQUIFY_TEST_SEED, LIQUIFY_TEST_SECS.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn anything_pressed_at_any_moment() {
+        use rand::{Rng, SeedableRng};
+        use std::time::Duration;
+        assert!(std::fs::read_dir("/dev/snd").map_or(true, |mut d| d.next().is_none()), "only in the sealed sound box");
+        let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("liquify=info")).format_timestamp_millis().try_init();
+        let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let q: SavedQueue = serde_json::from_slice(&std::fs::read(std::env::var("LIQUIFY_TEST_LIST").unwrap()).unwrap()).unwrap();
+        let (p, _np, mut notices) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+        p.youtube_all.store(true, std::sync::atomic::Ordering::Relaxed);
+        if let Ok(m) = std::env::var("LIQUIFY_TEST_MATCHES") {
+            youtube::pretend_matched(&std::fs::read(m).unwrap());
+        }
+        let mut rng = rand::rngs::StdRng::seed_from_u64(env("LIQUIFY_TEST_SEED", 1));
+        // A few songs over and over (they're soon all here: the races are what's looked for).
+        let at = rng.random_range(0..q.list.len().saturating_sub(12).max(1));
+        let songs: Vec<Track> = q.list.iter().skip(at).take(12).cloned().collect();
+        let (began, mut bursts, mut bad) = (Instant::now(), 0, vec![]);
+        p.play_list(songs.clone(), 0, None).await.unwrap();
+        while began.elapsed().as_secs() < env("LIQUIFY_TEST_SECS", 50) {
+            let mut done = vec![];
+            for _ in 0..rng.random_range(1..7) {
+                let dur = p.now().duration_ms.max(20_000);
+                let what = rng.random_range(0..15);
+                let r = match what {
+                    0..3 => { done.push("next".into()); p.next().await }
+                    3 | 4 => { done.push("prev".into()); p.prev().await }
+                    5 | 6 => { let to = rng.random_range(0..dur - 8_000); done.push(format!("seek {to}")); p.seek(to).await }
+                    7 | 8 => { done.push("toggle".into()); p.toggle().await }
+                    9 => { let i = rng.random_range(0..songs.len()); done.push(format!("song {i}")); p.play_index(songs.clone(), i, None).await }
+                    10 => { let on = rng.random(); done.push(format!("shuffle {on}")); p.set_shuffle(on).await }
+                    11 => { let s = rng.random_range(0..3u64) * 6; done.push(format!("crossfade {s}")); p.set_crossfade((s > 0).then(|| Duration::from_secs(s))); Ok(()) }
+                    12 => { done.push("near the end".into()); p.seek(dur - 9_000).await }
+                    13 => { let i = rng.random_range(0..songs.len()); done.push(format!("play next {i}")); p.play_next(songs[i].clone(), None); Ok(()) }
+                    _ => { let d = if rng.random() { 1 } else { -1 }; done.push(format!("swipe {d}")); p.swipe(d).await }
+                };
+                if let Err(e) = r {
+                    done.push(format!("({e:#})"));
+                }
+                tokio::time::sleep(Duration::from_millis([0, 5, 40, 150, 400, 1200][rng.random_range(0..6)])).await;
+            }
+            bursts += 1;
+            // Left alone it comes to rest: what's shown plays (or is paused), and gets on.
+            let (at, mut state) = (Instant::now(), String::new());
+            let fine = loop {
+                let (n, e, pos) = (p.now(), p.local.state(), p.local.position());
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let (n2, pos2) = (p.now(), p.local.position());
+                let same = p.inner.lock().queue.current().is_some_and(|t| t.uri == n.target && e.path.as_ref().is_some_and(|f| plays_from(t, f)));
+                let moves = pos2 > pos + 150 && pos2 < pos + 1500;
+                let told = n2.position_now().abs_diff(pos2) < 600;
+                if n.target == n2.target && same && e.playing == n.playing && !n2.buffering && moves == n.playing && told {
+                    break true;
+                }
+                state = format!("shows {} playing {} buffering {} at {}; engine {:?} playing {} at {pos} then {pos2}; same {same} told {told}", n2.title, n2.playing, n2.buffering, n2.position_now(), e.path.and_then(|p| p.file_name().map(|f| f.to_owned())), e.playing);
+                if at.elapsed().as_secs() > 12 {
+                    break false;
+                }
+            };
+            if !fine {
+                println!("BAD after {done:?}: {state}");
+                bad.push(done);
+            }
+            // (Paused: on again, so the next burst has something to disturb.)
+            if !p.now().playing {
+                let _ = p.play().await;
+            }
+        }
+        println!("{bursts} bursts, {} bad", bad.len());
+        while let Ok(n) = notices.try_recv() {
+            if let Notice::Error(m) | Notice::Info(m) = n {
+                println!("said: {m}");
+            }
+        }
+        assert!(bad.is_empty());
+    }
+
     /// Real songs over the real network, in a sealed sound box: how soon each is heard, and
     /// that none goes back, stands still or is given up. LIQUIFY_TEST_LIST=<queue.json>,
     /// LIQUIFY_TEST_KBPS (a slow network), LIQUIFY_TEST_COUNT, LIQUIFY_TEST_HOLD (s a song).
@@ -3426,13 +3520,20 @@ mod tests {
             let i = (env("LIQUIFY_TEST_SEED", 0) as usize + k * 37) % q.list.len();
             let t = q.list[i].clone();
             output::LONGEST.store(0, std::sync::atomic::Ordering::Relaxed);
-            let at = Instant::now();
+            let mut at = Instant::now();
             p.play_index(q.list.clone(), i, None).await.unwrap();
+            // LIQUIFY_TEST_SEEK (ms), LIQUIFY_TEST_AFTER (ms): a seek there, that soon after.
+            let seek = env("LIQUIFY_TEST_SEEK", 0);
+            if seek > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(env("LIQUIFY_TEST_AFTER", 0))).await;
+                at = Instant::now();
+                p.seek(seek).await.unwrap();
+            }
             let (mut heard, mut last, mut back, mut still, mut moved, mut traced) = (None, 0, 0, std::time::Duration::ZERO, Instant::now(), 0);
             while heard.is_none_or(|h: Instant| h.elapsed() < hold) && at.elapsed() < hold + std::time::Duration::from_secs(25) {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 let pos = p.local.position();
-                if p.now().target != t.uri || pos == 0 && heard.is_none() {
+                if p.now().target != t.uri || (pos == 0 || pos < seek) && heard.is_none() {
                     continue;
                 }
                 if heard.is_none() {

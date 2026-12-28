@@ -80,7 +80,6 @@ pub type Listener = Arc<dyn Fn(LocalEvent) + Send + Sync>;
 #[derive(Clone)]
 pub struct LocalAudio {
     tx: Sender<Cmd>,
-    #[cfg_attr(not(test), allow(dead_code))]
     state: Arc<Mutex<LocalState>>,
 }
 
@@ -182,10 +181,11 @@ impl<S: Source> Source for Guard<S> {
     }
 }
 
-/// `o`'s song from `ms` in, decoded ahead of its sound, and where it starts (0 when it can't
-/// be sought).
+/// `o`'s song from `ms` in, decoded ahead of its sound, and where it starts (its file's start
+/// when it can't be sought).
 fn stream(path: &Path, mut o: Opened, ms: u64) -> (super::dsp::FxSource<Ahead>, u64) {
-    let ms = if ms > 0 && o.dec.try_seek(Duration::from_millis(ms)).is_ok() { ms } else { 0 };
+    let first = crate::core::youtube::begins_at(path);
+    let ms = if ms > first && o.dec.try_seek(Duration::from_millis(ms - first)).is_ok() { ms } else { first };
     let song = Ahead::new(o.dec, crate::core::youtube::is_audio_file(path));
     let silent = song.silent();
     (super::dsp::FxSource::new(song).from(ms, silent), ms)
@@ -199,8 +199,8 @@ struct Opened {
 }
 
 fn open_file(path: &Path) -> Result<Opened, String> {
-    // A YouTube Music song still downloading plays from what's in, as it comes in (from
-    // its start only: it can seek once it's all there).
+    // A YouTube Music song still downloading plays from what's in, as it comes in (it can
+    // only jump ahead, and right after it's opened: see `stream`).
     let (media, len, seekable): (Box<dyn Media>, u64, bool) = match crate::core::youtube::growing(path) {
         Some((g, len)) => (Box::new(g), len, false),
         None => {
@@ -250,7 +250,6 @@ impl LocalAudio {
         Self { tx, state }
     }
 
-    #[cfg(test)]
     pub fn state(&self) -> LocalState {
         self.state.lock().clone()
     }
@@ -791,8 +790,8 @@ impl Engine {
                     self.state.lock().playing = false;
                 }
                 Some(Cmd::Seek(ms)) => {
-                    // (Opened again there: see `start_as`. One still downloading can't seek;
-                    // the controller waits for all of it first.)
+                    // (Opened again there: see `start_as`. For one still downloading the
+                    // controller loads it anew.)
                     if self.put_down {
                         self.state.lock().position_ms = ms;
                         self.emit(LocalEvent::Position(ms));
@@ -871,6 +870,47 @@ pub(super) mod tests {
         let mut g = Guard { dec: Bad(0), broken: false };
         assert_eq!(g.by_ref().count(), 3);
         assert_eq!((g.next(), g.current_span_len()), (None, Some(0)));
+    }
+
+    /// A song still downloading goes on from its middle with the same sound as its whole file.
+    #[tokio::test]
+    #[ignore = "network"]
+    async fn a_growing_song_jumps_ahead() {
+        crate::install_crypto_provider();
+        let yt = crate::core::youtube::YouTube::new();
+        for id in ["fJ9rUzIMcZQ", "sc.19087066"] {
+            let path = yt.audio_file(id).await.unwrap();
+            for ms in [5_000, 63_210, 200_000] {
+                let heard = |growing: bool| {
+                    crate::core::youtube::pretend_growing(&path, growing);
+                    let at = Instant::now();
+                    let mut o = open_file(&path).unwrap();
+                    let from = if o.dec.try_seek(Duration::from_millis(ms)).is_ok() { ms } else { 0 };
+                    let sound: Vec<f32> = o.dec.take(96_000).collect();
+                    crate::core::youtube::pretend_growing(&path, false);
+                    (from, at.elapsed().as_millis(), sound)
+                };
+                let (whole, growing) = (heard(false), heard(true));
+                let off = whole.2.iter().zip(&growing.2).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+                println!("{id} from {ms}: whole {} in {} ms, growing {} in {} ms, apart {off}", whole.0, whole.1, growing.0, growing.1);
+                assert_eq!((growing.0, growing.2.len()), (ms, 96_000));
+                assert!(off < 0.001);
+                // Fetched from there on, it's the same place too, to the sample.
+                let part = yt.audio_past(id, ms.max(20_000)).await.unwrap();
+                let sound = |path: &Path| {
+                    let mut o = open_file(path).unwrap();
+                    let first = crate::core::youtube::begins_at(path);
+                    o.dec.try_seek(Duration::from_millis(ms.max(20_000) - first)).unwrap();
+                    (first, o.duration_ms, o.dec.skip(8192).take(96_000).collect::<Vec<f32>>())
+                };
+                let (a, b) = (sound(&path), sound(&part));
+                let apart = |by: usize| a.2.iter().skip(by).zip(&b.2).step_by(7).map(|(x, y)| (x - y).abs()).sum::<f32>();
+                let apart_back = |by: usize| b.2.iter().skip(by).zip(&a.2).step_by(7).map(|(x, y)| (x - y).abs()).sum::<f32>();
+                let best = (0..6000).step_by(2).map(|by| (apart(by), by as i64 / 2)).chain((0..6000).step_by(2).map(|by| (apart_back(by), -(by as i64) / 2))).min_by(|x, y| x.0.total_cmp(&y.0)).unwrap();
+                println!("{id} fetched from {} ms: long {} and {} ms, {} frames off (apart {})", b.0, a.1, b.1, best.1, best.0);
+                assert!(best.1.abs() <= 2200 && best.0 < 5.0 && a.1.abs_diff(b.1) < 200);
+            }
+        }
     }
 
     /// `LIQUIFY_TEST_SONGS=<folder of songs> cargo test --release -- --ignored --nocapture songs_decode`:

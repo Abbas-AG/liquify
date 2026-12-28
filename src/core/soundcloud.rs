@@ -50,6 +50,8 @@ pub fn is_protected(id: &str) -> bool {
 pub struct Audio {
     pub init: String,
     pub pieces: Vec<String>,
+    /// Where each piece starts in the song (ms).
+    pub starts: Vec<u64>,
     pub duration_ms: u64,
 }
 
@@ -356,8 +358,8 @@ async fn audio_in(http: &reqwest::Client, id: &str, v: &Value) -> Result<Audio> 
     if !r.status().is_success() {
         bail!("SoundCloud's audio answered {}", r.status());
     }
-    let (init, pieces) = playlist_of(list, &r.text().await.map_err(away)?).ok_or_else(|| anyhow!("SoundCloud sent audio Liquify can't read"))?;
-    Ok(Audio { init, pieces, duration_ms: v["full_duration"].as_u64().or(v["duration"].as_u64()).unwrap_or(0) })
+    let (init, pieces, starts) = playlist_of(list, &r.text().await.map_err(away)?).ok_or_else(|| anyhow!("SoundCloud sent audio Liquify can't read"))?;
+    Ok(Audio { init, pieces, starts, duration_ms: v["full_duration"].as_u64().or(v["duration"].as_u64()).unwrap_or(0) })
 }
 
 /// Looks `id`'s audio up ahead of a click on it.
@@ -373,7 +375,7 @@ pub async fn look_ahead(http: &reqwest::Client, id: &str) {
 }
 
 /// An HLS list's header and pieces, as whole addresses.
-fn playlist_of(base: &str, m3u8: &str) -> Option<(String, Vec<String>)> {
+fn playlist_of(base: &str, m3u8: &str) -> Option<(String, Vec<String>, Vec<u64>)> {
     let base = url::Url::parse(base).ok()?;
     let full = |u: &str| base.join(u).ok().map(String::from);
     // (A key would mean encrypted pieces, whatever the list was said to be.)
@@ -382,7 +384,17 @@ fn playlist_of(base: &str, m3u8: &str) -> Option<(String, Vec<String>)> {
     }
     let init = m3u8.lines().find_map(|l| l.strip_prefix("#EXT-X-MAP:")?.split_once("URI=\"")?.1.split('"').next())?;
     let pieces: Vec<String> = m3u8.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(full).collect();
-    (!pieces.is_empty()).then_some((full(init)?, pieces))
+    let mut at = 0.0;
+    let mut starts = vec![];
+    for secs in m3u8.lines().filter_map(|l| l.strip_prefix("#EXTINF:")?.split(',').next()?.trim().parse::<f64>().ok()) {
+        starts.push((at * 1000.0) as u64);
+        at += secs;
+    }
+    // (Not said for each: it's only played from its start.)
+    if starts.len() != pieces.len() {
+        starts = vec![0; pieces.len()];
+    }
+    (!pieces.is_empty()).then_some((full(init)?, pieces, starts))
 }
 
 /// One piece of a song's audio, whole.
@@ -457,7 +469,8 @@ mod tests {
     #[test]
     fn a_playlist_is_its_header_and_pieces() {
         let m = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4?a=1\"\n#EXTINF:10.0,\nhttps://c.example/1\n#EXTINF:3.0,\n2.m4s\n";
-        let (init, p) = playlist_of("https://b.example/x/list.m3u8", m).unwrap();
+        let (init, p, starts) = playlist_of("https://b.example/x/list.m3u8", m).unwrap();
+        assert_eq!(starts, [0, 10_000]);
         assert_eq!((init.as_str(), p), ("https://b.example/x/init.mp4?a=1", vec!["https://c.example/1".to_string(), "https://b.example/x/2.m4s".into()]));
         assert!(playlist_of("https://b.example/", "#EXT-X-KEY:METHOD=SAMPLE-AES\n#EXT-X-MAP:URI=\"i\"\n1").is_none());
     }
