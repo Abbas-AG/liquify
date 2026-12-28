@@ -53,6 +53,11 @@ pub struct Audio {
     pub duration_ms: u64,
 }
 
+/// Songs seen in an answer lately, as it described them (what `audio` needs of it): asking
+/// for each once more before it plays took 0.3 s.
+static SEEN: LazyLock<Mutex<HashMap<String, Value>>> = LazyLock::new(Default::default);
+const SEEN_MAX: usize = 3000;
+
 static AHEAD: LazyLock<Mutex<HashMap<String, (Instant, Audio)>>> = LazyLock::new(Default::default);
 static CLIENT: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
 
@@ -122,6 +127,14 @@ fn track(v: &Value) -> Option<Track> {
     let title = v["title"].as_str().filter(|t| !t.is_empty())?;
     let who = v["publisher_metadata"]["artist"].as_str().filter(|a| !a.is_empty()).or(v["user"]["username"].as_str()).unwrap_or("");
     let page = v["user"]["id"].as_u64().map(|u| format!("{PREFIX}artist:{u}")).unwrap_or_default();
+    if v["media"].is_object() {
+        let mut seen = SEEN.lock();
+        if seen.len() >= SEEN_MAX {
+            seen.clear();
+        }
+        let of = |k: &str| (k.to_string(), v[k].clone());
+        seen.insert(format!("sc.{id}"), Value::Object(["policy", "media", "track_authorization", "full_duration", "duration"].map(of).into_iter().collect()));
+    }
     Some(Track {
         id: format!("sc.{id}"),
         uri: format!("{PREFIX}track:sc.{id}"),
@@ -317,8 +330,20 @@ pub async fn audio(http: &reqwest::Client, id: &str) -> Result<Audio> {
     if let Some((_, a)) = AHEAD.lock().remove(id).filter(|(at, _)| at.elapsed() < FRESH) {
         return Ok(a);
     }
+    let seen = SEEN.lock().remove(id);
+    if let Some(v) = seen {
+        match audio_in(http, id, &v).await {
+            Err(e) if !super::youtube::refused(&e) => log::info!("SoundCloud: {e:#}; asking about the song again"),
+            r => return r,
+        }
+    }
     let n = number(id).ok_or_else(|| anyhow!("Not a SoundCloud song"))?;
     let v = get(http, &format!("/tracks/{n}"), &[]).await?;
+    audio_in(http, id, &v).await
+}
+
+/// The audio of the song `v` describes.
+async fn audio_in(http: &reqwest::Client, id: &str, v: &Value) -> Result<Audio> {
     if v["policy"] == "SNIP" || v["policy"] == "BLOCK" {
         bail!("SoundCloud won't play this here (only a preview without SoundCloud Go)");
     }

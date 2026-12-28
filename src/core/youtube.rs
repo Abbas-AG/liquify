@@ -1213,6 +1213,7 @@ impl YouTube {
         if path.metadata().is_ok_and(|m| m.len() > 0) {
             return self.audio_file(video_id).await;
         }
+        *FIRST.lock() = Some(video_id.to_string());
         let mut done = self.download_task(video_id);
         loop {
             tokio::select! {
@@ -1245,6 +1246,10 @@ impl YouTube {
                 let task = tokio::spawn(async move {
                     let r = me.download(&id).await.map_err(|e| format!("{e:#}"));
                     me.0.downloads.lock().remove(&id);
+                    let mut first = FIRST.lock();
+                    if first.as_deref() == Some(id.as_str()) {
+                        *first = None;
+                    }
                     r
                 });
                 async move { task.await.unwrap_or_else(|e| Err(e.to_string())) }.boxed().shared()
@@ -1308,6 +1313,12 @@ impl YouTube {
     async fn fetch_pieces(&self, id: &str) -> Result<PathBuf> {
         let http = &self.0.http;
         let audio = soundcloud::audio(http, id).await?;
+        // (The first piece is asked for with it: a round trip less.)
+        let early = tokio::spawn({
+            let (http, url) = (http.clone(), audio.pieces[0].clone());
+            async move { soundcloud::piece(&http, &url).await }
+        });
+        let mut early = Some(early);
         let mut head = soundcloud::piece(http, &audio.init).await?.bytes().await.map_err(unreachable)?.to_vec();
         soundcloud::set_length(&mut head, audio.duration_ms);
         std::fs::create_dir_all(dir())?;
@@ -1321,14 +1332,21 @@ impl YouTube {
         let n = audio.pieces.len();
         let addresses = tokio::sync::Mutex::new(audio.pieces);
         // Piece `i` whole, however often it takes; what came of the first goes in at once.
-        let get = |i: usize| {
+        let mut get = |i: usize| {
+            let mut early = if i == 0 { early.take() } else { None };
             let (addresses, partial, file) = (&addresses, &partial, &file);
             async move {
                 let (mut got, mut last) = (vec![], anyhow!("no answer"));
                 for wait in PART_WAITS {
                     tokio::time::sleep(wait).await;
                     let url = addresses.lock().await[i].clone();
-                    let r = match tokio::time::timeout(Duration::from_secs(6), soundcloud::piece(http, &url)).await {
+                    let ask = async {
+                        match early.take() {
+                            Some(e) => e.await?,
+                            None => soundcloud::piece(http, &url).await,
+                        }
+                    };
+                    let r = match tokio::time::timeout(Duration::from_secs(6), ask).await {
                         Ok(r) => r,
                         Err(_) => Err(anyhow!("Couldn't reach SoundCloud (no answer)")),
                     };
@@ -1356,6 +1374,7 @@ impl YouTube {
                                     write_at(file, fresh, partial.done(0))?;
                                     partial.add(0, new as u64);
                                 }
+                                after_the_wanted(id).await;
                                 #[cfg(test)]
                                 slow_network(b.len() as u64).await;
                             }
@@ -1440,6 +1459,7 @@ impl YouTube {
                                     write_at(&file, &bytes[..n], at)?;
                                     partial.add(i, n as u64);
                                     tries = 0;
+                                    after_the_wanted(video_id).await;
                                     #[cfg(test)]
                                     slow_network(n as u64).await;
                                 }
@@ -1617,6 +1637,17 @@ fn prune() {
 /// What must be in before a song starts while it downloads (~4 s of audio: the header and
 /// the first fragments; one that runs dry waits without a stutter, see playback/ahead.rs).
 const START_BYTES: u64 = 64 * 1024;
+
+/// The song someone waits for or listens to: until it's in, the other downloads (the song
+/// left, the one after it) leave it the network. (Skipping on a slow one, each song left
+/// kept coming in, and the wanted one took 14 s to start.)
+static FIRST: Mutex<Option<String>> = Mutex::new(None);
+
+async fn after_the_wanted(id: &str) {
+    while FIRST.lock().as_deref().is_some_and(|f| f != id) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
 
 /// Waits before each try of a part of a download that brings nothing.
 const PART_WAITS: [Duration; 7] = [Duration::ZERO, Duration::from_millis(300), Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4), Duration::from_secs(8), Duration::from_secs(12)];
