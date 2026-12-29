@@ -105,6 +105,13 @@ try:
     cmd({"cmd": "open", "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "play": True, "index": 5, "uri": "spotify:track:" + "OR".ljust(22, "x"), "linked": [row5]}); pump(2.5)
     seen = ((state.get("meta") or {}).get("title"), count("notice") - n_notice)
     check("a relinked song starts at its row at once" + ("" if seen == ("Row 5", 0) else f" (saw {seen})"), seen == ("Row 5", 0))
+    # A song Liquify asked for alone stops right before its end (30 s here): what comes after
+    # it is Liquify's, not Spotify's autoplay. Any other plays to its end.
+    for row, alone in ((3, True), (7, False)):
+        cmd({"cmd": "open", "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "play": True, "index": row, "uri": "spotify:track:" + f"T{row}".ljust(22, "x"), "alone": alone}); pump(2.5)
+        cmd({"cmd": "media", "action": "seekto", "seekTime": 28}); pump(3.5)
+        seen = ev("[a.paused, a.ended, a.currentTime > 29.2].join()")
+        check(f"a song played {'alone stops before its end' if alone else 'in a list plays to its end'}" + ("" if seen == f"true,{str(not alone).lower()},true" else f" (saw {seen})"), seen == f"true,{str(not alone).lower()},true")
     # A list started with its play button from another list's page: the old
     # page is still showing for a moment after the address changes (live:
     # the old list was started or paused); the press waits for the new one.
