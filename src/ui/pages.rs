@@ -1775,7 +1775,7 @@ fn local_playlist(c: &mut Ctx, id: i64) {
             s.set_d_can_export(cfg!(not(target_os = "android")));
             c.detail.editable = true;
             let total: u64 = rows.iter().map(|t| t.duration_ms).sum();
-            s.set_d_meta(ss(format!("{} · {}", crate::core::model::songs(rows.len()), model::fmt_total(total))));
+            s.set_d_meta(ss(if rows.is_empty() { "No songs yet: add them with their + button".into() } else { format!("{} · {}", crate::core::model::songs(rows.len()), model::fmt_total(total)) }));
             // (Smart Shuffle's songs come from the music here: into a list of it.)
             s.set_d_can_smart(!rows.is_empty() && rows.iter().all(|t| t.is_local()));
             s.set_d_can_shuffle(!rows.is_empty());

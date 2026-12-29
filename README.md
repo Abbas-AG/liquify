@@ -44,7 +44,7 @@ It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have 
 
 </details>
 
-When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, one click installs it and restarts; elsewhere it opens the download page.
+When a new version is out, Liquify says *"Liquify X is out"*, and one click installs it. (Arch asks for your password, Android for a tap on *Install*.)
 
 ---
 
