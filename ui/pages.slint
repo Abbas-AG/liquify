@@ -179,7 +179,7 @@ export component ChristmasLights inherits Rectangle {
     cache-rendering-hint: !State.settling;
     property <int> swags: max(2, round(root.width / (State.phone ? 170px : 230px)));
     property <length> sw: root.width / root.swags;
-    property <length> dip: clamp(root.sw * 0.12, 10px, 26px);
+    in property <length> dip: clamp(root.sw * 0.12, 10px, 26px);
     property <int> per: root.sw > 210px ? 4 : 3;
     property <[color]> colours: [#ff4458, #27d07a, #ffc43d, #4aa3ff, #ff8a2e, #c77dff];
     property <color> wire: Theme.dark ? #4d7a5c : #2f5a40;

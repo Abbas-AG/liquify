@@ -563,13 +563,16 @@ component PhProblem inherits EmptyState {
 
 // ================================================================== Home
 export component PhoneHome inherits Rectangle {
+    // (Liquify Frozen, with its snow on: a string of lights under the status bar, with room of
+    // its own: it hung in the title.)
+    property <bool> lights: State.frozen && State.snowfall && Skin.glass;
     property <int> top: State.top-wanted;
     changed top => { if root.visible { fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.smooth); } }
     fl := Flickable {
         content-height: lay.preferred-height;
         lay := VerticalLayout {
             width: fl.width;
-            padding-top: State.safe-top + 8px;
+            padding-top: State.safe-top + (root.lights ? 24px : 8px);
             padding-bottom: Phone.foot;
             spacing: Phone.gap;
             alignment: start;
@@ -634,8 +637,7 @@ export component PhoneHome inherits Rectangle {
                 if self.built && s.style == "rows": PhColumns { y: shelf.head - 4px; rows: s.rows; }
             }
         }
-        // (Liquify Frozen, with its snow on: a string of lights over the top edge.)
-        if State.frozen && State.snowfall && Skin.glass: ChristmasLights { x: 0; y: State.safe-top - 14px; width: parent.width; opacity: 0.9; }
+        if root.lights: ChristmasLights { x: 0; y: State.safe-top - 12px; width: parent.width; dip: 11px; }
     }
     HeadShade { scrolled: -fl.content-y; }
 }
@@ -1093,7 +1095,7 @@ export component PhoneDetail inherits Rectangle {
             if root.reco: Rectangle {
                 y: 0;
                 height: 84px;
-                ShelfTitle { y: 22px; width: parent.width - 80px; text: State.d-reco-title; }
+                ShelfTitle { x: 0; y: 22px; width: parent.width - 80px; text: State.d-reco-title; }
                 Text { x: Phone.side; y: 50px; width: parent.width - 90px; text: State.d-reco-sub; font-size: 13px; color: Theme.text-3; overflow: elide; }
                 RowIcon { x: parent.width - self.width - Phone.side + 11px; accessible-label: "Other recommendations"; icon: Icons.refresh; tint: State.d-reco-loading ? Theme.text-4 : Theme.text-2; clicked => { State.haptic(0); State.reco-refresh(); } }
             }
