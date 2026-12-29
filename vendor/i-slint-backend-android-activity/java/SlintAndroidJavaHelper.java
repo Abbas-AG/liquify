@@ -1063,7 +1063,9 @@ public class SlintAndroidJavaHelper {
             mService = service;
             android.media.session.MediaSession s = mediaSession();
             if (!active) {
+                // (A headset's play button goes on with the song from last time.)
                 s.setPlaybackState(new android.media.session.PlaybackState.Builder()
+                        .setActions(android.media.session.PlaybackState.ACTION_PLAY)
                         .setState(android.media.session.PlaybackState.STATE_STOPPED, 0, 0f).build());
                 s.setActive(false);
                 if (mForeground) {
