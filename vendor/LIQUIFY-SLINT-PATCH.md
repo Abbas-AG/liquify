@@ -1,6 +1,6 @@
 # Slint 1.19.0, patched for Liquify's Liquid Glass
 
-Three Slint crates (four with the Android backend, see the end) are vendored
+Four Slint crates (five with the Android backend, see the end) are vendored
 unmodified from crates.io 1.19.0 except for
 the changes below. `Cargo.toml` at the Liquify root points `[patch.crates-io]`
 at them. Every change is marked `LIQUIFY-PATCH` in the source.
@@ -21,6 +21,14 @@ way to ask for it per element.
   waits for vsync by spinning a CPU core inside SwapBuffers. Frames stay at the monitor's
   refresh rate (the winit backend's frame timer paces them); if `DwmFlush` fails, vsync
   stays on.
+
+## i-slint-common
+
+- `sharedfontique.rs`, `register_path` (since Liquify 0.8): the files in `SLINT_FONT_PATH` are
+  mapped (`memmap2`, which fontique has already) instead of read. On a phone they are Inter
+  and the system's fonts for other scripts, 45 MB together, 32 of them Chinese, Japanese and
+  Korean: all of it was in Liquify's own memory from the first frame on.
+- Left out: the variable Inter for the web build.
 
 ## i-slint-compiler
 
@@ -231,3 +239,16 @@ loop and Liquify was gone, at start or in the middle of a song.
   shelf was over before the shelf knew of it, and got lost.
 - Tests (in Liquify): `a_shelfs_songs_go_by_a_column_at_a_time`,
   `a_phones_long_list_builds_only_what_is_on_the_screen`.
+
+## Liquify 0.8: a phone's graphics that last
+
+- `glcontext.rs`: when the window goes (the screen off, another app in front) the context stays,
+  without a surface (`KEPT`), and the next window gets a surface for it. Mali's driver keeps ten
+  threads and some memory of every context ever made, also of one that was destroyed: six times
+  the screen off and on made 82 threads 140. The renderer still empties the context each time.
+- `androidwindowadapter.rs`, `do_render` and `connect`: a frame that can't be drawn (the driver
+  was reset, the window went in the middle of it) ended the event loop, and with it the app and
+  its music. Now the graphics start anew: a new surface first; the second time in a row, or when
+  the context is lost, a new context too; from then on every half second.
+- `i-slint-renderer-femtovg/lib.rs`, `clear_graphics_context`: the caches go even when the context
+  can't be made current any more.

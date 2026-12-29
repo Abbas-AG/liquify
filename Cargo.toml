@@ -143,6 +143,7 @@ femtovg = { path = "vendor/femtovg" }
 # Slint 1.19.0 with Liquify's Liquid Glass material: `glass-*` properties on
 # Rectangle (compiler + core) drawn by femtovg's glass pass (renderer).
 # See vendor/LIQUIFY-SLINT-PATCH.md.
+i-slint-common = { path = "vendor/i-slint-common" }
 i-slint-compiler = { path = "vendor/i-slint-compiler" }
 i-slint-core = { path = "vendor/i-slint-core" }
 i-slint-renderer-femtovg = { path = "vendor/i-slint-renderer-femtovg" }

@@ -55,7 +55,7 @@ follows the window's rectangle, not a curve of the window's own).
 ## Building it on Linux
 
 ```sh
-android/fetch-fonts.sh        # Inter, which goes into the program (gitignored)
+android/fetch-fonts.sh        # Inter, which goes into the program (gitignored; needs Python's fonttools)
 rustup target add x86_64-pc-windows-gnullvm
 LLVM_MINGW=/path/to/llvm-mingw packaging/build-windows.sh liquify.exe
 ```

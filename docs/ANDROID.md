@@ -15,7 +15,7 @@ Toolchain (nothing system-wide; everything under `~/Android`, see `android/env.s
 - a JDK (javac and d8 for the Java bits; JDK 27 works)
 
 ```sh
-android/fetch-fonts.sh        # Inter 4.1, as the Flatpak bundles it (gitignored)
+android/fetch-fonts.sh        # Inter 4.1, cut to the fonts in use (gitignored; needs Python's fonttools)
 CARGO_TARGET_DIR=target/android \
   android/build-apk.sh . packaging/android/AndroidManifest.xml liquify.apk release
 adb install -r liquify.apk

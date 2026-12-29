@@ -313,7 +313,9 @@ impl FrameStats {
 fn fonts_for_windows() {
     const INTER: &[u8] = include_bytes!("../packaging/android/assets/fonts/Inter.ttc");
     let file = config::data_dir().join("Inter.ttc");
-    if std::fs::metadata(&file).is_ok_and(|m| m.len() == INTER.len() as u64) || (std::fs::create_dir_all(config::data_dir()).is_ok() && std::fs::write(&file, INTER).is_ok()) {
+    let there = std::fs::metadata(&file).is_ok_and(|m| m.len() == INTER.len() as u64) || (std::fs::create_dir_all(config::data_dir()).is_ok() && std::fs::write(&file, INTER).is_ok());
+    // (An older Liquify that's still open holds on to its file, and that one does as well.)
+    if there || file.exists() {
         // SAFETY: called first thing in main, before any thread exists.
         unsafe { std::env::set_var("SLINT_FONT_PATH", &file) };
     }
