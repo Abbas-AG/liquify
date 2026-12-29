@@ -143,6 +143,8 @@ class SlintInputView extends View {
     private boolean mPending = false;
     private boolean mHasPreedit = false;
     private SlintEditable mEditable;
+    // What the keyboard typed and Slint hasn't said back yet (fast typing: a few at a time).
+    private final java.util.ArrayList<String> mTyped = new java.util.ArrayList<>();
 
     private InputHandle mCursorHandle;
     private InputHandle mLeftHandle;
@@ -178,6 +180,7 @@ class SlintInputView extends View {
         public void update() {
             mPending = false;
             mText = toString();
+            mTyped.add(mText);
             mCursorPosition = Selection.getSelectionStart(this);
             mAnchorPosition = Selection.getSelectionEnd(this);
             int composingStart = BaseInputConnection.getComposingSpanStart(this);
@@ -268,6 +271,8 @@ class SlintInputView extends View {
             int inputType) {
         boolean typeChanged = mInputType != inputType;
         boolean textChanged = !mText.equals(text);
+        int echo = mTyped.indexOf(text);
+        if (echo >= 0) mTyped.subList(0, echo + 1).clear();
         boolean selectionChanged = mCursorPosition != cursorPosition || mAnchorPosition != anchorPosition;
 
         mText = text;
@@ -294,8 +299,15 @@ class SlintInputView extends View {
                 mInBatch -= 1;
                 mPending = false;
             }
-            getContext().getSystemService(InputMethodManager.class)
-                    .updateSelection(this, cursorPosition, anchorPosition, preeditStart, preeditEnd);
+            InputMethodManager imm = getContext().getSystemService(InputMethodManager.class);
+            if (textChanged && echo < 0) {
+                // The app changed it (a field's ×): the keyboard forgets the word it was on, or
+                // its next suggestion brought back what was deleted.
+                mTyped.clear();
+                imm.restartInput(this);
+            } else {
+                imm.updateSelection(this, cursorPosition, anchorPosition, preeditStart, preeditEnd);
+            }
         }
     }
 

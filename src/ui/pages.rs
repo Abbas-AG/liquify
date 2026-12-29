@@ -713,7 +713,6 @@ mod tests {
         assert_eq!(got[0].0, "Because you played Two");
     }
 
-
     #[test]
     fn a_local_album_has_one_card_however_its_songs_are_sorted() {
         let lib = crate::core::library::Library::open_in_memory().unwrap();
@@ -933,21 +932,26 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                     }
                     // Spotify can't answer right now: say so calmly, show what
                     // Liquify has, and search again by itself when Spotify is back.
-                    s.set_search_note(ss(if kind == "offline" {
-                        "You're offline. These are matches from your library and songs you've browsed."
-                    } else if yt {
-                        "YouTube Music didn't answer. Liquify searches again by itself."
-                    } else {
-                        "Spotify's search is busy right now. Here are matches from your library and songs you've browsed; Spotify's results appear on their own when it answers."
-                    }));
                     let m = c.set_rows("search:browsed", browsed, None);
                     s.set_search_browsed(m);
                     c.load_liked_flags("search:browsed", None);
-                    if !hidden.is_empty() {
-                        let m = c.set_rows("search:tracks", hidden.clone(), None);
-                        s.set_search_tracks(m);
-                        c.load_liked_flags("search:tracks", None);
-                    }
+                    // (What the last words found isn't what these did.)
+                    let m = c.set_rows("search:tracks", hidden.clone(), None);
+                    s.set_search_tracks(m);
+                    c.load_liked_flags("search:tracks", None);
+                    s.set_search_top(c.set_cards("search:top", vec![]));
+                    s.set_search_artists(c.set_cards("search:artists", vec![]));
+                    s.set_search_albums(c.set_cards("search:albums", vec![]));
+                    s.set_search_playlists(c.set_cards("search:playlists", vec![]));
+                    let found = ["search:browsed", "search:tracks", "search:library-tracks", "search:local-tracks"].iter().any(|l| c.rows(l).is_some_and(|(r, _)| !r.is_empty()))
+                        || ["search:local", "search:library-albums", "search:library-artists"].iter().any(|l| c.card(l, 0).is_some());
+                    s.set_search_note(ss(match (kind, found) {
+                        ("offline", true) => "You're offline. These are matches from your library and songs you've browsed.",
+                        ("offline", false) => "You're offline, and nothing kept here matches. Liquify searches again when the connection is back.",
+                        _ if yt => "YouTube Music didn't answer. Liquify searches again by itself.",
+                        (_, true) => "Spotify's search is busy right now. Here are matches from your library and songs you've browsed; Spotify's results appear on their own when it answers.",
+                        _ => "Spotify's search is busy right now. Its results appear on their own when it answers.",
+                    }));
                     c.page_failed = true;
                     if kind == "offline" {
                         super::net::lost(c);

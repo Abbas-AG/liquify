@@ -148,6 +148,10 @@ fn back(c: &mut Ctx) {
 fn apply(c: &mut Ctx, st: NetState) {
     let prev = LAST.with(|l| std::mem::replace(&mut *l.borrow_mut(), st.clone()));
     let online = prev.offline && !st.offline;
+    if online {
+        AWAY.set(false); // (the connection is there: YouTube Music's own answer may wait for Spotify's pause)
+        BACK_AT.set(Some(Instant::now()));
+    }
     let recovered = online || (prev.cooldown_until.is_some() && st.cooldown_until.is_none() && !st.offline);
     show(c, &st);
     if st.cooldown_until.is_some() {
@@ -167,9 +171,6 @@ fn apply(c: &mut Ctx, st: NetState) {
     }
     if st.offline || st.cooldown_until.is_some() {
         look();
-    }
-    if online {
-        BACK_AT.set(Some(Instant::now()));
     }
     if recovered {
         back(c);
