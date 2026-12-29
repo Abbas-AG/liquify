@@ -167,8 +167,8 @@ pub(crate) fn show_starting(c: &mut Ctx) {
     ui.global::<State>().set_d_starting(ss(shown));
 }
 
-/// Artwork loads at once, and the most kept waiting (older ones are dropped:
-/// a row scrolled back to asks again).
+/// Artwork loads at once (as many over the network as from the disk), and the most kept
+/// waiting (older ones are dropped: a row scrolled back to asks again).
 const ART_PARALLEL: usize = 6;
 const ART_QUEUE_MAX: usize = 400;
 
@@ -216,9 +216,11 @@ pub(crate) struct Ctx {
     /// Artwork waiting to load, newest last: rows load newest first, so after
     /// a fast scroll the rows on screen get theirs first, not the ones
     /// scrolled past (a fling through Liked Songs queued hundreds: the rows
-    /// it stopped at waited ~40 s on the phone).
-    art_queue: Vec<(String, usize, Art, u32)>,
-    art_running: usize,
+    /// it stopped at waited ~40 s on the phone). Each: whether it's at hand
+    /// (`ArtCache::here`), its list and row, the picture and its size.
+    art_queue: Vec<(bool, String, usize, Art, u32)>,
+    /// Loading now: over the network, and at hand.
+    art_running: [usize; 2],
     images: ImageCache,
     /// The rows and cards of each list that hold their cover (see `apply_art`).
     covered: HashMap<String, BTreeSet<usize>>,
@@ -347,6 +349,12 @@ pub(crate) const ROW_ART: f32 = if cfg!(target_os = "android") { 48.0 } else { 4
 /// Pixels a list's covers may hold: more than any screen shows, so what's in view stays.
 const ROW_COVERS: usize = 12 << 20;
 const CARD_COVERS: usize = 64 << 20;
+
+/// Which of the covers waiting is next: the newest, but one at hand needn't wait for those
+/// that come over a slow line (`waiting`: whether each is at hand, `running`: see `Ctx`).
+fn next_cover(mut waiting: impl DoubleEndedIterator<Item = bool> + ExactSizeIterator, running: [usize; 2]) -> Option<usize> {
+    waiting.rposition(|here| running[here as usize] < ART_PARALLEL)
+}
 
 /// `idx` holds its cover now: those that give theirs back, when more than `max` do (the ones
 /// more than half of that away).
@@ -770,19 +778,20 @@ impl Ctx {
             return;
         }
         self.art_inflight.insert(key);
-        self.art_queue.push((list.to_string(), idx, art, size));
+        let here = self.svc.art.here(&art.for_px(size));
+        self.art_queue.push((here, list.to_string(), idx, art, size));
         if self.art_queue.len() > ART_QUEUE_MAX {
-            for (l, i, _, _) in self.art_queue.drain(..self.art_queue.len() - ART_QUEUE_MAX) {
+            for (_, l, i, _, _) in self.art_queue.drain(..self.art_queue.len() - ART_QUEUE_MAX) {
                 self.art_inflight.remove(&(l, i));
             }
         }
         self.pump_art();
     }
 
-    /// Start queued artwork loads, newest first, up to ART_PARALLEL at once.
+    /// Start queued artwork loads, newest first (see `next_cover`).
     fn pump_art(&mut self) {
-        while self.art_running < ART_PARALLEL {
-            let Some((list_s, idx, art, size)) = self.art_queue.pop() else { return };
+        while let Some(at) = next_cover(self.art_queue.iter().map(|q| q.0), self.art_running) {
+            let (here, list_s, idx, art, size) = self.art_queue.remove(at);
             // The list was replaced meanwhile: the row shows something else now.
             if self.art_at(&list_s, idx).as_ref() != Some(&art) {
                 self.art_inflight.remove(&(list_s, idx));
@@ -793,12 +802,12 @@ impl Ctx {
                 self.apply_art(&list_s, idx, img);
                 continue;
             }
-            self.art_running += 1;
+            self.art_running[here as usize] += 1;
             let cache = self.svc.art.clone();
             // Fetched at a rendition at least as large as it's drawn.
             let a2 = art.for_px(size);
             self.spawn(async move { cache.load(&a2, size).await }, move |c, res| {
-                c.art_running = c.art_running.saturating_sub(1);
+                c.art_running[here as usize] -= 1;
                 c.art_inflight.remove(&(list_s.clone(), idx));
                 match res {
                     Ok(p) => {
@@ -1182,7 +1191,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         art_inflight: HashSet::new(),
         card_px: HashMap::new(),
         art_queue: Vec::new(),
-        art_running: 0,
+        art_running: [0; 2],
         images: ImageCache::default(),
         covered: HashMap::new(),
         me: None,
@@ -2363,6 +2372,16 @@ mod lyrics_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cover_at_hand_doesnt_wait_for_a_slow_line() {
+        let next = |waiting: &[bool], running| next_cover(waiting.iter().copied(), running);
+        assert_eq!(next(&[true, false, false], [0, 0]), Some(2), "the newest first");
+        assert_eq!(next(&[true, false, false], [ART_PARALLEL, 0]), Some(0));
+        assert_eq!(next(&[false, true], [0, ART_PARALLEL]), Some(0));
+        assert_eq!(next(&[false, true], [ART_PARALLEL, ART_PARALLEL]), None);
+        assert_eq!(next(&[], [0, 0]), None);
+    }
 
     #[test]
     fn a_long_list_keeps_only_covers_near_the_one_in_view() {
