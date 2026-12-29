@@ -175,9 +175,10 @@ struct GpuClock {
     free: Vec<u32>,
 }
 
-/// Frames with real glass timed before deciding whether this phone keeps it (the first ones
-/// prepare shaders and textures, so the middle one counts).
-const GLASS_FRAMES: usize = 60;
+/// Frames with real glass timed before deciding whether this phone keeps it, one right after
+/// the other: the chip's clock is low between two touches, and a fast one looked slow. (The
+/// first ones prepare shaders and textures, so the middle one counts.)
+const GLASS_FRAMES: usize = 48;
 
 impl GpuTimer {
     const TIME_ELAPSED: u32 = 0x88BF;
@@ -220,6 +221,7 @@ impl GpuTimer {
             self.begun = std::time::Instant::now();
             return;
         };
+        self.begun = std::time::Instant::now();
         let id = c.free.pop().unwrap_or_else(|| {
             let mut id = 0;
             unsafe { (c.generate)(1, &mut id) };
@@ -551,7 +553,12 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         }
         if let Some(g) = gpu.as_mut() {
             match state {
-                slint::RenderingState::BeforeRendering => g.begin_frame(),
+                slint::RenderingState::BeforeRendering => {
+                    if trial && g.begun.elapsed().as_millis() > 50 {
+                        g.ms.clear();
+                    }
+                    g.begin_frame();
+                }
                 slint::RenderingState::AfterRendering => {
                     g.end_frame();
                     if trial {

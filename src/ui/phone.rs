@@ -173,7 +173,8 @@ pub(super) fn pick(c: &mut Ctx, id: &str) -> bool {
 #[cfg(target_os = "android")]
 pub(crate) fn glass_took(ms: f64, frame: f64) {
     super::on(move |c| {
-        let slow = ms > frame * 0.85;
+        // (A chip that keeps up lowers its clock until it just does: only longer than a frame is slow.)
+        let slow = ms > frame;
         log::info!("see-through glass takes {ms:.1} of a frame's {frame:.1} ms: {}", if slow { "rim glass from now on" } else { "fine" });
         super::actions::update_settings(c, |s| s.lite_glass = Some(slow));
         if let Some(ui) = c.ui() {

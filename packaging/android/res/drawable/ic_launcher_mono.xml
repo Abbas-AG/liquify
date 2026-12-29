@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One colour, for home screens that tint every icon alike: the drop with the sound cut out. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:scaleX="0.15" android:scaleY="0.15" android:translateX="15.6" android:translateY="15.6">
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd" android:pathData="M256,84 C222,146 124,230 124,306 C124,380 183,438 256,438 C329,438 388,380 388,306 C388,230 290,146 256,84 Z M195,294 a12,12 0 0 1 12,12 v32 a12,12 0 0 1 -24,0 v-32 a12,12 0 0 1 12,-12 z M233,258 a12,12 0 0 1 12,12 v104 a12,12 0 0 1 -24,0 v-104 a12,12 0 0 1 12,-12 z M271,276 a12,12 0 0 1 12,12 v68 a12,12 0 0 1 -24,0 v-68 a12,12 0 0 1 12,-12 z M309,300 a12,12 0 0 1 12,12 v20 a12,12 0 0 1 -24,0 v-20 a12,12 0 0 1 12,-12 z" />
+    </group>
+</vector>
