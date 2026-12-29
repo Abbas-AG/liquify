@@ -62,6 +62,9 @@ Chrome's DevTools. Never publish one.
   `GLASS_FRAMES`), and a slow chip gets glass that's a solid body with a rim (`State.lite-glass`).
 - **The graphics context** is kept while the window is away (Mali's driver keeps ten threads
   for every one ever made), and its shaders are kept on the phone.
+- **Files for other apps** (the update for Android's installer, a problem report for the app
+  the person picks) go through `UpdateProvider.java` as `content://` addresses. A `file://`
+  address in an intent makes Android end the app.
 - **Audio focus**: something short turns Liquify down, a call pauses it until it's over,
   another player stops it (`SlintAndroidJavaHelper.java`, `audio_focus`).
 - **Touch** (`State.touch`): what follows a finger tracks it directly, and the highlights
