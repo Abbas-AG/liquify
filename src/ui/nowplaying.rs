@@ -411,9 +411,16 @@ pub(crate) fn follow_covers(c: &mut Ctx) {
         rest_soon();
     }
     show_covers(c);
+    let ahead = c.svc.player.covers_ahead(8);
+    if AHEAD.with(|a| a.replace(ahead.clone())) != ahead {
+        let art = c.svc.art.clone();
+        c.svc.rt.spawn(async move { art.keep_at_hand(ahead).await });
+    }
 }
 
 thread_local! {
+    /// The songs whose covers are kept at hand (`keep_at_hand`).
+    static AHEAD: std::cell::RefCell<Vec<Art>> = const { std::cell::RefCell::new(vec![]) };
     /// Runs while the covers may still move (see `rest_soon`).
     static REST: Timer = Timer::default();
     /// Whose light the window has.
@@ -475,8 +482,8 @@ fn show_covers(c: &mut Ctx) {
     let (size, small) = (super::px(&ui, size), super::px(&ui, small));
     for w in c.covers.wanted() {
         let art = w.art.for_px(size);
-        // The playing song's: meanwhile the small one its row showed.
-        if w.now && let Some(at_hand) = c.svc.art.at_hand(&art) {
+        // Meanwhile the small one its row showed, or the one kept at hand.
+        if let Some(at_hand) = c.svc.art.at_hand(&art) {
             let cache = c.svc.art.clone();
             let (id, art) = (w.id, w.art.clone());
             c.spawn(async move { cache.now_playing(&at_hand, size, small).await }, move |c, got| {

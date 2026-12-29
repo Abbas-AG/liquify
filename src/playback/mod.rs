@@ -2364,6 +2364,19 @@ impl Player {
         }
     }
 
+    /// The covers of the next `n` songs, as far as they're known here (see `neighbors`).
+    pub fn covers_ahead(&self, n: usize) -> Vec<Art> {
+        let g = self.inner.lock();
+        match g.np.source {
+            Source::Local => g.queue.upcoming(n).into_iter().map(|t| t.art.clone()).collect(),
+            Source::Spotify if !g.np.shuffle && !g.np.ad => {
+                let i = g.web_list.iter().position(|t| !g.np.target.is_empty() && t.uri == g.np.target).unwrap_or(g.web_list.len());
+                g.web_list.iter().skip(i + 1).take(n).map(|t| t.art.clone()).collect()
+            }
+            _ => vec![],
+        }
+    }
+
     /// Shows `t` as playing at once (Spotify takes a moment to start it); the player's
     /// reports are held back until it says `t` plays, or `wait` passes.
     fn show_now(&self, t: &Track, wait: std::time::Duration) {

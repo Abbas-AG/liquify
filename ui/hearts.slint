@@ -179,7 +179,8 @@ export component HeartButton inherits Rectangle {
         y: root.height / 2 + root.icon-size / 2 - 5px;
         opacity: root.liked || root.waiting || !root.quiet || root.hovered ? 1 : 0;
         animate opacity { duration: Motion.fade; }
-        visible: self.opacity > 0;
+        // (A phone, one account: there's one place to be, nothing to say.)
+        visible: self.opacity > 0 && (!State.phone || root.waiting || root.count > 1 || (State.logged-in && State.yt-signed-in));
         if root.waiting: Rectangle {
             border-radius: Skin.glass ? self.height / 2 : Skin.corner(Part.ctl, self.height);
             background: Theme.text;

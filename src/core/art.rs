@@ -100,6 +100,21 @@ impl ArtCache {
         super::model::other_sizes(u).into_iter().find(|u| self.disk_path(u).exists()).map(Art::Url)
     }
 
+    /// Fetches a medium rendition of each of `arts` that has none here: a song a few quick
+    /// skips away has a picture the moment it's in sight.
+    pub async fn keep_at_hand(&self, arts: Vec<Art>) {
+        for art in arts {
+            let Art::Url(u) = &art else { continue };
+            if self.disk_path(u).exists() || self.at_hand(&art).is_some() {
+                continue;
+            }
+            // (The sharpest's next size down: 300 px, or 360 from YouTube Music.)
+            if let Some(medium) = super::model::other_sizes(&super::model::sharper_url(u, 500)).into_iter().next() {
+                let _ = self.bytes(&Art::Url(medium)).await;
+            }
+        }
+    }
+
     /// Original encoded bytes of an artwork source.
     pub async fn bytes(&self, art: &Art) -> Result<Vec<u8>> {
         match art {
@@ -462,6 +477,32 @@ mod tests {
         // grey cover → neutral accent
         let grey = RgbaImage::from_pixel(4, 4, image::Rgba([90, 90, 90, 255]));
         assert_eq!(palette(&grey).accent, [200, 205, 220]);
+    }
+
+    #[tokio::test]
+    async fn covers_ahead_are_kept_in_a_medium_size_once() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let asked = std::sync::Arc::new(parking_lot::Mutex::new(vec![]));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let mut b = [0; 1024];
+                let n = s.read(&mut b).await.unwrap();
+                seen.lock().push(String::from_utf8_lossy(&b[..n]).split(' ').nth(1).unwrap_or("").to_string());
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: close\r\n\r\njpg").await;
+            }
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ArtCache::new(reqwest::Client::new(), dir.path().into());
+        let small = Art::Url(format!("{at}/image/ab67616d00004851aa"));
+        let arts = || vec![small.clone(), Art::File("/m/a.mp3".into()), Art::Url(format!("{at}/other.jpg")), Art::None];
+        assert!(cache.at_hand(&small).is_none());
+        cache.keep_at_hand(arts()).await;
+        cache.keep_at_hand(arts()).await;
+        assert_eq!(*asked.lock(), ["/image/ab67616d00001e02aa"]);
+        assert_eq!(cache.at_hand(&small.for_px(640)), Some(Art::Url(format!("{at}/image/ab67616d00001e02aa"))));
     }
 
     #[test]
