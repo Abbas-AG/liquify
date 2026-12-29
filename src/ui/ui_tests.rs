@@ -521,6 +521,33 @@ fn a_phones_find_field_goes_up_while_its_typed_in() {
     assert!(top(&ui) < 160.0, "{}", top(&ui));
 }
 
+/// Scrolled through under a finger, the lyrics find the song again a few seconds later.
+#[test]
+fn scrolled_lyrics_find_the_song_again() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    ui.window().set_size(slint::LogicalSize::new(400.0, 860.0));
+    s.set_np_active(true);
+    s.set_np_title("Sung".into());
+    s.set_lyrics(ModelRc::new(VecModel::from((0..60).map(|i| super::LyricLine { text: format!("Line {i}").into(), ms: i * 1000 }).collect::<Vec<_>>())));
+    s.set_lyrics_synced(true);
+    s.set_lyric_index(20);
+    s.set_np_expanded(true);
+    s.set_np_panel("lyrics".into());
+    settle();
+    settle();
+    let at = |ui: &AppWindow| ElementHandle::find_by_accessible_label(ui, "Line 20").next().map(|e| rect(&e).1);
+    let sung = at(&ui);
+    assert!(sung.is_some(), "the line being sung is in sight");
+    swipe(&ui, (200.0, 500.0), (200.0, 250.0), 80);
+    mock_elapsed_time(Duration::from_millis(1500));
+    assert_eq!(at(&ui), None, "scrolled away");
+    mock_elapsed_time(Duration::from_millis(4000));
+    settle();
+    assert_eq!(at(&ui), sung, "back at the song");
+}
+
 /// Songs on one of Home's shelves stand four under each other and go by a column at a time.
 #[test]
 fn a_shelfs_songs_go_by_a_column_at_a_time() {

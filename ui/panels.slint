@@ -87,7 +87,8 @@ export component LyricsPanel inherits Rectangle {
             self.settled = true;
         }
         content-height: lines.preferred-height;
-        flicked => { self.own = true; back.restart(); }
+        // (`restart` alone does nothing for a timer that isn't running.)
+        flicked => { self.own = true; back.running = true; back.restart(); }
         Timer { interval: 1ms; running: !words.laid; triggered => { words.laid = true; } }
         back := Timer {
             interval: 3.5s;
