@@ -1,0 +1,244 @@
+// The window's own buttons, and the mini player.
+import { State } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Part, Face } from "looks.slint";
+import { CaptionFace, Bow } from "skins.slint";
+import { GlassMaterial, GlassSurface, ToolbarButton, GlassSlider, Tap } from "glass.slint";
+import { BassLight } from "scene.slint";
+import { NowHeart } from "panels.slint";
+import { CoverNow } from "covers.slint";
+import { Icon, PlayButton, TickerText } from "components.slint";
+
+// ------------------------------------------------------------------ Title bar
+// Minimize, maximize and close, in Liquify's glass, at the window's top right.
+// Liquify's own title bar buttons: three glass circles the size of a page's header buttons,
+// on its title's line. At rest they flow together into one capsule; the pointer over them
+// parts them into three drops that reach for each other, the one under it swells (SwiftUI's
+// GlassEffectContainer morph); leaving, they run back together.
+export component WindowControls inherits Rectangle {
+    property <length> d: 40px;
+    property <bool> open: min-t.has-hover || max-t.has-hover || close-t.has-hover;
+    property <length> gap: root.open ? 14px : 2px;
+    animate gap { duration: Motion.full ? (root.open ? 420ms : 620ms) : 0ms; easing: spring(0.34); }
+    // Hover swells a drop, a press sinks it.
+    property <length> s0: root.d + (min-t.pressed ? -3px : min-t.has-hover ? 4px : 0px);
+    property <length> s1: root.d + (max-t.pressed ? -3px : max-t.has-hover ? 4px : 0px);
+    property <length> s2: root.d + (close-t.pressed ? -3px : close-t.has-hover ? 4px : 0px);
+    animate s0, s1, s2 { duration: Motion.release; easing: spring(0.3); }
+    // Coming in (launch): the three drops grow out of one.
+    property <float> boot: State.launched ? 1 : 0;
+    animate boot { duration: State.launched && Motion.full ? 780ms : 0ms; delay: State.launched ? 60ms : 0ms; easing: spring(0.36); }
+    property <length> c0: root.d / 2 + (root.d + root.gap) * (1 - root.boot);
+    property <length> c1: root.d / 2 + (root.d + root.gap);
+    property <length> c2: root.d / 2 + 2 * (root.d + root.gap) - (root.d + root.gap) * (1 - root.boot);
+    property <float> size: 0.55 + 0.45 * root.boot;
+    width: Skin.glass ? 3 * root.d + 2 * root.gap : Skin.room.controls;
+    height: Skin.glass ? root.d : Skin.top;
+    if !Skin.glass: CaptionFace {
+        face: Skin.caption; tone: Skin.tone; maximized: State.maximized;
+        hot: min-t.has-hover ? 0 : max-t.has-hover ? 1 : close-t.has-hover ? 2 : -1;
+        down: min-t.pressed ? 0 : max-t.pressed ? 1 : close-t.pressed ? 2 : -1;
+    }
+    // One shadow under the capsule.
+    Rectangle {
+        border-radius: root.d / 2;
+        background: #00000001;
+        drop-shadow-blur: 22px;
+        drop-shadow-offset-y: 8px;
+        drop-shadow-color: Theme.dark ? #0000004d : #1b1e2a1f;
+        opacity: root.boot;
+        visible: Skin.glass;
+    }
+    glass := GlassMaterial {
+        visible: Skin.glass;
+        width: root.s0 * root.size;
+        height: self.width;
+        x: root.c0 - self.width / 2;
+        y: (root.d - self.height) / 2;
+        material: 2;
+        radius: self.width / 2;
+        refraction: 22px;
+        specular: true;
+        // (A light that stays put: swinging toward the pointer across three joined drops read
+        // as stray reflections.)
+        light: -135deg;
+        join-a-width: root.s1 * root.size;
+        join-a-height: root.s1 * root.size;
+        join-a-x: root.c1 - root.s1 * root.size / 2 - self.x;
+        join-a-y: (root.d - root.s1 * root.size) / 2 - self.y;
+        join-a-radius: root.s1 * root.size / 2;
+        join-b-width: root.s2 * root.size;
+        join-b-height: root.s2 * root.size;
+        join-b-x: root.c2 - root.s2 * root.size / 2 - self.x;
+        join-b-y: (root.d - root.s2 * root.size) / 2 - self.y;
+        join-b-radius: root.s2 * root.size / 2;
+        join-smooth: 20px;
+    }
+    // Close reddens under the pointer.
+    Rectangle {
+        width: root.s2 * root.size - 6px;
+        height: self.width;
+        x: root.c2 - self.width / 2;
+        y: (root.d - self.height) / 2;
+        border-radius: self.width / 2;
+        background: #e5484d;
+        visible: Skin.glass;
+        opacity: close-t.pressed ? 1 : close-t.has-hover ? 0.88 : 0;
+        animate opacity { duration: Motion.fade; }
+    }
+    for b[i] in [
+        { label: "Minimize", icon: Icons.minimize },
+        { label: State.maximized ? "Restore" : "Maximize", icon: State.maximized ? Icons.restore : Icons.maximize },
+        { label: "Close", icon: Icons.close },
+    ]: Icon {
+        x: (i == 0 ? root.c0 : i == 1 ? root.c1 : root.c2) - self.width / 2;
+        y: (root.d - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        source: b.icon;
+        visible: Skin.glass;
+        opacity: root.boot;
+        tint: i == 2 && (close-t.has-hover || close-t.pressed) ? #ffffff : Theme.text-2;
+    }
+    // The hit areas share the whole width (no gaps), and don't move while pressed.
+    min-t := Tap { x: 0; width: root.width / 3; accessible-label: "Minimize"; clicked => { State.window-minimize(); } }
+    max-t := Tap { x: root.width / 3; width: root.width / 3; accessible-label: State.maximized ? "Restore" : "Maximize"; clicked => { State.window-maximize(); } }
+    close-t := Tap { x: 2 * root.width / 3; width: root.width / 3; accessible-label: "Close"; clicked => { State.window-close(); } }
+}
+
+// ------------------------------------------------------------------ Mini player (window mode)
+// Only the liquid player floats on the desktop: the window around it is transparent and
+// has no frame; it's moved by its empty parts.
+export component MiniPlayer inherits Rectangle {
+    property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+    property <bool> shown;
+    // Windows' own glass is the whole window, with its corners: the player is the window.
+    property <length> inset: State.windows ? 0px : 10px;
+    property <length> radius: State.windows ? 8px : Skin.glass ? 26px : Skin.shape.panel;
+    init => { shown = true; }
+    // Behind the clear glass: the desktop, blurred by the system, through a light tint (more
+    // of it where nothing blurs), and the song's light pulsing with its bass.
+    Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: parent.width - 2 * root.inset;
+        height: parent.height - 2 * root.inset;
+        border-radius: root.radius;
+        clip: true;
+        opacity: root.shown ? 1 : 0;
+        animate opacity { duration: Motion.slow-fade; }
+        Rectangle {
+            background: !Skin.glass ? Theme.base : Theme.dark ? #0b0d14 : #f2f4fa;
+            opacity: !Skin.glass ? 1 : State.mini-blur ? (Theme.dark ? 0.34 : 0.4) : 0.84;
+            animate opacity { duration: Motion.slow-fade; }
+        }
+        BassLight { cx: parent.width * 0.2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.9; strength: 0.8; }
+    }
+    GlassSurface {
+        x: root.inset;
+        y: root.inset;
+        width: parent.width - 2 * root.inset;
+        height: parent.height - 2 * root.inset;
+        radius: root.radius;
+        part: Part.deck;
+        material: 2;
+        interactive: true;
+        elevated: true;
+        fade: root.shown ? 1 : 0;
+        transform-scale: root.shown ? 1.0 : 0.94;
+        animate fade { duration: Motion.fade; }
+        animate transform-scale { duration: Motion.release; easing: spring(0.3); }
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+            }
+        }
+        // The cover; beside it the song, its progress and the transport, centred; the window's
+        // two buttons (back to the full window, close) in a small capsule of their own in the
+        // corner, apart from the music's.
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 16px;
+            Rectangle {
+                width: min(106px, root.height - 2 * root.inset - 24px);
+                height: self.width;
+                y: (parent.height - self.height) / 2;
+                border-radius: Skin.glass ? 18px : min(Skin.r-art, 18px);
+                drop-shadow-blur: 16px;
+                drop-shadow-offset-y: 4px;
+                drop-shadow-color: Skin.glass || Skin.solid ? #00000070 : #00000000;
+                background: Theme.base;
+                CoverNow { radius: 18px; }
+                if Skin.now.face == Face.apples && State.np-active: Bow { width: 34px; x: parent.width - 23px; y: -9px; pen: 1.5px; transform-rotation: 20deg; }
+            }
+            VerticalLayout {
+                alignment: space-between;
+                padding-top: 2px;
+                VerticalLayout {
+                    spacing: 1px;
+                    // (Clear of the corner's capsule.)
+                    padding-right: 70px;
+                    TickerText { text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: State.np-dir; fg: Theme.text; font-size: 15px; font-weight: 700; }
+                    mini-artist := Tap {
+                        height: mini-artist-t.preferred-height;
+                        active: State.np-has-artist;
+                        accessible-label: "Go to " + State.np-artist;
+                        // (Their page is in the whole window.)
+                        clicked => { State.toggle-mini(); State.open-np-artist(); }
+                        mini-artist-t := TickerText { width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: mini-artist.has-hover && mini-artist.active ? Theme.text : Theme.text-2; font-size: 12.5px; }
+                    }
+                }
+                GlassSlider { progress-slot: 3; height: 18px; value: root.progress; track-height: 4px; fill: Theme.text; thumb-always: false; interactive: State.np-active && State.np-can-seek; changed(v) => { State.seek(v * State.np-duration-ms); } }
+                HorizontalLayout {
+                    height: 40px;
+                    spacing: 4px;
+                    // Volume on the left, the heart on the right in a box as wide, so the
+                    // transport sits in the middle.
+                    HorizontalLayout {
+                        width: 100px;
+                        spacing: 0px;
+                        ToolbarButton { y: (parent.height - self.height) / 2; label: "Mute"; icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 28px; icon-size: 15px; tint: Theme.text-2; clicked => { State.toggle-mute(); } }
+                        GlassSlider {
+                            label: "Volume";
+                            y: (parent.height - self.height) / 2;
+                            height: 26px;
+                            horizontal-stretch: 1;
+                            value: State.volume / 100;
+                            fill: Theme.text;
+                            track-height: 5px;
+                            moved(v) => { State.set-volume(round(v * 100)); }
+                            changed(v) => { State.set-volume(round(v * 100)); }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Previous"; icon: Icons.prev; size: 32px; icon-size: 17px; enabled: State.np-can-prev; clicked => { State.prev(); } }
+                    PlayButton { y: (parent.height - self.height) / 2; size: 38px; playing: State.np-playing; clicked => { State.toggle-play(); } }
+                    ToolbarButton { y: (parent.height - self.height) / 2; label: "Next"; icon: Icons.next; size: 32px; icon-size: 17px; enabled: State.np-can-next; clicked => { State.next(); } }
+                    Rectangle { horizontal-stretch: 1; }
+                    HorizontalLayout {
+                        width: 100px;
+                        alignment: end;
+                        if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 32px; icon-size: 16px; }
+                    }
+                }
+            }
+        }
+        // The window's own buttons, in the corner.
+        GlassSurface {
+            x: parent.width - self.width - 12px;
+            y: 12px;
+            width: 64px;
+            height: 30px;
+            radius: 15px;
+            part: Part.ctl;
+            bare: !Skin.glass;
+            material: 2;
+            refraction: 8px;
+            HorizontalLayout {
+                padding: 1px;
+                ToolbarButton { label: "Back to the full window"; icon: Icons.expand; size: 28px; icon-size: 14px; tint: Theme.text.with-alpha(0.85); clicked => { State.toggle-mini(); } }
+                ToolbarButton { label: "Close"; icon: Icons.close; size: 28px; icon-size: 12px; tint: Theme.text.with-alpha(0.85); clicked => { State.window-close(); } }
+            }
+        }
+    }
+}

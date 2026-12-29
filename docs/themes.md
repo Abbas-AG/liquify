@@ -62,7 +62,7 @@ runs while a song plays and the window can be seen.
    system's) and into `ui/fonts/LICENSES.md`; textures come from `dev/themes/textures.py`, icon
    weights from `dev/themes/icons.py`.
 5. Look at it: `LIQUIFY_TEST_UI=theme:<id>@3000,snap:/tmp/a.png@4500` (see `test_hooks` in
-   `src/ui/mod.rs`), in both appearances, at 420 px wide with `state:touch`, and as the mini player.
+   `src/ui/test_hooks.rs`), in both appearances, at 420 px wide with `state:touch`, and as the mini player.
 
 A plate whose `shade` has no blur is drawn as a second shape beneath it, and a press closes it.
 

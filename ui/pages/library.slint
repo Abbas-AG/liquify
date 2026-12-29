@@ -1,0 +1,155 @@
+// The account's library, and the music on this device.
+import { ListView } from "std-widgets.slint";
+import { State } from "../state.slint";
+import { Theme, Icons } from "../theme.slint";
+import { GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassScrollEdges } from "../glass.slint";
+import { TrackRow, EmptyState } from "../components.slint";
+import { Page, PageHeader, SourceSwitch, SpotifyUnavailable, CardGrid, SkeletonGrid, FindRow } from "common.slint";
+
+// ------------------------------------------------------------------ Library
+export component LibraryPage inherits Rectangle {
+    property <bool> youtube: State.music-source == "youtube";
+    property <bool> signed-in: root.youtube ? State.yt-signed-in : State.logged-in;
+    VerticalLayout {
+        padding-top: 28px;
+        spacing: 18px;
+        HorizontalLayout {
+            padding-left: Page.side;
+            padding-right: Page.side;
+            PageHeader {
+                title: "Your Library";
+                if State.library-tab == "playlists" && State.logged-in && !root.youtube: VerticalLayout {
+                    alignment: center;
+                    GlassButton { text: "New playlist"; icon: Icons.plus; has-icon: true; material: 2; height: 40px; clicked => { State.new-playlist(); } }
+                }
+            }
+        }
+        VerticalLayout {
+            padding-left: Page.side;
+            padding-right: Page.side;
+            SourceSwitch { accounts: true; }
+        }
+        HorizontalLayout {
+            padding-left: Page.side;
+            alignment: start;
+            GlassTabs {
+                width: min(330px, root.width - 2 * Page.side);
+                labels: ["Playlists", "Albums", "Artists"];
+                values: ["playlists", "albums", "artists"];
+                current: State.library-tab;
+                picked(v) => { State.set-library-tab(v); }
+            }
+        }
+        // (Signed out, saved YouTube Music songs still show.)
+        if root.youtube && !State.yt-signed-in && !State.loading && State.grid-cards.length == 0: EmptyState {
+            icon: Icons.library;
+            title: "Your YouTube Music library lives here";
+            text: "Sign in with Google to see your playlists, albums and artists.";
+            action: State.yt-signing-in ? "Continue on Google's page" : "Sign in with Google";
+            act => { State.yt-login(); }
+        }
+        if !root.youtube && !State.logged-in && State.grid-cards.length == 0: EmptyState {
+            icon: Icons.library;
+            title: "Your Spotify library lives here";
+            text: "Sign in with Spotify to see your playlists, albums and artists.";
+            action: State.login-label;
+            act => { State.login(); }
+        }
+        if root.signed-in && State.loading && State.grid-cards.length == 0: SkeletonGrid { }
+        if !root.youtube && State.logged-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": SpotifyUnavailable {
+            section: State.library-tab;
+        }
+        if root.youtube && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": EmptyState {
+            icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
+            title: State.error-kind == "offline" ? "You're offline" : "YouTube Music didn't answer";
+            text: State.error;
+        }
+        if root.signed-in && !State.loading && State.grid-cards.length == 0 && State.error-kind == "" && State.grid-empty != "": EmptyState {
+            icon: Icons.library;
+            title: "Nothing here yet";
+            text: State.grid-empty;
+        }
+        CardGrid {
+            vertical-stretch: 1;
+            top-pad: 4px;
+            cards: State.grid-cards;
+        }
+    }
+}
+
+// ------------------------------------------------------------------ Local
+export component LocalPage inherits Rectangle {
+    VerticalLayout {
+        padding-top: 28px;
+        spacing: 18px;
+        HorizontalLayout {
+            padding-left: Page.side;
+            padding-right: Page.side;
+            spacing: 10px;
+            PageHeader {
+                title: "Local Music";
+                VerticalLayout {
+                    alignment: center;
+                    GlassToolbar {
+                        height: 44px;
+                        ToolbarButton { label: "Rescan"; icon: Icons.refresh; size: 38px; icon-size: 17px; clicked => { State.rescan(); } }
+                        // (On the Playlists tab: a playlist file.)
+                        ToolbarButton {
+                            text: "Import";
+                            label: State.local-tab == "playlists" ? "Import a playlist file (M3U)" : "Import";
+                            icon: Icons.import;
+                            size: 38px;
+                            icon-size: 16px;
+                            clicked => { if State.local-tab == "playlists" { State.import-playlist(); } else { State.import-files(false); } }
+                        }
+                        if State.local-tab == "playlists": ToolbarButton { text: "New"; label: "New playlist"; icon: Icons.plus; size: 38px; icon-size: 16px; clicked => { State.new-playlist(); } }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            padding-left: Page.side;
+            spacing: 14px;
+            alignment: start;
+            GlassTabs {
+                width: min(330px, root.width - 2 * Page.side);
+                labels: ["Albums", "Songs", "Playlists"];
+                values: ["albums", "tracks", "playlists"];
+                current: State.local-tab;
+                picked(v) => { State.set-local-tab(v); }
+            }
+            Text { text: State.s-scan-status; color: Theme.text-3; font-size: 13px; vertical-alignment: center; }
+        }
+        if State.grid-empty != "" && State.grid-cards.length == 0 && State.grid-rows.length == 0: EmptyState {
+            icon: State.local-tab == "playlists" ? Icons.playlist : Icons.folder;
+            title: State.local-tab == "playlists" ? "No local playlists yet" : "Bring your music in";
+            text: State.grid-empty;
+            action: State.local-tab == "playlists" ? "New playlist" : "Choose folder";
+            act => { if State.local-tab == "playlists" { State.new-playlist(); } else { State.add-music-dir(); } }
+        }
+        // (A long scan of the music folders keeps the library busy.)
+        if State.loading && State.grid-empty == "" && State.grid-cards.length == 0 && State.grid-rows.length == 0 && State.find == "": SkeletonGrid { }
+        if State.page == "local" && State.local-tab == "tracks" && State.find-can: HorizontalLayout {
+            padding-left: Page.side;
+            padding-right: Page.side;
+            FindRow { found: State.grid-rows.length; first: State.grid-rows; }
+        }
+        if State.local-tab != "tracks": CardGrid {
+            vertical-stretch: 1;
+            top-pad: 4px;
+            cards: State.grid-cards;
+        }
+        if State.local-tab == "tracks": Rectangle {
+            vertical-stretch: 1;
+            tl := ListView {
+                for r[i] in State.grid-rows: HorizontalLayout {
+                    padding-left: Page.side - 8px;
+                    padding-right: Page.side - 8px;
+                    padding-bottom: i == State.grid-rows.length - 1 ? Page.bottom : 0px;
+                    TrackRow { data: r; }
+                }
+            }
+            GlassScrollEdges { height: 80px; scrolled: -tl.content-y; size: 56px; }
+        }
+    }
+}

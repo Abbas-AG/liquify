@@ -1,0 +1,131 @@
+// Downloads: songs kept to play offline, and the downloads under way.
+import { ListView } from "std-widgets.slint";
+import { State } from "../state.slint";
+import { Theme, Icons, Motion } from "../theme.slint";
+import { Skin } from "../looks.slint";
+import { GlassButton, ToolbarButton, GlassToolbar, GlassScrollEdges } from "../glass.slint";
+import { ContentCard, Icon, ActionButton, TrackRow, SectionTitle, EmptyState } from "../components.slint";
+import { Page, PageHeader, FindRow } from "common.slint";
+
+// ------------------------------------------------------------------ Downloads
+// What plays offline, as a page of its own (as Wrapped): how much is here, Play / Shuffle /
+// Save as MP3, what's downloading now, and the songs. The songs are a ListView's rows (only
+// those on screen exist): a whole library can be here.
+export component DownloadsPage inherits Rectangle {
+    property <int> nrows: State.dl-songs.length;
+    property <int> cols: State.width-class == 0 ? 2 : 4;
+    // The header's height, from the header itself (it's the list's first row).
+    property <length> header-h: 400px;
+    lv := ListView {
+        for i in root.nrows + 2: Rectangle {
+            height: i == 0 ? root.header-h : i <= root.nrows ? 56px : Page.bottom + 20px;
+            if i == 0: hdr := VerticalLayout {
+                init => { root.header-h = self.preferred-height; }
+                changed preferred-height => { root.header-h = self.preferred-height; }
+                y: 0px;
+                height: self.preferred-height;
+                padding-left: Page.side;
+                padding-right: Page.side;
+                padding-top: 28px;
+                padding-bottom: 8px;
+                spacing: 28px;
+                alignment: start;
+                PageHeader { title: "Downloads"; caption: "On this device"; }
+                if State.dl-empty: EmptyState {
+                    icon: Icons.import;
+                    title: "Nothing downloaded yet";
+                    text: "Choose Download in a song's menu, or on an album, a playlist or Liked Songs, and the music is here, playing without a connection.";
+                }
+                if !State.dl-empty: Rectangle {
+                    height: hero.preferred-height;
+                    border-radius: Theme.r-xl;
+                    clip: true;
+                    background: Skin.glass ? @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%) : Theme.accent;
+                    hero := VerticalLayout {
+                        padding: 32px;
+                        spacing: 4px;
+                        Text {
+                            text: State.dl-count;
+                            font-family: Theme.display-font;
+                            font-size: 84px;
+                            font-weight: 850;
+                            letter-spacing: -2px;
+                            color: Skin.glass ? #ffffff : Theme.on-accent;
+                            overflow: elide;
+                        }
+                        Text { text: State.dl-count-label; font-size: 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
+                        Text { text: State.dl-summary; font-size: 14px; color: Skin.glass ? #ffffffb8 : Theme.on-accent; wrap: word-wrap; }
+                    }
+                }
+                if !State.dl-empty && State.dl-facts.length > 0: facts := Rectangle {
+                    height: ceil(State.dl-facts.length / root.cols) * 112px - 12px;
+                    for f[k] in State.dl-facts: ContentCard {
+                        x: mod(k, root.cols) * (facts.width + 12px) / root.cols;
+                        y: floor(k / root.cols) * 112px;
+                        width: (facts.width + 12px) / root.cols - 12px;
+                        height: 100px;
+                        VerticalLayout {
+                            padding: 14px;
+                            alignment: center;
+                            spacing: 3px;
+                            Text { text: f.label; font-size: 12px; font-weight: 650; color: Theme.text-3; overflow: elide; }
+                            Text { text: f.value; font-size: 19px; font-weight: 750; color: Theme.text; overflow: elide; }
+                            Text { text: f.note; font-size: 12px; color: Theme.text-2; overflow: elide; }
+                        }
+                    }
+                }
+                // What's downloading (or being saved as MP3) now: the pill's, larger.
+                if State.dl-visible: ContentCard {
+                    height: 72px;
+                    HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 12px;
+                        spacing: 14px;
+                        Icon { y: (parent.height - self.height) / 2; source: Icons.import; width: 20px; height: 20px; tint: Theme.accent; }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 9px;
+                            horizontal-stretch: 1;
+                            Text { text: State.dl-text; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
+                            Rectangle {
+                                height: 4px;
+                                border-radius: 2px;
+                                background: Theme.fill-1;
+                                Rectangle {
+                                    x: 0px;
+                                    width: parent.width * State.dl-progress;
+                                    border-radius: 2px;
+                                    background: Theme.accent;
+                                    animate width { duration: Motion.release; }
+                                }
+                            }
+                        }
+                        ActionButton { y: (parent.height - self.height) / 2; text: "Stop"; clicked => { State.dl-stop(); } }
+                    }
+                }
+                if !State.dl-empty: HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.lit-ink; elevated: true; clicked => { State.downloads-play(false); } }
+                    GlassToolbar {
+                        height: 44px;
+                        ToolbarButton { text: root.width < 380px ? "" : "Shuffle"; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; clicked => { State.downloads-play(true); } }
+                        ToolbarButton { text: State.width-class > 0 ? "Save all as MP3" : "MP3"; label: "Save every downloaded song as an MP3 file in Music/Liquify"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.downloads-export(); } }
+                        if State.dl-can-open: ToolbarButton { text: State.width-class > 0 ? "MP3 folder" : ""; label: "Open the MP3 folder"; icon: Icons.folder; size: 38px; icon-size: 16px; clicked => { State.downloads-folder(); } }
+                    }
+                }
+                if !State.dl-empty: HorizontalLayout {
+                    spacing: 16px;
+                    SectionTitle { text: "Songs"; vertical-alignment: center; horizontal-stretch: 0; max-height: 42px; }
+                    if State.page == "downloads" && State.find-can: FindRow { horizontal-stretch: 1; found: root.nrows; first: State.dl-songs; }
+                }
+            }
+            if i >= 1 && i <= root.nrows: TrackRow {
+                x: Page.side - 8px;
+                width: parent.width - 2 * Page.side + 16px;
+                data: State.dl-songs[i - 1];
+            }
+        }
+    }
+    GlassScrollEdges { height: 90px; scrolled: -lv.content-y; size: 60px; }
+}

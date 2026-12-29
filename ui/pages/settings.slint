@@ -1,0 +1,548 @@
+// Settings.
+import { AboutSlint } from "std-widgets.slint";
+import { Hearts } from "../hearts.slint";
+import { Games } from "../games.slint";
+import { State } from "../state.slint";
+import { Theme, Icons, Motion } from "../theme.slint";
+import { Skin, Part, Face } from "../looks.slint";
+import { ToolbarButton, GlassTabs, GlassSwitch, GlassScrollEdges, GlassSlider } from "../glass.slint";
+import { ActionButton, PhoneBar } from "../components.slint";
+import { Page, PageHeader } from "common.slint";
+import { SettingRow, Group, Stepper, Picker, EqCurve, ThemePicker, SettingsSection, SectionLink } from "settings-parts.slint";
+
+export component SettingsPage inherits Rectangle {
+    // On a phone: the list of sections, or one section on its own (Back and
+    // the bar's arrow return to the list). The desktop has the tabs.
+    property <bool> listing: State.phone && State.settings-list;
+    property <string> section: root.listing ? "" : State.settings-section;
+    property <string> fixed: Skin.now.name + (Skin.now.appearance == 1 ? " is always dark. " : " is always light. ") + "Your choice is back with a theme that has both.";
+    property <bool> portable: State.windows && !State.update-can-install;
+    pure function section-title(v: string) -> string {
+        if v == "account" { return "Account"; }
+        if v == "playback" { return "Playback"; }
+        if v == "sound" { return "Sound"; }
+        if v == "library" { return "Library"; }
+        if v == "desktop" { return State.phone ? "Display" : "Desktop"; }
+        return "About";
+    }
+    fl := Flickable {
+        interactive: !State.fx-dragging;
+        content-height: lay.preferred-height;
+        // Up and down only: a row that needs more than the width wraps, it never
+        // makes the page slide sideways.
+        content-width: self.width;
+        lay := VerticalLayout {
+            width: fl.width;
+            padding-left: Page.side;
+            padding-right: Page.side;
+            padding-top: State.phone ? 62px : 28px;
+            padding-bottom: Page.bottom;
+            spacing: 20px;
+            alignment: start;
+            if !State.phone: PageHeader { title: "Settings"; }
+            if root.listing: Group {
+                SectionLink { icon: Icons.artist; title: "Account"; value: "account"; detail: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in to Spotify") : "Not signed in"; }
+                SectionLink { icon: Icons.play; title: "Playback"; value: "playback"; detail: State.s-youtube-all ? "Everything from YouTube Music" : "YouTube Music for everything, quality, loudness"; }
+                SectionLink { icon: Icons.volume; title: "Sound"; value: "sound"; detail: State.fx-enabled ? "Effects on · " + State.fx-preset-label : "Bass boost, equaliser, stereo width"; }
+                SectionLink { icon: Icons.library; title: "Library"; value: "library"; detail: "Music folders, importing"; }
+                SectionLink { icon: Icons.sun; title: "Display"; value: "desktop"; detail: "Themes, dark or light, transparency, motion"; }
+                SectionLink { icon: Icons.info; title: "About"; value: "about"; detail: "Liquify Frozen " + State.version; last: true; }
+            }
+            if !State.phone: HorizontalLayout {
+                alignment: start;
+                GlassTabs {
+                    width: min(640px, root.width - 2 * Page.side);
+                    item-min: 80px;
+                    labels: ["Account", "Playback", "Sound", "Library", State.touch ? "Display" : "Desktop", "About"];
+                    values: ["account", "playback", "sound", "library", "desktop", "about"];
+                    current: State.settings-section;
+                    picked(v) => { State.settings-section = v; }
+                }
+            }
+
+            if root.section == "account": SettingsSection {
+                Group {
+                    SettingRow {
+                        title: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in") : "Spotify";
+                        picture: State.user-avatar;
+                        has-picture: State.logged-in && State.has-user-avatar;
+                        detail: State.logged-in
+                            ? (State.phone && State.player-needs-login
+                                ? (State.plan != "" ? "Spotify " + State.plan + " · " : "") + "Sign in once more on Spotify's page, so Spotify's player can play your music here."
+                                : State.plan != "" ? "Spotify " + State.plan + " · " + State.engine-state : State.engine-state)
+                            : State.phone
+                            ? "Sign in here with your Spotify email (Google's sign-in doesn't work inside apps), or scan the code from Liquify on your computer: Settings → Account → Set up your phone."
+                            : State.windows
+                            ? "Sign in on Spotify's page in your browser: Liquify carries on by itself when you're done. No developer account or setup."
+                            : "One sign-in with your Spotify account, on Spotify's page in Liquify's window: that's all Liquify and its player need. No developer account or setup.";
+                        if State.logged-in && !State.phone: ActionButton { text: "Re-check plan"; clicked => { State.recheck-plan(); } }
+                        // A phone signs in once, on Spotify's page inside Liquify: that also
+                        // signs in Spotify's player, the one step still missing here.
+                        if State.logged-in && State.phone && State.player-needs-login: ActionButton {
+                            text: State.logging-in ? State.login-label : "Sign in";
+                            primary: true;
+                            clicked => { State.login-player(); }
+                        }
+                        ActionButton {
+                            text: State.logged-in ? "Sign out" : State.logging-in ? State.login-label : "Sign in";
+                            primary: !State.logged-in;
+                            danger: State.logged-in;
+                            has-icon: State.logged-in;
+                            icon: Icons.logout;
+                            clicked => { if State.logged-in { State.logout(); } else { State.login(); } }
+                        }
+                        if State.phone && !State.logged-in: ActionButton {
+                            text: "Scan code";
+                            enabled: !State.logging-in || State.login-stage == "silent";
+                            clicked => { State.scan-code(); }
+                        }
+                    }
+                    SettingRow {
+                        title: State.yt-signed-in ? "YouTube Music · " + (State.yt-name != "" ? State.yt-name : "signed in") : "YouTube Music";
+                        detail: State.yt-signed-in
+                            ? "Your playlists, albums and artists are in Library, Home is yours, and hearts go to your Liked Music. What you play isn't added to your YouTube history."
+                            : "Sign in with Google to have your YouTube Music playlists, albums, artists, likes and Home here. Optional: everything plays without it.";
+                        last: State.windows || (!(State.logged-in && !State.phone) && !State.free-plan);
+                        // (Two buttons, not one that changes its words: on the phone it kept the
+                        // width of "Sign in" and cut "Sign out" off.)
+                        if State.yt-signed-in: ActionButton {
+                            text: "Sign out";
+                            danger: true;
+                            has-icon: true;
+                            icon: Icons.logout;
+                            clicked => { State.yt-logout(); }
+                        }
+                        if !State.yt-signed-in: ActionButton {
+                            text: State.yt-signing-in ? "Continue on Google's page" : "Sign in";
+                            primary: true;
+                            enabled: !State.yt-signing-in;
+                            clicked => { State.yt-login(); }
+                        }
+                    }
+                    if State.logged-in && !State.phone && !State.windows: SettingRow {
+                        title: "Set up your phone";
+                        detail: "Liquify on your phone signs in with this account: tap Scan the code on your computer there. No password, no Wi-Fi setup, and Google accounts work too.";
+                        ActionButton { text: "Show code"; has-icon: true; icon: Icons.sparkle; clicked => { State.pair-phone(); } }
+                    }
+                    if State.free-plan && !State.windows && !State.phone && (State.plan != "Premium" || State.player-needs-login): SettingRow {
+                        title: State.plan == "Premium" ? "Spotify's player" : "Spotify Free playback";
+                        detail: State.plan == "Premium" ? "Spotify's own player, hidden inside Liquify, plays your Spotify music and needs you to sign in once more." : "Built in: Spotify's own player runs hidden inside Liquify while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle.";
+                        ActionButton { text: State.logging-in ? State.login-label : "Sign in to the player"; clicked => { State.login-player(); } }
+                    }
+                    // Ads only reach a Free account.
+                    if State.free-plan && !State.windows && State.plan != "Premium": SettingRow {
+                        title: "Block ads";
+                        detail: "Blocks ad requests in Spotify's player; an ad that still gets through is muted and skipped. Song plays are still reported to Spotify, so artists are paid. Against Spotify's terms of use.";
+                        GlassSwitch { label: "Block ads"; checked: State.s-block-ads; toggled(v) => { State.set-toggle("block-ads", v); } }
+                    }
+                    if State.free-plan && !State.windows: SettingRow {
+                        title: "Stop Spotify's player when idle";
+                        detail: "Gives its memory (about 500 MB) back after this long without playback. Play then picks up where you were in a few seconds (0 = never).";
+                        last: true;
+                        Stepper { value: State.s-idle-minutes; step: 5; min: 0; max: 120; unit: "min"; set(v) => { State.set-number("idle", v); } }
+                    }
+                }
+            }
+
+            if root.section == "playback": SettingsSection {
+                Group {
+                    if !(State.windows && State.free-plan): SettingRow {
+                        title: "Play everything from YouTube Music";
+                        detail: "Spotify's songs too: your playlists and likes stay Spotify's, and the sound comes from YouTube Music on Liquify's own player. Songs start faster, Spotify's hidden player never runs, and memory and battery use drop. Spotify doesn't count these plays.";
+                        GlassSwitch { label: "Play everything from YouTube Music"; checked: State.s-youtube-all; toggled(v) => { State.set-toggle("youtube-all", v); } }
+                    }
+                    SettingRow {
+                        title: "Crossfade";
+                        detail: State.s-crossfade
+                            ? "Each song blends into the next over " + State.s-crossfade-secs + " s, as a DJ mixes them. Songs Liquify plays itself (YouTube Music, local files)."
+                            : "Songs follow each other without a gap.";
+                        last: !State.s-crossfade;
+                        GlassSwitch { label: "Crossfade"; checked: State.s-crossfade; toggled(v) => { State.set-toggle("crossfade", v); } }
+                    }
+                    if State.s-crossfade: SettingRow {
+                        title: "Crossfade length";
+                        Stepper { value: State.s-crossfade-secs; step: 1; min: 1; max: 12; unit: "s"; set(v) => { State.set-number("crossfade", v); } }
+                    }
+                    if !State.phone: SettingRow {
+                        title: "Show what you're playing on Discord";
+                        detail: "\"Listening to\" with the song, its cover and how far along it is, while Discord is open.";
+                        GlassSwitch { label: "Show what you're playing on Discord"; checked: State.s-discord; toggled(v) => { State.set-toggle("discord", v); } }
+                    }
+                    if !State.phone && !State.windows: SettingRow {
+                        title: "Output device";
+                        detail: "PipeWire sink for local files and Spotify Premium.";
+                        VerticalLayout { alignment: center; Picker {
+                            value: State.device-index >= 0 && State.device-index < State.device-labels.length ? State.device-labels[State.device-index] : "System default";
+                            open(x, y) => { State.pick-device(x, y); }
+                        } }
+                    }
+                    SettingRow {
+                        title: "Spotify quality (Premium)";
+                        detail: "How good the sound is that Spotify streams to a Premium account.";
+                        VerticalLayout { alignment: center; Picker {
+                            width: 180px;
+                            value: State.bitrate-index >= 0 && State.bitrate-index < State.bitrate-labels.length ? State.bitrate-labels[State.bitrate-index] : "";
+                            open(x, y) => { State.pick-bitrate(x, y); }
+                        } }
+                    }
+                    SettingRow { title: "Same loudness for every song"; detail: "Loud songs are turned down and quiet ones up, an album as a whole. For your own files, downloads, YouTube Music and Spotify Premium."; GlassSwitch { label: "Same loudness for every song"; checked: State.s-normalisation; toggled(v) => { State.set-toggle("normalisation", v); } } }
+                    // (Android's own mixer decides the rate on a phone.)
+                    if !State.phone: SettingRow { title: "Bit-perfect sample rate (local files)"; detail: "Reopen the output at each file's native rate instead of resampling."; GlassSwitch { label: "Bit-perfect sample rate (local files)"; checked: State.s-match-rate; toggled(v) => { State.set-toggle("match-rate", v); } } }
+                    if !State.s-youtube-all: SettingRow {
+                        title: "Songs Spotify doesn't have here";
+                        detail: "A song Spotify keeps from your country plays from another Spotify release of it, your own copy in Local Music or, with this on, YouTube Music (signed out, with its ads). Then your list goes on.";
+                        GlassSwitch { label: "Play songs Spotify doesn't have here from YouTube Music"; checked: State.s-youtube-fallback; toggled(v) => { State.set-toggle("youtube-fallback", v); } }
+                    }
+                    if State.s-youtube-fallback && !State.s-youtube-all: SettingRow {
+                        title: "Block YouTube Music's ads";
+                        detail: "Ads are taken out before YouTube's player sees them; one that still comes is muted and skipped. Against YouTube's terms of use.";
+                        GlassSwitch { label: "Block YouTube Music's ads"; checked: State.s-youtube-adblock; toggled(v) => { State.set-toggle("youtube-adblock", v); } }
+                    }
+                    if !State.phone: SettingRow { title: "Pause when the computer sleeps"; GlassSwitch { label: "Pause when the computer sleeps"; checked: State.s-pause-on-sleep; toggled(v) => { State.set-toggle("pause-on-sleep", v); } } }
+                    SettingRow {
+                        title: "Spotify audio cache";
+                        detail: "Room for songs Spotify Premium has streamed, so they don't load twice. 0 turns it off.";
+                        last: true;
+                        Stepper { value: State.s-cache-mb; step: 256; min: 0; max: 8192; unit: "MB"; set(v) => { State.set-number("cache", v); } }
+                    }
+                }
+            }
+
+            if root.section == "sound": SettingsSection {
+                Group {
+                    SettingRow {
+                        title: "Sound effects";
+                        detail: State.fx-status != "" ? State.fx-status : "Bass boost, equaliser, stereo width and reverb for everything Liquify plays, and slowed + reverb.";
+                        last: true;
+                        GlassSwitch { label: "Sound effects"; checked: State.fx-enabled; toggled(v) => { State.set-toggle("effects", v); } }
+                    }
+                }
+                Group {
+                    opacity: State.fx-enabled ? 1 : 0.55;
+                    animate opacity { duration: Motion.fade; }
+                    SettingRow {
+                        title: "Preset";
+                        detail: State.touch ? "Pick a starting point, then shape it below. Double-tap a band to reset it." : "Pick a starting point, then shape it below. Double-click a band to reset it.";
+                        VerticalLayout { alignment: center; Picker { width: 200px; value: State.fx-preset-label; open(x, y) => { State.pick-fx-preset(x, y); } } }
+                        ActionButton { text: "Reset"; clicked => { State.fx-reset(); } }
+                    }
+                    Rectangle {
+                        height: 236px;
+                        EqCurve { x: 14px; y: 10px; width: parent.width - 28px; enabled: State.fx-enabled; }
+                        Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 18px - (Skin.now.face == Face.apples ? 2px : 0px); height: 1px; background: Theme.separator; }
+                    }
+                    SettingRow {
+                        title: "Bass boost";
+                        detail: State.fx-bass < 0.05 ? "Off" : "+" + round(State.fx-bass * 10) / 10 + " dB below 90 Hz";
+                        GlassSlider {
+                            label: "Bass boost";
+                            width: State.phone ? root.width - 2 * Page.side - 36px : 260px;
+                            interactive: State.fx-enabled;
+                            value: State.fx-bass / 12;
+                            moved(v) => { State.fx-value("bass", v * 12, false); }
+                            changed(v) => { State.fx-value("bass", v * 12, true); }
+                        }
+                    }
+                    SettingRow {
+                        title: "Stereo width";
+                        detail: State.fx-width < 0.03 ? "Mono" : round(State.fx-width * 100) + " %" + (abs(State.fx-width - 1) < 0.03 ? " · as recorded" : State.fx-width > 1 ? " · wider" : " · narrower");
+                        GlassSlider {
+                            label: "Stereo width";
+                            width: State.phone ? root.width - 2 * Page.side - 36px : 260px;
+                            interactive: State.fx-enabled;
+                            value: State.fx-width / 2;
+                            moved(v) => { State.fx-value("width", v * 2, false); }
+                            changed(v) => { State.fx-value("width", v * 2, true); }
+                        }
+                    }
+                    // (A PipeWire convolver on Linux; Liquify's own reverb elsewhere.)
+                    SettingRow {
+                        title: "Reverb";
+                        detail: State.fx-reverb == 0 ? "Off" : "A " + (State.fx-reverb == 1 ? "small room" : State.fx-reverb == 2 ? "concert hall" : "arena") + " around the music.";
+                        last: State.fx-reverb == 0;
+                        GlassTabs {
+                            width: 300px;
+                            height: 36px;
+                            item-min: 64px;
+                            labels: ["Off", "Room", "Hall", "Arena"];
+                            values: ["0", "1", "2", "3"];
+                            current: State.fx-reverb + "";
+                            picked(v) => { State.fx-value("reverb", v.to-float(), true); }
+                        }
+                    }
+                    if State.fx-reverb > 0: SettingRow {
+                        title: "Reverb level";
+                        detail: round(State.fx-reverb-mix * 100) + " %";
+                        last: true;
+                        GlassSlider {
+                            label: "Reverb level";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: State.fx-reverb-mix;
+                            moved(v) => { State.fx-value("reverb-mix", v, false); }
+                            changed(v) => { State.fx-value("reverb-mix", v, true); }
+                        }
+                    }
+                }
+                // Slowed + reverb: slower and lower together (as a record played slow), in a
+                // reverb of its own. Tuned for Iraqi songs; Reset brings that back.
+                Group {
+                    opacity: State.fx-enabled ? 1 : 0.55;
+                    animate opacity { duration: Motion.fade; }
+                    SettingRow {
+                        title: "Slowed + reverb";
+                        detail: !State.fx-enabled ? "Turn on Sound effects above first."
+                            : State.fx-slow ? round(State.fx-slow-speed * 1000) / 1000 + "× · " + round(-12 * log(State.fx-slow-speed, 2) * 10) / 10 + " semitones lower · songs Liquify plays itself"
+                            : "Songs go slower and lower, in a soft reverb that keeps the voice in front.";
+                        last: !State.fx-slow;
+                        if State.fx-slow: ActionButton { text: "Reset"; clicked => { State.fx-slow-reset(); } }
+                        GlassSwitch { label: "Slowed + reverb"; checked: State.fx-slow; enabled: State.fx-enabled; toggled(v) => { State.set-toggle("slow", v); } }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Speed";
+                        detail: round(State.fx-slow-speed * 1000) / 1000 + "×" + (abs(State.fx-slow-speed - 0.865) < 0.004 ? " · tuned" : "");
+                        GlassSlider {
+                            label: "Speed";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-speed - 0.70) / 0.30;
+                            moved(v) => { State.fx-value("slow-speed", 0.70 + v * 0.30, false); }
+                            changed(v) => { State.fx-value("slow-speed", 0.70 + v * 0.30, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Reverb amount";
+                        detail: round(State.fx-slow-wet * 100) + " %";
+                        GlassSlider {
+                            label: "Reverb amount";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: State.fx-slow-wet;
+                            moved(v) => { State.fx-value("slow-wet", v, false); }
+                            changed(v) => { State.fx-value("slow-wet", v, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Tail";
+                        detail: round(State.fx-slow-decay * 10) / 10 + " s to fade away";
+                        GlassSlider {
+                            label: "Tail";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-decay - 0.5) / 5.5;
+                            moved(v) => { State.fx-value("slow-decay", 0.5 + v * 5.5, false); }
+                            changed(v) => { State.fx-value("slow-decay", 0.5 + v * 5.5, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Pre-delay";
+                        detail: round(State.fx-slow-predelay) + " ms before the reverb starts";
+                        GlassSlider {
+                            label: "Pre-delay";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: State.fx-slow-predelay / 100;
+                            moved(v) => { State.fx-value("slow-predelay", v * 100, false); }
+                            changed(v) => { State.fx-value("slow-predelay", v * 100, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "Low cut";
+                        detail: "No reverb below " + round(State.fx-slow-low-cut) + " Hz (keeps the bass clean)";
+                        GlassSlider {
+                            label: "Low cut";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-low-cut - 20) / 580;
+                            moved(v) => { State.fx-value("slow-low-cut", 20 + v * 580, false); }
+                            changed(v) => { State.fx-value("slow-low-cut", 20 + v * 580, true); }
+                        }
+                    }
+                    if State.fx-slow: SettingRow {
+                        title: "High cut";
+                        detail: "No reverb above " + round(State.fx-slow-high-cut) + " Hz (softer, less hiss)";
+                        last: true;
+                        GlassSlider {
+                            label: "High cut";
+                            width: 260px;
+                            interactive: State.fx-enabled;
+                            value: (State.fx-slow-high-cut - 1500) / 10500;
+                            moved(v) => { State.fx-value("slow-high-cut", 1500 + v * 10500, false); }
+                            changed(v) => { State.fx-value("slow-high-cut", 1500 + v * 10500, true); }
+                        }
+                    }
+                }
+            }
+
+            if root.section == "library": SettingsSection {
+                Group {
+                    SettingRow {
+                        title: "New hearts go to";
+                        detail: Hearts.rule == "device" ? "Every like stays on this device. Your Spotify and YouTube Music accounts don't change."
+                            : Hearts.rule == "both" ? "Spotify songs go to Spotify Liked Songs, YouTube Music songs to YouTube Music likes, and a copy of each stays on this device."
+                            : "Spotify songs go to Spotify Liked Songs, YouTube Music songs to YouTube Music likes, your own files to this device. Signed out, this device keeps them.";
+                        last: true;
+                        GlassTabs {
+                            width: State.phone ? min(330px, root.width - 2 * Page.side - 36px) : 330px;
+                            labels: [State.width-class == 0 ? "Account" : "Own account", "Both", "This device"];
+                            values: ["match", "both", "device"];
+                            current: Hearts.rule;
+                            picked(v) => { Hearts.set-rule(v); }
+                        }
+                    }
+                }
+                Group {
+                    // A phone names its folders (Music, Download) rather than their paths,
+                    // and keeps them: there's no folder picker to add one back yet.
+                    for d[i] in State.s-music-dirs: SettingRow {
+                        title: State.phone && i < State.s-music-dir-labels.length ? State.s-music-dir-labels[i] : d;
+                        detail: State.phone ? (i == 0 ? "On this phone · searched for music" : "On this phone") : i == 0 ? "Scanned folders" : "";
+                        if !State.phone: ToolbarButton { icon: Icons.close; size: 32px; icon-size: 14px; clicked => { State.remove-music-dir(i); } }
+                    }
+                    SettingRow {
+                        title: State.phone ? "Look for new music" : State.s-music-dirs.length == 0 ? "No folders yet" : "Add another folder";
+                        detail: State.s-scan-status;
+                        last: State.phone;
+                        if !State.phone: ActionButton { text: "Add folder"; has-icon: true; icon: Icons.folder; clicked => { State.add-music-dir(); } }
+                        ActionButton { text: "Rescan"; clicked => { State.rescan(); } }
+                    }
+                    if !State.phone: SettingRow {
+                        title: "Import & organize into";
+                        detail: State.s-import-dir + "  ·  files are copied into Artist/Album/NN - Title, never overwritten.";
+                        last: true;
+                        ActionButton { text: "Change"; clicked => { State.choose-import-dir(); } }
+                    }
+                }
+            }
+
+            if root.section == "desktop": SettingsSection {
+                ThemePicker { }
+                Group {
+                    // On a phone the choice sits beneath its words (beside
+                    // them it squeezed them into a narrow column).
+                    if State.phone: SettingRow {
+                        title: "Appearance";
+                        detail: Skin.now.appearance > 0 ? root.fixed : State.s-appearance == 2 ? "Follows the phone's light or dark setting." : "Dark is Liquify's default.";
+                    }
+                    if State.phone && Skin.now.appearance == 0: HorizontalLayout {
+                        padding-left: 18px;
+                        padding-right: 18px;
+                        padding-bottom: 14px;
+                        GlassTabs {
+                            height: 40px;
+                            item-min: 70px;
+                            labels: ["Dark", "Light", "System"];
+                            values: ["0", "1", "2"];
+                            current: State.s-appearance + "";
+                            picked(v) => { State.set-appearance(v.to-float()); }
+                        }
+                    }
+                    if !State.phone: SettingRow {
+                        title: "Appearance";
+                        detail: Skin.now.appearance > 0 ? root.fixed : State.s-appearance == 2 ? "Follows the system's light or dark setting." : "Dark is Liquify's default.";
+                        if Skin.now.appearance > 0: Text { text: "Set by the theme"; color: Theme.text-3; font-size: 13px; }
+                        if Skin.now.appearance == 0: GlassTabs {
+                            width: 240px;
+                            height: 36px;
+                            item-min: 70px;
+                            labels: ["Dark", "Light", "System"];
+                            values: ["0", "1", "2"];
+                            current: State.s-appearance + "";
+                            picked(v) => { State.set-appearance(v.to-float()); }
+                        }
+                    }
+                    SettingRow {
+                        title: "Frozen look";
+                        detail: Skin.glass ? "Liquify Frozen's winter: a winter-night backdrop, frost and snow on the glass, Christmas lights on Home." : "Part of Liquid Glass: it waits there as you left it.";
+                        GlassSwitch { label: "Frozen look"; checked: State.s-frozen; enabled: Skin.glass; toggled(v) => { State.set-toggle("frozen", v); } }
+                    }
+                    if State.frozen: SettingRow {
+                        title: "Snowfall";
+                        detail: State.reduce-motion ? "Off while Reduce motion is on." : State.phone ? "Snow falling behind the glass. It settles when you leave the screen alone, to save battery." : "Snow falling behind the glass, and the Christmas lights twinkling.";
+                        GlassSwitch { label: "Snowfall"; checked: State.snowfall; toggled(v) => { State.set-toggle("snowfall", v); } }
+                    }
+                    if State.touch: SettingRow {
+                        title: "See-through glass";
+                        detail: !Skin.glass ? "Part of Liquid Glass." : State.lite-glass ? "Off: the graphics chip here is too slow for it to stay smooth. It can be turned on anyway." : "What lies under the glass bends through it. Off, it's lighter on the battery.";
+                        GlassSwitch { label: "See-through glass"; enabled: Skin.glass && !State.reduce-transparency; checked: !State.lite-glass && !State.reduce-transparency; toggled(v) => { State.set-toggle("real-glass", v); } }
+                    }
+                    SettingRow { title: "Reduce transparency"; detail: Skin.glass || Skin.face == Face.panes ? "Solid surfaces instead of glass. Easier to read, lighter on the " + (State.phone ? "battery." : "GPU.") : Skin.now.name + " has solid surfaces already."; GlassSwitch { label: "Reduce transparency"; enabled: Skin.glass || Skin.face == Face.panes; checked: State.reduce-transparency; toggled(v) => { State.set-toggle("reduce-transparency", v); } } }
+                    SettingRow { title: "Bass visualizer"; detail: !Skin.glass ? (Skin.now.wave ? "What moves with the music in " + Skin.now.name + ". Off, it stays still." : "Nothing in " + Skin.now.name + " moves with the music.") : State.phone ? "The light behind Liquify and its glass pulse with the bass. Uses more battery: the screen redraws with every beat." : "The light behind Liquify and its glass pulse with the music's bass."; GlassSwitch { label: "Bass visualizer"; enabled: Skin.glass || Skin.now.wave; checked: State.s-bass-viz; toggled(v) => { State.set-toggle("bass-viz", v); } } }
+                    SettingRow {
+                        title: "Reduce motion";
+                        last: State.touch;
+                        detail: Motion.still ? Skin.now.name + " never moves." : State.s-reduce-motion-system ? (State.phone ? "On because the phone's animations are off." : "On because the desktop has animations turned off.") : "No springs, stretching or travel: changes happen at once.";
+                        GlassSwitch { label: "Reduce motion"; checked: State.reduce-motion; enabled: !State.s-reduce-motion-system && !Motion.still; toggled(v) => { State.set-toggle("reduce-motion", v); } }
+                    }
+                    if !State.touch: SettingRow { title: "Keep running in the tray when closed"; last: State.windows; GlassSwitch { label: "Keep running in the tray when closed"; checked: State.s-close-to-tray; toggled(v) => { State.set-toggle("close-to-tray", v); } } }
+                    if !State.touch: SettingRow { title: "Notify on track change"; detail: "Only while Liquify's window isn't focused."; GlassSwitch { label: "Notify on track change"; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }
+                    if !State.touch && !State.windows: SettingRow { title: "Translucent window (KDE blur)"; detail: "Lets KWin blur your desktop behind Liquify. Applies after restart."; last: true; GlassSwitch { label: "Translucent window (KDE blur)"; checked: State.s-blur; toggled(v) => { State.set-toggle("blur", v); } } }
+                }
+                if !State.touch: Group {
+                    SettingRow { title: "Space  ·  Ctrl ← →  ·  Shift ← →"; detail: "Play/pause · previous/next · seek 10 s"; }
+                    SettingRow { title: "Enter  ·  Ctrl ↑ ↓  ·  M  ·  S  ·  R"; detail: "Play the selected song · volume · mute · shuffle · repeat"; }
+                    SettingRow { title: "Ctrl K or /  ·  Q  ·  L  ·  F"; detail: "Search · queue · lyrics · full-screen player"; }
+                    SettingRow { title: "Ctrl F"; detail: "Find in the open list"; }
+                    SettingRow { title: "Alt ← →  ·  Ctrl ,  ·  Ctrl M  ·  Ctrl Q"; detail: "Back/forward · settings · mini player · quit"; last: true; }
+                }
+            }
+
+            if root.section == "about": SettingsSection {
+                Group {
+                    SettingRow { title: "Liquify Frozen " + State.version; detail: "A new line of Liquify, still in beta. Native Rust music player. Memory in use: " + State.memory-usage; }
+                    if !State.touch: SettingRow { title: "Keyboard shortcuts"; detail: "Or press ? anywhere."; ActionButton { text: "Show"; clicked => { Games.keys-open = true; } } }
+                    SettingRow { title: "Made by AG"; ActionButton { text: "Instagram"; icon: Icons.instagram; has-icon: true; clicked => { State.open-instagram(); } } }
+                    SettingRow {
+                        property <bool> offer: State.update-state == "available" || State.update-state == "downloading" || State.update-state == "installing" || State.update-state == "installed";
+                        title: offer ? "Liquify " + State.update-version + " is out" : "Updates";
+                        detail: State.update-state == "checking" ? "Looking for a newer Liquify…"
+                            : State.update-state == "latest" ? "You have the latest Liquify."
+                            : State.update-state == "downloading" ? "Downloading… " + State.update-progress + " %"
+                            : State.update-state == "installing" ? "Installing…"
+                            : State.update-state == "installed" ? "Installed. Restart Liquify to use it."
+                            : offer ? (State.update-summary != "" ? State.update-summary : "A new version is ready.")
+                            : root.portable ? "This portable copy is updated by whatever installed it, or by hand."
+                            : "Liquify looks for new versions on GitHub.";
+                        ActionButton {
+                            text: State.update-state == "installed" ? "Restart"
+                                : parent.offer ? (State.update-can-install ? "Update" : "Get it")
+                                : "Check now";
+                            primary: parent.offer;
+                            enabled: State.update-state != "checking" && State.update-state != "downloading" && State.update-state != "installing";
+                            clicked => {
+                                if State.update-state == "installed" { State.install-update(); }
+                                else if parent.offer { State.install-update(); }
+                                else { State.check-updates(); }
+                            }
+                        }
+                    }
+                    if !root.portable: SettingRow {
+                        title: "Check automatically";
+                        detail: "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it when you say so.";
+                        GlassSwitch { label: "Check automatically"; checked: State.s-update-checks; toggled(v) => { State.set-toggle("update-checks", v); } }
+                    }
+                    SettingRow { title: "Liquid Glass"; detail: "Material ported from Glass-HQ's liquid-glass (MIT): refraction, frost, tone, rim light and specular, drawn by Liquify's renderer."; }
+                    if !State.phone: SettingRow { title: "Spotify requests this session"; detail: State.net-stats; }
+                    if !State.phone: SettingRow { title: "Display"; detail: State.display-text; }
+                    SettingRow {
+                        title: "Problem report";
+                        detail: State.touch ? "What Liquify did recently (its log, without your password or username), to send along with a bug report."
+                            : "Saves what Liquify did recently (its log, without your password or username) to a file and opens it, to send along with a bug report.";
+                        last: true;
+                        ActionButton { text: State.touch ? "Send log" : "Save log"; clicked => { State.save-log(); } }
+                    }
+                }
+                // Slint's attribution (its Royalty-free license).
+                HorizontalLayout { padding: 6px; alignment: start; AboutSlint { height: 90px; } }
+            }
+        }
+    }
+    property <string> open: root.section;
+    changed open => { fl.content-y = 0px; }
+    if !State.phone: GlassScrollEdges { height: 90px; scrolled: -fl.content-y; size: 60px; }
+    if State.phone: PhoneBar {
+        title: root.listing ? "Settings" : root.section-title(State.settings-section);
+        scrolled: -fl.content-y;
+        back => { if root.listing { State.back(); } else { State.settings-list = true; } }
+    }
+}

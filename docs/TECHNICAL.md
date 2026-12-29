@@ -108,7 +108,7 @@ Where the memory goes: Liquify's own heap is about 12 MB (heaptrack). The rest i
 
 ## YouTube Music, and playing everything from it
 
-`core/youtube.rs` talks to YouTube Music the way its own apps do, signed out (the approach is [limusic](https://github.com/SimoHypers/limusic)'s, written anew for Liquify): its web app's interface for search, pages and radio, and a client whose answers carry direct AAC addresses for the sound. A song is fetched in up to 8 parts at once into `~/.cache/liquify/youtube/`, starts once its first 128 KB are in, and plays on the same engine and queue as your local files.
+`core/youtube/` talks to YouTube Music the way its own apps do, signed out (the approach is [limusic](https://github.com/SimoHypers/limusic)'s, written anew for Liquify): its web app's interface for search, pages and radio, and a client whose answers carry direct AAC addresses for the sound. A song is fetched in up to 8 parts at once into `~/.cache/liquify/youtube/`, starts once its first 128 KB are in, and plays on the same engine and queue as your local files.
 
 With *Settings → Playback → Play everything from YouTube Music* on (the default since 0.2.1; `config::load_settings_at_start` switches it on once for older settings files), Spotify's songs take that road too. `Player::own` then says yes to them, so a Spotify list is Liquify's own queue and its tracks stay Spotify's (cover, heart, links, history). `YouTube::match_song` finds each one's video: its song search first (same title without release notes, an artist in common, within 4 s), then everything it has, with looser names. The match is kept in `matches.json`. Of 120 songs picked at random from a real library, 117 were in the song search, 2 more in the wider one, and 1 wasn't there; a search takes about 0.5 s. A song with no match plays on Spotify's player and the queue goes on after it. Measured on the development machine while playing: Spotify's hidden player takes 510 MB (PSS) and 5.3 % of a core, and with this on it doesn't run. On the phone, in the background: 2.8 % of a core.
 
@@ -223,7 +223,7 @@ Since 6.0.1 (measured on an isolated profile, then live): no GPU in the engine (
   may get sharper, never another song's. A change of song, or a finger, only moves the strip. What
   lies on either side comes from `Player::neighbors`, and the covers further on are fetched ahead.
 - **A song Liquify can't play itself** (YouTube Music doesn't have it) is lent to Spotify's player,
-  or to YouTube Music's page (`StandIn::own` in `playback/mod.rs`). Liquify's queue stays in charge:
+  or to YouTube Music's page (`StandIn::own` in `playback/fallbacks.rs`). Liquify's queue stays in charge:
   order, shuffle, repeat, Next and Previous are its own, and it takes the song back before anything
   else plays. Spotify's page is told the song stands `alone`, and pauses it 150 ms before its end
   (`bridge.js`, `endAlone`), or the first notes of Spotify's own next pick would be heard.
@@ -232,7 +232,7 @@ Since 6.0.1 (measured on an isolated profile, then live): no GPU in the engine (
 - **Without a connection** (`src/ui/net.rs`): any answer from any source counts as online. While
   offline, and someone is looking, it's tried every 4 s; pages that couldn't load then load again.
 - **Search on Spotify** waits 0.9 s for it, then takes whoever answers first, Spotify or YouTube
-  Music (`first_found` in `src/ui/pages.rs`).
+  Music (`first_found` in `src/ui/pages/search.rs`).
 - **Fonts** are mapped from their file, not read into memory (`vendor/i-slint-common`), and the
   bundled one has only the cuts Liquify draws with (13.2 → 2.9 MB).
 - The phone's own shell, its glass and its graphics: [ANDROID.md](ANDROID.md).
@@ -257,7 +257,8 @@ src/
 │   ├── lyrics.rs        LRCLIB + LRC parsing (incl. word-timed LRC)
 │   └── devices.rs       PipeWire sinks (pw-dump)
 ├── playback/
-│   ├── mod.rs           one controller → NowPlaying snapshot (tokio watch) + notices
+│   ├── mod.rs           one controller → NowPlaying snapshot (tokio watch) + notices; its parts:
+│   │                    start.rs, own.rs, fallbacks.rs, spotify_reports.rs, around.rs, controls.rs, order.rs, saved.rs
 │   ├── local.rs         audio thread: Symphonia → rodio, gapless queue hand-over, native rate
 │   ├── level.rs         the same loudness for every song: ReplayGain tags, or BS.1770 measured once
 │   ├── queue.rs         order, shuffle, repeat, up-next
@@ -266,7 +267,7 @@ src/
 │   └── widevine.rs      Google's Widevine module via Mozilla's update service, SHA-512 verified
 ├── system/
 │   ├── mpris.rs  tray.rs  notify.rs  sleep.rs  portal.rs  instance.rs   (all zbus on the shared runtime)
-└── ui/                  Slint glue: navigation, lazy artwork, page loaders, now playing, actions,
+└── ui/                  Slint glue: navigation, lazy artwork, page loaders (pages/), now playing, callbacks (actions/),
                          net.rs (status pill, auto-reload after a cooldown)
 ui/*.slint               the interface: glass materials, motion vocabulary, pages, player, lyrics, queue, mini player
 vendor/femtovg/          femtovg 0.28.0: transient textures pooled across frames + the Liquid Glass pass (LIQUIFY-PATCH.md)
@@ -285,8 +286,7 @@ The window background is the playing cover, blurred and colour-graded once in Ru
 ## Build & install
 
 ```bash
-cargo test                                   # unit, UI interaction and integration tests
-LIQUIFY_TEST_SINK=<null sink> cargo test -- --ignored gapless    # real-audio gapless test
+cargo test --lib --no-run && dev/box.sh cargo test --lib --offline   # unit and interface tests, sealed off (no sound, no network)
 cargo build --release
 cmake -S player -B player/build && cmake --build player/build   # the Spotify engine (liquify-player)
 python3 player/tests/drive_bridge.py player/build/liquify-player # the engine's offline bridge tests

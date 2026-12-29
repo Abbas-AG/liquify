@@ -4,7 +4,7 @@
 //!
 //! The audio comes as HLS (a header and ~10 s pieces of one fragmented MP4), written one
 //! after the other into the song's file, which plays while it grows like YouTube Music's (see
-//! core/youtube.rs, which keeps both: a SoundCloud song's ID there is `sc.<number>`, and no
+//! core/youtube, which keeps both: a SoundCloud song's ID there is `sc.<number>`, and no
 //! YouTube ID has a dot). Songs SoundCloud only hands out encrypted play in its own player
 //! (player/sc.js); of songs behind SoundCloud Go there's only a preview, which isn't played.
 
@@ -64,7 +64,7 @@ static AHEAD: LazyLock<Mutex<HashMap<String, (Instant, Audio)>>> = LazyLock::new
 static CLIENT: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
 
 fn away(e: reqwest::Error) -> anyhow::Error {
-    // (Worded as core/youtube.rs `offline` knows it.)
+    // (Worded as core/youtube `offline` knows it.)
     anyhow!("Couldn't reach SoundCloud ({})", e.without_url())
 }
 

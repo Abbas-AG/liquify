@@ -1,0 +1,178 @@
+// Wrapped: what was listened to over a year.
+import { Games } from "../games.slint";
+import { State } from "../state.slint";
+import { Theme, Icons, Motion } from "../theme.slint";
+import { Skin } from "../looks.slint";
+import { GlassTabs, GlassScrollEdges } from "../glass.slint";
+import { ContentCard, ActionButton, TrackRow, CardRow, SectionTitle, EmptyState } from "../components.slint";
+import { Page, PageHeader } from "common.slint";
+
+// ------------------------------------------------------------------ Wrapped
+// Minutes by month: one series in the accent colour, thin bars standing on one line. The
+// busiest month says its number, the others under the pointer (or a finger).
+export component MonthBars inherits Rectangle {
+    property <[string]> names: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    property <[string]> letters: ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
+    property <int> over: -1;
+    property <length> plot: root.height - 24px - 22px;
+    height: 190px;
+    for m[i] in State.w-months: Rectangle {
+        property <length> slot: root.width / 12;
+        property <bool> named: i == root.over || (root.over < 0 && m >= State.w-months-max && m > 0);
+        x: i * slot;
+        width: slot;
+        height: root.height;
+        Rectangle {
+            width: min(28px, parent.width - 4px);
+            height: m > 0 ? max(4px, root.plot * m / max(1, State.w-months-max)) : 0px;
+            y: 22px + root.plot - self.height;
+            border-top-left-radius: 4px;
+            border-top-right-radius: 4px;
+            background: Theme.accent;
+            opacity: root.over < 0 || root.over == i ? 1 : 0.45;
+            animate opacity { duration: Motion.fade; }
+        }
+        Text {
+            y: 22px + root.plot - (m > 0 ? max(4px, root.plot * m / max(1, State.w-months-max)) : 0px) - 19px;
+            width: 90px;
+            x: clamp((parent.width - self.width) / 2, -parent.x, root.width - parent.x - self.width);
+            horizontal-alignment: i == 0 && State.phone ? left : i == 11 && State.phone ? right : center;
+            text: round(m) + " min";
+            font-size: 12px;
+            font-weight: 650;
+            color: Theme.text;
+            opacity: parent.named ? 1 : 0;
+        }
+        Text {
+            y: root.height - 18px;
+            width: parent.width;
+            horizontal-alignment: center;
+            text: State.phone ? root.letters[i] : root.names[i];
+            font-size: 11.5px;
+            color: i == root.over ? Theme.text : Theme.text-3;
+        }
+        ta := TouchArea {
+            changed has-hover => { if self.has-hover { root.over = i; } else if root.over == i { root.over = -1; } }
+        }
+    }
+    Rectangle { y: 22px + root.plot; height: 1px; background: Theme.separator; }
+}
+
+export component WrappedPage inherits Rectangle {
+    property <bool> all-songs;
+    fl := Flickable {
+        content-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: fl.width;
+            padding-left: Page.side;
+            padding-right: Page.side;
+            padding-top: 28px;
+            padding-bottom: Page.bottom;
+            spacing: 28px;
+            alignment: start;
+            PageHeader { title: "Wrapped"; caption: "Everything you played on Liquify"; }
+            if State.w-periods.length > 0: HorizontalLayout {
+                alignment: start;
+                GlassTabs {
+                    width: min(State.w-periods.length * 124px, fl.width - 2 * Page.side);
+                    item-min: 70px;
+                    labels: State.w-period-labels;
+                    values: State.w-periods;
+                    current: State.w-period;
+                    picked(v) => { State.set-wrapped-period(v); }
+                }
+            }
+            if State.w-empty && !State.loading: EmptyState {
+                icon: Icons.sparkle;
+                title: "Nothing here yet";
+                text: "Play some music: every song counts here, whether it comes from Spotify, YouTube Music or your own files.";
+            }
+            if !State.w-empty: Rectangle {
+                height: hero.preferred-height;
+                border-radius: Theme.r-xl;
+                clip: true;
+                background: Skin.glass ? @linear-gradient(135deg, State.accent.darker(0.3) 0%, State.accent.darker(1.2) 60%, State.accent.darker(2.2) 100%) : Theme.accent;
+                hero := VerticalLayout {
+                    padding: 32px;
+                    spacing: 4px;
+                    Text {
+                        text: State.w-minutes;
+                        font-family: Theme.display-font;
+                        font-size: 84px;
+                        font-weight: 850;
+                        letter-spacing: -2px;
+                        color: Skin.glass ? #ffffff : Theme.on-accent;
+                        overflow: elide;
+                    }
+                    Text { text: "minutes of music"; font-size: 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
+                    Text { text: State.w-summary; font-size: 14px; color: Skin.glass ? #ffffffb8 : Theme.on-accent; wrap: word-wrap; }
+                }
+            }
+            if !State.w-empty: facts := Rectangle {
+                property <int> cols: State.width-class == 0 ? 2 : 4;
+                height: ceil(State.w-facts.length / cols) * 112px - 12px;
+                for f[i] in State.w-facts: ContentCard {
+                    x: mod(i, facts.cols) * (facts.width + 12px) / facts.cols;
+                    y: floor(i / facts.cols) * 112px;
+                    width: (facts.width + 12px) / facts.cols - 12px;
+                    height: 100px;
+                    VerticalLayout {
+                        padding: 14px;
+                        alignment: center;
+                        spacing: 3px;
+                        Text { text: f.label; font-size: 12px; font-weight: 650; color: Theme.text-3; overflow: elide; }
+                        Text { text: f.value; font-size: 19px; font-weight: 750; color: Theme.text; overflow: elide; }
+                        Text { text: f.note; font-size: 12px; color: Theme.text-2; overflow: elide; }
+                    }
+                }
+            }
+            if !State.w-empty && State.w-songs.length > 0: VerticalLayout {
+                spacing: 14px;
+                HorizontalLayout {
+                    SectionTitle { text: "Your top songs"; horizontal-stretch: 1; }
+                    if State.w-songs.length > 10: ActionButton {
+                        text: root.all-songs ? "Top 10" : "Top " + State.w-songs.length;
+                        clicked => { root.all-songs = !root.all-songs; }
+                    }
+                }
+                VerticalLayout { for r[i] in State.w-songs: Rectangle {
+                    if i < 10 || root.all-songs: TrackRow { data: r; show-album: true; }
+                    height: i < 10 || root.all-songs ? 56px : 0px;
+                } }
+            }
+            ContentCard {
+                height: 72px;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 16px;
+                    spacing: 16px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        Text { text: "Games"; color: Theme.text; font-size: 16px; font-weight: 700; }
+                        Text { text: State.width-class == 0 ? "First Notes, and a cover puzzle" : "Name a song you know from its first notes, or put its cover back together."; color: Theme.text-2; font-size: 13px; overflow: elide; }
+                    }
+                    ActionButton { y: (parent.height - self.height) / 2; text: "Open"; clicked => { State.navigate("games"); } }
+                }
+            }
+            if !State.w-empty && State.w-artists.length > 0: VerticalLayout {
+                spacing: 14px;
+                SectionTitle { text: "Your top artists"; }
+                CardRow { cards: State.w-artists; art-size: 148px; }
+            }
+            if !State.w-empty && State.w-albums.length > 0: VerticalLayout {
+                spacing: 14px;
+                SectionTitle { text: "Your top albums"; }
+                CardRow { cards: State.w-albums; }
+            }
+            if !State.w-empty && State.w-months.length > 0: VerticalLayout {
+                spacing: 14px;
+                SectionTitle { text: "Minutes by month"; }
+                MonthBars { }
+            }
+        }
+    }
+    GlassScrollEdges { height: 90px; scrolled: -fl.content-y; size: 60px; }
+}

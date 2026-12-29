@@ -1,0 +1,372 @@
+// What Settings is made of: rows, groups, pickers, the equalizer, the themes.
+import { State } from "../state.slint";
+import { Theme, Icons, Motion } from "../theme.slint";
+import { Looks, Skin, Part, Face } from "../looks.slint";
+import { Preview, PhonePreview } from "../skins.slint";
+import { ToolbarButton, Tap } from "../glass.slint";
+import { ContentCard, Icon, Artwork, SectionTitle, Notice } from "../components.slint";
+
+// ------------------------------------------------------------------ Settings
+export component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> last;
+    // A round picture before the text (the account's profile picture).
+    in property <image> picture;
+    in property <bool> has-picture;
+    property <length> pad-left: 18px;
+    property <length> pad-right: 14px;
+    property <length> pad-v: State.phone ? 14px : 11px;
+    property <length> acts-w: acts.preferred-width;
+    // On a phone, wide controls (buttons, pickers, steppers) go on a line of
+    // their own beneath the words: beside them, they squeezed the words into
+    // a narrow column, or pushed the row past the screen's edge. A switch or
+    // a small button stays beside them.
+    property <bool> stack: State.phone && root.acts-w > 80px;
+    height: max(State.phone ? 66px : 60px,
+        root.stack ? words.preferred-height + 12px + acts.preferred-height + 2 * root.pad-v
+            : max(words.preferred-height, acts.preferred-height) + 2 * root.pad-v);
+    words := HorizontalLayout {
+        x: root.pad-left;
+        y: root.stack ? root.pad-v : (root.height - self.height) / 2;
+        width: root.width - root.pad-left - root.pad-right - (root.stack || root.acts-w == 0 ? 0 : root.acts-w + 16px);
+        height: self.preferred-height;
+        spacing: 16px;
+        if root.has-picture: VerticalLayout {
+            alignment: center;
+            Artwork { width: 40px; height: 40px; round: true; shimmer: false; source: root.picture; has-image: true; }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+            Text { text: root.title; color: Theme.text; font-size: State.phone ? 15.5px : 14.5px; font-weight: 560; wrap: word-wrap; }
+            if root.detail != "": Text { text: root.detail; color: Theme.text-3; font-size: State.phone ? 13px : 12.5px; wrap: word-wrap; }
+        }
+    }
+    // The controls, centred on their line (beside the words: the row's height).
+    acts := HorizontalLayout {
+        x: root.stack ? root.pad-left : root.width - root.pad-right - self.width;
+        y: root.stack ? words.y + words.height + 12px : root.pad-v;
+        width: self.preferred-width;
+        height: root.stack ? self.preferred-height : root.height - 2 * root.pad-v;
+        spacing: State.phone ? 10px : 16px;
+        cross-axis-alignment: center;
+        @children
+    }
+    if !root.last: Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 18px - (Skin.now.face == Face.apples ? 2px : 0px); height: 1px; background: Theme.separator; }
+}
+
+// A group of settings: content, so a solid card.
+export component Group inherits ContentCard {
+    border-width: Skin.glass && !State.phone ? 1px : 0px;
+    height: g.preferred-height;
+    g := VerticalLayout {
+        padding-top: 4px;
+        padding-bottom: 4px;
+        @children
+    }
+}
+
+export component Stepper inherits HorizontalLayout {
+    in property <int> value;
+    in property <int> step: 1;
+    in property <int> min: 0;
+    in property <int> max: 100;
+    in property <string> unit;
+    callback set(int);
+    spacing: 2px;
+    alignment: end;
+    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.back; size: 32px; icon-size: 15px; enabled: root.value > root.min; clicked => { root.set(Math.max(root.min, root.value - root.step)); } }
+    Text { width: 82px; text: root.value + " " + root.unit; color: Theme.text; font-size: 14px; horizontal-alignment: center; vertical-alignment: center; }
+    ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.forward; size: 32px; icon-size: 15px; enabled: root.value < root.max; clicked => { root.set(Math.min(root.max, root.value + root.step)); } }
+}
+
+// A value that opens a glass menu of choices (replaces ComboBox, whose own
+// popup swallowed the click that closed it).
+export component Picker inherits Rectangle {
+    in property <string> value;
+    callback open(length, length);
+    width: 260px;
+    height: 38px;
+    ta := Tap {
+        clicked => { root.open(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+        Rectangle {
+            border-radius: Skin.glass ? 12px : Skin.corner(Part.ctl, 38px);
+            background: ta.pressed ? Theme.fill-3 : ta.has-hover ? Theme.fill-2 : Theme.fill-1;
+            border-width: 1px;
+            border-color: Skin.now.face == Face.ink ? Theme.text : Theme.separator;
+            animate background { duration: Motion.fade; }
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 8px;
+            spacing: 8px;
+            Text { text: root.value; color: Theme.text; font-size: 13.5px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+            Icon { y: (parent.height - self.height) / 2; source: Icons.chevron-down; width: 15px; height: 15px; tint: Theme.text-2; }
+        }
+    }
+}
+
+// Equaliser: seven bands on a smooth curve (Catmull-Rom through the band
+// values), drawn with a glow and a fill down to 0 dB. Drag a band up or
+// down; a preset glides the curve into its new shape on a spring.
+export component EqCurve inherits Rectangle {
+    in property <bool> enabled: true;
+    property <bool> dragging;
+    property <int> hot: -1;
+    property <length> pad-x: 26px;
+    property <length> pad-y: 18px;
+    height: 210px;
+    property <float> v0: State.fx-eq[0];
+    animate v0 { duration: root.dragging || !Motion.full ? 0ms : 620ms; easing: spring(0.17); }
+    property <float> v1: State.fx-eq[1];
+    animate v1 { duration: root.dragging || !Motion.full ? 0ms : 620ms; easing: spring(0.17); }
+    property <float> v2: State.fx-eq[2];
+    animate v2 { duration: root.dragging || !Motion.full ? 0ms : 620ms; easing: spring(0.17); }
+    property <float> v3: State.fx-eq[3];
+    animate v3 { duration: root.dragging || !Motion.full ? 0ms : 620ms; easing: spring(0.17); }
+    property <float> v4: State.fx-eq[4];
+    animate v4 { duration: root.dragging || !Motion.full ? 0ms : 620ms; easing: spring(0.17); }
+    property <float> v5: State.fx-eq[5];
+    animate v5 { duration: root.dragging || !Motion.full ? 0ms : 620ms; easing: spring(0.17); }
+    property <float> v6: State.fx-eq[6];
+    animate v6 { duration: root.dragging || !Motion.full ? 0ms : 620ms; easing: spring(0.17); }
+    // Viewbox units are logical px.
+    pure function px(i: int) -> float { return (root.pad-x + (root.width - 2 * root.pad-x) * i / 6) / 1px; }
+    pure function py(v: float) -> float { return (root.pad-y + (root.height - 2 * root.pad-y - 22px) * (12 - v) / 24) / 1px; }
+    // Control points stay between their band values: no overshoot, so
+    // the curve never shows a cut or boost that isn't there.
+    property <string> curve: "M " + root.px(0) + " " + root.py(root.v0) + " C " + (root.px(0) + (root.px(1) - root.px(0)) / 6) + " " + max(min(root.py(root.v0), root.py(root.v1)), min(max(root.py(root.v0), root.py(root.v1)), (root.py(root.v0) + (root.py(root.v1) - root.py(root.v0)) / 6))) + " " + (root.px(1) - (root.px(2) - root.px(0)) / 6) + " " + max(min(root.py(root.v0), root.py(root.v1)), min(max(root.py(root.v0), root.py(root.v1)), (root.py(root.v1) - (root.py(root.v2) - root.py(root.v0)) / 6))) + " " + root.px(1) + " " + root.py(root.v1) + " C " + (root.px(1) + (root.px(2) - root.px(0)) / 6) + " " + max(min(root.py(root.v1), root.py(root.v2)), min(max(root.py(root.v1), root.py(root.v2)), (root.py(root.v1) + (root.py(root.v2) - root.py(root.v0)) / 6))) + " " + (root.px(2) - (root.px(3) - root.px(1)) / 6) + " " + max(min(root.py(root.v1), root.py(root.v2)), min(max(root.py(root.v1), root.py(root.v2)), (root.py(root.v2) - (root.py(root.v3) - root.py(root.v1)) / 6))) + " " + root.px(2) + " " + root.py(root.v2) + " C " + (root.px(2) + (root.px(3) - root.px(1)) / 6) + " " + max(min(root.py(root.v2), root.py(root.v3)), min(max(root.py(root.v2), root.py(root.v3)), (root.py(root.v2) + (root.py(root.v3) - root.py(root.v1)) / 6))) + " " + (root.px(3) - (root.px(4) - root.px(2)) / 6) + " " + max(min(root.py(root.v2), root.py(root.v3)), min(max(root.py(root.v2), root.py(root.v3)), (root.py(root.v3) - (root.py(root.v4) - root.py(root.v2)) / 6))) + " " + root.px(3) + " " + root.py(root.v3) + " C " + (root.px(3) + (root.px(4) - root.px(2)) / 6) + " " + max(min(root.py(root.v3), root.py(root.v4)), min(max(root.py(root.v3), root.py(root.v4)), (root.py(root.v3) + (root.py(root.v4) - root.py(root.v2)) / 6))) + " " + (root.px(4) - (root.px(5) - root.px(3)) / 6) + " " + max(min(root.py(root.v3), root.py(root.v4)), min(max(root.py(root.v3), root.py(root.v4)), (root.py(root.v4) - (root.py(root.v5) - root.py(root.v3)) / 6))) + " " + root.px(4) + " " + root.py(root.v4) + " C " + (root.px(4) + (root.px(5) - root.px(3)) / 6) + " " + max(min(root.py(root.v4), root.py(root.v5)), min(max(root.py(root.v4), root.py(root.v5)), (root.py(root.v4) + (root.py(root.v5) - root.py(root.v3)) / 6))) + " " + (root.px(5) - (root.px(6) - root.px(4)) / 6) + " " + max(min(root.py(root.v4), root.py(root.v5)), min(max(root.py(root.v4), root.py(root.v5)), (root.py(root.v5) - (root.py(root.v6) - root.py(root.v4)) / 6))) + " " + root.px(5) + " " + root.py(root.v5) + " C " + (root.px(5) + (root.px(6) - root.px(4)) / 6) + " " + max(min(root.py(root.v5), root.py(root.v6)), min(max(root.py(root.v5), root.py(root.v6)), (root.py(root.v5) + (root.py(root.v6) - root.py(root.v4)) / 6))) + " " + (root.px(6) - (root.px(6) - root.px(5)) / 6) + " " + max(min(root.py(root.v5), root.py(root.v6)), min(max(root.py(root.v5), root.py(root.v6)), (root.py(root.v6) - (root.py(root.v6) - root.py(root.v5)) / 6))) + " " + root.px(6) + " " + root.py(root.v6);
+    property <float> zero-y: root.py(0);
+    opacity: root.enabled ? 1 : 0.45;
+    animate opacity { duration: Motion.fade; }
+    // grid: ±12, ±6 and 0 dB
+    for g in [12, 6, 0, -6, -12]: Rectangle {
+        x: root.pad-x - 10px;
+        y: root.py(g) * 1px;
+        width: root.width - 2 * root.pad-x + 20px;
+        height: 1px;
+        background: g == 0 ? Theme.text-3.with-alpha(0.55) : Theme.separator;
+    }
+    for g in [12, 0, -12]: Text {
+        x: 0px;
+        y: root.py(g) * 1px - 7px;
+        text: g > 0 ? "+" + g : g + "";
+        font-size: 10px;
+        color: Theme.text-4;
+    }
+    // fill under the curve, down to 0 dB
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        commands: root.curve + " L " + root.px(6) + " " + root.zero-y + " L " + root.px(0) + " " + root.zero-y + " Z";
+        fill: Theme.accent.with-alpha(Theme.dark ? 0.16 : 0.12);
+    }
+    // glow, then the line
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        commands: root.curve;
+        stroke: Theme.accent.with-alpha(0.22);
+        stroke-width: 9px;
+    }
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: root.width / 1px;
+        viewbox-height: root.height / 1px;
+        commands: root.curve;
+        stroke: Theme.accent;
+        stroke-width: 2.5px;
+    }
+    // While the pointer is over the curve the page doesn't scroll: a
+    // scroll view takes a vertical drag for itself on the press.
+    hov := TouchArea {
+        changed has-hover => { State.fx-dragging = self.has-hover || root.dragging; }
+        for label[i] in ["60", "150", "400", "1k", "2.5k", "6k", "14k"]: band := Rectangle {
+            property <float> v: i == 0 ? root.v0 : i == 1 ? root.v1 : i == 2 ? root.v2 : i == 3 ? root.v3 : i == 4 ? root.v4 : i == 5 ? root.v5 : root.v6;
+            property <bool> active: root.hot == i;
+            x: root.px(i) * 1px - 22px;
+            y: 0px;
+            width: 44px;
+            height: root.height;
+            // band guide
+            Rectangle { x: 21.5px; y: root.pad-y; width: 1px; height: root.height - 2 * root.pad-y - 22px; background: Theme.separator.with-alpha(0.5); }
+            // handle: grows and glows while held
+            Rectangle {
+                property <length> s: band.active ? 20px : ta.has-hover ? 16px : 12px;
+                animate s { duration: Motion.press; easing: spring(0.3); }
+                x: (parent.width - self.s) / 2;
+                y: root.py(band.v) * 1px - self.s / 2;
+                width: self.s;
+                height: self.s;
+                border-radius: self.s / 2;
+                background: Theme.dark ? #ffffff : #ffffff;
+                border-width: 3px;
+                border-color: Theme.accent;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: Theme.accent.with-alpha(0.5);
+            }
+            // value bubble while held
+            Rectangle {
+                property <float> show: band.active ? 1 : 0;
+                animate show { duration: Motion.press; easing: spring(0.3); }
+                visible: self.show > 0.01;
+                opacity: self.show;
+                x: (parent.width - self.width) / 2;
+                y: root.py(band.v) * 1px - 40px - 6px * self.show;
+                width: 52px;
+                height: 24px;
+                border-radius: 12px;
+                background: Theme.accent;
+                Text { text: (band.v >= 0 ? "+" : "") + round(band.v * 10) / 10 + " dB"; color: Theme.on-accent; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            }
+            Text {
+                y: root.height - 18px;
+                width: parent.width;
+                text: label;
+                font-size: 11px;
+                color: band.active ? Theme.accent : Theme.text-3;
+                horizontal-alignment: center;
+            }
+            ta := TouchArea {
+                enabled: root.enabled;
+                mouse-cursor: ns-resize;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down { root.hot = i; root.dragging = true; }
+                    if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                        root.dragging = false;
+                        State.fx-dragging = false;
+                        root.hot = -1;
+                    }
+                    if e.kind == PointerEventKind.up {
+                        State.fx-band(i, max(-12, min(12, round((12 - 24 * (self.mouse-y - root.pad-y) / (root.height - 2 * root.pad-y - 22px)) * 2) / 2)), true);
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        State.fx-band(i, max(-12, min(12, round((12 - 24 * (self.mouse-y - root.pad-y) / (root.height - 2 * root.pad-y - 22px)) * 2) / 2)), false);
+                    }
+                }
+                double-clicked => { State.fx-band(i, 0, true); }
+            }
+        }
+    }
+}
+
+// The themes, each as a small Liquify painted by itself, and what the one that's on decides.
+// (On a phone they're small phones, three in a row with their names alone.)
+export component ThemePicker inherits VerticalLayout {
+    spacing: 14px;
+    property <int> cols: max(2, floor((self.width + 14px) / (State.phone ? 106px : 214px)));
+    property <length> w: (self.width + 14px) / self.cols - 14px;
+    property <length> pic: self.w * (State.phone ? 1.62 : 0.64);
+    property <length> step: self.pic + (State.phone ? 48px : 72px);
+    SectionTitle { text: "Theme"; }
+    Rectangle {
+        height: ceil(Looks.all.length / root.cols) * root.step;
+        for l[i] in Looks.all: card := Rectangle {
+            property <bool> on: Skin.index == i;
+            x: mod(i, root.cols) * (root.w + 14px);
+            y: floor(i / root.cols) * root.step;
+            width: root.w;
+            height: root.step - 14px;
+            ta := Tap {
+                accessible-role: radio-button;
+                accessible-label: l.name + ". " + l.note;
+                accessible-checked: card.on;
+                clicked => { State.haptic(0); State.set-theme(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + root.pic / 2); }
+                if !State.phone: Preview {
+                    width: root.w;
+                    height: root.pic;
+                    y: 0;
+                    look: l;
+                    dark: Looks.is-dark(l, State.s-dark);
+                    cache-rendering-hint: true;
+                }
+                if State.phone: PhonePreview {
+                    width: root.w;
+                    height: root.pic;
+                    y: 0;
+                    look: l;
+                    dark: Looks.is-dark(l, State.s-dark);
+                    cache-rendering-hint: true;
+                }
+                // which one is on, and which one is under the pointer
+                Rectangle {
+                    x: -4px;
+                    y: -4px;
+                    width: root.w + 8px;
+                    height: root.pic + 8px;
+                    border-radius: State.phone ? 16px : 12px;
+                    border-width: 2px;
+                    border-color: card.on ? Theme.text : Theme.text-3;
+                    opacity: card.on ? 1 : ta.has-hover ? 0.7 : 0;
+                    animate opacity { duration: Motion.fade; }
+                }
+                Text { x: 0; y: root.pic + 9px; width: parent.width - (card.on && !State.phone ? 22px : 0px); text: l.name; color: State.phone && !card.on ? Theme.text-2 : Theme.text; font-size: State.phone ? 13px : 14px; font-weight: 600; horizontal-alignment: State.phone ? center : left; overflow: elide; }
+                if card.on && !State.phone: Icon { x: parent.width - 18px; y: root.pic + 10px; width: 15px; height: 15px; source: Icons.check; tint: Theme.text; }
+                if !State.phone: Text { y: root.pic + 28px; width: parent.width; height: 28px; text: l.note; color: Theme.text-3; font-size: 11.5px; wrap: word-wrap; overflow: elide; }
+            }
+        }
+    }
+    if !Skin.glass: Notice {
+        text: Skin.now.name + " brings its own shapes, type" + (Skin.icons > 0 ? ", icons" : "")
+            + (Skin.scene == Face.tonal ? " and movement, in the colours of what's playing. " : ", movement and colours. ")
+            + (Skin.now.appearance == 1 ? "It is always dark. " : Skin.now.appearance == 2 ? "It is always light. " : "")
+            + "The settings it decides say so below, and are as you left them in Liquid Glass.";
+        action: "Liquid Glass";
+        act => { State.set-theme(0, self.absolute-position.x + self.width - 70px, self.absolute-position.y + self.height / 2); }
+    }
+}
+
+export component SettingsSection inherits VerticalLayout {
+    property <bool> shown;
+    init => { shown = true; }
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: 240ms; easing: ease-out; }
+    spacing: State.phone ? 18px : 14px;
+}
+
+// A phone's Settings list: one section per row, opened with a tap.
+export component SectionLink inherits Rectangle {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> detail;
+    in property <string> value;
+    in property <bool> last;
+    height: 70px;
+    ta := Tap {
+        accessible-label: root.title;
+        clicked => {
+            State.settings-section = root.value;
+            State.settings-list = false;
+        }
+        Rectangle {
+            border-radius: Theme.r-md;
+            background: Theme.fill-2;
+            opacity: ta.pressed ? 1 : 0;
+            animate opacity { duration: Motion.fade; }
+        }
+        HorizontalLayout {
+            padding-left: 18px;
+            padding-right: 16px;
+            spacing: 16px;
+            Icon { y: (parent.height - self.height) / 2; source: root.icon; width: 21px; height: 21px; tint: Theme.text-2; }
+            VerticalLayout {
+                alignment: center;
+                spacing: 3px;
+                horizontal-stretch: 1;
+                Text { text: root.title; color: Theme.text; font-size: 16px; font-weight: 620; }
+                Text { text: root.detail; color: Theme.text-3; font-size: 13px; overflow: elide; }
+            }
+            Icon { y: (parent.height - self.height) / 2; source: Icons.chevron-right; width: 16px; height: 16px; tint: Theme.text-3; }
+        }
+    }
+    if !root.last: Rectangle { x: 56px; y: parent.height - 1px; width: parent.width - 56px - (Skin.now.face == Face.apples ? 2px : 0px); height: 1px; background: Theme.separator; }
+}

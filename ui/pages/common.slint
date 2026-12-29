@@ -1,0 +1,217 @@
+// What the pages share: headers, the source switch, grids of cards, signing in.
+import { ListView } from "std-widgets.slint";
+import { State, Card, Row } from "../state.slint";
+import { Theme, Icons } from "../theme.slint";
+import { Skin } from "../looks.slint";
+import { GlassButton, ToolbarButton, GlassTabs, GlassField, GlassScrollEdges } from "../glass.slint";
+import { CardTile, CardRow, SkeletonRow, EmptyState, StatusPill } from "../components.slint";
+
+// Room under every page for the floating player bar (on a phone, also for
+// the navigation bar beneath it and the gesture bar).
+export global Page {
+    out property <length> bottom: State.phone ? State.dock + 24px : !Skin.glass ? Skin.foot : 120px + State.safe-bottom;
+    out property <length> side: State.phone ? 16px : State.width-class == 0 ? 22px : 34px;
+}
+
+// Large title + optional caption; the network pill sits on the right (on a phone it
+// floats above the player instead, see app.slint: here it pushed the row off the screen).
+component Caption inherits Text {
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 1.2px;
+    color: Theme.text-3;
+}
+
+export component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> caption;
+    spacing: 14px;
+    // The window's buttons sit at the end of this line (see WindowControls).
+    padding-right: Skin.glass ? max(0px, State.chrome-right - Page.side) : 0px;
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        spacing: 2px;
+        if root.caption != "": Caption { text: root.caption.to-uppercase(); }
+        Text {
+            text: Skin.type.caps ? root.title.to-uppercase() : root.title;
+            font-family: Theme.display-font;
+            font-size: Skin.glass ? (State.width-class == 0 ? 30px : 38px) : State.width-class == 0 ? min(30px, Skin.type.title-size) : Skin.type.title-size;
+            font-weight: Skin.glass ? 800 : Skin.type.title-weight;
+            color: Theme.text;
+            letter-spacing: Skin.glass ? -0.8px : Skin.type.title-spacing;
+            overflow: elide;
+        }
+    }
+    @children
+    if !State.phone && (Skin.glass || State.net-visible): VerticalLayout { alignment: center; StatusPill { } }
+}
+
+// Where Home and Search take their music from: Spotify, YouTube Music or SoundCloud.
+export component SourceSwitch inherits HorizontalLayout {
+    // Beside a short title (Search): narrower, "YouTube" for short.
+    in property <bool> compact;
+    // Your Library: only the two that have accounts.
+    in property <bool> accounts;
+    alignment: start;
+    GlassTabs {
+        width: min(root.accounts ? 330px : 420px, root.width);
+        item-min: root.compact ? 96px : root.accounts ? 120px : State.width-class == 0 ? 84px : 120px;
+        labels: root.accounts ? ["Spotify", "YouTube Music"] : ["Spotify", root.compact || State.width-class == 0 ? "YouTube" : "YouTube Music", "SoundCloud"];
+        values: root.accounts ? ["spotify", "youtube"] : ["spotify", "youtube", "soundcloud"];
+        current: root.accounts && State.music-source == "soundcloud" ? "spotify" : State.music-source;
+        picked(v) => { State.set-music-source(v); }
+    }
+}
+
+// What to show when Spotify data can't load and nothing is cached.
+export component SpotifyUnavailable inherits EmptyState {
+    in property <string> section: "home";
+    icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
+    title: State.error-kind == "offline" ? "You're offline" : State.error-kind == "limited" ? "Spotify is busy right now" : "Couldn't load this";
+    text: State.error-kind == "offline"
+        ? "Liquify will load this as soon as the connection is back. Your local music keeps working."
+        : State.error-kind == "limited"
+            ? "Spotify is rate-limiting the desktop login that every third-party app shares. Liquify retries on its own and shows saved copies whenever it has them."
+            : State.error;
+    action: State.free-plan ? "Open in Spotify" : "";
+    action2: "Local music";
+    act => { State.open-in-spotify(root.section); }
+    act2 => { State.navigate("local"); }
+}
+
+// Virtualized grid of cards (rows of a ListView): a 500-album library only
+// instantiates what's on screen.
+export component CardGrid inherits Rectangle {
+    in property <[Card]> cards;
+    in property <length> min-art: 156px;
+    in property <length> top-pad: 0px;
+    property <length> pad: Page.side;
+    property <int> cols: max(2, floor((self.width - 2 * pad + 22px) / (min-art + 22px)));
+    property <length> art: max(96px, (self.width - 2 * pad + 22px) / cols - 22px);
+    property <int> nrows: ceil(cards.length / cols);
+    lv := ListView {
+        for r in root.nrows + 2: Rectangle {
+            height: r == 0 ? root.top-pad : r == root.nrows + 1 ? Page.bottom : root.art + 84px;
+            if r > 0 && r <= root.nrows: HorizontalLayout {
+                padding-left: root.pad;
+                spacing: 22px;
+                alignment: start;
+                for c in root.cols: Rectangle {
+                    width: root.art;
+                    if (r - 1) * root.cols + c < root.cards.length: CardTile {
+                        card: root.cards[(r - 1) * root.cols + c];
+                        art-size: root.art;
+                    }
+                }
+            }
+        }
+    }
+    GlassScrollEdges { height: 80px; scrolled: -lv.content-y; size: 56px; }
+}
+
+// Search's cards: a row each beside other results, a grid when only one kind is shown.
+export component ResultCards inherits Rectangle {
+    in property <[Card]> cards;
+    in property <length> art-size: 164px;
+    property <bool> all: State.search-filter == "all";
+    property <int> cols: max(2, floor((self.width + 22px) / (156px + 22px)));
+    property <length> art: max(96px, (self.width + 22px) / cols - 22px);
+    height: all ? art-size + 66px : ceil(cards.length / cols) * (art + 84px);
+    if root.all: CardRow { width: 100%; cards: root.cards; art-size: root.art-size; }
+    // shortcut: every card is built (a search has about 25), CardGrid only what's on screen.
+    if !root.all: Rectangle {
+        for c[i] in root.cards: CardTile {
+            x: mod(i, root.cols) * (root.art + 22px);
+            y: floor(i / root.cols) * (root.art + 84px);
+            card: c;
+            art-size: root.art;
+        }
+    }
+}
+
+export component SkeletonGrid inherits VerticalLayout {
+    padding-left: Page.side;
+    padding-top: 10px;
+    spacing: 18px;
+    for r in 2: SkeletonRow { art-size: 156px; }
+}
+
+// ------------------------------------------------------------------ Home
+// The hero's "Sign in" button.
+export component ConnectButton inherits GlassButton {
+    height: 42px;
+    text: State.login-label;
+    tint: Theme.accent;
+    foreground: Theme.lit-ink;
+    // While signing in it brings Spotify's page forward.
+    // A quiet sign-in (at start) makes way for a press at once.
+    enabled: !State.logging-in || State.login-stage == "window" || State.login-stage == "browser" || State.login-stage == "silent";
+    clicked => { State.login(); }
+}
+
+// A phone's two ways in: Spotify's page here, or the code Liquify shows on a computer
+// that's signed in already (no password; Google accounts too).
+export component PhoneSignIn inherits VerticalLayout {
+    spacing: 10px;
+    ConnectButton { height: 46px; }
+    GlassButton {
+        height: 46px;
+        text: "Scan the code on your computer";
+        enabled: !State.logging-in || State.login-stage == "silent";
+        clicked => { State.scan-code(); }
+    }
+}
+
+// "Find in this list": a field over the songs. Enter plays the first one found.
+export component FindRow inherits Rectangle {
+    in property <int> found;
+    in property <[Row]> first;
+    property <bool> none: State.find != "" && root.found == 0;
+    height: root.none ? 130px : 42px;
+    field := GlassField {
+        x: 0px;
+        y: 0px;
+        width: min(root.width - 48px, 340px);
+        height: 42px;
+        icon: Icons.search;
+        placeholder: "Find in this list";
+        text <=> State.find;
+        edited(t) => { State.find-in-list(t); }
+        cleared => { State.find-in-list(""); }
+        accepted(t) => { if t != "" && root.found > 0 { State.play-row(root.first[0].list, root.first[0].index); } }
+        init => { if State.find-wanted { State.find-wanted = false; self.focus-input(); } }
+    }
+    ToolbarButton {
+        x: field.width + 10px;
+        y: 2px;
+        size: 38px;
+        icon-size: 18px;
+        label: State.sorted ? "Sort (not in list order)" : "Sort";
+        icon: Icons.sort;
+        active: State.sorted;
+        dot: State.sorted;
+        tint: State.sorted ? Theme.accent : Theme.text-2;
+        clicked => { State.haptic(0); State.sort-menu(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+    }
+    // Ctrl+F while it's on screen (just made, `init` has it).
+    property <bool> wanted: State.find-wanted;
+    changed wanted => { if self.wanted { State.find-wanted = false; field.focus-input(); field.select-all(); } }
+    if State.find != "" && root.found > 0 && root.width > 460px: Text {
+        x: field.width + 62px;
+        height: 42px;
+        text: root.found == 1 ? "1 song" : root.found + " songs";
+        color: Theme.text-3;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    if root.none: Text {
+        x: 4px;
+        y: 62px;
+        width: root.width - 8px;
+        text: "No song here matches “" + State.find + "”.";
+        color: Theme.text-2;
+        font-size: 14.5px;
+        overflow: elide;
+    }
+}

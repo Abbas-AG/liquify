@@ -133,6 +133,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 opt-level = 2
 
+# (The interface's generated code with full debug info took 5 GB in the compiler.)
+[profile.dev.package.liquify]
+debug = "line-tables-only"
+
 # librespot-core with upstream PR #1855 (no process exit on non-Premium accounts),
 # Liquify's browse-only mode (SessionConfig::metadata_only: stays connected for
 # any plan, refuses audio keys/storage/CDN audio; see docs/SPOTIFY.md §7), and on

@@ -1,0 +1,183 @@
+// Home.
+import { State } from "../state.slint";
+import { Theme, Icons } from "../theme.slint";
+import { GlassScrollEdges } from "../glass.slint";
+import { ContentCard, Icon, TrackRow, QuickTile, CardRow, SectionTitle, SkeletonRow, Shimmer, EmptyState } from "../components.slint";
+import { Page, PageHeader, SourceSwitch, SpotifyUnavailable, ConnectButton } from "common.slint";
+
+// Liquify Frozen: a string of Christmas lights across Home's top. It hangs in swags
+// whose number follows the width (one about every 230 px, 170 on a phone), each drawn
+// at its own size as a true curve, and every bulb sits on its swag's curve: it looks the
+// same at any window size. The bulbs twinkle with the winter clock (still, and lit,
+// when the snow doesn't fall).
+export component ChristmasLights inherits Rectangle {
+    // Drawn into a layer of its own, kept while nothing in it changes: the snow moves 60
+    // times a second, the bulbs only 4 (State.winter-slow). Measured on the phone: the
+    // lights redrawn with every snow frame were 13 % of its work. (Not while the page's width
+    // moves: State.settling.)
+    cache-rendering-hint: !State.settling;
+    property <int> swags: max(2, round(root.width / (State.phone ? 170px : 230px)));
+    property <length> sw: root.width / root.swags;
+    in property <length> dip: clamp(root.sw * 0.12, 10px, 26px);
+    property <int> per: root.sw > 210px ? 4 : 3;
+    property <[color]> colours: [#ff4458, #27d07a, #ffc43d, #4aa3ff, #ff8a2e, #c77dff];
+    property <color> wire: Theme.dark ? #4d7a5c : #2f5a40;
+    height: root.dip + 34px;
+    // the wire: one quadratic curve a swag, from one hanging point to the next
+    for sw-i in root.swags: Path {
+        x: sw-i * root.sw;
+        y: 0;
+        width: root.sw;
+        height: root.dip * 2 + 6px;
+        viewbox-width: root.sw / 1px;
+        viewbox-height: (root.dip * 2 + 6px) / 1px;
+        commands: "M 0 3 Q " + (root.sw / 2px) + " " + (root.dip * 2 / 1px + 3) + " " + (root.sw / 1px) + " 3";
+        stroke: root.wire;
+        stroke-width: 1.8px;
+    }
+    // the hooks the swags hang from
+    for h-i in root.swags + 1: Rectangle {
+        x: h-i * root.sw - 2.5px;
+        y: 0.5px;
+        width: 5px;
+        height: 5px;
+        border-radius: 2.5px;
+        background: root.wire.darker(0.3);
+    }
+    for i in root.swags * root.per: Rectangle {
+        property <int> swag: Math.floor(i / root.per);
+        property <float> u: (Math.mod(i, root.per) + 1) / (root.per + 1);
+        property <length> wx: swag * root.sw + u * root.sw;
+        property <length> wy: 3px + root.dip * 4 * u * (1 - u);
+        property <color> c: root.colours[Math.mod(i * 4 + swag, 6)];
+        property <float> beat: 0.7 + 0.3 * Math.sin((State.winter-slow * (70 + Math.mod(i * 37, 60)) + i * 53) * 1deg);
+        x: wx - 6px;
+        y: wy - 2px;
+        width: 12px;
+        height: 22px;
+        // its light on everything around
+        Rectangle {
+            x: -13px;
+            y: -5px;
+            width: 38px;
+            height: 38px;
+            border-radius: 19px;
+            background: @radial-gradient(circle, parent.c.with-alpha(0.5 * parent.beat) 0%, parent.c.with-alpha(0.16 * parent.beat) 45%, parent.c.with-alpha(0) 72%);
+        }
+        // the socket on the wire
+        Rectangle {
+            x: 3.5px;
+            y: 0;
+            width: 5px;
+            height: 6px;
+            border-radius: 1.5px;
+            background: @linear-gradient(90deg, root.wire.darker(0.2) 0%, root.wire.brighter(0.3) 50%, root.wire.darker(0.2) 100%);
+        }
+        // the glass bulb, lit from inside, with a highlight
+        Rectangle {
+            x: 1.5px;
+            y: 5px;
+            width: 9px;
+            height: 14px;
+            border-radius: 4.5px;
+            background: @radial-gradient(circle, parent.c.brighter(0.7) 0%, parent.c.brighter(0.15) 55%, parent.c.darker(0.15) 100%);
+            opacity: 0.62 + 0.38 * parent.beat;
+            Rectangle {
+                x: 2px;
+                y: 2.5px;
+                width: 2.5px;
+                height: 5px;
+                border-radius: 1.25px;
+                background: #ffffffb0;
+            }
+        }
+    }
+}
+
+export component HomePage inherits Rectangle {
+    fl := Flickable {
+        content-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: fl.width;
+            padding-left: Page.side;
+            padding-right: Page.side;
+            padding-top: 28px;
+            padding-bottom: Page.bottom;
+            spacing: 30px;
+            alignment: start;
+            if State.frozen: ChristmasLights { }
+            PageHeader { title: State.greeting; caption: State.date-text; }
+            SourceSwitch { }
+            if !State.logged-in && State.music-source == "spotify": ContentCard {
+                height: hero.preferred-height;
+                border-radius: Theme.r-xl;
+                hero := VerticalLayout {
+                    padding: 22px;
+                    spacing: 16px;
+                    HorizontalLayout {
+                        spacing: 18px;
+                        VerticalLayout { alignment: start; Icon { source: Icons.sparkle; width: 30px; height: 30px; tint: Theme.accent; } }
+                        VerticalLayout {
+                            spacing: 6px;
+                            Text { text: "Connect your Spotify account"; font-size: 18px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+                            Text {
+                                text: State.login-stage == "browser"
+                                    ? "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done (the button opens the page again)."
+                                    : State.login-stage == "window"
+                                    ? "Sign in on Spotify's page in the small window that opened."
+                                    : State.windows
+                                    ? "Sign in once with your Spotify account, in your browser: your playlists and likes are then here, played from YouTube Music. Local music and YouTube Music work without an account."
+                                    : "Sign in once with your Spotify account, in Liquify's window: that's all Liquify and its player need. Premium and Free both play inside Liquify. Local music works without an account.";
+                                font-size: 13.5px; color: Theme.text-2; wrap: word-wrap;
+                            }
+                        }
+                        ConnectButton { y: (parent.height - self.height) / 2; }
+                    }
+                }
+            }
+            // skeleton while the first load is in flight
+            if State.spotify-loading && (State.logged-in || State.music-source != "spotify"): VerticalLayout {
+                spacing: 16px;
+                Shimmer { height: 22px; width: 200px; radius: 8px; }
+                SkeletonRow { }
+                Shimmer { height: 22px; width: 160px; radius: 8px; }
+                SkeletonRow { round: true; }
+            }
+            if !State.spotify-loading && State.logged-in && State.music-source == "spotify" && State.error-kind != "": SpotifyUnavailable { section: "home"; }
+            if !State.spotify-loading && State.music-source != "spotify" && State.error-kind != "": EmptyState {
+                icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
+                title: State.error-kind == "offline" ? "You're offline" : State.music-source == "soundcloud" ? "SoundCloud didn't answer" : "YouTube Music didn't answer";
+                text: State.error-kind == "offline" ? "Liquify will load this as soon as the connection is back. Your local music keeps working." : State.error;
+                action2: "Local music";
+                act2 => { State.navigate("local"); }
+            }
+            // Each section is kept as a layer while nothing in it changes (nothing here is
+            // glass): the snow behind redraws the window 60 times a second, and redrawing
+            // these with it was most of that work (measured on the phone).
+            for s[si] in State.home-sections: Rectangle {
+                cache-rendering-hint: !State.settling;
+                height: sec.preferred-height;
+              sec := VerticalLayout {
+                spacing: 14px;
+                SectionTitle { text: s.over == "" ? s.title : s.over + " " + s.title; }
+                if s.style == "quick": quick := Rectangle {
+                    property <int> cols: State.width-class == 0 ? 1 : State.width-class == 1 ? 2 : 3;
+                    height: ceil(s.cards.length / cols) * 74px;
+                    for c[i] in s.cards: QuickTile {
+                        card: c;
+                        x: mod(i, quick.cols) * (quick.width / quick.cols);
+                        y: floor(i / quick.cols) * 74px;
+                        width: quick.width / quick.cols - 12px;
+                    }
+                }
+                if s.style == "cards": CardRow { cards: s.cards; }
+                if s.style == "artists": CardRow { cards: s.cards; art-size: 148px; }
+                if s.style == "rows": VerticalLayout {
+                    for r in s.rows: TrackRow { data: r; show-album: true; }
+                }
+              }
+            }
+        }
+    }
+    GlassScrollEdges { height: 90px; scrolled: -fl.content-y; size: 60px; }
+}

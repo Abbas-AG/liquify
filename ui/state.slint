@@ -367,7 +367,7 @@ export global State {
     in property <bool> lyrics-rtl;
     in-out property <bool> mini-mode;
     // The window may be the mini player's size (set before the mini player shows: the window
-    // gets small first, see actions.rs toggle_mini).
+    // gets small first, see src/ui/actions/window.rs toggle_mini).
     in-out property <bool> mini-size;
     // The pages' width is moving (the sidebar opening or closing): what keeps itself as a
     // layer stops meanwhile (a layer of a new size each frame was most of a 20 ms frame).

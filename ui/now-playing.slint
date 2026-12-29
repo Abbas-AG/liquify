@@ -1,0 +1,252 @@
+// Now Playing, over the whole window: cover, lyrics, queue.
+import { State } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Part, Face } from "looks.slint";
+import { MeterFace, Meter, Bow, VisualPicture, VisualStrip } from "skins.slint";
+import { GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, Tap } from "glass.slint";
+import { Glow, BassLight, Backdrop } from "scene.slint";
+import { Fmt, NowHeart, LyricsPanel, QueuePanel } from "panels.slint";
+import { CoverRail, CoverSwipe } from "covers.slint";
+import { Icon, PlayButton, TickerText } from "components.slint";
+import { Jam } from "jam.slint";
+
+// ------------------------------------------------------------------ Now Playing
+export component NowPlaying inherits Rectangle {
+    property <bool> panel: State.np-panel != "";
+    property <bool> narrow: self.width < 900px;
+    // The controls panel.
+    property <length> ctl-h: !Skin.glass ? ctl.preferred-height : 264px;
+    property <length> art-size: max(140px, narrow
+        ? min(self.width - 80px, self.height - 80px - ctl-h - 60px - (Skin.glass ? 0px : root.drop))
+        : min(self.height - 80px - ctl-h - 70px, (self.width - (panel ? 460px : 0px)) * 0.62, 560px) - (Skin.glass ? 0px : root.drop));
+    property <float> progress: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+    // The covers and their gestures: covers.slint.
+    property <length> cover-r: Skin.glass ? Theme.r-xl : Skin.now.face == Face.tonal ? 44px : Skin.r-art;
+    property <int> art-dir: State.np-dir;
+
+    TouchArea { }   // the sheet takes clicks on its backdrop
+    // Room for the grab bar, or for another theme's title bar, which lies over this.
+    property <length> drop: !Skin.glass ? Skin.top : State.touch ? 0px : 18px;
+    Backdrop {
+        stage: true;
+        taken: root.panel ? 450px : 0px;
+        intensity: 1.0;
+        // a deeper wash of the artwork's colour behind the cover
+        Glow { cx: parent.width / 2; cy: parent.height / 2; size: max(parent.width, parent.height) * 0.8; light: State.accent; strength: !Skin.glass ? 0 : Theme.dark ? 0.28 : 0.22; }
+    }
+    // The bass visualizer: the cover's light swells with the beat.
+    BassLight { cx: parent.width / 2; cy: main.y + art.y + art.height / 2; size: max(root.art-size * 2.4, min(parent.width, parent.height)); strength: 1.25; }
+
+    // Its header's empty parts move the window, as the pages' title row does.
+    TouchArea {
+        height: 76px;
+        mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { State.window-drag(); }
+        }
+    }
+    // header
+    HorizontalLayout {
+        // (A computer: below the window's grab bar, which stays over the full player.)
+        y: (Skin.glass ? 16px : 12px) + State.safe-top + root.drop;
+        height: 44px;
+        padding-left: 18px;
+        // (Clear of the window's own buttons, top right.)
+        padding-right: !Skin.glass ? 18px : State.chrome-right;
+        spacing: 10px;
+        GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.chevron-down; icon-size: 20px; clicked => { State.np-expanded = false; } }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            Text { text: "PLAYING FROM"; color: Skin.stage-ink == Theme.text ? Theme.text-3 : Skin.stage-ink.with-alpha(0.8); font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
+            Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? State.np-service : "Liquify"; color: Skin.glass ? Theme.text : Skin.stage-ink; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
+        }
+        if State.touch: Rectangle { width: 44px; }
+        if !State.touch: GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
+    }
+
+    main := Rectangle {
+        x: 0;
+        y: 70px + State.safe-top + root.drop;
+        width: root.panel && !root.narrow ? parent.width - 450px : parent.width;
+        height: parent.height - self.y - State.safe-bottom;
+        animate width { duration: Motion.sheet; easing: spring(0.12); }
+
+        // The cover: the strip of them (covers.slint). Paused, it eases back a little.
+        art := Rectangle {
+            width: root.art-size;
+            height: root.art-size;
+            y: max(8px, (parent.height - self.height - 24px - root.ctl-h) / 2);
+            x: (parent.width - self.width) / 2;
+            transform-scale: State.np-playing ? 1.0 : 0.88;
+            animate transform-scale { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
+            animate y { duration: Motion.sheet; easing: spring(0.12); }
+            rail := CoverRail {
+                x: -main.x - parent.x;
+                width: main.width;
+                size: root.art-size;
+                radius: root.cover-r;
+                rim: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? Theme.text : Skin.now.face == Face.tiles ? Theme.accent : #ffffff21;
+                rim-width: Skin.now.face == Face.ink || Skin.now.face == Face.apples ? 2px : 1px;
+            }
+            if Skin.meter == Face.hills && rail.resting: VisualPicture { border-radius: root.cover-r; }
+            if Skin.now.face == Face.apples && State.np-active: Bow { width: clamp(parent.width * 0.3, 60px, 130px); x: parent.width - self.width * 0.68; y: -self.height * 0.42; pen: 3px; transform-rotation: 20deg; visible: rail.resting && !(root.narrow && root.panel); }
+        }
+        // (On the cover's resting place, not on the moving cover.)
+        if State.touch: CoverSwipe {
+            x: (parent.width - root.art-size) / 2;
+            y: art.y;
+            width: root.art-size;
+            height: root.art-size;
+            pitch: rail.pitch;
+        }
+
+        // (Over the cover's gestures, so the arrows get their presses.)
+        if Skin.meter == Face.hills && State.np-active: Rectangle {
+            x: art.x; y: art.y; width: art.width; height: art.height;
+            transform-scale: art.transform-scale;
+            visible: rail.resting && !(root.narrow && root.panel);
+            VisualStrip { y: parent.height - self.height; height: 26px; }
+        }
+        // controls on layered glass
+        GlassSurface {
+            x: (parent.width - self.width) / 2;
+            y: art.y + art.height * (State.np-playing ? 1 : 0.94) + 26px;
+            animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.2); }
+            width: min(parent.width - 48px, 640px);
+            height: ctl.preferred-height;
+            part: Part.deck;
+            // (In a narrow window lyrics or queue lie over it, and would leave its edges out.)
+            fade: !Skin.glass && root.narrow && State.np-panel != "" ? 0 : 1;
+            animate fade { duration: Motion.fade; }
+            radius: Theme.r-xl;
+            material: 2;
+            elevated: true;
+            interactive: true;
+            ctl := VerticalLayout {
+                padding: 22px;
+                padding-top: 18px;
+                padding-bottom: 16px;
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 3px;
+                        alignment: end;
+                        TickerText { lines: 1; text: State.np-active ? State.np-title : "Not playing"; previous: State.np-title-prev; entering: State.np-text-entering; dir: root.art-dir; fg: Theme.text; font-family: Theme.display-font; font-size: Skin.now.face == Face.llama ? 20px : 24px; font-weight: Skin.glass ? 800 : Skin.type.section-weight; letter-spacing: -0.3px; }
+                        artist := Tap {
+                            height: artist-t.preferred-height;
+                            active: State.np-has-artist;
+                            clicked => { State.np-expanded = false; State.open-np-artist(); }
+                            artist-t := TickerText { x: 0; width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: root.art-dir; fg: artist.has-hover ? Theme.text : Theme.text-2; font-size: 15px; }
+                        }
+                    }
+                    if State.np-can-like: HorizontalLayout {
+                        alignment: end;
+                        // (Else it takes half the line from the title.)
+                        horizontal-stretch: 0;
+                        spacing: 0px;
+                        ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
+                        NowHeart { y: parent.height - self.height; idle: Theme.text; size: 40px; icon-size: 20px; }
+                    }
+                }
+                VerticalLayout {
+                    spacing: 0px;
+                    pbar := GlassSlider {
+                        progress-slot: 2;
+                        value: root.progress;
+                        interactive: State.np-active && State.np-duration-ms > 0 && State.np-can-seek;
+                        bubble-text: Fmt.time(self.preview * State.np-duration-ms);
+                        fill: Theme.text;
+                        changed(v) => { State.seek(v * State.np-duration-ms); }
+                    }
+                    HorizontalLayout {
+                        Text { font-family: Theme.digit-font; text: Fmt.time(pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.digit-ink; font-size: 12px; }
+                        Text { text: State.np-quality; color: Theme.text-3; font-size: 11.5px; horizontal-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        Text { font-family: Theme.digit-font; text: "-" + Fmt.time(State.np-duration-ms - State.np-position-s * 1000); color: Theme.digit-ink; font-size: 12px; horizontal-alignment: right; }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 16px;
+                    property <length> big: 68px;
+                    property <length> mid: 52px;
+                    property <length> small: 40px;
+                    ToolbarButton { y: (parent.big - self.height) / 2; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: parent.small; icon-size: 20px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
+                    ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.prev; size: parent.mid; icon-size: 27px; enabled: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
+                    PlayButton { size: parent.big; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } }
+                    ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.next; size: parent.mid; icon-size: 27px; enabled: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+                    ToolbarButton { y: (parent.big - self.height) / 2; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; size: parent.small; icon-size: 20px; active: State.repeat != "off"; dot: State.repeat != "off"; enabled: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    Icon { y: (parent.height - self.height) / 2; source: Icons.volume-low; width: 16px; height: 16px; tint: Theme.text-3; }
+                    // (Fixed height: centred on the row's buttons like everything beside it.)
+                    GlassSlider {
+                        label: "Volume";
+                        y: (parent.height - self.height) / 2;
+                        value: State.volume / 100;
+                        fill: Theme.text;
+                        track-height: 5px;
+                        moved(v) => { State.set-volume(round(v * 100)); }
+                        changed(v) => { State.set-volume(round(v * 100)); }
+                    }
+                    Icon { y: (parent.height - self.height) / 2; source: Icons.volume; width: 16px; height: 16px; tint: Theme.text-3; }
+                    Rectangle { width: 8px; }
+                    ToolbarButton { label: "Lyrics"; y: (parent.height - self.height) / 2; icon: Icons.lyrics; size: 36px; icon-size: 18px; active: State.np-panel == "lyrics"; dot: State.np-panel == "lyrics"; clicked => { State.set-panel("lyrics"); } }
+                    ToolbarButton { label: "Queue"; y: (parent.height - self.height) / 2; icon: Icons.queue; size: 36px; icon-size: 18px; active: State.np-panel == "queue"; dot: State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
+                    ToolbarButton { label: Jam.active ? "Jam (on)" : "Jam"; y: (parent.height - self.height) / 2; icon: Icons.people; size: 36px; icon-size: 18px; active: Jam.active; dot: Jam.active; clicked => { Jam.show(); } }
+                    ToolbarButton { label: State.sleep-at != "" ? "Sleep timer: pauses at " + State.sleep-at : "Sleep timer"; y: (parent.height - self.height) / 2; icon: Icons.moon; size: 36px; icon-size: 18px; active: State.sleep-at != ""; dot: State.sleep-at != ""; clicked => { State.haptic(0); State.pick-sleep(self.absolute-position.x, self.absolute-position.y); } }
+                    if State.np-has-album: ToolbarButton { label: "Album"; y: (parent.height - self.height) / 2; icon: Icons.album; size: 36px; icon-size: 18px; clicked => { State.np-expanded = false; State.open-np-album(); } }
+                }
+            }
+        }
+    }
+
+    // Meters either side of the cover, where there's room for them.
+    if Meter.any && !root.panel && !root.narrow && (root.width - root.art-size) / 2 > 260px: Rectangle {
+        for i in 2: MeterFace {
+            property <length> space: (root.width - root.art-size) / 2;
+            face: Skin.meter; tone: Skin.tone; only: i + 1;
+            width: min(260px, self.space - 100px);
+            height: Skin.meter == Face.wood ? self.width * 0.62 : min(220px, root.art-size * 0.6);
+            x: i == 0 ? (self.space - self.width) / 2 : root.width - (self.space + self.width) / 2;
+            y: main.y + art.y + (root.art-size - self.height) / 2;
+        }
+    }
+
+    // side panel: lyrics / queue, sliding in on a spring
+    side := GlassSurface {
+        width: root.narrow ? parent.width - 32px : 420px;
+        height: parent.height - 96px - State.safe-top - State.safe-bottom - root.drop;
+        y: 78px + State.safe-top + root.drop;
+        x: root.panel ? parent.width - self.width - 16px : parent.width + 40px;
+        animate x { duration: Motion.sheet; easing: spring(0.14); }
+        radius: Theme.r-xl;
+        material: 2;
+        elevated: true;
+        visible: self.x < parent.width;
+        // (Over a dark cover the light theme's grey words need a lighter ground.)
+        if root.narrow && !Theme.dark && Skin.glass: Rectangle { border-radius: Theme.r-xl; background: Theme.base.with-alpha(0.7); }
+        VerticalLayout {
+            padding: 18px;
+            spacing: 14px;
+            HorizontalLayout {
+                spacing: 8px;
+                GlassTabs {
+                    width: 200px;
+                    height: 36px;
+                    labels: ["Lyrics", "Queue"];
+                    values: ["lyrics", "queue"];
+                    current: State.np-panel;
+                    picked(v) => { State.set-panel(v); }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                ToolbarButton { icon: Icons.close; size: 34px; icon-size: 15px; clicked => { State.np-panel = ""; } }
+            }
+            if State.np-panel == "lyrics": LyricsPanel { vertical-stretch: 1; }
+            if State.np-panel == "queue": QueuePanel { vertical-stretch: 1; }
+        }
+    }
+}

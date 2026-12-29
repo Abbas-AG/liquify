@@ -1,0 +1,274 @@
+// The sidebar: pages, playlists, the account.
+import { State } from "state.slint";
+import { Theme, Icons, Motion } from "theme.slint";
+import { Skin, Part, Face } from "looks.slint";
+import { PlateView, NavFace, MeterFace, Meter, Visual, VisualPicture, VisualStrip, PaneHead, RoundArrow } from "skins.slint";
+import { GlassMaterial, GlassSurface, ToolbarButton, Tap, GlassMath } from "glass.slint";
+import { Artwork } from "components.slint";
+
+// ------------------------------------------------------------------ Sidebar
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> collapsed;
+    property <bool> link: Skin.nav == Face.hills && !Theme.dark;
+    callback clicked();
+    height: 40px;
+    ta := Tap {
+        accessible-label: root.label;
+        clicked => { root.clicked(); }
+        Rectangle {
+            transform-scale: ta.pressed && (Skin.glass || Skin.jelly) ? 0.96 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
+            Rectangle {
+                border-radius: Skin.glass ? 12px : Skin.r-nav < 0px ? self.height / 2 : min(Skin.r-nav, self.height / 2);
+                background: Theme.fill-1;
+                opacity: !root.selected && ta.has-hover ? 1 : 0;
+                animate opacity { duration: Motion.fade; }
+            }
+            Image {
+                x: root.collapsed ? (parent.width - self.width) / 2 : Skin.nav == Face.tonal ? 16px : 12px;
+                y: (parent.height - self.height) / 2;
+                source: root.icon;
+                width: 21px;
+                height: 21px;
+                colorize: root.selected ? (Skin.glass ? Theme.accent : Skin.tone.nav-on) : root.link ? #215dc6 : Theme.text;
+                opacity: root.selected ? 1 : ta.has-hover ? 0.95 : 0.72;
+                animate x { duration: Motion.sheet; easing: spring(0.12); }
+                animate opacity { duration: Motion.fade; }
+            }
+            Text {
+                x: 46px;
+                width: parent.width - 52px;
+                text: root.label;
+                vertical-alignment: center;
+                font-size: 14.5px;
+                font-weight: root.selected ? 650 : 500;
+                color: root.selected ? (Skin.glass ? Theme.text : Skin.tone.nav-on) : root.link ? #215dc6 : Theme.text-2;
+                overflow: elide;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: Motion.fade; }
+                visible: self.opacity > 0;
+            }
+        }
+    }
+}
+
+export component Sidebar inherits Rectangle {
+    in property <bool> collapsed;
+    property <int> sel: State.page == "home" ? 0
+        : State.page == "search" ? 1
+        : State.page == "library" && State.library-tab == "playlists" ? 2
+        : State.page == "library" && State.library-tab == "albums" ? 3
+        : State.page == "library" && State.library-tab == "artists" ? 4
+        : State.page == "wrapped" ? 5
+        : State.page == "downloads" ? 6
+        : State.page == "local" ? 7
+        : State.page == "settings" ? 8 : -1;
+    // item tops, measured from the layout below
+    property <length> top: 66px;
+    // (Lower in a short window, or Settings lies under the account chip: 212px is all that isn't a row.)
+    property <length> item-h: clamp((root.height - 198px - root.places - (root.expander ? 42px : 0px)) / 9, 26px, 40px);
+    property <bool> expander: root.collapsed && State.sidebar-pinned-compact && State.width-class == 2;
+    property <length> gap: 2px;
+    property <length> section: 34px;
+    // Before Downloads: a line, or with Rolling Hills the head of a pane of its own.
+    property <bool> panes: Skin.nav == Face.hills;
+    property <length> places: root.panes ? 34px : 14px;
+    property <length> target: root.top + max(0, root.sel) * (root.item-h + root.gap)
+        + (root.sel >= 2 ? root.section : 0px) + (root.sel >= 6 ? root.places : 0px) + (root.sel >= 8 ? 14px : 0px);
+    // The lens's leading edge goes on the quicker spring, its trailing edge
+    // on the softer one: it stretches toward where it's going and settles.
+    property <bool> down;
+    property <length> last;
+    changed target => {
+        self.down = root.target > root.last;
+        self.last = root.target;
+    }
+    property <length> lens-top: root.target;
+    property <length> lens-bottom: root.target + root.item-h;
+    // (A soft spring: it leans into the move and lands without a wobble.)
+    animate lens-top { duration: Motion.full ? (root.down ? 440ms : 380ms) : 0ms; easing: spring(0.12); }
+    animate lens-bottom { duration: Motion.full ? (root.down ? 380ms : 440ms) : 0ms; easing: spring(0.12); }
+    // Stretched between two items it thins, like a drop pulled long.
+    property <float> lens-stretch: max(0, (root.lens-bottom - root.lens-top - root.item-h) / root.item-h);
+    GlassSurface {
+        material: 2;
+        part: Part.side;
+        radius: Theme.r-xl;
+        elevated: true;
+        specular: true;
+    }
+    property <length> nav-end: root.top + 9 * (root.item-h + root.gap) + root.section + root.places + 14px;
+    // (Blue all round: the places lie in Explorer's pale panes, and so does the account.)
+    if root.panes: Rectangle {
+        property <length> line: root.item-h + root.gap;
+        property <length> two: root.top + 2 * self.line + root.section;       // where Playlists starts
+        property <length> three: self.two + 4 * self.line + root.places;      // ... and Downloads
+        Rectangle { x: 8px; y: root.top - 6px; width: parent.width - 16px; height: 2 * parent.line + 8px; PlateView { plate: Skin.tone.panel; radius: 4px; flat: true; } }
+        Rectangle { x: 8px; y: parent.two - 3px; width: parent.width - 16px; height: 4 * parent.line + 5px; PlateView { plate: Skin.tone.panel; radius: 0px; flat: true; } }
+        Rectangle { x: 8px; y: parent.three - 3px; width: parent.width - 16px; height: root.nav-end - self.y; PlateView { plate: Skin.tone.panel; radius: 0px; flat: true; } }
+        PaneHead { x: 8px; y: parent.two - 26px; width: parent.width - 16px; height: 23px; text: root.collapsed ? "" : "Library"; }
+        PaneHead { x: 8px; y: parent.three - 26px; width: parent.width - 16px; height: 23px; text: root.collapsed ? "" : "Other Places"; }
+    }
+    if Skin.nav == Face.hills: Rectangle { x: 8px; y: parent.height - 68px; width: parent.width - 16px; height: 60px; PlateView { plate: Skin.tone.panel; radius: 4px; flat: true; } }
+    if Skin.nav == Face.llama: Rectangle { x: 8px; y: root.top - 6px; width: parent.width - 16px; height: root.nav-end - self.y + 2px; PlateView { plate: Skin.tone.well; flat: true; } }
+    if Skin.nav == Face.ulm || Skin.nav == Face.ink: Rectangle { x: parent.width - 1px; width: 1px; background: Skin.nav == Face.ink ? Theme.text : Theme.separator; }
+    if Skin.nav == Face.gloss || Skin.nav == Face.wood: Rectangle { x: parent.width - 1px; width: 1px; background: #00000070; }
+    if !Skin.glass && root.sel >= 0: NavFace { face: Skin.nav; tone: Skin.tone; x: 10px; width: parent.width - 20px; y: root.lens-top; height: root.lens-bottom - root.lens-top; }
+    if Meter.any && !root.collapsed && root.height - 76px - root.nav-end > 74px: MeterFace {
+        face: Skin.meter; tone: Skin.tone;
+        x: 16px;
+        width: parent.width - 32px;
+        height: min(Skin.meter == Face.wood ? 62px : 108px, root.height - 76px - root.nav-end - 14px);
+        y: root.height - 76px - self.height;
+    }
+    // Rolling Hills' picture of the sound: the cover while nothing plays.
+    if Skin.meter == Face.hills && !root.collapsed && root.height - 76px - root.nav-end > 90px: Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        height: min(132px, root.height - 76px - root.nav-end - 8px);
+        y: root.height - 76px - self.height;
+        background: #000000;
+        border-width: 1px;
+        border-color: #ffffff;
+        clip: true;
+        for t in Visual.on ? [] : State.covers: Image { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 23px; source: t.image; image-fit: contain; visible: t.has && t.at == State.cover-at; }
+        VisualPicture { x: 1px; y: 1px; width: parent.width - 2px; height: parent.height - 23px; }
+        VisualStrip { x: 1px; y: parent.height - 23px; width: parent.width - 2px; height: 22px; }
+    }
+    // selection lens: Clear glass over the Regular panel
+    if Skin.glass: GlassMaterial {
+        width: (parent.width - 20px) * (1 - 0.08 * min(1, root.lens-stretch));
+        x: (parent.width - self.width) / 2;
+        y: root.lens-top;
+        height: max(24px, root.lens-bottom - root.lens-top);
+        material: 1;
+        radius: 13px;
+        refraction: 12px;
+        specular: true;
+        light: GlassMath.light(self.absolute-position.x + self.width / 2, self.absolute-position.y + self.height / 2);
+        opacity: root.sel >= 0 ? 1 : 0;
+        animate opacity { duration: Motion.fade; }
+    }
+    // back / forward / collapse
+    HorizontalLayout {
+        x: 10px;
+        y: 14px;
+        width: parent.width - 20px;
+        height: 36px;
+        spacing: 2px;
+        alignment: root.collapsed ? center : start;
+        if root.panes: RoundArrow { y: 2px; back: true; enabled: State.can-back; clicked => { State.back(); } }
+        if root.panes && !root.collapsed: RoundArrow { y: 2px; enabled: State.can-forward; clicked => { State.forward(); } }
+        if !root.panes: ToolbarButton { label: "Back"; icon: Icons.back; size: 34px; icon-size: 17px; enabled: State.can-back; clicked => { State.back(); } }
+        if !root.panes && !root.collapsed: ToolbarButton { label: "Forward"; icon: Icons.forward; size: 34px; icon-size: 17px; enabled: State.can-forward; clicked => { State.forward(); } }
+        if !root.collapsed: Rectangle { horizontal-stretch: 1; }
+        if !root.collapsed: ToolbarButton {
+            icon: Icons.sidebar;
+            size: 34px;
+            icon-size: 17px;
+            tint: Theme.text-2;
+            clicked => { State.sidebar-pinned-compact = true; }
+        }
+    }
+    VerticalLayout {
+        x: 10px;
+        y: root.top;
+        width: parent.width - 20px;
+        spacing: root.gap;
+        alignment: start;
+        NavItem { height: root.item-h; icon: Icons.home; label: "Home"; collapsed: root.collapsed; selected: root.sel == 0; clicked => { State.navigate("home"); } }
+        NavItem { height: root.item-h; icon: Icons.search; label: "Search"; collapsed: root.collapsed; selected: root.sel == 1; clicked => { State.navigate("search"); } }
+        Rectangle {
+            height: root.section - root.gap;
+            Text {
+                x: 12px;
+                y: 14px;
+                text: root.panes ? "" : "Library";
+                font-size: 12px;
+                font-weight: 700;
+                letter-spacing: 0.4px;
+                color: Theme.text-3;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: Motion.fade; }
+            }
+            Rectangle {
+                x: (parent.width - self.width) / 2;
+                y: 16px;
+                height: 1px;
+                width: 28px;
+                background: Theme.separator;
+                opacity: root.collapsed && !root.panes ? 1 : 0;
+            }
+        }
+        NavItem { height: root.item-h; icon: Icons.playlist; label: "Playlists"; collapsed: root.collapsed; selected: root.sel == 2; clicked => { State.set-library-tab("playlists"); State.navigate("library"); } }
+        NavItem { height: root.item-h; icon: Icons.album; label: "Albums"; collapsed: root.collapsed; selected: root.sel == 3; clicked => { State.set-library-tab("albums"); State.navigate("library"); } }
+        NavItem { height: root.item-h; icon: Icons.artist; label: "Artists"; collapsed: root.collapsed; selected: root.sel == 4; clicked => { State.set-library-tab("artists"); State.navigate("library"); } }
+        NavItem { height: root.item-h; icon: Icons.sparkle; label: "Wrapped"; collapsed: root.collapsed; selected: root.sel == 5; clicked => { State.navigate("wrapped"); } }
+        Rectangle { height: root.places - root.gap; if !root.panes: Rectangle { x: 12px; width: parent.width - 24px; height: 1px; y: 6px; background: Theme.separator; } }
+        NavItem { height: root.item-h; icon: Icons.import; label: "Downloads"; collapsed: root.collapsed; selected: root.sel == 6; clicked => { State.navigate("downloads"); } }
+        NavItem { height: root.item-h; icon: Icons.local; label: "Local Music"; collapsed: root.collapsed; selected: root.sel == 7; clicked => { State.navigate("local"); } }
+        Rectangle { height: 14px - root.gap; }
+        NavItem { height: root.item-h; icon: Icons.settings; label: "Settings"; collapsed: root.collapsed; selected: root.sel == 8; clicked => { State.navigate("settings"); } }
+    }
+    // expand (collapsed) and the account chip
+    VerticalLayout {
+        x: 10px;
+        width: parent.width - 20px;
+        height: self.preferred-height;
+        y: parent.height - self.height - 12px;
+        spacing: 8px;
+        if root.expander: HorizontalLayout {
+            alignment: center;
+            ToolbarButton { icon: Icons.sidebar; size: 34px; icon-size: 17px; tint: Theme.text-2; clicked => { State.sidebar-pinned-compact = false; } }
+        }
+        account := Tap {
+            accessible-label: State.logged-in ? "Account" : "Sign in";
+            height: 52px;
+            clicked => { if State.logged-in { State.settings-section = "account"; State.navigate("settings"); } else { State.login(); } }
+            Rectangle {
+                border-radius: Skin.glass ? 16px : Skin.r-nav < 0px ? 20px : min(20px, Skin.r-nav);
+                visible: Skin.glass || (Skin.nav != Face.hills && Skin.nav != Face.bare && Skin.nav != Face.ink) || account.has-hover;
+                background: account.pressed ? Theme.fill-3 : account.has-hover ? Theme.fill-2 : Theme.fill-1;
+                animate background { duration: Motion.fade; }
+            }
+            Rectangle {
+                x: root.collapsed ? (parent.width - self.width) / 2 : 10px;
+                y: (parent.height - self.height) / 2;
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: Skin.glass ? @linear-gradient(135deg, State.accent 0%, State.accent.darker(0.45) 100%) : Theme.accent;
+                animate x { duration: Motion.sheet; easing: spring(0.12); }
+                Text {
+                    text: State.logged-in ? "♪" : "?";
+                    color: Skin.glass ? #0b0c12 : Theme.on-accent;
+                    font-weight: 800;
+                    font-size: 14px;
+                    opacity: State.logged-in && State.has-user-avatar ? 0 : 1;
+                }
+                // The account's profile picture, over the disc.
+                if State.logged-in && State.has-user-avatar: Artwork {
+                    width: parent.width;
+                    height: parent.height;
+                    round: true;
+                    shimmer: false;
+                    source: State.user-avatar;
+                    has-image: true;
+                }
+            }
+            VerticalLayout {
+                x: 52px;
+                width: parent.width - 60px;
+                alignment: center;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: Motion.fade; }
+                visible: self.opacity > 0;
+                Text { text: State.logged-in ? (State.user-name != "" ? State.user-name : "Spotify") : State.logging-in ? "Signing in…" : "Sign in"; color: Theme.text; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                Text { text: State.logged-in ? (State.plan != "" ? "Spotify " + State.plan : "Connecting…") : State.logging-in ? (State.login-stage == "window" ? "In the Spotify window" : State.login-stage == "browser" ? "In your browser" : "One moment") : "Connect Spotify"; color: Theme.text-3; font-size: 12px; overflow: elide; }
+            }
+        }
+    }
+}

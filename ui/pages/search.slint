@@ -1,0 +1,208 @@
+// Search.
+import { State, Card } from "../state.slint";
+import { Theme, Icons, Motion } from "../theme.slint";
+import { Skin } from "../looks.slint";
+import { ToolbarButton, GlassTabs, GlassField, GlassScrollEdges, Tap } from "../glass.slint";
+import { Icon, Artwork, PlayButton, ActionButton, TrackRow, SectionTitle, Notice, SkeletonRows, EmptyState } from "../components.slint";
+import { Page, PageHeader, SourceSwitch, ResultCards } from "common.slint";
+
+// ------------------------------------------------------------------ Search
+component Reveal inherits VerticalLayout {
+    in property <int> order;
+    // (Results that come in while typing: a quick fade, all at once.)
+    property <bool> shown;
+    init => { shown = true; }
+    opacity: shown ? 1 : 0;
+    animate opacity { duration: Motion.full ? 120ms : 0ms; easing: ease-out; }
+    spacing: 10px;
+}
+
+// One recent search: tap to search again, × to forget it.
+component RecentSearch inherits Rectangle {
+    in property <string> text;
+    height: 46px;
+    ta := Tap {
+        clicked => { State.search-recent(root.text); }
+        Rectangle {
+            border-radius: Skin.glass ? 13px : Skin.r-row;
+            background: ta.pressed ? Theme.fill-3 : Theme.fill-1;
+            opacity: ta.pressed || ta.has-hover ? 1 : 0;
+            animate opacity { duration: Motion.fade; }
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 6px;
+            spacing: 14px;
+            Icon { y: (parent.height - 17px) / 2; source: Icons.clock; width: 17px; height: 17px; tint: Theme.text-3; }
+            Text { text: root.text; vertical-alignment: center; font-size: 15px; color: Theme.text; overflow: elide; horizontal-stretch: 1; }
+            ToolbarButton {
+                y: (parent.height - self.height) / 2;
+                icon: Icons.close;
+                size: 32px;
+                icon-size: 12px;
+                tint: Theme.text-2;
+                opacity: ta.has-hover ? 1 : 0;
+                visible: self.opacity > 0;
+                animate opacity { duration: Motion.fade; }
+                clicked => { State.search-forget(root.text); }
+            }
+        }
+    }
+}
+
+// The best match of a search (an artist, album or playlist): large, first, one tap away.
+component TopResult inherits Rectangle {
+    in property <Card> card;
+    height: 116px;
+    init => { if !card.has-image && card.title != "" { State.card-art(card.list, card.index, 92px); } }
+    ta := Tap {
+        clicked => { State.open-card(root.card); }
+        Rectangle {
+            transform-scale: ta.pressed ? 0.985 : 1.0;
+            animate transform-scale { duration: ta.pressed ? Motion.press : Motion.release; easing: spring(0.3); }
+            Rectangle {
+                border-radius: Theme.r-lg;
+                background: ta.pressed ? Theme.fill-3 : ta.has-hover ? Theme.fill-2 : Theme.fill-1;
+                animate background { duration: Motion.fade; }
+                border-width: 1px;
+                border-color: Theme.separator;
+            }
+            HorizontalLayout {
+                padding: 12px;
+                padding-right: 16px;
+                spacing: 16px;
+                Artwork {
+                    width: 92px;
+                    height: 92px;
+                    radius: root.card.round ? 46px : 14px;
+                    source: root.card.image;
+                    has-image: root.card.has-image;
+                    round: root.card.round;
+                    shimmer: false;
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    horizontal-stretch: 1;
+                    Text { text: root.card.title; font-size: 22px; font-weight: 750; color: Theme.text; overflow: elide; font-family: Theme.display-font; letter-spacing: -0.3px; }
+                    Text {
+                        text: (root.card.kind == "artist" ? "Artist" : root.card.kind == "playlist" ? "Playlist" : "Album") + (root.card.subtitle != "" ? " · " + root.card.subtitle : "");
+                        font-size: 13.5px;
+                        color: Theme.text-2;
+                        overflow: elide;
+                    }
+                }
+                PlayButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 48px;
+                    clicked => { State.play-card(root.card); }
+                }
+            }
+        }
+    }
+}
+
+export component SearchPage inherits Rectangle {
+    // Three sources don't fit beside the title: a line of their own.
+    property <bool> narrow: State.width-class == 0;
+    // Kept built (app.slint): back on it, typing goes to the field at once, as when it opened.
+    changed visible => { if self.visible { field.focus-input(); } }
+    property <bool> has-query: State.search-text != "";
+    property <string> f: State.search-filter;
+    property <bool> any-results: State.search-top.length + State.search-tracks.length + State.search-local-tracks.length + State.search-library-tracks.length
+        + State.search-artists.length + State.search-albums.length + State.search-playlists.length + State.search-local.length
+        + State.search-library-albums.length + State.search-library-artists.length + State.search-browsed.length > 0;
+    fl := Flickable {
+        content-height: lay.preferred-height;
+        lay := VerticalLayout {
+            width: fl.width;
+            padding-left: Page.side;
+            padding-right: Page.side;
+            padding-top: 28px;
+            padding-bottom: Page.bottom;
+            spacing: 22px;
+            alignment: start;
+            PageHeader { title: "Search"; if !root.narrow: VerticalLayout { alignment: center; SourceSwitch { compact: true; width: 316px; } } }
+            if root.narrow: SourceSwitch { }
+            field := GlassField {
+                icon: Icons.search;
+                placeholder: State.music-source == "soundcloud" ? ("Songs, artists and playlists on SoundCloud, a link to one, and your local files") : State.music-source == "youtube" ? ("Songs, artists, albums and playlists on YouTube Music, and your local files") : "Songs, artists, albums, playlists and your local files";
+                text: State.search-text;
+                edited(t) => { State.search-text = t; State.search(t); }
+                accepted(t) => { State.search(t); }
+                cleared => { State.search-text = ""; State.search(""); }
+                // Typing at once on the desktop; on a phone that would pop the
+                // keyboard over the page (and the navigation) before anyone
+                // asked: a tap on the field brings it up there.
+                init => { self.focus-input(); }
+            }
+            if root.has-query: HorizontalLayout {
+                alignment: start;
+                GlassTabs {
+                    width: min(fl.width - 2 * Page.side, 600px);
+                    item-min: 70px;
+                    labels: ["All", "Songs", "Artists", "Albums", "Playlists", "Local"];
+                    values: ["all", "songs", "artists", "albums", "playlists", "local"];
+                    current: State.search-filter;
+                    picked(v) => { State.search-filter = v; }
+                }
+            }
+            if !root.has-query && State.recent-searches.length > 0: Reveal {
+                order: 0;
+                HorizontalLayout {
+                    SectionTitle { text: "Recent searches"; vertical-alignment: center; horizontal-stretch: 1; }
+                    ActionButton { text: "Clear"; height: 34px; clicked => { State.search-clear-recent(); } }
+                }
+                for q in State.recent-searches: RecentSearch { text: q; }
+            }
+            if !root.has-query && State.recent-searches.length == 0: EmptyState {
+                icon: Icons.search;
+                title: "Find something to play";
+                text: State.music-source == "soundcloud" ? "SoundCloud answers as you type, no account needed. A link to a song works too." : State.music-source == "youtube" ? "YouTube Music's catalogue answers as you type, no account needed." : "Results from your library appear instantly; Spotify's catalogue follows as you type.";
+            }
+            if root.has-query && State.search-busy && !root.any-results: VerticalLayout {
+                spacing: 18px;
+                SkeletonRows { count: 5; }
+            }
+            if root.has-query && !State.search-busy && !root.any-results && State.search-note == "" && State.error-kind == "": EmptyState {
+                icon: Icons.search;
+                title: "No results for “" + State.search-text + "”";
+                text: "Check the spelling, or try fewer or different words.";
+            }
+            if root.has-query && State.search-note != "": Notice { text: State.search-note; }
+            if State.error-kind != "" && root.has-query && State.search-note == "": Notice { text: State.error; }
+            if root.has-query && (f == "all" || f == "songs") && State.search-library-tracks.length > 0: Reveal {
+                order: 0;
+                SectionTitle { text: "In your library"; }
+                VerticalLayout { for r in State.search-library-tracks: TrackRow { data: r; } }
+            }
+            if root.has-query && (f == "all" || f == "artists") && State.search-library-artists.length > 0: Reveal { order: 1; SectionTitle { text: "Artists you follow"; } ResultCards { cards: State.search-library-artists; art-size: 148px; } }
+            if root.has-query && (f == "all" || f == "albums") && State.search-library-albums.length > 0: Reveal { order: 1; SectionTitle { text: "Your albums"; } ResultCards { cards: State.search-library-albums; } }
+            if f == "all" && State.search-top.length > 0: Reveal {
+                order: 1;
+                SectionTitle { text: "Top result"; }
+                TopResult { card: State.search-top[0]; }
+            }
+            if (f == "all" || f == "songs") && State.search-tracks.length > 0: Reveal {
+                order: 2;
+                SectionTitle { text: "Songs"; }
+                VerticalLayout { for r in State.search-tracks: TrackRow { data: r; } }
+            }
+            if (f == "all" || f == "local" || f == "songs") && State.search-local-tracks.length > 0: Reveal {
+                order: 3;
+                SectionTitle { text: "On this computer"; }
+                VerticalLayout { for r in State.search-local-tracks: TrackRow { data: r; } }
+            }
+            if (f == "all" || f == "artists") && State.search-artists.length > 0: Reveal { order: 4; SectionTitle { text: "Artists"; } ResultCards { cards: State.search-artists; art-size: 148px; } }
+            if (f == "all" || f == "albums") && State.search-albums.length > 0: Reveal { order: 5; SectionTitle { text: "Albums"; } ResultCards { cards: State.search-albums; } }
+            if (f == "all" || f == "playlists") && State.search-playlists.length > 0: Reveal { order: 6; SectionTitle { text: "Playlists"; } ResultCards { cards: State.search-playlists; } }
+            if (f == "all" || f == "local" || f == "albums") && State.search-local.length > 0: Reveal { order: 7; SectionTitle { text: "Local albums"; } ResultCards { cards: State.search-local; } }
+            if root.has-query && (f == "all" || f == "songs") && State.search-browsed.length > 0: Reveal {
+                order: 8;
+                SectionTitle { text: "Songs you've browsed"; }
+                VerticalLayout { for r in State.search-browsed: TrackRow { data: r; } }
+            }
+        }
+    }
+    GlassScrollEdges { height: 90px; scrolled: -fl.content-y; size: 60px; }
+}
