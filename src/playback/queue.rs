@@ -282,6 +282,18 @@ impl Queue {
         self.order.get(usize::try_from(at).ok()?).and_then(|&i| self.items.get(i))
     }
 
+    /// The last song before the end, once at most one more comes after the current one (with
+    /// repeat on there's no end).
+    pub fn ending(&self) -> Option<&Track> {
+        let rest = self.order.get(self.pos + 1..).unwrap_or_default();
+        // (After Smart Shuffle's picks more songs go before the list's own: see `go_on_with`.)
+        let left = usize::from(self.picks == 0);
+        if self.repeat != Repeat::Off || self.up_next.len() + rest.len() > left {
+            return None;
+        }
+        rest.last().and_then(|&i| self.items.get(i)).or(self.up_next.last()).or(self.current())
+    }
+
     /// Advance. `auto` = the previous track ended by itself (repeat-one
     /// replays then); a user "next" always moves on.
     pub fn next(&mut self, auto: bool) -> Option<&Track> {
@@ -790,6 +802,32 @@ mod tests {
                             assert_eq!(back.prev().map(|t| t.title.clone()), Some(t.title), "{repeat:?} {start} {queued} {gone} back {n}");
                         }
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_lists_end_is_seen_one_song_before_it() {
+        for start in 0..5 {
+            for queued in 0..3 {
+                for gone in 0..4 {
+                    let mut q = Queue::default();
+                    q.set(tracks(5), start);
+                    (0..queued).for_each(|i| q.add_next(Track { title: format!("q{i}"), ..Default::default() }));
+                    (0..gone).for_each(|_| drop(q.next(false).cloned()));
+                    let (mut on, mut last, mut left) = (q.clone(), q.current().cloned(), 0);
+                    while let Some(t) = on.next(false).cloned() {
+                        (last, left) = (Some(t), left + 1);
+                    }
+                    let title = |t: Option<&Track>| t.map(|t| t.title.clone());
+                    assert_eq!(title(q.ending()), title(last.as_ref().filter(|_| left < 2)), "{start} {queued} {gone}");
+                    // The radio comes behind all of it, and no other is asked for.
+                    q.go_on_with(vec![Track { title: "radio".into(), ..Default::default() }; 3]);
+                    assert_eq!(title(q.there(left + 1)), Some("radio".into()), "{start} {queued} {gone}");
+                    assert!(q.ending().is_none());
+                    let endless = Queue { repeat: Repeat::All, ..on };
+                    assert!(endless.ending().is_none());
                 }
             }
         }

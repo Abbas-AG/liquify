@@ -232,6 +232,10 @@ struct Inner {
     unheard: bool,
     /// What `say_once` said.
     told: std::collections::HashSet<&'static str>,
+    /// The song whose radio is on its way (see [`Player::radio_after`]), and the turn whose
+    /// song was the list's last when it ended, or Next was pressed: the radio starts then.
+    radio_of: Option<String>,
+    at_end: Option<u64>,
 }
 
 impl Inner {
@@ -562,7 +566,7 @@ impl Player {
             effects: fx,
             local,
             level,
-            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false, told: Default::default() })),
+            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false, told: Default::default(), radio_of: None, at_end: None })),
             turn: Default::default(),
             np_tx: Arc::new(np_tx),
             notice_tx,
@@ -712,11 +716,16 @@ impl Player {
     fn load_own_from(&self, t: &Track, from: u64) {
         self.take_back();
         let turn = self.next_turn();
-        {
+        let ending = {
             let mut g = self.inner.lock();
             g.loading = true;
             g.resuming = from > 0;
             self.level.set_albums(g.queue.albums());
+            g.queue.ending().cloned()
+        };
+        // (Asked now, not once the song plays: a quick Next finds its song.)
+        if let Some(last) = ending {
+            self.radio_after(last, false);
         }
         if t.is_local() {
             return self.local.load(PathBuf::from(&t.path), from, true);
@@ -1192,49 +1201,71 @@ impl Player {
         });
     }
 
-    /// A list from YouTube Music plays its last song (`last`): YouTube Music's radio from it
-    /// joins the queue, so the music goes on without a gap. `over`: that song has ended (the
-    /// radio didn't come in time), and the radio starts.
+    /// The list nears its end, the song `last`: YouTube Music's radio from it joins the queue,
+    /// so the music goes on without a gap and a quick Next has a song to go to. `over`: the
+    /// list stands at its end already (`at_end`), and the radio starts as soon as it's there.
     fn radio_after(&self, last: Track, over: bool) {
-        let Some(id) = youtube::id_of(&last) else { return };
-        let turn = self.turn.load(std::sync::atomic::Ordering::Relaxed);
+        if last.is_local() {
+            return;
+        }
         let me = self.clone();
         tokio::spawn(async move {
-            // (Asked again for a while when the network is away.)
-            for wait in [0, 3, 10, 30, 60, 120] {
-                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
-                if !me.wanted(turn, &last) {
-                    return;
-                }
-                let radio = match me.youtube.radio(&id).await {
-                    Ok(r) => r,
-                    Err(e) => {
-                        log::info!("YouTube Music radio: {e:#}");
-                        continue;
-                    }
-                };
-                let next = {
-                    let mut g = me.inner.lock();
-                    // Still the list's last song, with nothing after it.
-                    if me.turn.load(std::sync::atomic::Ordering::Relaxed) != turn || g.np.source != Source::Local || (!over && g.queue.peek_next().is_some()) || g.stand_in.is_some() || g.queue.current().is_none_or(|c| c.uri != last.uri) {
-                        return;
-                    }
-                    let have: std::collections::HashSet<String> = g.queue.list().iter().filter_map(youtube::id_of).collect();
-                    let fresh: Vec<Track> = radio.into_iter().filter(|t| youtube::id_of(t).is_none_or(|id| !have.contains(&id))).take(25).collect();
-                    if fresh.is_empty() {
-                        return;
-                    }
-                    g.queue.go_on_with(fresh);
-                    if over { g.queue.next(false).cloned() } else { g.queue.peek_next().cloned() }
-                };
-                log::info!("the list is at its end; YouTube Music's radio goes on");
-                match next {
-                    Some(t) if over => me.load_own(&t),
-                    n => me.set_next_own(n.as_ref()),
-                }
-                return me.notice(Notice::QueueChanged);
+            // (On its way already: asked again only when the list waits for it.)
+            if me.inner.lock().radio_of.replace(last.uri.clone()).is_some_and(|u| u == last.uri) && !over {
+                return;
+            }
+            me.go_on_after(&last).await;
+            let mut g = me.inner.lock();
+            if g.radio_of.as_ref() == Some(&last.uri) {
+                g.radio_of = None;
             }
         });
+    }
+
+    async fn go_on_after(&self, last: &Track) {
+        let ends = |g: &Inner| g.np.source == Source::Local && g.stand_in.is_none() && g.queue.ending().is_some_and(|t| t.uri == last.uri);
+        // (Asked again for a while when the network is away.)
+        for wait in [0, 3, 10, 30, 60, 120] {
+            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+            if !ends(&self.inner.lock()) {
+                return;
+            }
+            let radio = match self.youtube.match_song(last).await {
+                Ok(Some(id)) => self.youtube.radio(&id).await,
+                Ok(None) => return,
+                Err(e) => Err(e),
+            };
+            let radio = match radio {
+                Ok(r) => r,
+                Err(e) => {
+                    log::info!("YouTube Music radio: {e:#}");
+                    continue;
+                }
+            };
+            let (had, over, next) = {
+                let mut g = self.inner.lock();
+                if !ends(&g) {
+                    return;
+                }
+                let have: std::collections::HashSet<String> = g.queue.list().iter().filter_map(youtube::id_of).collect();
+                let fresh: Vec<Track> = radio.into_iter().filter(|t| youtube::id_of(t).is_none_or(|id| !have.contains(&id))).take(25).collect();
+                if fresh.is_empty() {
+                    return;
+                }
+                let had = g.queue.peek_next().is_some();
+                g.queue.go_on_with(fresh);
+                // Nothing was started since the list came to its end: on it goes.
+                let over = g.at_end.take() == Some(self.turn.load(std::sync::atomic::Ordering::Relaxed));
+                (had, over, if over { g.queue.next(false).cloned() } else { g.queue.peek_next().cloned() })
+            };
+            log::info!("the list is at its end; YouTube Music's radio goes on");
+            match next {
+                Some(t) if over => self.load_own(&t),
+                n if !had => self.set_next_own(n.as_ref()),
+                _ => {}
+            }
+            return self.notice(Notice::QueueChanged);
+        }
     }
 
     // ------------------------------------------------------------ events
@@ -1294,8 +1325,8 @@ impl Player {
                     self.set_next_own(next.as_ref());
                     Self::show_stand_in(inner);
                     started = true;
-                    if next.is_none() && !t.is_local() && inner.stand_in.is_none() {
-                        self.radio_after(t, false);
+                    if let Some(last) = inner.queue.ending().cloned() {
+                        self.radio_after(last, false);
                     }
                 }
                 LocalEvent::Playing(p) => {
@@ -2216,6 +2247,7 @@ impl Player {
             if next.is_none() {
                 g.np.playing = false;
                 g.np.position_ms = g.np.duration_ms;
+                g.at_end = Some(self.turn.load(std::sync::atomic::Ordering::Relaxed));
             }
             (last, next, g.stand_in.is_some())
         };
@@ -2979,18 +3011,24 @@ impl Player {
             Source::Local => {
                 let (last, next) = {
                     let mut g = self.inner.lock();
-                    let last = g.queue.current().cloned();
-                    (last, g.queue.next(false).cloned())
+                    let last = g.queue.current().cloned().filter(|t| !t.is_local());
+                    let next = g.queue.next(false).cloned();
+                    if next.is_none() && g.stand_in.is_none() {
+                        self.local.pause();
+                        if last.is_some() {
+                            g.np.playing = false;
+                            g.at_end = Some(self.turn.load(std::sync::atomic::Ordering::Relaxed));
+                        }
+                    }
+                    (last, next)
                 };
                 match next {
                     Some(t) => self.load_own(&t),
                     // In place of a Spotify song: its list goes on.
                     None if self.inner.lock().stand_in.is_some() => self.stand_in_over(),
+                    // The end of a YouTube Music list: its radio goes on.
                     None => {
-                        self.local.pause();
-                        // The end of a YouTube Music list: its radio goes on.
-                        if let Some(last) = last.filter(|t| !t.is_local()) {
-                            self.inner.lock().np.playing = false;
+                        if let Some(last) = last {
                             self.radio_after(last, true);
                         }
                     }
