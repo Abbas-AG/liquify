@@ -675,8 +675,9 @@ component PhFound inherits VerticalLayout {
 export component PhoneSearch inherits Rectangle {
     property <bool> asked: State.search-text != "";
     property <string> f: State.search-filter;
-    property <bool> any: State.search-top.length + State.search-tracks.length + State.search-local-tracks.length + State.search-library-tracks.length
-        + State.search-artists.length + State.search-albums.length + State.search-playlists.length + State.search-local.length
+    // The service's answer, or anything at all (what's in the library is there at once).
+    property <bool> answered: State.search-top.length + State.search-tracks.length + State.search-artists.length + State.search-albums.length + State.search-playlists.length > 0;
+    property <bool> any: root.answered || State.search-local-tracks.length + State.search-library-tracks.length + State.search-local.length
         + State.search-library-albums.length + State.search-library-artists.length + State.search-browsed.length > 0;
     property <string> of: State.music-source == "soundcloud" ? "SoundCloud" : State.music-source == "youtube" ? "YouTube Music" : "Spotify";
     // Search tapped again: straight to typing.
@@ -760,6 +761,7 @@ export component PhoneSearch inherits Rectangle {
             if root.asked && State.search-note == "" && State.error-kind != "": VerticalLayout { padding-left: Phone.side; padding-right: Phone.side; Notice { text: State.error; } }
             if f == "all" && State.search-top.length > 0: PhTop { card: State.search-top[0]; }
             if root.asked && (f == "all" || f == "songs") && State.search-library-tracks.length > 0: PhSongs { title: "In your library"; rows: State.search-library-tracks; all: f != "all"; }
+            if root.asked && State.search-busy && root.any && !root.answered && f != "local": SkeletonRows { padding-left: 6px; count: 3; }
             if root.asked && (f == "all" || f == "songs") && State.search-tracks.length > 0: PhSongs { title: "Songs"; rows: State.search-tracks; all: f != "all"; }
             if root.asked && (f == "all" || f == "artists") && State.search-library-artists.length > 0: PhFound { title: "Artists you follow"; cards: State.search-library-artists; art: 116px; }
             if root.asked && (f == "all" || f == "artists") && State.search-artists.length > 0: PhFound { title: "Artists"; cards: State.search-artists; art: 116px; }
