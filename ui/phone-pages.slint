@@ -533,13 +533,13 @@ component PhTop inherits Rectangle {
 export component HeadShade inherits Rectangle {
     in property <length> scrolled;
     in property <length> solid: State.safe-top;
+    in property <color> c: Skin.glass ? Ground.top : Theme.paper;
     y: 0;
     height: root.solid + 16px;
     property <float> k: clamp(root.scrolled / 24px, 0, 1);
     visible: self.k > 0.01;
-    property <color> c: Skin.glass ? Ground.top : Theme.paper;
-    Rectangle { y: 0; height: root.solid; background: root.c.with-alpha(root.k * 0.97); }
-    Rectangle { y: root.solid; height: 16px; background: @linear-gradient(180deg, root.c.with-alpha(root.k * 0.97) 0%, root.c.with-alpha(0) 100%); }
+    Rectangle { y: 0; height: root.solid; background: root.c.with-alpha(root.k); }
+    Rectangle { y: root.solid; height: 16px; background: @linear-gradient(180deg, root.c.with-alpha(root.k) 0%, root.c.with-alpha(0) 100%); }
 }
 
 // Nothing came: why, and what still works.
@@ -1104,11 +1104,12 @@ export component PhoneDetail inherits Rectangle {
         }
         foot := Rectangle { y: shelf.y + shelf.height; height: Phone.foot; }
     }
-    // The bar: back, and what's done with the list. Once the title is under it, it's the title's.
+    // The bar: back, and what's done with the list. What scrolls up goes under it; once that's
+    // the title, it's in the bar.
+    HeadShade { solid: root.bar-h - 8px; scrolled: root.scrolled; c: Skin.glass ? Ground.top.mix(root.tint, 0.62) : Theme.paper; }
     Rectangle {
         y: 0;
         height: root.bar-h;
-        background: (Skin.glass ? Ground.top.mix(root.tint, 0.62) : Theme.paper).with-alpha(root.gone);
         TouchArea { enabled: root.gone > 0.5; clicked => { fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.smooth); } }
         RoundIcon { x: 8px; y: State.safe-top + 6px; label: "Back"; icon: Icons.back; clicked => { State.haptic(0); State.back(); } }
         Text { x: 60px; y: State.safe-top; width: tools.x - self.x - 6px; height: 56px; text: State.d-title; font-size: 16.5px; font-weight: 660; color: Theme.text.with-alpha(root.gone); vertical-alignment: center; overflow: elide; }
