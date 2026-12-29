@@ -850,14 +850,8 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
             if remote_ok && yt {
                 remote = Some(if sc { ytm.search_soundcloud(&q).await } else { ytm.search(&q).await });
             } else if remote_ok && remote.is_none() {
-                let mut found = catalog::search(&sp, &q).await;
-                if let Err(e) = &found
-                    && all_youtube
-                {
-                    log::info!("Spotify's search: {e:#}; YouTube Music's instead");
-                    found = ytm.search(&q).await.or(found);
-                }
-                remote = Some(found);
+                let spotify = catalog::search(&sp, &q);
+                remote = Some(if all_youtube { first_found(spotify, ytm.search(&q)).await } else { spotify.await });
             }
             Some((q, local, remote, more))
         },
@@ -963,6 +957,25 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
             }
         },
     );
+}
+
+/// What Spotify finds. When it's busy, away or just slow: whoever answers first, it or YouTube
+/// Music (asked only then).
+async fn first_found<T>(spotify: impl Future<Output = anyhow::Result<T>>, tube: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+    use futures_util::future::{Either, select};
+    const PATIENCE: std::time::Duration = std::time::Duration::from_millis(900);
+    let (mut spotify, tube) = (std::pin::pin!(spotify), std::pin::pin!(tube));
+    let failed = match tokio::time::timeout(PATIENCE, &mut spotify).await {
+        Ok(Ok(found)) => return Ok(found),
+        Ok(Err(e)) => e,
+        Err(_) => match select(spotify, tube).await {
+            Either::Left((Ok(found), _)) | Either::Right((Ok(found), _)) => return Ok(found),
+            Either::Left((Err(e), tube)) => return tube.await.map_err(|_| e),
+            Either::Right((Err(_), spotify)) => return spotify.await,
+        },
+    };
+    log::info!("Spotify's search: {failed:#}; YouTube Music's instead");
+    tube.await.map_err(|_| failed)
 }
 
 pub(crate) fn show_recent_searches(c: &mut Ctx) {
@@ -1918,5 +1931,25 @@ mod search_tests {
         assert_eq!(v[0], "a7");
         assert!(v.contains(&"DAFT".to_string()) && !v.contains(&"daft".to_string()));
         assert!(!v.contains(&"x".to_string()), "single letters aren't kept");
+    }
+
+    /// Live (0.8): Spotify's search was busy, waited, was busy again: 4 s of nothing.
+    #[tokio::test]
+    async fn a_search_shows_who_answers_first() {
+        use super::first_found;
+        async fn after(ms: u64, r: Result<&'static str, &'static str>) -> anyhow::Result<&'static str> {
+            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+            r.map_err(|e| anyhow::anyhow!(e))
+        }
+        let never = || async { panic!("asked for nothing") };
+        assert_eq!(first_found(after(50, Ok("s")), never()).await.unwrap(), "s", "quick enough: nobody else is asked");
+        let asked = std::time::Instant::now();
+        assert_eq!(first_found(after(9000, Ok("s")), after(100, Ok("y"))).await.unwrap(), "y");
+        assert_eq!(first_found(after(0, Err("busy")), after(100, Ok("y"))).await.unwrap(), "y");
+        assert_eq!(first_found(after(1100, Ok("s")), after(9000, Ok("y"))).await.unwrap(), "s");
+        assert!(asked.elapsed().as_secs() < 5);
+        // Neither: why Spotify didn't is what's said.
+        assert_eq!(first_found(after(1100, Err("busy")), after(50, Err("away"))).await.unwrap_err().to_string(), "busy");
+        assert_eq!(first_found(after(0, Err("busy")), after(50, Err("away"))).await.unwrap_err().to_string(), "busy");
     }
 }
