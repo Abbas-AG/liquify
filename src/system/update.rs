@@ -112,7 +112,7 @@ fn release_for(v: &Value, install: Install) -> Option<Release> {
     let field = |k: &str| asset.and_then(|a| a[k].as_str());
     let bundle = field("browser_download_url").map(str::to_string);
     let sha256 = field("digest").and_then(|d| d.strip_prefix("sha256:")).map(str::to_string);
-    let summary = v["body"].as_str().unwrap_or("").lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', ' '])).find(|l| !l.is_empty()).unwrap_or("").chars().take(140).collect();
+    let summary = v["body"].as_str().unwrap_or("").lines().map(|l| l.trim().trim_start_matches(['#', '*', '-', ' '])).find(|l| !l.is_empty()).unwrap_or("").replace("**", "").chars().take(140).collect();
     Some(Release {
         version: tag.to_string(),
         summary,
@@ -307,7 +307,7 @@ mod tests {
     fn release_json_is_read() {
         // A classic-line release isn't Frozen's.
         assert!(release_of(&serde_json::json!({"tag_name": "v6.2.0"})).is_none());
-        let v = serde_json::json!({"tag_name": "frozen-v5.7.0", "html_url": "https://github.com/x/y/releases/tag/frozen-v5.7.0", "body": "## Smoother sliders\nmore",
+        let v = serde_json::json!({"tag_name": "frozen-v5.7.0", "html_url": "https://github.com/x/y/releases/tag/frozen-v5.7.0", "body": "- **Smoother** sliders\nmore",
             "assets": [{"name": "liquify.flatpak", "browser_download_url": "https://example/liquify.flatpak", "digest": "sha256:ab12"}, {"name": "x.zst", "browser_download_url": "z"}]});
         let r = release_for(&v, Install::Flatpak).unwrap();
         assert_eq!((r.version.as_str(), r.summary.as_str(), r.bundle.as_deref()), ("5.7.0", "Smoother sliders", Some("https://example/liquify.flatpak")));
