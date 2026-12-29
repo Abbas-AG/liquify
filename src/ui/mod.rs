@@ -698,9 +698,11 @@ impl Ctx {
         let img = self.images.get(&(t.art.key(), size));
         let active = self.np.active() && t.plays_as(&self.np.target);
         let artists = if t.is_local() && t.artists.is_empty() { "Unknown artist".to_string() } else { t.artist_names() };
-        // Spotify won't play it here (dimmed, like Spotify's own apps); a download plays.
+        // Spotify won't play it here (dimmed, like Spotify's own apps); a download plays, and
+        // so does any of its songs when everything plays from YouTube Music.
         let downloaded = self.downloaded.contains(&t.uri);
-        let unavailable = !t.playable && !downloaded && !t.is_local() && !t.uri.starts_with("spotify:local:");
+        let elsewhere = !t.playable && self.svc.player.plays_elsewhere(t);
+        let unavailable = !t.playable && !downloaded && !elsewhere && !t.is_local() && !t.uri.starts_with("spotify:local:");
         // A liked file that was moved or deleted (Library::device_likes).
         let missing = !t.playable && t.is_local() && list == "detail";
         let (liked, places, waiting) = self.heart_of(list, t.target(), hearts::signed(self));
@@ -723,7 +725,7 @@ impl Ctx {
             has_image: img.is_some(),
             image: img.unwrap_or_default(),
             explicit: t.explicit,
-            playable: t.playable || downloaded || (t.is_local() && !missing),
+            playable: t.playable || downloaded || elsewhere || (t.is_local() && !missing),
             downloaded,
             active,
             liked,

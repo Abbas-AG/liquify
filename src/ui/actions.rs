@@ -1532,7 +1532,7 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
         }
         e.push(menu_entry("open-web", "Open in Spotify web", ic.get_globe(), false));
         // Kept from this country by Spotify: the listener's YouTube Music has it.
-        if !t.playable {
+        if !t.playable && !c.svc.player.plays_elsewhere(&t) {
             e.push(menu_entry("youtube-music", "Find on YouTube Music", ic.get_globe(), false));
         }
     }

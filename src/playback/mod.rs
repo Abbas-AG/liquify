@@ -653,6 +653,12 @@ impl Player {
         t.is_local() || youtube::is_streamed(&t.uri) || (self.youtube_all() && is_spotify_song(&t.uri))
     }
 
+    /// A song Spotify keeps from this country that plays all the same: from YouTube Music,
+    /// as everything does.
+    pub fn plays_elsewhere(&self, t: &Track) -> bool {
+        is_banned(t) && self.own(t)
+    }
+
     /// Downloads played as such (the Downloads page, no album or playlist around them) play
     /// from their files, with or without a connection, whoever plays Spotify's songs otherwise.
     fn from_downloads(&self, tracks: &[Track], context: Option<&str>) -> bool {
