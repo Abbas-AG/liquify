@@ -266,16 +266,20 @@ impl Queue {
         }
     }
 
-    /// Track a step back would play (what [`Queue::prev`] goes to), without moving.
-    pub fn peek_prev(&self) -> Option<&Track> {
-        if self.playing_up_next.is_some() {
-            return self.order.get(self.pos).and_then(|&i| self.items.get(i));
-        }
-        match self.pos.checked_sub(1) {
-            Some(p) => self.order.get(p).and_then(|&i| self.items.get(i)),
-            None if self.repeat == Repeat::All => self.order.last().and_then(|&i| self.items.get(i)),
-            None => None,
-        }
+    /// The song that many Nexts on (below 0: Previouses back) by hand, without moving.
+    pub fn there(&self, steps: isize) -> Option<&Track> {
+        let len = self.order.len() as isize;
+        let (at, round) = if steps > 0 {
+            if let Some(t) = self.up_next.get(steps as usize - 1) {
+                return Some(t);
+            }
+            (self.pos as isize + steps - self.up_next.len() as isize, self.repeat != Repeat::Off)
+        } else {
+            // (Back from a queued song is the list's own place.)
+            (self.pos as isize + steps + isize::from(self.playing_up_next.is_some()), self.repeat == Repeat::All)
+        };
+        let at = if round && len > 0 { at.rem_euclid(len) } else { at };
+        self.order.get(usize::try_from(at).ok()?).and_then(|&i| self.items.get(i))
     }
 
     /// Advance. `auto` = the previous track ended by itself (repeat-one
@@ -515,7 +519,7 @@ mod tests {
         let mut n = restart();
         n.set_shuffled(order.clone(), pos);
         assert_eq!(n.upcoming(99), q.upcoming(99));
-        assert_eq!(title(n.peek_prev()), title(q.peek_prev()));
+        assert_eq!(title(n.there(-1)), title(q.there(-1)));
         // One that isn't this list's, or is somewhere else in it, is left alone.
         for (o, p) in [(vec![0; 20], pos), (order[1..].to_vec(), 0), (order.clone(), pos + 1), (order, 99)] {
             let mut n = restart();
@@ -758,5 +762,36 @@ mod tests {
         q.clear_upcoming();
         assert!(t.elapsed().as_millis() < 500, "{:?}", t.elapsed());
         assert_eq!((q.items.len(), q.order.len()), (2, 2));
+    }
+
+    #[test]
+    fn what_lies_ahead_is_what_next_and_previous_play() {
+        let extra = |s: &str| Track { title: s.into(), ..Default::default() };
+        for repeat in [Repeat::Off, Repeat::All, Repeat::One] {
+            for start in 0..5 {
+                for queued in 0..3 {
+                    for gone in 0..3 {
+                        let mut q = Queue::default();
+                        q.set(tracks(5), start);
+                        q.repeat = repeat;
+                        (0..queued).for_each(|i| q.add_next(extra(&format!("q{i}"))));
+                        (0..gone).for_each(|_| drop(q.next(false).cloned()));
+                        let (mut on, mut back) = (q.clone(), q.clone());
+                        for n in 1..5 {
+                            let ends = q.there(n).is_none();
+                            assert_eq!(on.next(false).map(|t| t.title.clone()), q.there(n).map(|t| t.title.clone()), "{repeat:?} {start} {queued} {gone} on {n}");
+                            if ends {
+                                break;
+                            }
+                        }
+                        for n in 1..5 {
+                            // (Previous at the very start stays on the first song.)
+                            let Some(t) = q.there(-n).cloned() else { break };
+                            assert_eq!(back.prev().map(|t| t.title.clone()), Some(t.title), "{repeat:?} {start} {queued} {gone} back {n}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }

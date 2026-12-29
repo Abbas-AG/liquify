@@ -2466,11 +2466,22 @@ impl Player {
     /// Spotify doesn't shuffle it (its shuffled order isn't known here).
     pub fn neighbors(&self) -> (Option<Track>, Option<Track>) {
         let g = self.inner.lock();
+        (Self::there(&g, -1).cloned(), Self::there(&g, 1).cloned())
+    }
+
+    fn there(g: &Inner, steps: isize) -> Option<&Track> {
         if g.own_order() {
-            return (g.queue.peek_prev().cloned(), g.queue.peek_next().cloned());
+            return g.queue.there(steps);
         }
-        let at = |step| Self::list_row(&g, step).and_then(|i| g.list.as_ref()?.tracks.get(i).cloned());
-        (at(-1), at(1))
+        g.list.as_ref()?.tracks.get(Self::list_row(g, steps)?)
+    }
+
+    /// The song after `target` (`dir` -1: before it), one of the next few that way: a second
+    /// swipe finds it before the first one's song is reported.
+    pub fn beyond(&self, target: &str, dir: isize) -> Option<Track> {
+        let g = self.inner.lock();
+        let at = (1..9).find(|n| Self::there(&g, n * dir).is_some_and(|t| t.target() == target))?;
+        Self::there(&g, (at + 1) * dir).cloned()
     }
 
     /// The covers of the next `n` songs, as far as they're known here (see `neighbors`).

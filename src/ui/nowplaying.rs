@@ -412,11 +412,6 @@ pub(crate) fn follow_covers(c: &mut Ctx) {
         c.covers.clear();
         return show_covers(c);
     }
-    // As the player asks for a Spotify cover (Player::show_now): the same rendition.
-    let sharp = |a: &Art| match a {
-        Art::Url(u) => Art::Url(crate::core::model::sharper_url(u, 640)),
-        a => a.clone(),
-    };
     let was = c.covers.at();
     let song = Song { target: np.target.clone(), title: np.title.clone(), artist: np.artist.clone(), art: sharp(&np.art) };
     let (can_prev, can_next) = (np.can_prev, np.can_next);
@@ -424,7 +419,7 @@ pub(crate) fn follow_covers(c: &mut Ctx) {
     c.covers.playing(song, dir, now);
     let (prev, next) = c.svc.player.neighbors();
     let side = |t: Option<crate::core::model::Track>, can: bool| match t {
-        Some(t) => Side::Song(Song { target: t.target().to_string(), title: t.title.clone(), artist: t.artist_names(), art: sharp(&t.art) }),
+        Some(t) => Side::Song(cover_of(&t)),
         None if can => Side::Unknown,
         None => Side::None,
     };
@@ -435,13 +430,35 @@ pub(crate) fn follow_covers(c: &mut Ctx) {
     }
     show_covers(c);
     let ahead = c.svc.player.covers_ahead(8);
+    if let Some(art) = ahead.get(1) {
+        make_ready(c, sharp(art));
+    }
     if AHEAD.with(|a| a.replace(ahead.clone())) != ahead {
         let art = c.svc.art.clone();
         c.svc.rt.spawn(async move { art.keep_at_hand(ahead).await });
     }
 }
 
+/// As the player asks for a Spotify cover (Player::show_now): the same rendition.
+fn sharp(a: &Art) -> Art {
+    match a {
+        Art::Url(u) => Art::Url(crate::core::model::sharper_url(u, 640)),
+        a => a.clone(),
+    }
+}
+
+fn cover_of(t: &crate::core::model::Track) -> Song {
+    Song { target: t.target().to_string(), title: t.title.clone(), artist: t.artist_names(), art: sharp(&t.art) }
+}
+
+/// The cover, its small copy, and the light it gives.
+type Picture = (Pixels, Pixels, Pixels, Palette);
+
 thread_local! {
+    /// The cover two songs on, and its picture once it's made: a second quick skip finds it.
+    static READY: std::cell::RefCell<Option<(Art, Option<Picture>)>> = const { std::cell::RefCell::new(None) };
+    /// The covers being made by `make_ready`.
+    static MAKING: std::cell::RefCell<Vec<Art>> = const { std::cell::RefCell::new(vec![]) };
     /// The songs whose covers are kept at hand (`keep_at_hand`).
     static AHEAD: std::cell::RefCell<Vec<Art>> = const { std::cell::RefCell::new(vec![]) };
     /// Runs while the covers may still move (see `rest_soon`).
@@ -472,7 +489,8 @@ fn rest_soon() {
 
 /// A finger let go of the strip past the point: on to that cover now; the song follows.
 pub(crate) fn swiped(c: &mut Ctx, dir: i32) {
-    c.covers.swiped(dir, std::time::Instant::now());
+    let beyond = c.covers.target(dir).and_then(|t| c.svc.player.beyond(&t, dir as isize));
+    c.covers.swiped(dir, beyond.map_or(Side::Unknown, |t| Side::Song(cover_of(&t))), std::time::Instant::now());
     rest_soon();
     show_covers(c);
     // (A song that never came: back to the one that plays.)
@@ -488,22 +506,17 @@ fn show_covers(c: &mut Ctx) {
     s.set_cover_next(next);
     let moved = s.get_cover_at() != c.covers.at();
     s.set_cover_at(c.covers.at());
-    if moved || !c.covers.has_art() {
+    // (Its picture may have been on the strip already, as its album's.)
+    if moved || !c.covers.has_art() || c.covers.now_sharp().is_some_and(|a| LIT.with(|l| *l.borrow() != *a)) {
         show_light(c);
     }
-    // Large enough for the full player on this screen (its sharpest source is 640 px); a
-    // phone's is as wide as the screen less its sides (ui/phone.slint). The player bar's and
-    // mini player's covers (52 and 104 px) get a copy of their own size: the large one, shrunk
-    // by the GPU, looked rough.
-    let (size, small) = if s.get_phone() {
-        // (Android's window comes after the first cover is asked for: until then it has no width.)
-        let wide = ui.window().size().to_logical(ui.window().scale_factor()).width;
-        (if wide > 200.0 { wide - 48.0 } else { 400.0 }, 52.0)
-    } else {
-        (560.0, 112.0)
-    };
-    let (size, small) = (super::px(&ui, size), super::px(&ui, small));
+    let (size, small) = cover_px(&ui);
     for w in c.covers.wanted() {
+        // Made ahead (`make_ready`).
+        if let Some(p) = READY.with(|r| r.borrow_mut().take_if(|r| r.0 == w.art && r.1.is_some())).and_then(|r| r.1) {
+            came(c, w.id, &w.art, p, true);
+            continue;
+        }
         let art = w.art.for_px(size);
         // Meanwhile the small one its row showed, or the one kept at hand.
         if let Some(at_hand) = c.svc.art.at_hand(&art) {
@@ -515,21 +528,70 @@ fn show_covers(c: &mut Ctx) {
                 }
             });
         }
+        // (Being made ahead: it comes by itself.)
+        if MAKING.with(|m| m.borrow().contains(&w.art)) {
+            continue;
+        }
         let cache = c.svc.art.clone();
         c.spawn(async move { cache.now_playing(&art, size, small).await }, move |c, got| match got {
             Ok(p) => came(c, w.id, &w.art, p, true),
-            // (The network was away: asked again while the song plays.)
-            Err(_) => Timer::single_shot(Duration::from_secs(5), move || {
-                on(move |c| {
-                    c.covers.ask_again(w.id);
-                    show_covers(c);
-                })
-            }),
+            Err(_) => ask_again(w.id),
         });
     }
 }
 
-fn came(c: &mut Ctx, id: u32, art: &Art, (p, thumb, wash, palette): (Pixels, Pixels, Pixels, Palette), sharp: bool) {
+/// (The network was away: asked again while the song plays.)
+fn ask_again(id: u32) {
+    Timer::single_shot(Duration::from_secs(5), move || {
+        on(move |c| {
+            c.covers.ask_again(id);
+            show_covers(c);
+        })
+    });
+}
+
+/// Large enough for the full player on this screen (its sharpest source is 640 px); a
+/// phone's is as wide as the screen less its sides (ui/phone.slint). The player bar's and
+/// mini player's covers (52 and 104 px) get a copy of their own size: the large one, shrunk
+/// by the GPU, looked rough.
+fn cover_px(ui: &AppWindow) -> (u32, u32) {
+    let (size, small) = if ui.global::<State>().get_phone() {
+        // (Android's window comes after the first cover is asked for: until then it has no width.)
+        let wide = ui.window().size().to_logical(ui.window().scale_factor()).width;
+        (if wide > 200.0 { wide - 48.0 } else { 400.0 }, 52.0)
+    } else {
+        (560.0, 112.0)
+    };
+    (super::px(ui, size), super::px(ui, small))
+}
+
+/// Makes the picture of the cover two songs on. It took up to half a second on a small phone:
+/// longer than from one quick skip to the next.
+fn make_ready(c: &mut Ctx, art: Art) {
+    let Some(ui) = c.ui() else { return };
+    if art.is_none() || c.covers.shows(&art) || !c.covers.waiting(&art).is_empty() || READY.with(|r| r.borrow().as_ref().is_some_and(|r| r.0 == art)) {
+        return;
+    }
+    READY.set(Some((art.clone(), None)));
+    MAKING.with(|m| m.borrow_mut().push(art.clone()));
+    let (size, small) = cover_px(&ui);
+    let (cache, px) = (c.svc.art.clone(), art.for_px(size));
+    c.spawn(async move { cache.now_playing(&px, size, small).await }, move |c, got| {
+        MAKING.with(|m| m.borrow_mut().retain(|a| *a != art));
+        let ids = c.covers.waiting(&art);
+        match got {
+            Ok(p) if ids.is_empty() => READY.with(|r| {
+                if let Some(r) = r.borrow_mut().as_mut().filter(|r| r.0 == art) {
+                    r.1 = Some(p);
+                }
+            }),
+            Ok(p) => ids.into_iter().for_each(|id| came(c, id, &art, p.clone(), true)),
+            Err(_) => ids.into_iter().for_each(ask_again),
+        }
+    });
+}
+
+fn came(c: &mut Ctx, id: u32, art: &Art, (p, thumb, wash, palette): Picture, sharp: bool) {
     if c.covers.picture(id, art, super::to_image(&p), super::to_image(&thumb), (wash, palette), sharp) {
         show_light(c);
     }

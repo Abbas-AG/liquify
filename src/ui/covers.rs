@@ -88,6 +88,30 @@ impl Strip {
         Some((t.song.as_ref()?.art.clone(), wash, palette))
     }
 
+    /// The song a swipe that way goes to.
+    pub fn target(&self, dir: i32) -> Option<String> {
+        self.tiles[self.find(self.at + dir)?].song.as_ref().map(|s| s.target.clone())
+    }
+
+    /// The tile that shows `art`, sharp.
+    fn sharp(&self, art: &Art) -> Option<usize> {
+        self.tiles.iter().position(|t| t.sharp && t.song.as_ref().is_some_and(|s| s.art == *art))
+    }
+
+    pub fn shows(&self, art: &Art) -> bool {
+        self.sharp(art).is_some()
+    }
+
+    /// The tiles still without `art`, their songs' picture.
+    pub fn waiting(&self, art: &Art) -> Vec<u32> {
+        self.tiles.iter().filter(|t| !t.sharp && t.song.as_ref().is_some_and(|s| s.art == *art)).map(|t| t.id).collect()
+    }
+
+    /// The playing song's picture, once the sharp one is here.
+    pub fn now_sharp(&self) -> Option<&Art> {
+        self.tiles.get(self.find(self.at)?).filter(|t| t.sharp)?.song.as_ref().map(|s| &s.art)
+    }
+
     /// Whether the playing song has a picture on its way or here.
     pub fn has_art(&self) -> bool {
         self.find(self.at).is_some_and(|i| self.tiles[i].song.as_ref().is_some_and(|s| !s.art.is_none()))
@@ -121,6 +145,8 @@ impl Strip {
     /// What tile `i`'s song is, or what's new about it (the same song: its picture stays until
     /// a better one comes).
     fn tell(&mut self, i: usize, song: Song) {
+        // (An album's songs have one picture: it's on the strip already.)
+        let same = self.sharp(&song.art).filter(|j| *j != i).and_then(|j| Some((self.model.row_data(j)?, self.tiles[j].light.clone())));
         let t = &mut self.tiles[i];
         if t.song.as_ref() == Some(&song) {
             return;
@@ -134,21 +160,23 @@ impl Strip {
             if song.art.is_none() {
                 (row.has, row.image, row.small) = Default::default();
                 t.light = None;
+            } else if let Some((other, light)) = same {
+                (row.has, row.image, row.small) = (true, other.image, other.small);
+                (t.asked, t.sharp, t.light) = (true, true, light);
             }
         }
         t.song = Some(song);
         self.model.set_row_data(i, row);
     }
 
-    /// A finger let go past the point: on to the tile that way at once.
-    pub fn swiped(&mut self, dir: i32, now: Instant) {
+    /// A finger let go past the point: on to the tile that way at once. `beyond`: what lies
+    /// after it, as far as it's known (another swipe may follow before the player says anything).
+    pub fn swiped(&mut self, dir: i32, beyond: Side, now: Instant) {
         if self.find(self.at + dir).is_none() {
             self.put(self.at + dir, None);
         }
-        // Until the player says what lies either side now: the song left, and one not known
-        // (another swipe may follow at once).
         let behind = self.find(self.at).and_then(|i| self.tiles[i].song.clone()).map_or(Side::Unknown, Side::Song);
-        self.sides = if dir > 0 { [behind, Side::Unknown] } else { [Side::Unknown, behind] };
+        self.sides = if dir > 0 { [behind, beyond] } else { [beyond, behind] };
         self.at += dir;
         self.left = Some((dir, now + HOLD));
         self.beside(self.sides.clone(), false);
@@ -298,7 +326,7 @@ mod tests {
         s.beside(beside("a", "ccc"), true);
         load(&mut s);
         assert_eq!(seen(&s), at(&[(-1, "a"), (0, "bb"), (1, "ccc")]));
-        s.swiped(1, now);
+        s.swiped(1, Side::Unknown, now);
         assert_eq!(seen(&s), at(&[(-2, "a"), (-1, "bb"), (0, "ccc"), (1, "")]));
         // The player still reports the song before (a tick, a pause): nothing moves.
         s.playing(song("bb"), 1, now);
@@ -318,7 +346,7 @@ mod tests {
         let mut s = Strip::default();
         s.playing(song("bb"), 1, now);
         s.beside(beside("", "ccc"), true);
-        s.swiped(1, now);
+        s.swiped(1, Side::Unknown, now);
         s.playing(song("bb"), 1, now + HOLD);
         assert_eq!(seen(&s)[..2], at(&[(0, "bb"), (1, "ccc")]));
     }
@@ -330,7 +358,7 @@ mod tests {
         s.playing(song("bb"), 1, now);
         s.beside([Side::None, Side::Unknown], true);
         load(&mut s);
-        s.swiped(1, now);
+        s.swiped(1, Side::Unknown, now);
         assert_eq!(seen(&s), at(&[(-1, "bb"), (0, ""), (1, "")]));
         s.playing(song("bb"), 1, now);
         assert_eq!(seen(&s)[1], (0, "".into()), "an old report isn't the new song");
@@ -363,9 +391,9 @@ mod tests {
         let mut s = Strip::default();
         s.playing(song("bb"), 1, now);
         s.beside(beside("a", "ccc"), true);
-        s.swiped(1, now);
+        s.swiped(1, Side::Unknown, now);
         assert_eq!(s.reaches(), (true, true));
-        s.swiped(1, now);
+        s.swiped(1, Side::Unknown, now);
         s.settle(); // (before anything was reported)
         assert_eq!(seen(&s), at(&[(-1, "ccc"), (0, ""), (1, "")]));
         s.playing(song("ccc"), 1, now);
@@ -375,10 +403,49 @@ mod tests {
         load(&mut s);
         assert_eq!(seen(&s), at(&[(-1, "ccc"), (0, "dddd"), (1, "eeeee")]));
         // One the player can't do.
-        s.swiped(1, now);
+        s.swiped(1, Side::Unknown, now);
         s.refused();
         s.playing(song("dddd"), 1, now);
         assert_eq!(seen(&s)[1], (0, "dddd".into()));
+    }
+
+    #[test]
+    fn a_second_swipe_finds_its_song_before_the_first_is_reported() {
+        let now = Instant::now();
+        let mut s = Strip::default();
+        s.playing(song("bb"), 1, now);
+        s.beside(beside("a", "ccc"), true);
+        load(&mut s);
+        assert_eq!(s.target(1).as_deref(), Some("t:ccc"));
+        s.swiped(1, Side::Song(song("dddd")), now);
+        load(&mut s);
+        s.swiped(1, Side::Song(song("eeeee")), now);
+        assert_eq!(seen(&s)[3..], at(&[(0, "dddd"), (1, "eeeee")]));
+        assert!(s.model.iter().any(|t| t.title == "dddd" && t.has));
+        // The reports come at last, one after the other: nothing moves.
+        s.playing(song("ccc"), 1, now);
+        s.beside(beside("bb", "dddd"), false);
+        assert_eq!(seen(&s)[3..], at(&[(0, "dddd"), (1, "eeeee")]));
+        s.playing(song("dddd"), 1, now);
+        s.beside(beside("ccc", "eeeee"), false);
+        s.settle();
+        assert_eq!(seen(&s), at(&[(-1, "ccc"), (0, "dddd"), (1, "eeeee")]));
+    }
+
+    #[test]
+    fn an_albums_songs_share_their_picture() {
+        let now = Instant::now();
+        let mut s = Strip::default();
+        let of = |n: &str| Song { art: Art::Url("https://a/bb".into()), ..song(n) };
+        s.playing(of("bb"), 1, now);
+        s.beside([Side::Song(of("aa")), Side::Song(song("dddd"))], true);
+        assert_eq!(s.waiting(&of("x").art).len(), 2, "both of the album's songs");
+        load(&mut s);
+        s.beside([Side::None, Side::Song(of("cc"))], true);
+        assert!(s.wanted().is_empty() && s.model.iter().all(|t| t.has), "asked for again");
+        assert!(s.shows(&of("x").art) && s.waiting(&of("x").art).is_empty());
+        s.playing(of("cc"), 1, now);
+        assert!(s.light().is_some());
     }
 
     #[test]
