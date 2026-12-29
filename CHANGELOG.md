@@ -5,7 +5,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 ## Frozen 0.8.0 (beta) — The phone, made anew
 
 - **Liquify on Android is designed anew.** Three places (Home, Search, Library), one dock with the song above them, and large sheets for what can be done with a song or a list. Settings, Wrapped, a Jam and the games are behind your picture. Bigger text, bigger things to press, and nothing twice.
-- **The cover is always the right one.** However fast you skip or swipe, the old cover leaves as the old one and the new one comes in as the new one, together with its title. The covers around the song are there before you get to them. The radio that goes on after a list is there before its last song, so Next always has somewhere to go.
+- **The cover is always the right one.** However fast you skip or swipe, the old cover leaves as the old one and the new one comes in as the new one, together with its title. The covers around the song are there before you get to them. The radio that goes on after a list is asked for before its last song, so Next hardly ever waits at the end.
 - **Twice as smooth on small phones.** Home scrolls at 60 frames a second on a phone where 0.7.0 managed 27 to 30. Liquify times your phone's graphics chip once and picks the glass it can draw; a fast phone keeps the see-through one.
 - **It opens finished**: no black gap, no changing colours, no covers popping in. A page you open has its name, picture and colour from the first moment.
 - **Lighter on the battery**: far less is drawn while a song plays, and nothing at all with the screen off. Snow is off on phones until you switch it on (Settings → Display).
