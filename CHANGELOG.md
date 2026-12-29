@@ -9,20 +9,20 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **Twice as smooth on small phones.** Home scrolls at 60 frames a second on a phone where 0.7.0 managed 27 to 30. Liquify times your phone's graphics chip once and picks the glass it can draw; a fast phone keeps the see-through one.
 - **It opens finished**: no black gap, no changing colours, no covers popping in. A page you open has its name, picture and colour from the first moment.
 - **Lighter on the battery**: far less is drawn while a song plays, and nothing at all with the screen off. Snow is off on phones until you switch it on (Settings → Display).
-- **It makes room.** Liquify turns itself down for a navigation voice, pauses for a call or a voice message and goes on by itself, and stops when another app plays.
+- **It makes room.** Liquify turns itself down for a navigation voice, pauses for a call or a voice message and goes on by itself, and stops when another app plays. A headset's play button goes on with the last song as soon as Liquify is open.
 - **Nothing ends the music**: a picture the graphics driver couldn't draw used to close Liquify, song and all.
 - **A song only Spotify has no longer costs you your list.** It plays in Spotify's own player, and your order, Next, Previous and the queue stay as they were. Songs you pick in Spotify's player count in Recently played and Wrapped, and songs your country's Spotify doesn't have are no longer grey when they play from YouTube Music.
 - **Without a connection**, Home, your library, lists you've opened and Search show what's kept, say so, and load the rest by themselves once you're back.
 - **Playlists on your device take any song**, from Spotify, YouTube Music, SoundCloud or your files. "Add to playlist" shows them and your account's in one list, with their covers.
 - **Search answers sooner**: when Spotify takes its time, YouTube Music's answer comes first.
 - **Signing in to Spotify on a phone can't hang** any more.
-- **Lists**: share one, or put all of it into the queue. Back finds it where you left it, and what "Find in this list" finds stands above the keyboard.
+- **Lists**: share one, or put all of it into the queue. Back finds it where you left it, what "Find in this list" finds stands above the keyboard, and what a field's × deleted stays deleted.
 - **Lyrics** scrolled by hand find the song again after a moment, and are there at once in the full player.
 - **A jump within a song is remembered**, even if Android closes Liquify right after it.
 - **Larger text**: Liquify grows with the text size you set in Android. Changing that, or the phone's language, no longer restarts it and ends the music.
 - **The app icon is sharp in every launcher's shape**, and takes your colours where your home screen tints icons.
 - **Back closes the sign-in window** on Android 16 and newer, too.
-- **Themes reach the edges of a phone**, and the status bar can be read over every player.
+- **Themes reach the edges of a phone**, are shown as phones where you choose one, and leave the status bar readable over every player.
 - **Tablets** no longer show a window's buttons and handle.
 - **Video stills lose their black bars**, and a single saved as MP3 has an album.
 - **Smaller**: the APK is 58 MB instead of 64, and the fonts take less memory everywhere.

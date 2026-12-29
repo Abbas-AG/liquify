@@ -5,7 +5,7 @@ import { Games } from "games.slint";
 import { State, Card, Row, Section, WrappedFact } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
-import { PlateView, Preview } from "skins.slint";
+import { PlateView, Preview, PhonePreview } from "skins.slint";
 import { GlassMaterial, GlassSurface, GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassSwitch, GlassField, GlassScrollEdges, GlassProgressiveBlur, GlassSlider, Tap, GlassMath } from "glass.slint";
 import { ContentCard, Icon, Artwork, PlayButton, ActionButton, PhoneBar, TrackRow, CardTile, QuickTile, CardRow, SectionTitle, Notice, Spinner, SkeletonRow, SkeletonRows, Shimmer, EmptyState, StatusPill } from "components.slint";
 
@@ -1534,12 +1534,13 @@ component EqCurve inherits Rectangle {
 }
 
 // The themes, each as a small Liquify painted by itself, and what the one that's on decides.
+// (On a phone they're small phones, three in a row with their names alone.)
 component ThemePicker inherits VerticalLayout {
     spacing: 14px;
-    property <int> cols: max(2, floor((self.width + 14px) / 214px));
+    property <int> cols: max(2, floor((self.width + 14px) / (State.phone ? 106px : 214px)));
     property <length> w: (self.width + 14px) / self.cols - 14px;
-    property <length> pic: self.w * 0.64;
-    property <length> step: self.pic + 72px;
+    property <length> pic: self.w * (State.phone ? 1.62 : 0.64);
+    property <length> step: self.pic + (State.phone ? 48px : 72px);
     SectionTitle { text: "Theme"; }
     Rectangle {
         height: ceil(Looks.all.length / root.cols) * root.step;
@@ -1554,7 +1555,15 @@ component ThemePicker inherits VerticalLayout {
                 accessible-label: l.name + ". " + l.note;
                 accessible-checked: card.on;
                 clicked => { State.haptic(0); State.set-theme(i, self.absolute-position.x + self.width / 2, self.absolute-position.y + root.pic / 2); }
-                Preview {
+                if !State.phone: Preview {
+                    width: root.w;
+                    height: root.pic;
+                    y: 0;
+                    look: l;
+                    dark: Looks.is-dark(l, State.s-dark);
+                    cache-rendering-hint: true;
+                }
+                if State.phone: PhonePreview {
                     width: root.w;
                     height: root.pic;
                     y: 0;
@@ -1568,15 +1577,15 @@ component ThemePicker inherits VerticalLayout {
                     y: -4px;
                     width: root.w + 8px;
                     height: root.pic + 8px;
-                    border-radius: 12px;
+                    border-radius: State.phone ? 16px : 12px;
                     border-width: 2px;
                     border-color: card.on ? Theme.text : Theme.text-3;
                     opacity: card.on ? 1 : ta.has-hover ? 0.7 : 0;
                     animate opacity { duration: Motion.fade; }
                 }
-                Text { x: 0; y: root.pic + 9px; width: parent.width - (card.on ? 22px : 0px); text: l.name; color: Theme.text; font-size: 14px; font-weight: 600; overflow: elide; }
-                if card.on: Icon { x: parent.width - 18px; y: root.pic + 10px; width: 15px; height: 15px; source: Icons.check; tint: Theme.text; }
-                Text { y: root.pic + 28px; width: parent.width; height: 28px; text: l.note; color: Theme.text-3; font-size: 11.5px; wrap: word-wrap; overflow: elide; }
+                Text { x: 0; y: root.pic + 9px; width: parent.width - (card.on && !State.phone ? 22px : 0px); text: l.name; color: State.phone && !card.on ? Theme.text-2 : Theme.text; font-size: State.phone ? 13px : 14px; font-weight: 600; horizontal-alignment: State.phone ? center : left; overflow: elide; }
+                if card.on && !State.phone: Icon { x: parent.width - 18px; y: root.pic + 10px; width: 15px; height: 15px; source: Icons.check; tint: Theme.text; }
+                if !State.phone: Text { y: root.pic + 28px; width: parent.width; height: 28px; text: l.note; color: Theme.text-3; font-size: 11.5px; wrap: word-wrap; overflow: elide; }
             }
         }
     }

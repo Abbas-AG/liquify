@@ -733,10 +733,11 @@ export component TabsFace inherits Rectangle {
     in property <bool> any: true;
     in property <bool> nav;
     in property <length> icon: 21px;
+    in property <Look> look: Skin.now;
     property <length> w: root.b - root.a;
     // no bar round the words: the pages' colour shows
     property <bool> open: !root.nav && (root.face == Face.panes || root.face == Face.tonal || root.face == Face.hills || root.face == Face.tube || root.face == Face.bare || root.face == Face.llama || root.face == Face.wood);
-    if !root.open: PlateView { plate: root.nav ? root.tone.bar : root.tone.well; flat: root.nav; radius: root.nav && Skin.docked ? 0px : root.nav ? min(Skin.shape.panel, root.height / 2) : Skin.r-ctl < 0px ? root.height / 2 : min(Skin.r-ctl + 2px, root.height / 2); }
+    if !root.open: PlateView { plate: root.nav ? root.tone.bar : root.tone.well; flat: root.nav; radius: root.nav && root.look.room.full ? 0px : root.nav ? min(root.look.shape.panel, root.height / 2) : root.look.shape.ctl < 0px ? root.height / 2 : min(root.look.shape.ctl + 2px, root.height / 2); }
     // each word on a key of its own
     if root.face == Face.llama || (!root.nav && (root.face == Face.tonal || root.face == Face.wood || root.face == Face.hills)): Rectangle {
         for i in root.count: Rectangle {
@@ -796,7 +797,7 @@ export component TabsFace inherits Rectangle {
         y: self.pad;
         height: root.height - 2 * self.pad;
         plate: root.tone.pick;
-        radius: Skin.r-ctl < 0px ? min(self.height / 2, 20px) : max(0px, Skin.r-ctl - 1px);
+        radius: root.look.shape.ctl < 0px ? min(self.height / 2, 20px) : max(0px, root.look.shape.ctl - 1px);
     }
 }
 
@@ -1444,4 +1445,80 @@ export component Preview inherits Rectangle {
     }
     if root.look.filter > 0: Rectangle { glass-material: root.look.filter; glass-tint: root.dark ? #4dff7c : #ffb02e; }
     Rectangle { border-radius: 8px; border-width: 1px; border-color: root.dark ? #ffffff24 : #0000002e; }
+}
+
+// The same on a phone: a page over the whole screen, the song and the three places at its foot.
+// Drawn as large as a real one, 232 points wide, and made as small as its place.
+export component PhonePreview inherits Rectangle {
+    in property <Look> look;
+    in property <bool> dark: true;
+    property <Tone> t: Looks.tone(root.look, root.dark);
+    property <bool> glass: root.look.face == Face.glass;
+    property <length> gap: root.look.room.full ? 0px : 8px;
+    property <length> art: min(root.look.shape.art, 9px);
+    property <length> ink: root.look.shape.ctl == 0px ? 0px : 3px;     // the lines that stand for words
+    property <float> k: self.width / 232px;
+    border-radius: 12px;
+    clip: true;
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 232px;
+        height: root.height / root.k;
+        transform-origin: { x: 0px, y: 0px };
+        transform-scale: root.k;
+        if root.glass: Rectangle { background: root.dark ? @linear-gradient(180deg, #1b2f50 0%, #0b121f 70%) : @linear-gradient(180deg, #d3dff2 0%, #f2f4f8 70%); }
+        if !root.glass: SceneFace { face: root.look.scene; tone: root.t; }
+        if !root.glass: PageFace { x: -28px; y: -28px; width: parent.width + 56px; height: parent.height + 56px; face: root.look.scene; tone: root.t; }
+        Text { x: 16px; y: 28px; text: root.look.type.caps ? "MUSIC" : "Music"; font-family: root.look.type.display; font-size: 30px; font-weight: root.look.type.title-weight; color: root.t.text; }
+        for w[i] in [58px, 74px, 52px]: PlateView {
+            plate: i == 0 ? root.t.lit : root.t.ctl;
+            flat: true;
+            radius: root.look.shape.ctl < 0px ? 13px : min(root.look.shape.ctl, 13px);
+            x: [16px, 82px, 164px][i];
+            y: 78px;
+            width: w;
+            height: 26px;
+        }
+        if root.glass: Rectangle { x: 16px; y: 78px; width: 58px; height: 26px; border-radius: 13px; background: root.t.text; }
+        for c[i] in [#d9694a, #e6b34d, #4a8fa8]: Rectangle {
+            x: 16px;
+            y: 120px + i * 50px;
+            width: 200px;
+            height: 40px;
+            Rectangle { x: 0; width: 40px; border-radius: root.art; background: c; }
+            Rectangle { x: 52px; y: 8px; width: [104px, 78px, 116px][i]; height: 8px; border-radius: root.ink; background: root.t.text; }
+            Rectangle { x: 52px; y: 24px; width: [64px, 88px, 56px][i]; height: 6px; border-radius: root.ink; background: root.t.text-3; }
+        }
+        Rectangle {
+            x: root.gap;
+            y: parent.height - self.height - root.gap;
+            width: parent.width - 2 * root.gap;
+            height: 104px;
+            if root.glass: Rectangle { border-radius: 24px; background: root.dark ? #131d2d : #e6ebf4; }
+            PlateView { plate: root.t.bar; radius: root.gap > 0px ? min(root.look.shape.panel, 24px) : 0px; }
+            Rectangle { x: 10px; y: 9px; width: 34px; height: 34px; border-radius: root.art; background: #d9694a; }
+            Rectangle { x: 54px; y: 15px; width: 84px; height: 8px; border-radius: root.ink; background: root.t.text; }
+            Rectangle { x: 54px; y: 30px; width: 56px; height: 6px; border-radius: root.ink; background: root.t.text-3; }
+            Image { x: parent.width - 40px; y: 14px; width: 24px; height: 24px; source: @image-url("icons/play.svg"); colorize: root.t.text; }
+            Rectangle { x: 14px; y: 50px; width: parent.width - 28px; height: 2px; background: root.t.text.with-alpha(0.12); Rectangle { x: 0; width: 45%; background: root.glass ? root.t.text : root.t.spot; } }
+            places := Rectangle {
+                property <length> seg: (self.width - 8px) / 3;
+                y: 54px;
+                height: 50px;
+                if root.glass: Rectangle { x: 6px; y: 3px; width: places.seg - 4px; height: parent.height - 9px; border-radius: self.height / 2; background: root.t.text.with-alpha(0.1); border-width: 1px; border-color: root.t.text.with-alpha(0.4); }
+                if !root.glass: TabsFace { face: root.look.tabs; tone: root.t; look: root.look; a: 4px; b: 4px + places.seg; seg: places.seg; count: 3; nav: true; }
+                for pic[i] in [@image-url("icons/home.svg"), @image-url("icons/search.svg"), @image-url("icons/library.svg")]: Image {
+                    x: 4px + places.seg * (i + 0.5) - 11px;
+                    y: 12px;
+                    width: 22px;
+                    height: 22px;
+                    source: pic;
+                    colorize: i > 0 ? root.t.text-2 : root.glass || root.look.tabs == Face.panes ? root.t.accent : root.look.tabs == Face.wood ? root.t.on-accent : root.look.tabs == Face.tonal || root.look.tabs == Face.hills ? root.t.nav-on : root.t.tab-on;
+                }
+            }
+        }
+    }
+    if root.look.filter > 0: Rectangle { glass-material: root.look.filter; glass-tint: root.dark ? #4dff7c : #ffb02e; }
+    Rectangle { border-radius: 12px; border-width: 1px; border-color: root.dark ? #ffffff24 : #0000002e; }
 }
