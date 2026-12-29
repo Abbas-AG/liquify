@@ -112,9 +112,9 @@ fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> Result<()> {
     if !t.artists.is_empty() {
         tag.set_artist(t.artist_names());
     }
-    if !t.album.is_empty() {
-        tag.set_album(t.album.clone());
-    }
+    // (A single's album is named after it, as in the stores: else every player files it under
+    // "Unknown album".)
+    tag.set_album(if t.album.is_empty() { t.title.clone() } else { t.album.clone() });
     if let Some((data, mime)) = cover.and_then(cover_image) {
         tag.push_picture(Picture::unchecked(data).pic_type(PictureType::CoverFront).mime_type(if mime == "png" { MimeType::Png } else { MimeType::Jpeg }).build());
     }

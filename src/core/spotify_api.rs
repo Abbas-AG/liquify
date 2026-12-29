@@ -286,7 +286,7 @@ pub fn redirect_uri() -> String {
 pub fn hand_in(answer: &str) -> std::io::Result<()> {
     use std::io::{Read, Write};
     let mut s = std::net::TcpStream::connect(("127.0.0.1", REDIRECT_PORT))?;
-    write!(s, "GET /login?{answer} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
+    s.write_all(format!("GET /login?{answer} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").as_bytes())?;
     s.read(&mut [0; 64]).map(drop)
 }
 
@@ -1044,10 +1044,12 @@ impl Inner {
         let wait = tokio::time::timeout(Duration::from_secs(600), async {
             loop {
                 let (mut sock, _) = listener.accept().await?;
-                let mut buf = vec![0u8; 8192];
-                // (Browsers open connections ahead and say nothing on them: not waited for.)
-                let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(2), sock.read(&mut buf)).await else { continue };
-                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                // Up to its blank line. (Browsers open connections ahead and say nothing on
+                // them: not waited for.)
+                let mut buf = Vec::new();
+                let whole = async { while !buf.ends_with(b"\r\n\r\n") && buf.len() < 65536 && sock.read_buf(&mut buf).await.is_ok_and(|n| n > 0) {} };
+                let _ = tokio::time::timeout(Duration::from_secs(2), whole).await;
+                let req = String::from_utf8_lossy(&buf).to_string();
                 let Some(q) = parse_callback(&req) else {
                     let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await;
                     continue;
@@ -1585,7 +1587,12 @@ mod tests {
     async fn answer_sign_in(url: String) {
         let state = url::Url::parse(&url).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.to_string();
         let mut sock = tokio::net::TcpStream::connect(("127.0.0.1", REDIRECT_PORT)).await.unwrap();
-        sock.write_all(format!("GET /login?code=c&state={state} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes()).await.unwrap();
+        // (In pieces, as a network may bring it.)
+        for piece in ["GET /login?code=c&st", &format!("ate={state} HTTP/1.1\r\nHo"), "st: x\r\n\r\n"] {
+            sock.write_all(piece.as_bytes()).await.unwrap();
+            sock.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
         let mut out = String::new();
         sock.read_to_string(&mut out).await.unwrap();
     }
