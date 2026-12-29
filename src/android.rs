@@ -448,7 +448,8 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         let _ = config::save_settings(&settings);
     }
     // Once: 0.8's phone is still when nothing moves; snow is there for whoever turns it on.
-    if !settings.phone_calm {
+    let from_0_7 = !settings.phone_calm;
+    if from_0_7 {
         settings.snowfall = false;
         settings.phone_calm = true;
         let _ = config::save_settings(&settings);
@@ -516,6 +517,12 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         art: art.clone(),
     };
     let window = crate::ui::build(svc, np_rx.clone(), notices)?;
+    // (And where their tab went, for those who knew the one before.)
+    if from_0_7 {
+        slint::Timer::single_shot(std::time::Duration::from_secs(3), || {
+            crate::ui::with_ctx(|c| c.toast_link("Looking for Settings? Tap your picture.", "Show", crate::ui::ME.to_string()));
+        });
+    }
     // Started by the computer's "Set up your phone" code: the link waits in PairActivity
     // (focus came before there was an interface to take it).
     slint::Timer::single_shot(std::time::Duration::from_millis(800), crate::ui::take_pair_link);

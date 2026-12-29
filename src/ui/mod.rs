@@ -1102,6 +1102,9 @@ impl Ctx {
     }
 }
 
+/// Toast action: what is behind the person's picture on a phone.
+#[cfg(target_os = "android")]
+pub(crate) const ME: &str = "liquify:me";
 /// Toast action that opens Spotify's sign-in for Free playback.
 pub(crate) const SPOTIFY_SIGNIN: &str = "liquify:spotify-signin";
 /// Toast link: sign in Spotify's player (Free) in Liquify's sign-in window.

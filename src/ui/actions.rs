@@ -784,7 +784,15 @@ pub(crate) fn wire(ui: &AppWindow) {
                 if link == super::hearts::UNDO {
                     super::hearts::undo(c);
                     return; // (Its own message follows.)
-                } else if link == super::SPOTIFY_SIGNIN {
+                }
+                #[cfg(target_os = "android")]
+                if link == super::ME {
+                    if let Some(ui) = c.ui() {
+                        ui.global::<State>().set_toast_visible(false);
+                    }
+                    return super::phone::me(c);
+                }
+                if link == super::SPOTIFY_SIGNIN {
                     login(c);
                 } else if link == super::SPOTIFY_PLAYER_SIGNIN {
                     sign_in(c, SignInVia::Window);
