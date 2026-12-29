@@ -59,6 +59,7 @@ impl Sink for AndroidSink {
         let samples = packet.samples().map_err(|e| SinkError::OnWrite(e.to_string()))?;
         let data = converter.f64_to_f32(samples);
         let player = self.open()?;
+        player.set_volume(super::output::loud());
         let channels = NonZero::new(u16::from(NUM_CHANNELS)).expect("librespot's channel count");
         let rate = NonZero::new(SAMPLE_RATE).expect("librespot's sample rate");
         player.append(SamplesBuffer::new(channels, rate, data));

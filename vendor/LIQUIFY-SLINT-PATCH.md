@@ -166,6 +166,11 @@ The vendored copy draws with the patched femtovg renderer instead:
   transport controls come back through the native `mediaCommand` (bound as
   `media_command`: the binding macro maps native names to camelCase) to
   `set_media_command_hook` on the UI thread.
+- Audio focus (`audio_focus` in `lib.rs`, `focusChanged` in the Java helper): asked for while
+  the app's own player plays, given back when it's paused. What comes of it are the media
+  commands `Yield` (pause: the sound is somebody else's), `Play` (after a call or a voice
+  message) and `Duck` (quieter under something short: Android can't do that by itself with
+  AAudio). AAudio never asks by itself, so before this a call sounded over the music.
 
 Measured on an HONOR BKQ-N49 (Adreno, 120 Hz), `android/glass-check`: glass
 dragged over a busy backdrop holds 120 fps, femtovg draws a frame in about

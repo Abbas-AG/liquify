@@ -10,6 +10,7 @@ use rodio::cpal::{self, BufferSize, FromSample, OutputCallbackInfo, SampleFormat
 use rodio::mixer::{Mixer, MixerSource, mixer};
 use std::num::NonZero;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub struct Output {
@@ -67,19 +68,39 @@ pub static LONGEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64:
 #[cfg(test)]
 pub static QUIET: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// Quieter while something short speaks over the music (a message's sound, a direction): the
+/// phone asks for it. A computer's sound server does this by itself.
+static DUCKED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(any(target_os = "android", test))]
+pub fn duck(on: bool) {
+    DUCKED.store(on, Ordering::Relaxed);
+}
+
+/// How loud the music is meant to be under what speaks over it.
+pub fn loud() -> f32 {
+    if DUCKED.load(Ordering::Relaxed) { 0.2 } else { 1.0 }
+}
+
 fn feed<T: SizedSample + FromSample<f32>>(mut source: MixerSource, channels: u16, rate: u32) -> impl FnMut(&mut [T], &OutputCallbackInfo) + Send + 'static {
+    // (From one loudness to the other in 0.15 s; at 1 the samples pass untouched.)
+    let (mut now, step) = (1.0f32, 1.0 / (0.15 * rate as f32 * channels as f32));
     #[cfg(test)]
     let mut zeros = 0u64;
     move |data, info| {
         let asked = Instant::now();
-        data.iter_mut().for_each(|d| *d = source.next().map_or(T::EQUILIBRIUM, T::from_sample));
+        let to = loud();
+        data.iter_mut().for_each(|d| {
+            now += (to - now).clamp(-step, step);
+            *d = source.next().map_or(T::EQUILIBRIUM, |s| T::from_sample(s * now));
+        });
         #[cfg(test)]
         for d in data.iter() {
             zeros = if *d == T::EQUILIBRIUM { zeros + 1 } else { 0 };
-            QUIET.fetch_max(zeros * 1000 / (channels as u64 * rate as u64), std::sync::atomic::Ordering::Relaxed);
+            QUIET.fetch_max(zeros * 1000 / (channels as u64 * rate as u64), Ordering::Relaxed);
         }
         #[cfg(test)]
-        LONGEST.fetch_max(asked.elapsed().as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+        LONGEST.fetch_max(asked.elapsed().as_millis() as u64, Ordering::Relaxed);
         let t = info.timestamp();
         let ahead = t.playback.saturating_duration_since(t.callback).min(Duration::from_secs(2));
         let long = Duration::from_secs_f64(data.len() as f64 / (channels as f64 * rate as f64));
@@ -146,5 +167,28 @@ mod tests {
         assert_eq!(f.heard(now + ms(200), 1.0), Some(10_000));
         assert_eq!(f.heard(now + ms(250), 1.0), Some(10_050));
         assert_eq!(f.heard(now, 0.8), Some(9_840)); // slowed, less of the song fits in there
+    }
+
+    #[test]
+    fn it_gets_quieter_under_a_voice_and_loud_again() {
+        let (c, r) = (NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
+        let (mix, source) = mixer(c, r);
+        mix.add(rodio::buffer::SamplesBuffer::new(c, r, vec![0.5f32; 2 * 48_000]));
+        let mut feed = feed(source, 2, 48_000);
+        let at = cpal::StreamInstant::ZERO;
+        let info = OutputCallbackInfo::new(cpal::OutputStreamTimestamp { callback: at, playback: at });
+        // (0.2 s each: the change takes 0.15.)
+        let mut next = || {
+            let mut b = vec![0f32; 2 * 9_600];
+            feed(&mut b, &info);
+            (b[0], b[b.len() - 1])
+        };
+        assert_eq!(next(), (0.5, 0.5));
+        duck(true);
+        let (first, last) = next();
+        assert!(first > 0.499 && (last - 0.1).abs() < 1e-4, "{first} {last}");
+        duck(false);
+        let (first, last) = next();
+        assert!(first < 0.101 && (last - 0.5).abs() < 1e-4, "{first} {last}");
     }
 }

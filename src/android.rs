@@ -4,7 +4,7 @@
 //! (`run_desktop` in lib.rs), minus the Linux desktop integration. See docs/ANDROID.md.
 
 use crate::core::{art::ArtCache, config, library::Library, model::Art, spotify_api::Spotify};
-use crate::playback::{NowPlaying, Player};
+use crate::playback::{NowPlaying, Player, Source};
 use crate::system::SysCmd;
 use i_slint_backend_android_activity::{MediaCommand, MediaInfo};
 use parking_lot::Mutex;
@@ -281,8 +281,19 @@ fn follow_now_playing(
     rt: &tokio::runtime::Handle,
     mut np_rx: tokio::sync::watch::Receiver<NowPlaying>,
     art: Arc<ArtCache>,
+    player: Player,
     sys_tx: tokio::sync::mpsc::UnboundedSender<SysCmd>,
 ) {
+    // Liquify's own player makes the sound (a web player's page deals with Android itself).
+    let sounds = move |np: &NowPlaying| {
+        np.playing
+            && match np.source {
+                Source::Local => true,
+                Source::Spotify => !player.engine.is_webplayer(),
+                _ => false,
+            }
+    };
+    let (own, now) = (sounds.clone(), np_rx.clone());
     i_slint_backend_android_activity::set_media_command_hook(move |cmd| {
         let _ = sys_tx.send(match cmd {
             MediaCommand::Play => SysCmd::Play,
@@ -292,9 +303,13 @@ fn follow_now_playing(
             MediaCommand::Stop => SysCmd::Stop,
             MediaCommand::SeekTo(ms) => SysCmd::SeekTo(ms),
             MediaCommand::Like => SysCmd::Like,
+            MediaCommand::Duck(on) => return crate::playback::output::duck(on),
+            MediaCommand::Yield if own(&now.borrow()) => SysCmd::Pause,
+            MediaCommand::Yield => return,
         });
     });
     rt.spawn(async move {
+        let mut focus = false;
         // The newest cover that came: its number, whose it is, its file.
         let (cover_tx, mut cover_rx) = tokio::sync::watch::channel((0u32, Art::None, String::new()));
         let mut asked = Art::None;
@@ -303,6 +318,10 @@ fn follow_now_playing(
         let mut sent_at = std::time::Instant::now();
         loop {
             let np = np_rx.borrow_and_update().clone();
+            if sounds(&np) != focus {
+                focus = !focus;
+                let _ = slint::invoke_from_event_loop(move || i_slint_backend_android_activity::audio_focus(focus));
+            }
             if asked != np.art {
                 asked = np.art.clone();
                 n += 1;
@@ -494,7 +513,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
     // Started by the computer's "Set up your phone" code: the link waits in PairActivity
     // (focus came before there was an interface to take it).
     slint::Timer::single_shot(std::time::Duration::from_millis(800), crate::ui::take_pair_link);
-    follow_now_playing(rt.handle(), np_rx, art, sys_tx.clone());
+    follow_now_playing(rt.handle(), np_rx, art, player.clone(), sys_tx.clone());
     log::debug!("startup: ui built at {} ms", started.elapsed().as_millis());
 
     // Commands from outside the window (the media notification and lock screen, next).

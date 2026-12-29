@@ -94,6 +94,10 @@ pub enum MediaCommand {
     SeekTo(u64),
     /// The notification's heart: the song in or out of Liked Songs.
     Like,
+    /// Something short speaks over the music (or it's done).
+    Duck(bool),
+    /// The sound is somebody else's now: the player pauses.
+    Yield,
 }
 
 thread_local! {
@@ -175,6 +179,16 @@ pub fn media_like(can_like: bool, liked: bool) {
     CURRENT_WINDOW.with(|w| {
         if let Some(w) = w.borrow().upgrade() {
             let _ = w.java_helper.media_like(can_like, liked);
+        }
+    });
+}
+
+/// Liquify patch: Liquify's own player plays from now on, or not: Android's audio focus is
+/// asked for or given back. What comes of it are `Duck`, `Yield` and `Play`. UI thread.
+pub fn audio_focus(plays: bool) {
+    CURRENT_WINDOW.with(|w| {
+        if let Some(w) = w.borrow().upgrade() {
+            let _ = w.java_helper.audio_focus(plays);
         }
     });
 }

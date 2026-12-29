@@ -131,6 +131,11 @@ bind_java_type! {
                 can_seek: jboolean
             ),
         },
+        // Liquify patch (see SlintAndroidJavaHelper.audio_focus).
+        fn audio_focus {
+            name = "audio_focus",
+            sig = (plays: jboolean),
+        },
         // Liquify patch (see SlintAndroidJavaHelper.media_like).
         fn media_like {
             name = "media_like",
@@ -787,6 +792,11 @@ impl JavaHelper {
         self.with_jni_env(|env, helper| helper.media_like(env, can_like, liked))
     }
 
+    /// Liquify patch: the player plays, or not (see SlintAndroidJavaHelper.audio_focus).
+    pub fn audio_focus(&self, plays: bool) -> Result<(), jni::errors::Error> {
+        self.with_jni_env(|env, helper| helper.audio_focus(env, plays))
+    }
+
     /// Liquify patch: the phone's media volume, 0…1.
     pub fn media_volume(&self) -> Result<f32, jni::errors::Error> {
         self.with_jni_env(|env, helper| helper.media_volume(env))
@@ -973,6 +983,8 @@ fn callback_media_command<'local>(
         6 => crate::MediaCommand::Stop,
         7 => crate::MediaCommand::SeekTo(arg.max(0) as u64),
         8 => crate::MediaCommand::Like,
+        9 => crate::MediaCommand::Duck(arg != 0),
+        10 => crate::MediaCommand::Yield,
         _ => return Ok(()),
     };
     let _ = i_slint_core::api::invoke_from_event_loop(move || crate::call_media_hook(cmd));

@@ -930,6 +930,76 @@ public class SlintAndroidJavaHelper {
         }
     }
 
+    // Audio focus, for what Liquify's own player plays (a web player's page asks for itself).
+    // Another player's start pauses it. A call or a voice message makes it wait, and it goes
+    // on after. Under something short (a message's sound, a direction) it gets quieter.
+    private android.media.AudioFocusRequest mFocus;
+    private boolean mPlays;      // the player plays, as last said
+    private boolean mFocused;
+    private boolean mWaits;      // paused for somebody who will be done
+    private int mRefused;
+    private static final int DUCK = 9, YIELD = 10;     // (see mediaCommand)
+
+    /** The player plays from now on, or it's paused. */
+    public void audio_focus(boolean plays) {
+        mActivity.runOnUiThread(() -> {
+            mPlays = plays;
+            if (plays) {
+                mWaits = false;
+                mRefused = 0;
+                askFocus();
+            } else if (!mWaits && mFocus != null) {
+                mActivity.getSystemService(android.media.AudioManager.class).abandonAudioFocusRequest(mFocus);
+                mFocused = false;
+                mediaCommand(DUCK, 0);
+            }
+        });
+    }
+
+    private void askFocus() {
+        if (mFocused || !mPlays) return;
+        if (mFocus == null) {
+            mFocus = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(new android.media.AudioAttributes.Builder()
+                            .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAcceptsDelayedFocusGain(true)
+                    .setOnAudioFocusChangeListener(this::focusChanged)
+                    .build();
+        }
+        android.media.AudioManager am = mActivity.getSystemService(android.media.AudioManager.class);
+        int r = am.requestAudioFocus(mFocus);
+        if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+            mFocused = true;
+            mediaCommand(DUCK, 0);
+        } else if (r == android.media.AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
+            mWaits = true;
+            mediaCommand(YIELD, 0);
+        } else if (am.getMode() != android.media.AudioManager.MODE_NORMAL) {
+            mediaCommand(YIELD, 0);     // a call
+        } else if (mRefused++ < 3) {
+            // Started from the notification, the service may not count as in front yet.
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(this::askFocus, 700);
+        }
+    }
+
+    private void focusChanged(int change) {
+        if (change == android.media.AudioManager.AUDIOFOCUS_GAIN) {
+            mFocused = true;
+            mediaCommand(DUCK, 0);
+            if (mWaits) {
+                mWaits = false;
+                mediaCommand(1, 0);
+            }
+        } else if (change == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK) {
+            mediaCommand(DUCK, 1);
+        } else {
+            mFocused = false;
+            mWaits = change == android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT && (mPlays || mWaits);
+            mediaCommand(YIELD, 0);
+        }
+    }
+
     private void holdWakeLock(boolean hold) {
         if (mWakeLock == null) {
             mWakeLock = mActivity.getSystemService(android.os.PowerManager.class)
