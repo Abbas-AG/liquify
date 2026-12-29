@@ -350,6 +350,10 @@ fn tick() {
         let shown_playing = s.get_np_playing();
         let pos = c.intents.position(c.np.position_now(), shown_playing, std::time::Instant::now());
         set_position(c, &s, pos);
+        // A song that stays on in the full player: its lyrics are there before they're asked for.
+        if pos > 3_000 && shown_playing && s.get_np_expanded() && !c.np.ad && c.lyrics.is_empty() && s.get_lyrics_status().is_empty() {
+            load_lyrics(c, false);
+        }
         // Follows the bar in view (a resize, Now Playing opened).
         if shown_playing {
             let lyrics = s.get_lyrics_synced() && s.get_np_expanded() && s.get_np_panel() == "lyrics";

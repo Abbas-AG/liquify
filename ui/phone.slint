@@ -242,7 +242,7 @@ component Player inherits Rectangle {
     property <float> q: root.panel ? 1 : 0;
     animate q { duration: Motion.sheet; easing: cubic-bezier(0.3, 0.9, 0.3, 1); }
     property <float> big: clamp(1 - 2.2 * root.q, 0, 1);        // what only the large cover has
-    property <float> small: clamp(2.2 * root.q - 1.2, 0, 1);    // ... and only the small one
+    property <float> small: clamp(8 * root.q - 7, 0, 1);        // ... and only the small one, once it's out of the way
 
     property <length> top: State.safe-top + 6px;
     property <length> side: 24px;

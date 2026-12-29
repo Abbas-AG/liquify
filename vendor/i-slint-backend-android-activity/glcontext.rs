@@ -4,8 +4,10 @@
 // femtovg backend (i-slint-backend-winit renderer/femtovg/glcontext.rs).
 
 use crate::ndk::native_window::NativeWindow;
-use glutin::config::{Api, ConfigTemplateBuilder, GlConfig};
-use glutin::context::{ContextApi, ContextAttributesBuilder, PossiblyCurrentContext, Version};
+use glutin::config::{Api, Config, ConfigTemplateBuilder, GlConfig};
+use glutin::context::{
+    ContextApi, ContextAttributesBuilder, NotCurrentContext, PossiblyCurrentContext, Version,
+};
 use glutin::display::{Display, DisplayApiPreference, GetGlDisplay};
 use glutin::prelude::*;
 use glutin::surface::{Surface, SurfaceAttributesBuilder, SwapInterval, WindowSurface};
@@ -37,7 +39,8 @@ pub fn vote_frame_rate(window: &NativeWindow, hz: f32) -> Option<i32> {
 }
 
 pub struct EglContext {
-    context: PossiblyCurrentContext,
+    context: std::mem::ManuallyDrop<PossiblyCurrentContext>,
+    config: Config,
     surface: Surface<WindowSurface>,
     // The EGL surface draws into this window: keep it alive for as long as the surface.
     _window: NativeWindow,
@@ -89,6 +92,22 @@ unsafe impl i_slint_renderer_femtovg::opengl::OpenGLInterface for EglContext {
     }
 }
 
+thread_local! {
+    /// The context while there's no window (the renderer has emptied it by then), for the next
+    /// one: Mali's driver keeps something of every context ever made (ten threads each, one
+    /// context for every time the screen went off and on).
+    static KEPT: std::cell::RefCell<Option<(NotCurrentContext, Config)>> = const { std::cell::RefCell::new(None) };
+}
+
+impl Drop for EglContext {
+    fn drop(&mut self) {
+        let context = unsafe { std::mem::ManuallyDrop::take(&mut self.context) };
+        if let Ok(context) = context.make_not_current() {
+            KEPT.with(|k| *k.borrow_mut() = Some((context, self.config.clone())));
+        }
+    }
+}
+
 /// Loads the graphics driver (50 ms) on a thread of its own, while the interface is built.
 pub fn warm_up() {
     std::thread::spawn(|| {
@@ -110,6 +129,13 @@ impl EglContext {
             .window_handle()
             .map_err(|e| format!("Android: no window handle for EGL: {e}"))?
             .as_raw();
+
+        // (Should it be of no use any more, there's a new one.)
+        if let Some((context, config)) = KEPT.with(|k| k.borrow_mut().take())
+            && let Ok(c) = Self::on(context, config, window.clone(), raw_window)
+        {
+            return Ok(c);
+        }
 
         let display = unsafe {
             Display::new(
@@ -151,6 +177,17 @@ impl EglContext {
         }
         .map_err(|e| format!("Android: cannot create an OpenGL ES context: {e}"))?;
 
+        Self::on(not_current, config, window, raw_window)
+    }
+
+    /// The context drawing into this window.
+    fn on(
+        not_current: NotCurrentContext,
+        config: Config,
+        window: NativeWindow,
+        raw_window: raw_window_handle::RawWindowHandle,
+    ) -> Result<Self, PlatformError> {
+        let display = config.display();
         let one = NonZeroU32::new(1).unwrap();
         let width = NonZeroU32::new(window.width() as u32).unwrap_or(one);
         let height = NonZeroU32::new(window.height() as u32).unwrap_or(one);
@@ -166,6 +203,6 @@ impl EglContext {
         // vsync; ignore drivers that refuse.
         surface.set_swap_interval(&context, SwapInterval::Wait(one)).ok();
 
-        Ok(Self { context, surface, _window: window })
+        Ok(Self { context: std::mem::ManuallyDrop::new(context), config, surface, _window: window })
     }
 }
