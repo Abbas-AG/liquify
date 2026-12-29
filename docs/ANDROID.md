@@ -58,8 +58,8 @@ Chrome's DevTools. Never publish one.
   open and the pages, then to the background. Upright only. A tablet has the desktop's shell
   without a window's parts.
 - **Glass**: see-through glass reads what's behind it, which small graphics chips can't do at
-  60 frames a second. The first start times one frame (`src/ui/phone.rs`, `glass_took`), and a slow
-  chip gets glass that's a solid body with a rim (`State.lite-glass`).
+  60 frames a second. The first time 48 frames follow each other, they're timed (`src/android.rs`,
+  `GLASS_FRAMES`), and a slow chip gets glass that's a solid body with a rim (`State.lite-glass`).
 - **The graphics context** is kept while the window is away (Mali's driver keeps ten threads
   for every one ever made), and its shaders are kept on the phone.
 - **Audio focus**: something short turns Liquify down, a call pauses it until it's over,

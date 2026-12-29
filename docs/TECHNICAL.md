@@ -216,6 +216,27 @@ Since 6.0.1 (measured on an isolated profile, then live): no GPU in the engine (
   `status_display_type` 2; checks once a second, sends only on a change (Discord takes ~5 per
   20 s), looks for Discord every 15 s while it isn't there.
 
+## Covers on a strip, songs lent out, playlists from anywhere (0.8)
+
+- **Covers** (`src/ui/covers.rs`, `ui/covers.slint`): the playing song's cover and the ones either
+  side are tiles on a strip. A tile belongs to one song for as long as it can be seen: its picture
+  may get sharper, never another song's. A change of song, or a finger, only moves the strip. What
+  lies on either side comes from `Player::neighbors`, and the covers further on are fetched ahead.
+- **A song Liquify can't play itself** (YouTube Music doesn't have it) is lent to Spotify's player,
+  or to YouTube Music's page (`StandIn::own` in `playback/mod.rs`). Liquify's queue stays in charge:
+  order, shuffle, repeat, Next and Previous are its own, and it takes the song back before anything
+  else plays. Spotify's page is told the song stands `alone`, and pauses it 150 ms before its end
+  (`bridge.js`, `endAlone`), or the first notes of Spotify's own next pick would be heard.
+- **Playlists on the device** hold files by their row in the library (`playlist_tracks`) and every
+  other song as it is (`playlist_songs`, JSON); both share one order.
+- **Without a connection** (`src/ui/net.rs`): any answer from any source counts as online. While
+  offline, and someone is looking, it's tried every 4 s; pages that couldn't load then load again.
+- **Search on Spotify** waits 0.9 s for it, then takes whoever answers first, Spotify or YouTube
+  Music (`first_found` in `src/ui/pages.rs`).
+- **Fonts** are mapped from their file, not read into memory (`vendor/i-slint-common`), and the
+  bundled one has only the cuts Liquify draws with (13.2 → 2.9 MB).
+- The phone's own shell, its glass and its graphics: [ANDROID.md](ANDROID.md).
+
 ## Architecture
 
 ```
