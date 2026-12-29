@@ -1106,7 +1106,7 @@ pub(crate) fn local(c: &mut Ctx) {
             s.set_grid_empty(ss(if empty {
                 if cfg!(target_os = "android") { "Songs in this phone's Music and Download folders show up here (MP3, FLAC, Opus, M4A …)." } else { "No music found yet. Add the folders that hold your music (FLAC, MP3, WAV, Ogg, Opus, M4A …)." }
             } else if tab == "playlists" && cards.is_empty() {
-                if s.get_phone() { "Create one, then add songs to it from their menu (⋯)." } else { "Create one, then add songs to it with their + button." }
+                if s.get_phone() { "Create one, then add songs to it from their menu." } else { "Create one, then add songs to it with their + button." }
             } else {
                 ""
             }));

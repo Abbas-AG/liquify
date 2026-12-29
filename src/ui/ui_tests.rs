@@ -646,6 +646,9 @@ fn a_local_playlists_sheet_fits_a_narrow_phone() {
     s.set_d_can_shuffle(true);
     s.set_d_can_download(true);
     settle();
+    assert!(ElementHandle::find_by_accessible_label(&ui, "Play").find(visible).is_none(), "nothing in it to play");
+    s.set_d_rows(ModelRc::new(VecModel::from(vec![row("detail", 0, "A")])));
+    settle();
     let button = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).find(visible).unwrap_or_else(|| panic!("no {label}"));
     let inside = |label: &str| {
         let (x, y, w, h) = rect(&button(label));

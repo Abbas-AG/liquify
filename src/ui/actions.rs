@@ -2135,7 +2135,13 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                             use crate::playback::spotify_engine::SignIn;
                             match st {
                                 SignIn::Shown => set_login_stage("window"),
-                                SignIn::Redirected => set_login_stage("finishing"),
+                                // (Its answer comes with it. If it never does, that's said.)
+                                SignIn::Redirected => {
+                                    set_login_stage("finishing");
+                                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                                    let m = "Spotify's answer didn't arrive. Try again.";
+                                    return (SignInEnd::Failed(anyhow::anyhow!(m)), m.into());
+                                }
                                 SignIn::Closed => return (SignInEnd::Cancelled, "Sign-in cancelled".to_string()),
                                 SignIn::NeedsUser => return (SignInEnd::NeedsUser, "Spotify needs you to sign in".to_string()),
                                 SignIn::Failed(m) => return (SignInEnd::Failed(anyhow::anyhow!("{m}")), m),

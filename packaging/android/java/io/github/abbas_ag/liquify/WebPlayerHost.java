@@ -588,14 +588,19 @@ public final class WebPlayerHost {
         emit(obj("type", "window", "visible", true));
     }
 
-    private void onSigninRedirect() {
+    /**
+     * Spotify is done with the person and sends the page to Liquify's loopback listener
+     * ({@code to}). The page never opens it: a WebView refuses plain http in an app that
+     * doesn't allow it, without a word. Its answer goes with the event instead.
+     */
+    private void onSigninRedirect(Uri to) {
         if (!signin || redirected) return;
         redirected = true;
         MAIN.removeCallbacks(settle);
         MAIN.removeCallbacks(stalled);
         settling = false;
         setSigninVisible(false, true);
-        emit(obj("type", "signin", "state", "redirect"));
+        emit(obj("type", "signin", "state", "redirect", "answer", to == null ? null : to.getEncodedQuery()));
     }
 
     /** Google's sign-in is through (YouTube Music's page is up, with the account's cookies). */
@@ -604,7 +609,7 @@ public final class WebPlayerHost {
         CookieManager cm = CookieManager.getInstance();
         String line = cm.getCookie("https://music.youtube.com");
         if (line == null || !line.contains("SAPISID=") || !line.contains("LOGIN_INFO=")) return;
-        onSigninRedirect();
+        onSigninRedirect(null);
         web.loadUrl("about:blank");
         emit(obj("type", "yt_session", "cookie", line));
         // One holder of the session: Liquify. (YouTube Music's web player here, for songs its
@@ -896,11 +901,9 @@ public final class WebPlayerHost {
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
             if (!r.isForMainFrame()) return false;
             Uri u = r.getUrl();
-            // Sign-in finished: Spotify sends the page to Liquify's loopback listener with
-            // the authorisation. The listener answers it; the window goes at once.
             if (signin && isLoopbackRedirect(u)) {
-                onSigninRedirect();
-                return false;
+                onSigninRedirect(u);
+                return true;
             }
             String scheme = u.getScheme() == null ? "" : u.getScheme();
             if (!scheme.equals("https") && !scheme.equals("http") && !scheme.equals("about") && !scheme.equals("data") && !scheme.equals("blob")) {
@@ -920,7 +923,7 @@ public final class WebPlayerHost {
             mainFrameFailed = false;
             if (!signin) return;
             if (retry != null) retry.setVisibility(View.GONE);
-            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(); return; }
+            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             MAIN.removeCallbacks(settle);
             settling = false;
         }
@@ -929,7 +932,7 @@ public final class WebPlayerHost {
         public void onPageFinished(WebView v, String url) {
             emit(obj("type", "load", "ok", !mainFrameFailed));
             if (!signin) return;
-            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(); return; }
+            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             handOver(url);
             if (mainFrameFailed) {   // an error page: the person should see it, and can retry
                 if (retry != null) retry.setVisibility(View.VISIBLE);
@@ -944,7 +947,7 @@ public final class WebPlayerHost {
         @Override
         public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
             if (!signin) return;
-            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(); return; }
+            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             if (settling) { MAIN.removeCallbacks(settle); MAIN.postDelayed(settle, 1200); }
         }
 

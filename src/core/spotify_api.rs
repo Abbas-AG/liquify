@@ -281,6 +281,15 @@ pub fn redirect_uri() -> String {
     format!("http://127.0.0.1:{REDIRECT_PORT}/login")
 }
 
+/// Spotify's answer (the query of the address its page was sent to), given to the waiting
+/// login as a browser would.
+pub fn hand_in(answer: &str) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", REDIRECT_PORT))?;
+    write!(s, "GET /login?{answer} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")?;
+    s.read(&mut [0; 64]).map(drop)
+}
+
 /// A login waiting for Spotify's redirect (from [`Spotify::begin_login`]).
 pub struct PendingLogin {
     url: String,
@@ -1036,7 +1045,8 @@ impl Inner {
             loop {
                 let (mut sock, _) = listener.accept().await?;
                 let mut buf = vec![0u8; 8192];
-                let n = sock.read(&mut buf).await?;
+                // (Browsers open connections ahead and say nothing on them: not waited for.)
+                let Ok(Ok(n)) = tokio::time::timeout(Duration::from_secs(2), sock.read(&mut buf)).await else { continue };
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 let Some(q) = parse_callback(&req) else {
                     let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n").await;
@@ -1588,8 +1598,12 @@ mod tests {
         let (url, hits) = scripted_token_endpoint(vec![(503, "{}")]).await;
         let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), url, secrets.clone());
         let pending = s.begin_login().await.unwrap();
-        let browser = answer_sign_in(pending.url().to_string());
-        let (tok, ()) = tokio::join!(async { s.finish_login(pending, std::future::pending()).await }, browser);
+        // (A connection a browser opened ahead: it never says anything, and isn't the answer.)
+        let _silent = tokio::net::TcpStream::connect(("127.0.0.1", REDIRECT_PORT)).await.unwrap();
+        let state = url::Url::parse(pending.url()).unwrap().query_pairs().find(|(k, _)| k == "state").unwrap().1.to_string();
+        let page = tokio::task::spawn_blocking(move || hand_in(&format!("code=c&state={state}")));
+        let (tok, page) = tokio::join!(s.finish_login(pending, std::future::pending()), page);
+        page.unwrap().unwrap();
         assert_eq!(tok.unwrap(), "at");
         assert_eq!(hits.load(Ordering::SeqCst), 2, "tried again after the 503");
         assert_eq!(config::load_secrets_at(&secrets).refresh_token.as_deref(), Some("rt"));

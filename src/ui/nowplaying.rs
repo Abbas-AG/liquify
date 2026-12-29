@@ -731,7 +731,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
             } else if up.is_empty() && youtube {
                 if crate::core::soundcloud::is_soundcloud(&c.np.target) { "SoundCloud's radio goes on after this song." } else { "YouTube Music's radio goes on after this song." }
             } else if up.is_empty() {
-                "Nothing queued. Use “Add to queue” from a song's ⋯ menu."
+                "Nothing queued. Use “Add to queue” from a song's menu."
             } else if c.svc.player.now().smart {
                 "Smart Shuffle: songs with a sparkle are recommended for this list"
             } else {

@@ -499,6 +499,14 @@ impl Engine {
                     _ => SignIn::Failed(v["message"].as_str().unwrap_or("Spotify's sign-in page failed").to_string()),
                 };
                 log::info!("sign-in: {next:?}");
+                // (Android: the page can't open the loopback address itself.)
+                if let Some(answer) = v["answer"].as_str().map(str::to_string) {
+                    std::thread::spawn(move || {
+                        if let Err(e) = crate::core::spotify_api::hand_in(&answer) {
+                            log::warn!("sign-in: Spotify's answer couldn't be handed in: {e}");
+                        }
+                    });
+                }
                 t1.send_modify(|s| {
                     // Nothing undoes the redirect (the authorisation is sent).
                     if *s != SignIn::Redirected {
