@@ -119,7 +119,7 @@ fn show(c: &mut Ctx, st: &NetState) {
     if st.offline {
         s.set_net_visible(true);
         s.set_net_kind(ss("offline"));
-        s.set_net_text(ss(format!("Offline · showing saved content{waiting}")));
+        s.set_net_text(ss(if s.get_phone() { format!("Offline{waiting}") } else { format!("Offline · showing saved content{waiting}") }));
         s.set_net_countdown(0);
     } else if st.cooldown_until.is_some() {
         s.set_net_visible(true);

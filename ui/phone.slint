@@ -486,10 +486,8 @@ component Notes inherits Rectangle {
                 stopped => { State.dl-stop(); }
             }
         }
-        if State.net-visible: HorizontalLayout {
-            alignment: center;
-            Pill { icon: State.net-kind == "offline" ? Icons.cloud-off : Icons.hourglass; text: State.net-text + (State.net-countdown > 0 ? " · again in " + State.net-countdown + " s" : ""); }
-        }
+        // (Spotify being busy isn't said here: a page that misses something says so itself.)
+        if State.net-visible && State.net-kind == "offline": HorizontalLayout { alignment: center; Pill { icon: Icons.cloud-off; text: State.net-text; } }
     }
 }
 
@@ -544,7 +542,7 @@ export component PhoneShell inherits Rectangle {
                 // (From one list straight to another: a short step.)
                 x: State.entering && root.in > 0.999 ? 26px * State.nav-dir : 0px;
                 animate x { duration: State.entering ? 0ms : Motion.full ? 240ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
-                if root.kept-detail: PhoneDetail { visible: root.top == "detail"; }
+                if root.kept-detail: PhoneDetail { visible: root.top == "detail"; sliding: root.in < 0.98; }
                 if root.top == "settings": Rectangle { y: State.safe-top; height: parent.height - self.y; SettingsPage { } }
                 if root.top == "wrapped": Rectangle { y: State.safe-top; height: parent.height - self.y; PhoneWrapped { } }
                 if root.top == "games": Rectangle { y: State.safe-top; height: parent.height - self.y; GamesPage { } }

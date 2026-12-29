@@ -985,8 +985,10 @@ export component PhoneDetail inherits Rectangle {
     property <length> bar-h: State.safe-top + 56px;
     // Where the big title has gone under the bar.
     property <float> gone: clamp((root.scrolled - root.art - 34px) / 40px, 0, 1);
+    // (A page on its way in has its own colour from the start.)
+    in property <bool> sliding;
     property <color> tint: State.d-tint;
-    animate tint { duration: Motion.slow-fade; }
+    animate tint { duration: root.sliding ? 0ms : Motion.slow-fade; }
     if Skin.glass: Rectangle {
         y: min(0px, -root.scrolled);
         height: root.bar-h + root.art + 180px;

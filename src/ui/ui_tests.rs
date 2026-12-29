@@ -416,9 +416,8 @@ fn the_network_message_leaves_a_phones_page_where_it_is() {
     let before = switch();
     assert!(before.0.0 > 0.0 && before.1.0 + before.1.2 <= 422.0, "on the screen: {before:?}");
     s.set_net_visible(true);
-    s.set_net_kind("limited".into());
-    s.set_net_text("Spotify is busy · 12 changes waiting".into());
-    s.set_net_countdown(42);
+    s.set_net_kind("offline".into());
+    s.set_net_text("Offline · 12 changes waiting".into());
     settle();
     assert_eq!(switch(), before);
 }
