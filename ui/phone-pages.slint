@@ -59,11 +59,16 @@ export component Chips inherits Rectangle {
     callback lead-picked();
     height: 36px;
     Flickable {
+        // (Room for the shadow and the thick lower edge some themes' chips have.)
+        y: -7px;
+        height: parent.height + 14px;
         content-width: max(self.width, lay.preferred-width);
         interactive: lay.preferred-width > self.width;
         lay := HorizontalLayout {
             x: 0;
+            y: 7px;
             width: self.preferred-width;
+            height: 36px;
             padding-left: Phone.side;
             padding-right: Phone.side;
             spacing: 8px;
