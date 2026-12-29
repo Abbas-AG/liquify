@@ -288,8 +288,9 @@ component Player inherits Rectangle {
 
     // The song's name: each cover's own, so it's never the other one's.
     for t in State.covers: Rectangle {
-        property <float> near: Rail.near(t.at);
-        x: root.side + (t.at - Rail.pos) * 40px;
+        // (One is gone before the other comes: never two names on top of each other.)
+        property <float> near: max(0, 2 * Rail.near(t.at) - 1);
+        x: root.side + (t.at - Rail.pos) * 64px;
         y: root.name-y;
         width: heart.x - root.side - 8px;
         height: 58px;
