@@ -1127,13 +1127,16 @@ export component SceneFace inherits Rectangle {
     if root.face == Face.tonal && root.stage: Rectangle {
         background: root.tone.page;
         // one large soft shape behind the cover, and a round one looking in from the corner
-        Rectangle { x: -root.big * 0.16; y: parent.height * 0.62; width: root.big * 0.36; height: self.width; border-radius: self.width / 2; background: root.tone.panel.top; }
+        // (not around a phone's lyrics or queue, which take the cover's place)
+        property <bool> alone: !(State.phone && State.np-panel != "");
+        Rectangle { visible: parent.alone; x: -root.big * 0.16; y: parent.height * 0.62; width: root.big * 0.36; height: self.width; border-radius: self.width / 2; background: root.tone.panel.top; }
         Path {
             property <length> d: min(parent.width - root.taken, parent.height) * 1.02;
             x: (parent.width - root.taken - self.d) / 2; y: parent.height * 0.4 - self.d / 2; width: self.d; height: self.d;
             viewbox-width: 100; viewbox-height: 100;
             commands: Tex.bloom;
             fill: root.tone.panel.top;
+            visible: parent.alone;
         }
     }
     if root.face == Face.gloss: Rectangle {

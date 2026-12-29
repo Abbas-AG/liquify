@@ -340,8 +340,8 @@ component Player inherits Rectangle {
         Rectangle {
             x: State.np-panel == "queue" ? (Skin.glass ? 0px : 12px) : root.side;
             width: parent.width - 2 * self.x;
-            y: (1 - root.q) * 80px;
-            height: parent.height;
+            y: (1 - root.q) * 80px + (Skin.glass ? 0px : 12px);
+            height: parent.height - (Skin.glass ? 0px : 22px);
             if State.np-panel == "lyrics": LyricsPanel { }
             if State.np-panel == "queue": QueuePanel { }
         }
