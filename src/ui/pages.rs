@@ -1076,7 +1076,7 @@ pub(crate) fn library(c: &mut Ctx) {
 // ------------------------------------------------------------------ local
 
 /// The playlists kept on this device, each with its first song's picture.
-fn local_playlists(l: &crate::core::library::Library) -> Vec<Card> {
+pub(crate) fn local_playlists(l: &crate::core::library::Library) -> Vec<Card> {
     let first = |id| l.playlist(id).unwrap_or_default().into_iter().next().map(|t| t.art).unwrap_or_default();
     let all = l.playlists().unwrap_or_default().into_iter();
     all.map(|p| Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), art: first(p.id), title: p.name, subtitle: model::songs(p.track_count), ..Default::default() }).collect()

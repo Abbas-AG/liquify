@@ -1592,22 +1592,31 @@ fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, account: bool, x:
     let phone = ui.global::<State>().get_phone();
     if !account || phone {
         let (lib, list) = (c.svc.library.clone(), list.to_string());
-        c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlists().unwrap_or_default()).await.unwrap_or_default() }, move |c, pls| {
+        c.spawn(async move { tokio::task::spawn_blocking(move || pages::local_playlists(&lib.lock())).await.unwrap_or_default() }, move |c, mut kept| {
             let Some(ui) = c.ui() else { return };
             let ic = icons(&ui);
-            // (A phone has the account's in the same list, and marks its own.)
-            let (new, icon) = if account { ("New playlist on this phone…", ic.get_phone()) } else { ("New playlist…", ic.get_playlist()) };
+            let new = if account { "New playlist on this phone…" } else { "New playlist…" };
             let mut entries = vec![menu_entry("lpl:new", new, ic.get_plus(), false)];
-            if account {
-                entries.extend(account_playlists(c, &ic));
-            }
-            entries.extend(pls.iter().map(|p| menu_entry(&format!("lpl:{}", p.id), &p.name, icon.clone(), false)));
+            // (A phone has the account's in the same list.)
+            let mut cards = if account { account_playlists(c) } else { vec![] };
+            entries.extend(cards.iter().map(|p| menu_entry(&format!("pl:{}", p.id), &p.title, ic.get_playlist(), false)));
+            entries.extend(kept.iter().map(|p| menu_entry(&format!("lpl:{}", p.id), &p.title, ic.get_playlist(), false)));
             let head = song_head(c, &list, idx, &t, TITLE);
             show_menu(c, head, entries, x, y);
+            if phone {
+                if account {
+                    kept.iter_mut().for_each(|p| p.subtitle.push_str(" · on this phone"));
+                }
+                cards.insert(0, Card::default());
+                cards.extend(kept);
+                let m = c.set_cards("menu", cards);
+                ui.global::<State>().set_menu_cards(m);
+            }
         });
         return;
     }
-    let entries = account_playlists(c, &icons(&ui));
+    let icon = icons(&ui).get_playlist();
+    let entries: Vec<_> = account_playlists(c).iter().map(|p| menu_entry(&format!("pl:{}", p.id), &p.title, icon.clone(), false)).collect();
     if entries.is_empty() {
         c.toast("You don't have playlists of your own yet. Create one in Your Library.", true);
         return;
@@ -1617,9 +1626,9 @@ fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, account: bool, x:
 }
 
 /// The account's playlists that are the listener's own, to pick one from.
-fn account_playlists(c: &Ctx, ic: &super::slint_ui::Icons) -> Vec<super::slint_ui::MenuEntry> {
+fn account_playlists(c: &Ctx) -> Vec<Card> {
     let my = c.me.as_ref().map(|m| m.id.clone()).unwrap_or_default();
-    c.my_playlists.iter().filter(|(_, owner)| *owner == my).map(|(p, _)| menu_entry(&format!("pl:{}", p.id), &p.title, ic.get_playlist(), false)).collect()
+    c.my_playlists.iter().filter(|(_, owner)| *owner == my).map(|(p, _)| p.clone()).collect()
 }
 
 /// What a menu is for, at the head of a phone's sheet: its title, a line under it, a picture.
@@ -1663,6 +1672,7 @@ pub(super) fn show_menu(c: &mut Ctx, head: Head, entries: Vec<super::slint_ui::M
     // On a phone, clear of the status bar and the gesture bar.
     let rect = interaction::menu_rect_in(x, y, entries.len(), size.width, s.get_safe_top(), size.height - s.get_safe_bottom());
     s.set_menu_entries(ModelRc::new(VecModel::from(entries)));
+    s.set_menu_cards(Default::default());
     // Reopening at a new place replays the menu's grow-in.
     s.set_menu_open(false);
     s.set_menu_x(rect.x);

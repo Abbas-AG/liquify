@@ -379,6 +379,9 @@ export global State {
     in property <string> menu-sub;
     in property <image> menu-image;
     in property <bool> menu-has-image;
+    // Its lines as cards, with pictures and second lines (a phone's list of playlists to pick
+    // one from; a line without a title there stays an icon).
+    in property <[Card]> menu-cards;
     in-out property <bool> menu-open;
     // Where the menu sits, already kept inside the window by Rust (which
     // also closes it on a press outside it, letting that press through).

@@ -1,9 +1,9 @@
-import { State, Row, LyricLine, MenuEntry } from "state.slint";
+import { State, Row, Card, LyricLine, MenuEntry } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { PlateView, PageFace, VisualPicture, VisualStrip, Bow } from "skins.slint";
 import { GlassSurface, ToolbarButton, GlassTabs, GlassSlider, Tap, BusyRing } from "glass.slint";
-import { Icon, PlayButton, ActionButton, RoundIcon, Ground } from "components.slint";
+import { Icon, PlayButton, ActionButton, RoundIcon, Ground, Artwork } from "components.slint";
 import { Rail, CoverNow, CoverRail, CoverSwipe } from "covers.slint";
 import { BassLight, Snowfall, Backdrop } from "scene.slint";
 import { Fmt, NowHeart, LyricsPanel, QueuePanel } from "panels.slint";
@@ -144,7 +144,8 @@ component Sheet inherits Rectangle {
     property <length> pull;
     property <bool> pulling;
     animate pull { duration: root.pulling ? 0ms : Motion.layout; easing: cubic-bezier(0.25, 1, 0.5, 1); }
-    property <length> line: 54px;
+    property <bool> cards: State.menu-cards.length > 0;
+    property <length> line: root.cards ? 62px : 54px;
     property <bool> tall: State.menu-sub != "" || State.menu-has-image;
     property <length> head: State.menu-title == "" ? 26px : root.tall ? 88px : 62px;
     property <length> all: State.menu-entries.length * root.line;
@@ -197,8 +198,15 @@ component Sheet inherits Rectangle {
                 accessible-label: m.label;
                 clicked => { State.haptic(0); State.menu-open = false; State.menu-pick(m.id); }
                 Rectangle { background: Theme.fill-2; visible: item.pressed; }
-                Icon { x: 24px; width: 22px; height: 22px; source: m.icon; tint: m.danger ? Theme.danger : Theme.text-2; }
-                Text { x: 64px; width: parent.width - self.x - (m.checked ? 60px : 20px); height: parent.height; text: m.label; font-size: 16px; font-weight: 480; color: m.danger ? Theme.danger : Theme.text; vertical-alignment: center; overflow: elide; }
+                property <Card> card: State.menu-cards[i];
+                // (A picture is asked for once its line is near.)
+                property <bool> bare: root.cards && item.card.title != "" && !item.card.has-image && i * root.line + list.content-y < list.height + 200px;
+                init => { if item.bare { State.card-art(item.card.list, item.card.index, 56px); } }
+                changed bare => { if item.bare { State.card-art(item.card.list, item.card.index, 56px); } }
+                if item.card.title != "": Artwork { x: 20px; width: 48px; height: 48px; radius: 8px; source: item.card.image; has-image: item.card.has-image; shimmer: false; fallback-icon: Icons.playlist; }
+                if item.card.title == "": Icon { x: root.cards ? 33px : 24px; width: 22px; height: 22px; source: m.icon; tint: m.danger ? Theme.danger : Theme.text-2; }
+                Text { x: root.cards ? 82px : 64px; y: item.card.subtitle == "" ? 0px : 11px; width: parent.width - self.x - (m.checked ? 60px : 20px); height: item.card.subtitle == "" ? parent.height : 22px; text: m.label; font-size: 16px; font-weight: 480; color: m.danger ? Theme.danger : Theme.text; vertical-alignment: center; overflow: elide; }
+                if item.card.subtitle != "": Text { x: 82px; y: 33px; width: parent.width - self.x - 20px; height: 18px; text: item.card.subtitle; font-size: 13px; color: Theme.text-3; vertical-alignment: center; overflow: elide; }
                 if m.checked: Icon { x: parent.width - self.width - 24px; width: 19px; height: 19px; source: Icons.check; tint: Theme.accent; }
             }
         }
