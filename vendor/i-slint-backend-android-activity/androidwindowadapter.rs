@@ -40,6 +40,9 @@ pub struct AndroidWindowAdapter {
     requested_graphics_api: RefCell<Option<i_slint_core::graphics::RequestedGraphicsAPI>>,
     pub(crate) event_queue: EventQueue,
     pub(crate) pending_redraw: Cell<bool>,
+    /// Liquify patch: how many frames in a row couldn't be drawn, and the pause before the next try.
+    failed: Cell<u32>,
+    resting: Cell<bool>,
     pub(super) java_helper: JavaHelper,
     pub(crate) fullscreen: Cell<bool>,
     light_system_bars: Cell<Option<bool>>,
@@ -216,6 +219,8 @@ impl AndroidWindowAdapter {
             requested_graphics_api: RefCell::new(None),
             event_queue: Default::default(),
             pending_redraw: Default::default(),
+            failed: Cell::new(0),
+            resting: Cell::new(false),
             java_helper,
             fullscreen: Cell::new(false),
             light_system_bars: Cell::new(None),
@@ -246,7 +251,7 @@ impl AndroidWindowAdapter {
         match event {
             PollEvent::Main(MainEvent::InputAvailable) => self.process_inputs()?,
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
-                if let Some(w) = self.app.native_window() {
+                if self.app.native_window().is_some() {
                     let scale_factor =
                         self.app.config().density().map(|dpi| dpi as f32 / 160.0).unwrap_or(1.0);
 
@@ -256,13 +261,7 @@ impl AndroidWindowAdapter {
                         )?;
                     }
 
-                    let egl = crate::glcontext::EglContext::new(
-                        w,
-                        self.requested_graphics_api.borrow().as_ref(),
-                    )?;
-                    self.renderer.set_opengl_context(egl)?;
-                    self.resize()?;
-                    self.request_redraw();
+                    self.connect();
 
                     // Fixes a problem for old Android versions: the soft input always prompt out on startup.
                     #[cfg(feature = "native-activity")]
@@ -276,15 +275,16 @@ impl AndroidWindowAdapter {
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
                 // The window, and with it the context that a rendering notifier's resources belong
                 // to, is only valid until this callback returns. This drops the EGL surface,
-                // context and native window (glcontext.rs).
-                self.renderer.clear_graphics_context()?;
+                // context and native window (glcontext.rs). (Liquify patch: when the driver can't
+                // any more, that's no reason to end the app.)
+                let _ = self.renderer.clear_graphics_context();
             }
             PollEvent::Main(
                 MainEvent::WindowResized { .. } | MainEvent::ContentRectChanged { .. },
             ) => self.resize()?,
             PollEvent::Main(MainEvent::RedrawNeeded { .. }) => {
                 self.pending_redraw.set(false);
-                self.do_render()?;
+                self.do_render();
             }
             PollEvent::Main(MainEvent::GainedFocus) => {
                 self.java_helper
@@ -633,9 +633,10 @@ impl AndroidWindowAdapter {
         let size = PhysicalSize { width: win.width() as u32, height: win.height() as u32 };
 
         let scale_factor = self.window.scale_factor();
-        self.window.dispatch_event_with_result(WindowEvent::Resized {
+        // (Liquify patch: it fails when the graphics do, and `do_render` sees to those.)
+        let _ = self.window.dispatch_event_with_result(WindowEvent::Resized {
             size: size.to_logical(scale_factor),
-        })?;
+        });
         WindowInner::from_pub(&self.window).set_window_item_safe_area(
             self.internal(i_slint_core::InternalToken)
                 .map(|internal| internal.safe_area_inset().to_logical(scale_factor))
@@ -645,16 +646,55 @@ impl AndroidWindowAdapter {
         Ok(())
     }
 
-    pub fn do_render(&self) -> Result<(), PlatformError> {
-        if let Some(win) = self.app.native_window() {
-            let o = self.offset.get();
-            let _ = self.renderer.render_transformed(
-                0.,
-                (o.x as f32, o.y as f32),
-                PhysicalSize { width: win.width() as _, height: win.height() as _ },
-            )?;
+    /// Liquify patch: graphics for the window there is now. Without luck the next frame fails
+    /// and `do_render` tries again.
+    fn connect(&self) {
+        let Some(win) = self.app.native_window() else { return };
+        let r = crate::glcontext::EglContext::new(win, self.requested_graphics_api.borrow().as_ref())
+            .and_then(|egl| self.renderer.set_opengl_context(egl))
+            .and_then(|()| self.resize());
+        if let Err(e) = r {
+            eprintln!("No graphics for the window: {e}");
         }
-        Ok(())
+        self.request_redraw();
+    }
+
+    /// Liquify patch: a frame that couldn't be drawn (the driver was reset, the window went in
+    /// the middle of it) ended the event loop, so the app, and the music with it. Now the
+    /// graphics start anew.
+    pub fn do_render(&self) {
+        let Some(win) = self.app.native_window() else { return };
+        if self.resting.get() {
+            return;
+        }
+        let o = self.offset.get();
+        let drawn = self.renderer.render_transformed(
+            0.,
+            (o.x as f32, o.y as f32),
+            PhysicalSize { width: win.width() as _, height: win.height() as _ },
+        );
+        let Err(e) = drawn else { return self.failed.set(0) };
+        let e = e.to_string();
+        let n = self.failed.get() + 1;
+        self.failed.set(n);
+        eprintln!("A frame couldn't be drawn ({e}): the graphics start anew");
+        let _ = self.renderer.clear_graphics_context();
+        // A new surface does in most cases. The context goes when it's lost, and once when the
+        // new surface didn't help: each one costs Mali's driver ten threads (glcontext.rs).
+        if n == 2 || e.contains("context loss") {
+            crate::glcontext::forget();
+        }
+        self.connect();
+        // At once the first time, from then on every half second.
+        if n > 1 {
+            self.resting.set(true);
+            i_slint_core::timers::Timer::single_shot(core::time::Duration::from_millis(500), || {
+                if let Some(w) = crate::CURRENT_WINDOW.with(|w| w.borrow().upgrade()) {
+                    w.resting.set(false);
+                    w.request_redraw();
+                }
+            });
+        }
     }
 
     pub fn set_requested_graphics_api(

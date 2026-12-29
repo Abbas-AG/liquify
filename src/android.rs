@@ -485,6 +485,10 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
             crate::ui::visualizer::FOREGROUND.store(front, std::sync::atomic::Ordering::Relaxed);
             slint::Timer::single_shot(std::time::Duration::ZERO, || crate::ui::with_ctx(crate::ui::visualizer::refresh));
         }
+        if let PollEvent::Main(m @ (MainEvent::Stop | MainEvent::Start)) = e {
+            let is = matches!(m, MainEvent::Start);
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || crate::ui::on_screen(is));
+        }
         // Out of sight (or the phone runs short): what memory isn't needed goes. Honor's
         // memory manager stopped Liquify's music in the background, the largest first.
         if let PollEvent::Main(MainEvent::Stop | MainEvent::LowMemory) = e {

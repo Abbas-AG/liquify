@@ -490,7 +490,9 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
 
     fn clear_graphics_context(&self) -> Result<(), i_slint_core::platform::PlatformError> {
         // Ensure the context is current before the renderer is destroyed
-        self.graphics_backend.with_graphics_api(|api| {
+        // LIQUIFY-PATCH: everything goes even when it can't be made current any more (a driver
+        // that was reset): what belonged to it is of no use to the next one.
+        let current = self.graphics_backend.with_graphics_api(|api| {
             // If we've rendered a frame before, then we need to invoke the RenderingTearDown notifier.
             if !self.rendering_first_time.get()
                 && api.is_some()
@@ -501,13 +503,12 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
                 })
                 .ok();
             }
+        });
 
-            self.graphics_cache.clear_all();
-            self.layer_cache.clear_all();
-            self.texture_cache.borrow_mut().clear();
-            self.box_shadow_cache.clear();
-        })?;
-
+        self.graphics_cache.clear_all();
+        self.layer_cache.clear_all();
+        self.texture_cache.borrow_mut().clear();
+        self.box_shadow_cache.clear();
         self.text_layout_cache.clear_all();
 
         if let Some(canvas) = self.canvas.borrow_mut().take()
@@ -520,7 +521,7 @@ impl<B: GraphicsBackend> FemtoVGRendererExt for FemtoVGRenderer<B> {
 
         self.graphics_backend.clear_graphics_context();
 
-        Ok(())
+        current
     }
 
     fn render_transformed(

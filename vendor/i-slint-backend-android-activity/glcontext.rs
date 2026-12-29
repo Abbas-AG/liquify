@@ -99,6 +99,11 @@ thread_local! {
     static KEPT: std::cell::RefCell<Option<(NotCurrentContext, Config)>> = const { std::cell::RefCell::new(None) };
 }
 
+/// The context kept is of no use any more.
+pub fn forget() {
+    KEPT.with(|k| k.borrow_mut().take());
+}
+
 impl Drop for EglContext {
     fn drop(&mut self) {
         let context = unsafe { std::mem::ManuallyDrop::take(&mut self.context) };

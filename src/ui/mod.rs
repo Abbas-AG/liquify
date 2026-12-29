@@ -2330,6 +2330,9 @@ pub fn take_pair_link() {
     });
 }
 
+#[cfg(target_os = "android")]
+pub use nowplaying::on_screen;
+
 pub fn with_ctx(f: impl FnOnce(&mut Ctx) + 'static) {
     on(f);
 }

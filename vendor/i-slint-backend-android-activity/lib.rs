@@ -428,7 +428,7 @@ impl i_slint_core::platform::Platform for AndroidPlatform {
                 break;
             }
             if self.window.pending_redraw.take() {
-                self.window.do_render()?;
+                self.window.do_render();
             }
         }
         Ok(())

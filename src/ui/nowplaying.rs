@@ -252,10 +252,9 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
         }
     }
     super::actions::update_tray(c, None);
-    restart_ticker(playing && ui.window().is_visible(), current_interval(c, &ui));
+    restart_ticker(playing && seen(&ui), current_interval(c, &ui));
     super::visualizer::refresh(c);
     follow_covers(c);
-    tick();
     settle_starting(c);
 }
 
@@ -268,6 +267,22 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
 fn ticker_interval(duration_ms: u64, bar_px: f32, step: f32) -> Duration {
     let px = if bar_px.is_finite() { bar_px.max(100.0) } else { 1000.0 };
     Duration::from_millis(((duration_ms as f32 / px * step) as u64).clamp(33, 500))
+}
+
+/// Android's window counts as visible from the start to the end: whether the activity is on
+/// the screen. (Always, elsewhere.)
+static ON_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Android: the activity left the screen, or it's back, with the song's place as it is now.
+#[cfg(target_os = "android")]
+pub fn on_screen(is: bool) {
+    ON_SCREEN.store(is, std::sync::atomic::Ordering::Relaxed);
+    tick();
+}
+
+/// Whether somebody could see the window.
+fn seen(ui: &AppWindow) -> bool {
+    ui.window().is_visible() && ON_SCREEN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Starts ticking (if it isn't) or stops. The ticks re-arm themselves
@@ -318,7 +333,7 @@ fn only_a_line(s: &State) -> bool {
 /// optimistic pause stops the bar at once).
 pub(crate) fn retick(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
-    let playing = ui.global::<State>().get_np_playing() && ui.window().is_visible();
+    let playing = ui.global::<State>().get_np_playing() && seen(&ui);
     restart_ticker(playing, current_interval(c, &ui));
     super::visualizer::refresh(c);
 }
@@ -340,9 +355,9 @@ fn tick() {
     TICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     with(|c| {
         let Some(ui) = c.ui() else { return };
-        if !ui.window().is_visible() {
-            // Hidden in the tray: nothing to draw, so no more ticks until
-            // the window is shown again (raise() reticks).
+        if !seen(&ui) {
+            // Hidden in the tray, or the phone's screen is off: nothing to draw, so no more
+            // ticks until the window is shown again (raise() reticks, `on_screen`).
             restart_ticker(false, Duration::ZERO);
             return;
         }
