@@ -496,6 +496,31 @@ fn a_phones_long_list_builds_only_what_is_on_the_screen() {
     assert_eq!(shown().iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0, 1, 2]);
 }
 
+/// A phone's keyboard covers the lower half: what "Find in this list" finds stands above it.
+#[test]
+fn a_phones_find_field_goes_up_while_its_typed_in() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_touch(true);
+    ui.window().set_size(slint::LogicalSize::new(400.0, 860.0));
+    s.set_page("detail".into());
+    s.set_d_kind("Playlist".into());
+    s.set_d_title("Long".into());
+    let rows = |n: i32| ModelRc::new(VecModel::from((0..n).map(|i| UiRow { title: format!("Song {i}").into(), list: "detail".into(), index: i, ..Default::default() }).collect::<Vec<_>>()));
+    s.set_d_rows(rows(100));
+    settle();
+    let top = |ui: &AppWindow| rect(&ElementHandle::find_by_accessible_label(ui, "Song 0").find(|e| e.accessible_role() == Some(i_slint_backend_testing::AccessibleRole::ListItem)).unwrap()).1;
+    assert!(top(&ui) > 400.0, "beneath the cover and the buttons");
+    s.set_find_wanted(true);
+    settle();
+    assert!(top(&ui) < 160.0, "the songs start under the bar and the field: {}", top(&ui));
+    // One song found: it doesn't fall back beneath the keyboard.
+    s.set_find("song".into());
+    s.set_d_rows(rows(1));
+    settle();
+    assert!(top(&ui) < 160.0, "{}", top(&ui));
+}
+
 /// Songs on one of Home's shelves stand four under each other and go by a column at a time.
 #[test]
 fn a_shelfs_songs_go_by_a_column_at_a_time() {

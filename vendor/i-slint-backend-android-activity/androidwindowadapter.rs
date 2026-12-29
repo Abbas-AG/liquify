@@ -120,7 +120,8 @@ impl i_slint_core::window::WindowAdapterInternal for AndroidWindowAdapter {
                     .set_imm_data(
                         &props,
                         self.window.scale_factor(),
-                        self.show_cursor_handles.get(),
+                        // (Not in an empty field, as in Android's own: there's nowhere to drag it.)
+                        self.show_cursor_handles.get() && !props.text.is_empty(),
                     )
                     .unwrap_or_else(|e| print_jni_error(&self.app, e));
                 self.java_helper
@@ -145,7 +146,8 @@ impl i_slint_core::window::WindowAdapterInternal for AndroidWindowAdapter {
                     .set_imm_data(
                         &props,
                         self.window.scale_factor(),
-                        self.show_cursor_handles.get(),
+                        // (Not in an empty field, as in Android's own: there's nowhere to drag it.)
+                        self.show_cursor_handles.get() && !props.text.is_empty(),
                     )
                     .unwrap_or_else(|e| print_jni_error(&self.app, e));
             }

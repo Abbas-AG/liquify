@@ -807,6 +807,7 @@ component FindLine inherits Rectangle {
     in property <int> found;
     in property <[Row]> first;
     in property <bool> mp3;             // Downloads: every song as an MP3 file
+    callback typing(bool);              // the keyboard is up for it
     property <bool> none: State.find != "" && root.found == 0;
     height: root.none ? 130px : 56px;
     field := GlassField {
@@ -822,6 +823,8 @@ component FindLine inherits Rectangle {
         accepted(t) => { if t != "" && root.found > 0 { State.play-row(root.first[0].list, root.first[0].index); } }
         init => { if State.find-wanted { State.find-wanted = false; self.focus-input(); } }
     }
+    property <bool> typed: field.focused;
+    changed typed => { root.typing(self.typed); }
     property <bool> wanted: State.find-wanted;
     changed wanted => { if self.wanted { State.find-wanted = false; field.focus-input(); field.select-all(); } }
     HorizontalLayout {
@@ -977,7 +980,10 @@ export component PhoneDetail inherits Rectangle {
     property <bool> numbered: State.d-kind == "Album" || State.d-kind == "Single" || State.d-kind == "Compilation" || State.d-kind == "Local album";
     property <length> scrolled: -fl.content-y;
     property <int> list-gen: State.d-gen;
-    changed list-gen => { root.finding = false; }
+    changed list-gen => { root.finding = false; root.typing = false; }
+    // While it's typed in, the field is under the bar: the keyboard covered what was found.
+    property <bool> typing;
+    property <length> find-y: head.height - (State.find != "" && root.nrows == 0 ? 130px : 56px) - root.bar-h;
     // Back on a list: to where it was left, once it's that long again.
     property <length> end: max(0px, fl.content-height - fl.height);
     property <bool> reaches: State.d-back-to > 0px && root.end >= State.d-back-to;
@@ -1006,7 +1012,7 @@ export component PhoneDetail inherits Rectangle {
     }
     fl := Flickable {
         content-y <=> State.d-scroll;
-        content-height: foot.y + foot.height;
+        content-height: max(foot.y + foot.height, root.typing ? root.find-y + self.height : 0px);
         flicked => { State.d-back-to = 0px; }
         head := VerticalLayout {
             y: 0;
@@ -1075,7 +1081,14 @@ export component PhoneDetail inherits Rectangle {
                     picked(v) => { State.set-liked-tab(v); }
                 }
             }
-            if root.find: FindLine { found: root.nrows; first: State.d-rows; }
+            if root.find: FindLine {
+                found: root.nrows;
+                first: State.d-rows;
+                typing(on) => {
+                    if on { root.typing = true; fl.scroll-to({ x: 0px, y: root.find-y }, ScrollBehavior.smooth); }
+                    else if State.find == "" { root.typing = false; }
+                }
+            }
             if !root.find && State.d-rows-title != "": Rectangle { height: 40px; ShelfTitle { y: 6px; text: State.d-rows-title; } }
             if root.skeleton: SkeletonRows { padding-left: 6px; count: 6; }
             if !State.loading && root.nrows == 0 && !root.cards && State.error-kind != "": PhProblem { }

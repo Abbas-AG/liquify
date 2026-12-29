@@ -230,6 +230,8 @@ struct Inner {
     last_load: Option<Instant>,
     /// The song shown ([`Player::show_now`]) hasn't been heard yet: once it is, that's a play.
     unheard: bool,
+    /// What `say_once` said.
+    told: std::collections::HashSet<&'static str>,
 }
 
 impl Inner {
@@ -560,7 +562,7 @@ impl Player {
             effects: fx,
             local,
             level,
-            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false })),
+            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false, told: Default::default() })),
             turn: Default::default(),
             np_tx: Arc::new(np_tx),
             notice_tx,
@@ -627,6 +629,14 @@ impl Player {
                 false
             }
         });
+    }
+
+    /// Where a song plays from instead: said for the first one, later ones just play (every
+    /// fourteenth song had something to say).
+    fn say_once(&self, about: &'static str, text: String) {
+        if self.inner.lock().told.insert(about) {
+            self.notice(Notice::Info(text));
+        }
     }
 
     fn notice(&self, n: Notice) {
@@ -827,7 +837,7 @@ impl Player {
         if !self.wanted(turn, t) {
             return true; // something else meanwhile
         }
-        self.notice(Notice::Info(format!("“{}” {why}: Spotify's player plays this one", t.title)));
+        self.say_once("spotify", format!("“{}” {why}: Spotify's player plays this one", t.title));
         let uri = alt.uri.clone();
         let next = {
             let mut g = self.inner.lock();
@@ -2351,11 +2361,11 @@ impl Player {
         }
         match place {
             elsewhere::Resolved::Spotify(alt) => {
-                self.notice(Notice::Info(format!("“{}” plays from another release: the same recording, available in your country", t.title)));
+                self.say_once("release", format!("“{}” plays from another release: the same recording, available in your country", t.title));
                 self.play_stand_in(tracks, index, context, alt).await
             }
             elsewhere::Resolved::Local(alt) => {
-                self.notice(Notice::Info(format!("Playing your own copy of “{}”", t.title)));
+                self.say_once("own", format!("Playing your own copy of “{}”", t.title));
                 self.play_stand_in(tracks, index, context, alt).await
             }
             elsewhere::Resolved::Elsewhere if youtube => match match found {
@@ -2365,7 +2375,7 @@ impl Player {
                 None => self.play_from_youtube(tracks, index, context, false).await,
             } {
                 Ok(true) => {
-                    self.notice(Notice::Info(format!("“{}” plays from YouTube Music: Spotify doesn't have it in your country", t.title)));
+                    self.say_once("youtube", format!("“{}” plays from YouTube Music: Spotify doesn't have it in your country", t.title));
                     Ok(())
                 }
                 other => {

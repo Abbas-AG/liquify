@@ -252,3 +252,4 @@ loop and Liquify was gone, at start or in the middle of a song.
   the context is lost, a new context too; from then on every half second.
 - `i-slint-renderer-femtovg/lib.rs`, `clear_graphics_context`: the caches go even when the context
   can't be made current any more.
+- `androidwindowadapter.rs`, `input_method_request`: no cursor handle in an empty field.
