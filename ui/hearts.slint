@@ -79,7 +79,7 @@ export component PlaceMark inherits Rectangle {
         vertical-alignment: center;
     }
     if root.place == 4: Image {
-        source: Icons.device;
+        source: State.phone ? Icons.phone : Icons.device;
         width: root.size * 0.74;
         height: self.width;
         colorize: Theme.paper;
