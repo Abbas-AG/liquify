@@ -157,12 +157,27 @@ pub fn scan_code() -> Result<()> {
 /// (`UpdateProvider`), which asks before it installs.
 pub fn install_apk() -> Result<()> {
     with_env(|env, activity| {
-        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-        let name = env.new_string("io.github.abbas_ag.liquify.UpdateProvider")?;
-        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
-        env.call_static_method(&JClass::from(class), "install", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        let class = provider(env, activity)?;
+        env.call_static_method(&class, "install", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
         Ok(())
     })
+}
+
+/// A problem report (system/logbuf.rs), by its file's name, to the app the person picks in
+/// Android's sheet.
+pub fn send_report(name: &str) -> Result<()> {
+    with_env(|env, activity| {
+        let class = provider(env, activity)?;
+        let name = env.new_string(name)?;
+        env.call_static_method(&class, "send", "(Landroid/app/Activity;Ljava/lang/String;)V", &[JValue::Object(activity), JValue::Object(&name)])?;
+        Ok(())
+    })
+}
+
+fn provider<'l>(env: &mut JNIEnv<'l>, activity: &JObject) -> jni::errors::Result<JClass<'l>> {
+    let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string("io.github.abbas_ag.liquify.UpdateProvider")?;
+    Ok(JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?))
 }
 
 /// The pairing link `PairActivity` holds for Liquify (the computer's code opened it), once.

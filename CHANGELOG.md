@@ -10,7 +10,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **It opens finished**: no black gap, no changing colours, no covers popping in. A page you open has its name, picture and colour from the first moment.
 - **Lighter on the battery**: far less is drawn while a song plays, and nothing at all with the screen off. Snow is off on phones until you switch it on (Settings → Display).
 - **It makes room.** Liquify turns itself down for a navigation voice, pauses for a call or a voice message and goes on by itself, and stops when another app plays. A headset's play button goes on with the last song as soon as Liquify is open.
-- **Nothing ends the music**: a picture the graphics driver couldn't draw used to close Liquify, song and all.
+- **Nothing ends the music**: a picture the graphics driver couldn't draw used to close Liquify, song and all, and so did opening a saved problem report. The report now goes to the app you pick (Settings → About → Send log).
 - **A song only Spotify has no longer costs you your list.** It plays in Spotify's own player, and your order, Next, Previous and the queue stay as they were. Songs you pick in Spotify's player count in Recently played and Wrapped, and songs your country's Spotify doesn't have are no longer grey when they play from YouTube Music.
 - **Without a connection**, Home, your library, lists you've opened and Search show what's kept, say so, and load the rest by themselves once you're back.
 - **Playlists on your device take any song**, from Spotify, YouTube Music, SoundCloud or your files. "Add to playlist" shows them and your account's in one list, with their covers.

@@ -1141,8 +1141,9 @@ public class SlintAndroidJavaHelper {
                         android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
                 i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
                 mActivity.startActivity(i);
-            } catch (android.content.ActivityNotFoundException e) {
-                // Nothing handles it: nothing to open.
+            } catch (RuntimeException e) {
+                // Nothing handles it, or Android doesn't let it out: nothing to open.
+                android.util.Log.w("liquify", "not opened: " + e);
             }
         });
     }

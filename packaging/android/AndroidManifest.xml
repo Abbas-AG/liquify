@@ -74,7 +74,7 @@
             android:excludeFromRecents="true"
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
-        <!-- The downloaded update, served to Android's installer (UpdateProvider.java) -->
+        <!-- The downloaded update for Android's installer, a problem report for the app picked (UpdateProvider.java) -->
         <provider
             android:name=".UpdateProvider"
             android:authorities="io.github.abbas_ag.liquify.update"

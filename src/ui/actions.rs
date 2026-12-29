@@ -453,6 +453,12 @@ pub(crate) fn wire(ui: &AppWindow) {
         on(|c| match crate::system::logbuf::save("Liquify", env!("CARGO_PKG_VERSION")) {
             Ok(path) => {
                 log::info!("problem report saved to {}", path.display());
+                // (No other app can open a file of Liquify's there: it's sent.)
+                #[cfg(target_os = "android")]
+                if let Err(e) = crate::android_web::send_report(&path.file_name().unwrap_or_default().to_string_lossy()) {
+                    c.error(e);
+                }
+                #[cfg(not(target_os = "android"))]
                 c.toast_link("Problem report saved", "Open", url::Url::from_file_path(&path).map(String::from).unwrap_or_default());
             }
             Err(e) => c.error(anyhow::anyhow!("Couldn't save the log: {e}")),

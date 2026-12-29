@@ -1871,7 +1871,7 @@ export component SettingsPage inherits Rectangle {
                         detail: State.fx-bass < 0.05 ? "Off" : "+" + round(State.fx-bass * 10) / 10 + " dB below 90 Hz";
                         GlassSlider {
                             label: "Bass boost";
-                            width: 260px;
+                            width: State.phone ? root.width - 2 * Page.side - 36px : 260px;
                             interactive: State.fx-enabled;
                             value: State.fx-bass / 12;
                             moved(v) => { State.fx-value("bass", v * 12, false); }
@@ -1883,7 +1883,7 @@ export component SettingsPage inherits Rectangle {
                         detail: State.fx-width < 0.03 ? "Mono" : round(State.fx-width * 100) + " %" + (abs(State.fx-width - 1) < 0.03 ? " · as recorded" : State.fx-width > 1 ? " · wider" : " · narrower");
                         GlassSlider {
                             label: "Stereo width";
-                            width: 260px;
+                            width: State.phone ? root.width - 2 * Page.side - 36px : 260px;
                             interactive: State.fx-enabled;
                             value: State.fx-width / 2;
                             moved(v) => { State.fx-value("width", v * 2, false); }
@@ -2161,9 +2161,10 @@ export component SettingsPage inherits Rectangle {
                     if !State.phone: SettingRow { title: "Display"; detail: State.display-text; }
                     SettingRow {
                         title: "Problem report";
-                        detail: "Saves what Liquify did recently (its log, without your password or username) to a file and opens it, to send along with a bug report.";
+                        detail: State.touch ? "What Liquify did recently (its log, without your password or username), to send along with a bug report."
+                            : "Saves what Liquify did recently (its log, without your password or username) to a file and opens it, to send along with a bug report.";
                         last: true;
-                        ActionButton { text: "Save log"; clicked => { State.save-log(); } }
+                        ActionButton { text: State.touch ? "Send log" : "Save log"; clicked => { State.save-log(); } }
                     }
                 }
                 // Slint's attribution (its Royalty-free license).
