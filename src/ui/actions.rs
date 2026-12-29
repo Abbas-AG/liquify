@@ -2610,6 +2610,8 @@ fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -> bool {
         if close_top(&ui) {
         } else if s.get_phone() && s.get_page() == "settings" && !s.get_settings_list() {
             s.set_settings_list(true);
+        } else if s.get_page() == "games" && ui.global::<super::slint_ui::Games>().get_stage() != "" {
+            super::games::leave(c);
         } else if s.get_can_back() {
             s.invoke_back();
         } else {

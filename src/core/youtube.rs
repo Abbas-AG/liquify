@@ -2572,7 +2572,9 @@ fn row(r: &Value) -> Option<Item> {
         let c = credits(&rs);
         let mut sub: Vec<String> = c.artists.iter().map(|a| a.0.clone()).collect();
         sub.extend(c.plain.iter().filter(|p| !LABELS.contains(&p.as_str())).cloned());
-        return Some(Item::Card(Card { kind, id: uri.clone(), uri, title, subtitle: sub.join(" • "), art: thumb(&r["thumbnail"]) }));
+        // ("416M monthly audience" doesn't fit under an artist's picture.)
+        let subtitle = sub.join(" • ").replace(" monthly audience", " monthly");
+        return Some(Item::Card(Card { kind, id: uri.clone(), uri, title, subtitle, art: thumb(&r["thumbnail"]) }));
     }
     let vid = r["playlistItemData"]["videoId"].as_str().or_else(|| watch_id(&r["overlay"])).or_else(|| watch_id(cols[0]))?;
     if matches!(label.as_str(), "Episode" | "Podcast") {

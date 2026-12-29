@@ -223,16 +223,18 @@ component PuzzleGame inherits VerticalLayout {
                 accessible-label: "Square " + (t + 1);
                 clicked => { State.haptic(0); Games.puzzle-slide(at); }
                 Image {
+                    // (A video's picture is wide: the square in its middle.)
+                    property <int> of: min(self.source.width, self.source.height);
                     x: Games.solved ? 0px : 1.5px;
                     y: self.x;
                     width: parent.width - 2 * self.x;
                     height: parent.height - 2 * self.x;
                     animate x { duration: Motion.fade; }
                     source: Games.cover;
-                    source-clip-x: mod(t, Games.side) * self.source.width / Games.side;
-                    source-clip-y: floor(t / Games.side) * self.source.height / Games.side;
-                    source-clip-width: self.source.width / Games.side;
-                    source-clip-height: self.source.height / Games.side;
+                    source-clip-x: (self.source.width - self.of) / 2 + mod(t, Games.side) * self.of / Games.side;
+                    source-clip-y: (self.source.height - self.of) / 2 + floor(t / Games.side) * self.of / Games.side;
+                    source-clip-width: self.of / Games.side;
+                    source-clip-height: self.of / Games.side;
                     image-fit: fill;
                     // The last one drops in when the rest are in place.
                     opacity: square.gap && !Games.solved ? 0 : square.pressed ? 0.82 : 1;
@@ -361,7 +363,7 @@ export component GamesPage inherits Rectangle {
             }
         }
     }
-    if State.phone: PhoneBar { title: root.name; scrolled: -fl.content-y; back => { State.back(); } }
+    if State.phone: PhoneBar { title: root.name; scrolled: -fl.content-y; back => { if Games.stage != "" { Games.leave(); } else { State.back(); } } }
 }
 
 component Key inherits Rectangle {

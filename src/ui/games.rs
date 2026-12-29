@@ -7,7 +7,7 @@ use crate::core::puzzle::Puzzle;
 use crate::core::tune::{self, Game, HINTS_MS};
 use crate::core::youtube;
 use crate::playback::local::LocalAudio;
-use slint::{ComponentHandle, ModelRc, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -340,8 +340,8 @@ fn result(c: &mut Ctx) {
 // ------------------------------------------------------------ the cover puzzle
 
 fn puzzle(c: &mut Ctx, side: usize) {
-    let Some(ui) = c.ui() else { return };
-    let art = ui.global::<State>().get_np_art();
+    let at = c.covers.at();
+    let art = c.covers.model.iter().find(|t| t.at == at).map(|t| t.image).unwrap_or_default();
     let known = c.np.active() && art.size().width > 0;
     c.games.puzzle = Some(Puzzle::new(side, &mut rand::rng()));
     ui_games(c, |g| {
@@ -367,7 +367,6 @@ fn slid(c: &mut Ctx, f: impl FnOnce(&mut Puzzle) -> bool) {
 }
 
 fn show_puzzle(c: &mut Ctx) {
-    use slint::Model;
     let Some(p) = &c.games.puzzle else { return };
     // Where each square of the cover is.
     let mut at = vec![0; p.tiles.len()];

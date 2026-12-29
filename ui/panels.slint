@@ -239,7 +239,7 @@ export component QueuePanel inherits Rectangle {
                 y: clamp(root.at - root.held, 0px, (State.queue-rows.length - 1) * root.line);
                 height: root.line;
                 border-radius: Skin.glass ? 12px : Skin.r-row;
-                background: !Skin.glass ? Skin.tone.fly.top.with-alpha(1) : Theme.dark ? #2b2e3a : #ffffff;
+                background: !Skin.glass ? Skin.tone.fly.top.with-alpha(1) : Theme.dark ? Theme.solid : #ffffff;
                 drop-shadow-blur: 18px;
                 drop-shadow-offset-y: 5px;
                 drop-shadow-color: #00000059;

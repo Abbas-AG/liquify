@@ -464,7 +464,6 @@ mod tests {
         assert_eq!(palette(&grey).accent, [200, 205, 220]);
     }
 
-    /// A cover fills a square: its short side has the pixels. Two steps look like one.
     #[test]
     fn a_wide_films_bars_are_cut_off_its_still() {
         let still = |w, h, bar| DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb(if y < bar || y >= h - bar { [3, 3, 3] } else { [90, 60, (x % 200) as u8] })));
@@ -478,6 +477,7 @@ mod tests {
         assert_eq!(without_bars(sky).dimensions(), (400, 225));
     }
 
+    /// A cover fills a square: its short side has the pixels. Two steps look like one.
     #[test]
     fn a_cover_is_scaled_for_the_square_it_fills() {
         let img = |w, h| DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, if (x / 9 + y / 7) % 2 == 0 { 230 } else { 20 }])));

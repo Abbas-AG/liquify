@@ -1438,7 +1438,10 @@ export component AppWindow inherits Window {
     changed bar-ink => { ScrollBarLook.ink = root.bar-ink; }
     changed bar-track => { ScrollBarLook.track = root.bar-track; }
     property <length> frame-r: Skin.glass ? 36px : Skin.shape.frame;
-    background: State.translucent || State.mini-mode || root.framed ? transparent : Theme.base;
+    // (A phone's status bar takes its ink from this colour, never seen: some themes' player
+    // stands on something dark in light mode too.)
+    background: State.translucent || State.mini-mode || root.framed ? transparent
+        : State.phone && State.np-expanded && !Skin.glass && Skin.stage-ink != Skin.tone.text ? #1c120a : Theme.base;
     default-font-family: Theme.font;
     default-font-size: 14px;
 
