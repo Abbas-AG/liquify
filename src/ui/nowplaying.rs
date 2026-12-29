@@ -264,20 +264,14 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
 /// moves `step` of a pixel: duration / its width in device pixels (the bars
 /// report their widths), 33–500 ms. A whole pixel at a time is seen as a hop,
 /// a quarter isn't (edges are smoothed): a 3-minute song on a 450 px bar ticks
-/// every 100 ms. Every tick redraws the window, so no more often than that. Synced lyrics change lines on time, so they
-/// tighten it to at most 100 ms.
-fn ticker_interval(duration_ms: u64, synced_lyrics: bool, bar_px: f32, step: f32) -> Duration {
+/// every 100 ms. Every tick redraws the window, so no more often than that.
+fn ticker_interval(duration_ms: u64, bar_px: f32, step: f32) -> Duration {
     let px = if bar_px.is_finite() { bar_px.max(100.0) } else { 1000.0 };
-    let mut ms = ((duration_ms as f32 / px * step) as u64).clamp(33, 500);
-    if synced_lyrics {
-        ms = ms.min(100);
-    }
-    Duration::from_millis(ms)
+    Duration::from_millis(((duration_ms as f32 / px * step) as u64).clamp(33, 500))
 }
 
 /// Starts ticking (if it isn't) or stops. The ticks re-arm themselves
-/// (`tick`): each one waits the interval, or less to land just after the
-/// next whole second, so the time labels count evenly.
+/// (`tick`): see `next_tick`.
 fn restart_ticker(playing: bool, interval: Duration) {
     POS_TIMER.with(|t| {
         if playing {
@@ -290,19 +284,20 @@ fn restart_ticker(playing: bool, interval: Duration) {
     });
 }
 
-/// The next tick: after `interval`, or just after the next whole second of
-/// `pos_ms` if that comes first.
-fn schedule_next_tick(pos_ms: u64, interval: Duration) {
-    let to_second = Duration::from_millis(1000 - pos_ms % 1000 + 3);
-    let delay = interval.min(to_second).max(Duration::from_millis(20));
-    POS_TIMER.with(|t| t.start(TimerMode::SingleShot, delay, tick));
+/// The next tick: after `interval`, or as soon as a clock beside the bar counts on, or the
+/// lyrics on screen get to their next line (sung at `line`), if that's before.
+fn next_tick(pos_ms: u64, interval: Duration, clock: bool, line: Option<u64>) -> Duration {
+    let second = clock.then_some(pos_ms / 1000 * 1000 + 1000);
+    let next = second.into_iter().chain(line).min().map(|at| Duration::from_millis(at.saturating_sub(pos_ms) + 3));
+    next.map_or(interval, |n| n.min(interval)).max(Duration::from_millis(20))
 }
+
+/// A line of the lyrics lights up this much before it's sung.
+const LINE_AHEAD: u64 = 250;
 
 /// The interval for what the window shows now.
 fn current_interval(c: &Ctx, ui: &AppWindow) -> Duration {
     let s = ui.global::<State>();
-    // Lyrics follow the song closely only while they're on screen.
-    let synced = !c.lyrics.is_empty() && s.get_lyrics_synced() && s.get_np_expanded() && s.get_np_panel() == "lyrics";
     // Every tick redraws the window. A phone's screen has ~3 pixels to a point: a
     // tick per point moves the bar as smoothly to the eye, with a third of the
     // frames (measured: drawing is most of what Liquify costs a phone while it plays).
@@ -310,7 +305,13 @@ fn current_interval(c: &Ctx, ui: &AppWindow) -> Duration {
     // (A terminal's cells, a dot display and paper move in steps, as they do.)
     use super::slint_ui::{Face, Skin};
     let steps = matches!(ui.global::<Skin>().get_slider(), Face::Tube | Face::Dots | Face::Ink);
-    ticker_interval(c.np.duration_ms, synced, s.get_progress_width() * scale, if steps { 1.0 } else { 0.25 })
+    let step = if steps { 1.0 } else if only_a_line(&s) { 0.5 } else { 0.25 };
+    ticker_interval(c.np.duration_ms, s.get_progress_width() * scale, step)
+}
+
+/// A phone's dock: the song's place is a thin line there, without a clock.
+fn only_a_line(s: &State) -> bool {
+    s.get_phone() && !s.get_np_expanded()
 }
 
 /// Restarts the position ticker for the play state the UI shows (an
@@ -328,7 +329,7 @@ pub(crate) fn set_position(c: &Ctx, s: &State, ms: u64) {
     s.set_np_position_ms(ms.min(i32::MAX as u64) as i32);
     s.set_np_position_s((ms / 1000).min(i32::MAX as u64) as i32);
     if !c.lyrics.is_empty() && s.get_lyrics_synced() {
-        s.set_lyric_index(lyrics::current_line(&c.lyrics, ms + 250).map_or(-1, |i| i as i32));
+        s.set_lyric_index(lyrics::current_line(&c.lyrics, ms + LINE_AHEAD).map_or(-1, |i| i as i32));
     }
 }
 
@@ -351,7 +352,10 @@ fn tick() {
         set_position(c, &s, pos);
         // Follows the bar in view (a resize, Now Playing opened).
         if shown_playing {
-            schedule_next_tick(pos, current_interval(c, &ui));
+            let lyrics = s.get_lyrics_synced() && s.get_np_expanded() && s.get_np_panel() == "lyrics";
+            let line = c.lyrics.get((s.get_lyric_index() + 1) as usize).filter(|_| lyrics).map(|l| l.ms.saturating_sub(LINE_AHEAD));
+            let delay = next_tick(pos, current_interval(c, &ui), !only_a_line(&s), line);
+            POS_TIMER.with(|t| t.start(TimerMode::SingleShot, delay, tick));
         } else {
             restart_ticker(false, Duration::ZERO);
         }
@@ -857,9 +861,18 @@ mod tests {
 
     #[test]
     fn the_marker_moves_by_quarters_of_a_pixel() {
-        let ms = |step, lyrics| ticker_interval(240_000, lyrics, 480.0, step).as_millis();
-        assert_eq!((ms(0.25, false), ms(1.0, false)), (125, 500));
-        assert_eq!(ms(1.0, true), 100, "synced lyrics stay on time");
-        assert_eq!(ticker_interval(1_000, false, 480.0, 0.25).as_millis(), 33, "never faster than 30 a second");
+        let ms = |step| ticker_interval(240_000, 480.0, step).as_millis();
+        assert_eq!((ms(0.25), ms(1.0)), (125, 500));
+        assert_eq!(ticker_interval(1_000, 480.0, 0.25).as_millis(), 33, "never faster than 30 a second");
+    }
+
+    #[test]
+    fn a_clock_and_the_next_line_come_on_time() {
+        let every = Duration::from_millis(400);
+        let ms = |pos, clock, line| next_tick(pos, every, clock, line).as_millis();
+        assert_eq!(ms(10_100, true, None), 400);
+        assert_eq!((ms(10_900, true, None), ms(10_900, false, None)), (103, 400));
+        assert_eq!((ms(10_100, true, Some(10_300)), ms(10_100, false, Some(12_000))), (203, 400));
+        assert_eq!(ms(10_100, false, Some(9_000)), 20, "one that's late: right away");
     }
 }
