@@ -54,7 +54,8 @@ fn search_for(c: &mut Ctx, q: &str) {
 fn open_artist(c: &mut Ctx, name: &str, id: &str) {
     if !id.is_empty() {
         let id = crate::core::model::split_uri(id).filter(|(k, _)| *k == "artist").map_or(id, |(_, i)| i);
-        return c.navigate(Page::Artist(id.to_string()), true);
+        c.navigate(Page::Artist(id.to_string()), true);
+        return pages::known(c, name, None);
     }
     let name = name.split(", ").next().unwrap_or("").trim().to_string();
     if name.is_empty() {
@@ -105,7 +106,11 @@ pub(crate) fn wire(ui: &AppWindow) {
             if card.id.is_empty() && card.list.starts_with("wrapped:") {
                 return search_for(c, &card.title);
             }
-            pages::open_card(c, &card.kind, &card.id)
+            let nav = c.nav_gen;
+            pages::open_card(c, &card.kind, &card.id);
+            if c.nav_gen != nav {
+                pages::known(c, &card.title, card.has_image.then_some(card.image.clone()));
+            }
         })
     });
     s.on_play_card(|card| {
@@ -365,13 +370,18 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_open_np_album(|| {
         on(move |c| {
             let np = c.np.clone();
-            if crate::core::youtube::is_streamed(&np.album_uri) {
-                c.navigate(Page::Album(np.album_uri), true);
+            let page = if crate::core::youtube::is_streamed(&np.album_uri) {
+                Page::Album(np.album_uri)
             } else if let Some(("album", id)) = crate::core::model::split_uri(&np.album_uri) {
-                c.navigate(Page::Album(id.to_string()), true);
+                Page::Album(id.to_string())
             } else if np.source == Source::Local && !np.album_uri.is_empty() {
-                c.navigate(Page::LocalAlbum(np.album_uri), true);
-            }
+                Page::LocalAlbum(np.album_uri)
+            } else {
+                return;
+            };
+            c.navigate(page, true);
+            let art = c.ui().filter(|ui| ui.global::<State>().get_np_has_art()).map(|ui| ui.global::<State>().get_np_art());
+            pages::known(c, &np.album, art);
         });
     });
     s.on_open_np_artist(|| {
@@ -379,9 +389,6 @@ pub(crate) fn wire(ui: &AppWindow) {
             let (uri, name) = (c.np.artist_uri.clone(), if c.np.main_artist.is_empty() { c.np.artist.clone() } else { c.np.main_artist.clone() });
             // (A YouTube Music artist's page takes its whole uri.)
             let id = if crate::core::youtube::is_streamed(&uri) || uri.starts_with("spotify:artist:") { uri } else { String::new() };
-            if crate::core::youtube::is_streamed(&id) {
-                return c.navigate(Page::Artist(id), true);
-            }
             open_artist(c, &name, &id);
         });
     });
@@ -1736,11 +1743,9 @@ fn menu_pick(c: &mut Ctx, id: &str) {
         }
         "queue-remove" => c.svc.player.local_remove(idx),
         "album" => {
-            if t.is_local() {
-                c.navigate(Page::LocalAlbum(t.album_id.clone()), true);
-            } else {
-                c.navigate(Page::Album(t.album_id.clone()), true);
-            }
+            let art = song_head(c, &list, idx, &t, None).image;
+            c.navigate(if t.is_local() { Page::LocalAlbum(t.album_id.clone()) } else { Page::Album(t.album_id.clone()) }, true);
+            pages::known(c, &t.album, art);
         }
         "artist" => {
             let (name, id) = t.artists.first().cloned().unwrap_or_else(|| (t.artist_names(), String::new()));

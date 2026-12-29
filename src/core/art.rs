@@ -424,6 +424,11 @@ fn from_hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
     [((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8]
 }
 
+/// The palette of a picture that's shown already (RGBA).
+pub fn palette_of(rgba: &[u8], width: u32, height: u32) -> Palette {
+    palette(&RgbaImage::from_raw(width, height, rgba.to_vec()).map(|i| tiny(&DynamicImage::ImageRgba8(i))).unwrap_or_default())
+}
+
 /// Accent = most saturated reasonably bright pixel (normalised to a
 /// readable brightness); base = average colour pushed dark.
 pub fn palette(img: &RgbaImage) -> Palette {

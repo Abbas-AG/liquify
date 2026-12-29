@@ -1041,7 +1041,7 @@ export component PhoneDetail inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if State.d-meta != "" && !root.empty: Text { height: 20px; text: State.d-meta; font-size: 13px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+            if (State.d-meta != "" || (State.loading && State.d-kind != "Artist")) && !root.empty: Text { height: 20px; text: State.d-meta; font-size: 13px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
             Rectangle { height: 16px; }
             if root.empty: Text { text: State.d-can-rename ? "No songs yet. Open any song's menu\nand choose “Add to playlist”." : "No songs here."; font-size: 15px; color: Theme.text-2; horizontal-alignment: center; }
             if !root.empty: HorizontalLayout {

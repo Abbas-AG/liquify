@@ -1322,13 +1322,33 @@ fn header_art(c: &mut Ctx, art: Art) {
             let s = ui.global::<State>();
             s.set_d_image(super::to_image(&img));
             s.set_d_has_image(true);
-            let [r, g, b] = palette.accent;
-            s.set_d_tint(slint::Color::from_rgb_u8(r, g, b).darker(0.35));
-            s.set_d_glow(slint::Color::from_rgb_u8(r, g, b).brighter(0.15));
+            tint(&s, palette);
         },
     );
 }
 
+fn tint(s: &State, palette: crate::core::art::Palette) {
+    let [r, g, b] = palette.accent;
+    s.set_d_tint(slint::Color::from_rgb_u8(r, g, b).darker(0.35));
+    s.set_d_glow(slint::Color::from_rgb_u8(r, g, b).brighter(0.15));
+}
+
+/// What's known of the page just opened, from the card or the song it was opened with: its
+/// name, picture and colour are there at once, and what its service says goes over them.
+pub(crate) fn known(c: &Ctx, title: &str, image: Option<slint::Image>) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    if s.get_d_title().is_empty() {
+        s.set_d_title(ss(title));
+    }
+    if let Some(image) = image.filter(|_| !s.get_d_has_image()) {
+        if let Some(p) = image.to_rgba8() {
+            tint(&s, crate::core::art::palette_of(p.as_bytes(), p.width(), p.height()));
+        }
+        s.set_d_image(image);
+        s.set_d_has_image(true);
+    }
+}
 
 /// A YouTube Music album, playlist or artist (`uri`: ytmusic:<kind>:<id>). Its songs play
 /// on Liquify's own queue.
