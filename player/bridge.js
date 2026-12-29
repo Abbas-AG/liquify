@@ -83,6 +83,7 @@
     HTMLMediaElement.prototype.play = function () {
       R.media.delete(this);
       R.media.add(this);
+      if (!this.__liquifyAlone) { this.__liquifyAlone = true; this.addEventListener("timeupdate", () => R.endAlone && R.endAlone(this)); }
       for (const el of R.media) {
         if (R.media.size <= 4) break;
         if (el === this || !(el.paused || el.ended)) continue;
@@ -314,6 +315,19 @@
     return null;
   };
 
+  // The track playing, by its ID: as the player's own interface says (it can have another title
+  // there than in the list it was picked from), else as the page's list shows it. Only while
+  // both speak of the same song: one can be a moment ahead of the other.
+  let apiAskedAt = 0;
+  const trackUri = () => {
+    if (!playerApi && Date.now() - apiAskedAt > 5000) { apiAskedAt = Date.now(); findPlayerApi(); }
+    try {
+      const i = playerApi && playerApi.getState().item;
+      if (i && /^spotify:track:[A-Za-z0-9]{22}$/.test(i.uri) && ms && ms.metadata && i.name === ms.metadata.title) return i.uri;
+    } catch (e) {}
+    return playingRowUri();
+  };
+
   const clock = (t) => {
     const parts = (t || "").trim().split(":").map(Number);
     if (parts.length < 2 || parts.some(isNaN)) return null;
@@ -497,6 +511,20 @@
     return true;
   };
 
+  // A song played alone is paused right before its end: Spotify would go on with a song of its
+  // own choice, and its first notes were heard before Liquify's next one.
+  let aloneTimer = null;
+  R.endAlone = (el) => {
+    const left = () => el.duration - el.currentTime;
+    if (!R.alone || aloneTimer || el.paused || el.muted || !(el.duration > 10) || left() > 0.7 || !R.alone.includes(trackUri() || R.alone[0])) return;
+    aloneTimer = setTimeout(() => {
+      aloneTimer = null;
+      if (!R.alone || el.paused || left() > 0.4) return;   // sought back, or another start
+      R.act("pause");
+      report();
+    }, Math.max(0, left() * 1000 - 150));
+  };
+
   // Open a page inside the single-page app (no reload; playback continues),
   // then start it: at row `index` (0-based) when given, else with the
   // page's play button. Survives a full reload via sessionStorage.
@@ -558,7 +586,10 @@
     return true;
   };
 
-  R.openAndPlay = (path, play, index, uri, linked) => {
+  // `alone`: Liquify plays what comes after this song, not Spotify (see `endAlone`); left out,
+  // it's the same start once more.
+  R.openAndPlay = (path, play, index, uri, linked, alone) => {
+    if (play && alone !== undefined) R.alone = alone ? [uri || "spotify:track:" + path.slice("/track/".length)].concat(linked || []) : null;
     // A page opened ahead of time (Liquify shows that list, so a click in
     // it starts at once) never replaces a start or a search under way.
     if (!play && ((R.pending && R.pending.play) || R.searching)) return;
@@ -1216,7 +1247,8 @@
   const SG = { el: null, t: 0, since: 0, nudged: false };
   const stallGuard = (pb, isAd) => {
     const t = Date.now();
-    const el = [...R.media].reverse().find((e) => !e.paused && !e.ended);
+    // (Not the page's own silent clip, which stands still at its end.)
+    const el = [...R.media].reverse().find((e) => !e.paused && !e.ended && !e.muted);
     if (pb !== "playing" || isAd || R.userPaused || R.pending || R.searching || !el || el.seeking || !navigator.onLine) { SG.el = null; return; }
     if (el !== SG.el || Math.abs(el.currentTime - SG.t) > 0.05) { Object.assign(SG, { el, t: el.currentTime, since: t, nudged: false }); return; }
     const still = t - SG.since;
@@ -1418,7 +1450,7 @@
       ad: adNow(np),
       album_uri: np && np.album,
       artist_uris: np ? np.artists : [],
-      track_uri: playingRowUri(),
+      track_uri: trackUri(),
       controls: { next: enabled("control-button-skip-forward"), prev: enabled("control-button-skip-back"), seek: !!$('[data-testid="playback-progressbar"] input[type="range"]:not([disabled])') },
       pos: null,
       actions: Object.keys(R.handlers).filter((k) => R.handlers[k]),

@@ -699,7 +699,7 @@ public final class WebPlayerHost {
                 if (c.optBoolean("show")) setActive(true);
                 js("window.__liquify && window.__liquify.openAndPlay('" + path + "', " + play + ", "
                         + (index >= 0 ? Integer.toString(index) : "null") + ", " + (uri.isEmpty() ? "null" : "'" + uri + "'")
-                        + ", [" + linked + "])");
+                        + ", [" + linked + "], " + c.optBoolean("alone") + ")");
                 break;
             }
             case "resume": {

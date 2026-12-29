@@ -864,6 +864,11 @@ impl Engine {
         self.inner.lock().status.backend == "webplayer"
     }
 
+    #[cfg(test)]
+    pub fn pretend_webplayer(&self) {
+        self.inner.lock().status.backend = "webplayer".into();
+    }
+
     /// Connect using a fresh OAuth access token (after login) or the stored
     /// reusable credentials (normal startup). `tier_hint` comes from the Web API
     /// when Spotify reports it; otherwise the last known plan is used, and

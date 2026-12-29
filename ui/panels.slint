@@ -152,7 +152,7 @@ export component QueuePanel inherits Rectangle {
             padding-right: root.side;
             spacing: 8px;
             Text { text: "Up next"; color: Theme.text; font-size: 19px; font-weight: 750; font-family: Theme.display-font; horizontal-stretch: 1; vertical-alignment: center; }
-            if State.queue-rows.length > 0 && State.np-full-control: ActionButton { text: "Clear"; height: 34px; clicked => { State.queue-clear(); } }
+            if State.queue-rows.length > 0 && State.queue-own: ActionButton { text: "Clear"; height: 34px; clicked => { State.queue-clear(); } }
         }
         if State.queue-note != "": HorizontalLayout { padding-left: root.side; padding-right: root.side; Text { text: State.queue-note; color: Theme.text-3; font-size: 13px; wrap: word-wrap; } }
         list := Flickable {

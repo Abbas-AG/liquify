@@ -586,8 +586,8 @@ int main(int argc, char **argv) {
       // A list opened ahead of time (Liquify shows it) is left for the light
       // page again later, like one that was started.
       if (g_restTimer) { if (!play && !c.value("show").toBool()) g_restTimer->start(restMs()); else g_restTimer->stop(); }
-      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5])")
-                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(",")));
+      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5], %6)")
+                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(","), c.value("alone").toBool() ? "true" : "false"));
       if (c.value("show").toBool()) { win.show(); win.raise(); win.activateWindow(); emitLine({{"type", "window"}, {"visible", true}}); }
     }
     else if (cmd == "resume") {

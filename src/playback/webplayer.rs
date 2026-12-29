@@ -352,6 +352,14 @@ struct Inner {
     next_search: i64,
 }
 
+impl Inner {
+    /// The song in the page's last report, by its ID in the list Liquify started.
+    fn playing_uri(&mut self) -> String {
+        let page = self.last_state["track_uri"].as_str().map(|u| self.relinked.get(u).cloned().unwrap_or_else(|| u.to_string()));
+        resolve_track(&self.context, &mut self.ctx_pos, page.as_deref(), self.last_state["meta"]["title"].as_str())
+    }
+}
+
 /// Start a child process from one thread that lives as long as Liquify.
 ///
 /// PR_SET_PDEATHSIG fires when the *thread* that started the child exits,
@@ -579,9 +587,7 @@ impl WebPlayer {
                         i.controls_ready = ready;
                         log::info!("Spotify's player controls {}", if ready { "ready" } else { "gone (nothing loaded in it)" });
                     }
-                    let page_uri = v["track_uri"].as_str().map(|u| i.relinked.get(u).cloned().unwrap_or_else(|| u.to_string()));
-                    let uri = resolve_track(&mut i.context, &mut i.ctx_pos, page_uri.as_deref(), v["meta"]["title"].as_str());
-                    (i.volume, uri)
+                    (i.volume, i.playing_uri())
                 };
                 emit(state_to_playback(v, vol, &uri));
             }
@@ -772,6 +778,9 @@ impl WebPlayer {
                 if let Some(l) = cmd["offset_linked"].as_array() {
                     msg["linked"] = json!(l.iter().filter_map(|u| u.as_str()).filter(|u| u.starts_with("spotify:track:")).take(8).collect::<Vec<_>>());
                 }
+                if cmd["alone"] == true {
+                    msg["alone"] = json!(true);
+                }
                 self.write(msg)
             }
             "pause" => media("pause"),
@@ -780,7 +789,7 @@ impl WebPlayer {
             "seek" => self.write(json!({"cmd": "media", "action": "seekto", "seekTime": cmd["position_ms"].as_f64().unwrap_or(0.0) / 1000.0})),
             "set_volume" => self.set_volume(cmd["volume"].as_u64().unwrap_or(100).min(100) as u8),
             "get_state" => {
-                let (st, vol, uri) = self.inner.lock().as_ref().map(|i| (i.last_state.clone(), i.volume, i.context.get(i.ctx_pos).map(|c| c.0.clone()).unwrap_or_default())).unwrap_or((Value::Null, 100, String::new()));
+                let (st, vol, uri) = self.inner.lock().as_mut().map(|i| (i.last_state.clone(), i.volume, i.playing_uri())).unwrap_or((Value::Null, 100, String::new()));
                 if !st.is_null() {
                     (self.emit)(state_to_playback(&st, vol, &uri));
                 }
@@ -1043,20 +1052,20 @@ fn normalize(t: &str) -> String {
     t.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect()
 }
 
-/// The URI of the track playing: the page's own answer when it has one,
-/// else the next entry of the started list with the same title (the web
-/// player plays the list in order unless Spotify inserts something).
-/// Keeps `pos` at the matched entry; "" when nothing matches.
-pub fn resolve_track(context: &mut [(String, String)], pos: &mut usize, page_uri: Option<&str>, title: Option<&str>) -> String {
-    if let Some(u) = page_uri.filter(|u| u.starts_with("spotify:track:")) {
-        if let Some(i) = context.iter().position(|(c, _)| c == u) {
-            // The nearest copy to where playback was (duplicates).
-            let near = context.iter().enumerate().filter(|(_, (c, _))| c == u).min_by_key(|(j, _)| j.abs_diff(*pos)).map(|(j, _)| j).unwrap_or(i);
-            *pos = near;
-        }
-        return u.to_string();
+/// The URI of the track playing: the page's own answer when the started list has it, else the
+/// next entry of that list with the same title (the web player plays the list in order unless
+/// Spotify inserts something; it can name a song by an ID the list doesn't know), else the
+/// page's answer (its own picks after the list). Keeps `pos` at the matched entry; "" when
+/// nothing matches.
+fn resolve_track(context: &[(String, String)], pos: &mut usize, page_uri: Option<&str>, title: Option<&str>) -> String {
+    let page_uri = page_uri.filter(|u| u.starts_with("spotify:track:"));
+    // (The nearest copy to where playback was, when it's in the list twice.)
+    if let Some(j) = page_uri.and_then(|u| (0..context.len()).filter(|&j| context[j].0 == u).min_by_key(|j| j.abs_diff(*pos))) {
+        *pos = j;
+        return context[j].0.clone();
     }
-    let Some(t) = title.map(normalize).filter(|t| !t.is_empty()) else { return String::new() };
+    let unlisted = || page_uri.unwrap_or("").to_string();
+    let Some(t) = title.map(normalize).filter(|t| !t.is_empty()) else { return unlisted() };
     if context.get(*pos).is_some_and(|(_, ct)| *ct == t) {
         return context[*pos].0.clone();
     }
@@ -1067,7 +1076,7 @@ pub fn resolve_track(context: &mut [(String, String)], pos: &mut usize, page_uri
             *pos = j;
             context[j].0.clone()
         }
-        None => String::new(),
+        None => unlisted(),
     }
 }
 
@@ -1080,8 +1089,10 @@ fn resume_from(st: &Value, last_start: Option<&Value>, context: &[(String, Strin
     }
     let pos = st["pos"]["position"].as_f64().unwrap_or(0.0);
     // The song's place in the list Liquify last started, while the song
-    // playing is one of that list's.
-    let in_list = context.get(ctx_pos).filter(|(_, t)| *t == normalize(title)).map(|(u, _)| u.clone());
+    // playing is one of that list's (by its ID, or its name).
+    let own = |u: &str| relinked.get(u).cloned().unwrap_or_else(|| u.to_string());
+    let page = st["track_uri"].as_str().map(own);
+    let in_list = context.get(ctx_pos).filter(|(u, t)| *t == normalize(title) || page.as_ref() == Some(u)).map(|(u, _)| u.clone());
     let (path, index, uri) = match (last_start, in_list) {
         (Some(s), Some(u)) if s["cmd"] == "open" && s["index"].is_u64() => (s["path"].as_str().map(str::to_string), Some(ctx_pos as u64), Some(u)),
         // Resumed before and not moved on since: the same place.
@@ -1236,17 +1247,21 @@ mod tests {
     fn names_the_track_playing() {
         let mut ctx: Vec<(String, String)> = [("a", "Song A"), ("b", "Song B"), ("c", "Song C"), ("b2", "Song B")].iter().map(|(u, t)| (format!("spotify:track:{u}"), normalize(t))).collect();
         let mut pos = 0;
-        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Song A")), "spotify:track:a");
+        assert_eq!(resolve_track(&ctx, &mut pos, None, Some("Song A")), "spotify:track:a");
         // next → B (forward search), then C
-        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("song b")), "spotify:track:b");
+        assert_eq!(resolve_track(&ctx, &mut pos, None, Some("song b")), "spotify:track:b");
         assert_eq!(pos, 1);
-        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Song C")), "spotify:track:c");
+        assert_eq!(resolve_track(&ctx, &mut pos, None, Some("Song C")), "spotify:track:c");
         // a repeated title later in the list is the next one, not the first
-        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Song B")), "spotify:track:b2");
+        assert_eq!(resolve_track(&ctx, &mut pos, None, Some("Song B")), "spotify:track:b2");
         // the page's own answer wins; unknown titles give nothing
-        assert_eq!(resolve_track(&mut ctx, &mut pos, Some("spotify:track:a"), Some("x")), "spotify:track:a");
+        assert_eq!(resolve_track(&ctx, &mut pos, Some("spotify:track:a"), Some("x")), "spotify:track:a");
         assert_eq!(pos, 0);
-        assert_eq!(resolve_track(&mut ctx, &mut pos, None, Some("Something else")), "");
+        assert_eq!(resolve_track(&ctx, &mut pos, None, Some("Something else")), "");
+        // Its own pick after the list has an ID too; a song of the list under an ID the list
+        // doesn't know is found by its name.
+        assert_eq!(resolve_track(&ctx, &mut pos, Some("spotify:track:other"), Some("Something else")), "spotify:track:other");
+        assert_eq!((resolve_track(&ctx, &mut pos, Some("spotify:track:relinked"), Some("Song B")), pos), ("spotify:track:b".into(), 1));
     }
 
     #[test]

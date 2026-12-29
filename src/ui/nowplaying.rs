@@ -213,7 +213,7 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
         Repeat::All => "all",
         Repeat::One => "one",
     }));
-    s.set_np_full_control(np.full_control);
+    s.set_queue_own(np.own_queue);
     s.set_np_ad(np.ad);
     s.set_np_can_next(np.can_next);
     s.set_np_can_prev(np.can_prev);
@@ -744,20 +744,20 @@ pub(crate) fn load_queue(c: &mut Ctx) {
     if s.get_menu_open() && c.menu_target.as_ref().is_some_and(|(l, _)| l == "queue") {
         s.set_menu_open(false);
     }
-    match c.np.source {
+    match c.np.queue_source() {
         Source::Local | Source::None => {
             let marked = c.svc.player.local_upcoming_marked(200);
             c.queue_picks = marked.iter().filter(|(_, p)| *p).map(|(t, _)| t.target().to_string()).collect();
             let mut up: Vec<_> = marked.into_iter().map(|(t, _)| t).collect();
             // A song from YouTube Music in place of a Spotify one: its list goes on after it.
             let spotify_after = up.is_empty() && {
-                up = c.svc.player.stand_in_upcoming(200);
+                up = c.svc.player.list_upcoming(200);
                 !up.is_empty()
             };
             s.set_queue_can_move(!spotify_after && up.len() > 1);
             let youtube = crate::core::youtube::is_streamed(&c.np.target) || c.np.target.starts_with("spotify:");
             s.set_queue_note(ss(if spotify_after {
-                "Playing from YouTube Music · then on Spotify, from your list"
+                "After this one, your list goes on with Spotify"
             } else if up.is_empty() && youtube {
                 if crate::core::soundcloud::is_soundcloud(&c.np.target) { "SoundCloud's radio goes on after this song." } else { "YouTube Music's radio goes on after this song." }
             } else if up.is_empty() {
@@ -774,7 +774,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
         Source::Spotify => {
             // What Spotify plays next: the rest of the list it was started from (ads and
             // Spotify's own picks can come in between). Known here, so no Web API call.
-            let up = c.svc.player.web_upcoming(200);
+            let up = c.svc.player.list_upcoming(200);
             s.set_queue_can_move(false);
             s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else { "Next from the list you started" }));
             let m = c.set_rows("queue", up, None);
@@ -784,9 +784,9 @@ pub(crate) fn load_queue(c: &mut Ctx) {
         // A song from YouTube Music (Spotify keeps it from this country): the list it was
         // in goes on after it, on Spotify.
         Source::YouTube => {
-            let up = c.svc.player.stand_in_upcoming(200);
+            let up = c.svc.player.list_upcoming(200);
             s.set_queue_can_move(false);
-            s.set_queue_note(ss(if up.is_empty() { "Playing from YouTube Music" } else { "Playing from YouTube Music · then on Spotify, from your list" }));
+            s.set_queue_note(ss(if up.is_empty() { "Playing from YouTube Music" } else { "After this one, your list goes on with Spotify" }));
             let m = c.set_rows("queue", up, None);
             s.set_queue_rows(m);
             c.load_liked_flags("queue", None);

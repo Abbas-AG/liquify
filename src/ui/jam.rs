@@ -597,7 +597,7 @@ fn host_tick(c: &mut Ctx) {
         playable: true,
         ..Default::default()
     });
-    let mut next = if track.is_some() { upcoming(p, np.source) } else { vec![] };
+    let mut next = if track.is_some() { upcoming(p) } else { vec![] };
     next.truncate(NEXT);
     let (pos, _) = heard(&np);
     let songs: Vec<Track> = track.iter().chain(&next).cloned().collect();
@@ -633,15 +633,9 @@ fn host_tick(c: &mut Ctx) {
     show_songs(c, songs, by);
 }
 
-fn upcoming(p: &Player, source: Source) -> Vec<Track> {
-    match source {
-        Source::Spotify => p.web_upcoming(NEXT),
-        Source::YouTube => p.stand_in_upcoming(NEXT),
-        _ => {
-            let up: Vec<Track> = p.local_upcoming_marked(NEXT).into_iter().map(|(t, _)| t).collect();
-            if up.is_empty() { p.stand_in_upcoming(NEXT) } else { up }
-        }
-    }
+fn upcoming(p: &Player) -> Vec<Track> {
+    let up: Vec<Track> = p.local_upcoming_marked(NEXT).into_iter().map(|(t, _)| t).collect();
+    if !up.is_empty() && p.now().queue_source() == Source::Local { up } else { p.list_upcoming(NEXT) }
 }
 
 /// A listening guest's side: whatever keeps this player beside the host's.

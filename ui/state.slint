@@ -284,7 +284,6 @@ export global State {
     in property <bool> np-can-like;
     in property <int> np-places;            // as Row's
     in property <bool> np-like-waiting;
-    in property <bool> np-full-control: true;
     // Spotify Free: an ad is playing; and the controls Spotify allows now.
     in property <bool> np-ad;
     in property <bool> np-can-next: true;
@@ -358,7 +357,8 @@ export global State {
     in-out property <string> np-panel;      // "" | queue | lyrics
     in property <[Row]> queue-rows;
     in property <string> queue-note;
-    in property <bool> queue-can-move;   // the queue is Liquify's own: its songs can be dragged
+    in property <bool> queue-own;        // the queue is Liquify's own: it can be cleared
+    in property <bool> queue-can-move;   // … and its songs can be dragged
     in property <[LyricLine]> lyrics;
     in property <int> lyric-index: -1;
     in property <string> lyrics-status;

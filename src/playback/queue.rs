@@ -130,12 +130,6 @@ impl Queue {
         &self.items[..self.items.len() - self.picks]
     }
 
-    /// Where `uri` is in the list: the copy playing, when the list has it twice.
-    pub fn place_of(&self, uri: &str) -> Option<usize> {
-        let now = self.order.get(self.pos).copied();
-        now.filter(|&i| self.list().get(i).is_some_and(|t| t.uri == uri)).or_else(|| self.list().iter().position(|t| t.uri == uri))
-    }
-
     /// The queued songs (the one playing first), and where in the list they play.
     pub fn queued(&self) -> (usize, Vec<Track>) {
         let at = self.order.get(self.pos).map_or(0, |i| i + 1).min(self.list().len());
@@ -420,15 +414,6 @@ mod tests {
     }
     fn title(t: Option<&Track>) -> String {
         t.map(|t| t.title.clone()).unwrap_or_else(|| "-".into())
-    }
-
-    #[test]
-    fn a_song_twice_in_the_list_is_the_copy_playing() {
-        let mut list = tracks(4);
-        list.iter_mut().zip(["a", "b", "a", "c"]).for_each(|(t, u)| t.uri = u.into());
-        let mut q = Queue::default();
-        q.set(list, 2);
-        assert_eq!([q.place_of("a"), q.place_of("b"), q.place_of("x")], [Some(2), Some(1), None]);
     }
 
     #[test]

@@ -463,20 +463,34 @@ component Notes inherits Rectangle {
     property <float> k: State.toast-visible ? 1 : 0;
     animate k { duration: Motion.full ? 280ms : 0ms; easing: cubic-bezier(0.25, 1, 0.5, 1); }
     if root.k > 0.01: Rectangle {
+        // (A long text beside a button was a narrow column: the button goes under it then.)
+        property <bool> under: act.visible && words.preferred-width > self.width - act.width - 100px;
         x: 14px;
         width: parent.width - 28px;
-        height: max(50px, words.preferred-height + 24px);
+        height: max(50px, words.preferred-height + 24px) + (self.under ? act.height + 4px : 0px);
         y: root.over ? State.safe-top + 8px - (1 - root.k) * (self.height + State.safe-top + 16px) : root.dock-y - 10px - self.height + (1 - root.k) * (parent.height - root.dock-y + self.height + 20px);
         NoteFace { }
-        Rectangle { x: 17px; width: 7px; height: 7px; border-radius: 3.5px; background: State.toast-error ? Theme.danger : Theme.accent; }
-        words := Text { x: 36px; width: act.x - self.x - 8px; text: State.toast; color: Skin.glass ? Theme.text : Theme.note-ink; font-size: 14px; wrap: word-wrap; vertical-alignment: center; }
-        act := HorizontalLayout {
-            x: parent.width - self.width - 6px;
+        Rectangle { x: 17px; y: parent.under ? 18px : (parent.height - self.height) / 2; width: 7px; height: 7px; border-radius: 3.5px; background: State.toast-error ? Theme.danger : Theme.accent; }
+        words := Text {
+            x: 36px;
             y: 0;
+            width: (parent.under || !act.visible ? close.x : act.x) - self.x - 8px;
+            height: parent.height - (parent.under ? act.height + 4px : 0px);
+            text: State.toast; color: Skin.glass ? Theme.text : Theme.note-ink; font-size: 14px; wrap: word-wrap; vertical-alignment: center;
+        }
+        act := ActionButton {
+            visible: State.toast-action != "";
+            x: parent.under ? words.x : close.x - self.width;
+            y: parent.under ? parent.height - self.height - 14px : (parent.height - self.height) / 2;
             width: self.preferred-width;
-            height: parent.height;
-            if State.toast-action != "": VerticalLayout { alignment: center; ActionButton { text: State.toast-action; primary: true; clicked => { State.toast-act(); } } }
-            VerticalLayout { alignment: center; RoundIcon { label: "Close"; icon: Icons.close; size: 13px; tint: Skin.glass ? Theme.text-2 : Theme.note-ink; clicked => { State.dismiss-toast(); } } }
+            text: State.toast-action; primary: true;
+            clicked => { State.toast-act(); }
+        }
+        close := RoundIcon {
+            x: parent.width - self.width - 6px;
+            y: parent.under ? 3px : (parent.height - self.height) / 2;
+            label: "Close"; icon: Icons.close; size: 13px; tint: Skin.glass ? Theme.text-2 : Theme.note-ink;
+            clicked => { State.dismiss-toast(); }
         }
     }
     // The network, and what's downloading: a line each above it.

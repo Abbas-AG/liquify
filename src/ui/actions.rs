@@ -403,11 +403,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_lyric_seek(|ms| on(move |c| seek_to(c, ms.max(0) as u64)));
     s.on_queue_play(|i| {
         on(move |c| {
-            if c.np.source == Source::Local {
-                c.svc.player.local_jump(i as usize);
-            } else if let Some(t) = c.rows("queue").and_then(|(r, _)| r.get(i as usize)).cloned() {
-                player_cmd!(c, |p| p.play_list(vec![t], 0, None));
-            }
+            play_queued(c, i.max(0) as usize);
         });
     });
     s.on_queue_remove(|i| on(move |c| c.svc.player.local_remove(i as usize)));
@@ -847,14 +843,20 @@ pub(crate) fn play_row(c: &mut Ctx, list: &str, idx: usize) {
         remember_current_search(c);
     }
     if list == "queue" {
-        if c.np.source == Source::Local {
-            c.svc.player.local_jump(idx);
-        }
-        return;
+        return play_queued(c, idx);
     }
     let Some((items, idx, ctx)) = c.in_order(list, idx) else { return };
     // (A song Spotify keeps from this country plays from elsewhere: Player::play_index.)
     player_cmd!(c, |p| p.play_index(items, idx, ctx));
+}
+
+/// The `i`-th song of the queue shown plays now, and what's after it follows.
+fn play_queued(c: &mut Ctx, i: usize) {
+    if c.np.own_queue {
+        c.svc.player.local_jump(i);
+    } else {
+        player_cmd!(c, |p| p.list_jump(i));
+    }
 }
 
 /// YouTube Music's search for `t` (the listener's own YouTube Music, in its app or site).
@@ -1496,7 +1498,7 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
             e.push(menu_entry("next", "Play next", ic.get_next(), false));
         }
         e.push(menu_entry("queue", "Add to queue", ic.get_queue(), false));
-    } else if c.np.source == Source::Local {
+    } else if c.np.own_queue {
         if idx > 0 {
             e.push(menu_entry("next", "Play next", ic.get_next(), false));
         }
