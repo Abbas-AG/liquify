@@ -569,7 +569,7 @@ export global Skin {
     out property <bool> docked: room.full;
     // Room under every page: its area ends above the player, or runs beneath it.
     out property <bool> clear: !glass;
-    out property <length> foot: clear ? 28px : State.phone ? State.safe-bottom + 190px : bar-h + gap + 24px;
+    out property <length> foot: clear ? 28px : bar-h + gap + 24px;
     // Words that lie straight on the full player's scene.
     out property <color> stage-ink: scene == Face.gloss || scene == Face.wood ? #f6e7cb : scene == Face.hills ? #ffffff : tone.text;
     // Every letter of a title is as wide as an m.

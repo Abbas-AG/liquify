@@ -502,7 +502,9 @@ fn a_shelfs_songs_go_by_a_column_at_a_time() {
     ui.window().set_size(slint::LogicalSize::new(400.0, 860.0));
     let rows: Vec<UiRow> = (0..12).map(|i| UiRow { title: format!("Song {i}").into(), list: "home:yt0".into(), index: i, ..Default::default() }).collect();
     let shelf = Section { over: "Because you played".into(), title: "One".into(), style: "rows".into(), rows: ModelRc::new(VecModel::from(rows)), ..Default::default() };
-    s.set_home_sections(ModelRc::new(VecModel::from(vec![shelf])));
+    // (More shelves under it: the page scrolls too, up and down.)
+    let more = |i: i32| Section { title: format!("Shelf {i}").into(), style: "cards".into(), ..Default::default() };
+    s.set_home_sections(ModelRc::new(VecModel::from(vec![shelf, more(1), more(2), more(3), more(4)])));
     s.set_page("home".into());
     settle();
     let place = |i: i32| {
@@ -520,10 +522,18 @@ fn a_shelfs_songs_go_by_a_column_at_a_time() {
         // (The last column ends at the screen's edge.)
         assert!((at - if first == 8 { 400.0 - w } else { 0.0 }).abs() < 0.6, "song {first} is at {at}");
     }
-    assert_eq!(taken(&log), Vec::<String>::new());
-    tap(&ui, 150.0, y + 90.0);
+    // More sideways than down is the shelf's, more down than sideways the page's.
+    swipe(&ui, (300.0, y + 100.0), (180.0, y + 60.0), 64);
     settle();
-    assert_eq!(taken(&log), ["play-row home:yt0 1"]);
+    assert_eq!((place(4).unwrap().0, place(4).unwrap().1), (0.0, y));
+    swipe(&ui, (300.0, y + 150.0), (270.0, y + 80.0), 800);
+    settle();
+    let up = place(4).unwrap();
+    assert!(up.0 == 0.0 && up.1 < y - 50.0, "the page went up, not the shelf aside: {up:?}");
+    assert_eq!(taken(&log), Vec::<String>::new());
+    tap(&ui, 150.0, up.1 + 90.0);
+    settle();
+    assert_eq!(taken(&log), ["play-row home:yt0 5"]);
 }
 
 /// Live bug (0.3.0, phone): YouTube Music's button kept the width of "Sign in" once it said

@@ -373,16 +373,6 @@ pub(crate) fn with<R>(f: impl FnOnce(&mut Ctx) -> R) -> Option<R> {
     })
 }
 
-/// TUNING (android.rs)
-#[cfg(target_os = "android")]
-pub(crate) fn set_lab(n: i32) {
-    on(move |c| {
-        if let Some(ui) = c.ui() {
-            ui.global::<State>().set_lab(n);
-        }
-    })
-}
-
 /// Where the open menu is.
 fn open_menu_rect(s: &State) -> interaction::Rect {
     let h = s.get_menu_entries().row_count() as f32 * interaction::MENU_ITEM_H + interaction::MENU_PAD;

@@ -1198,6 +1198,7 @@ impl WindowInner {
         let hover_position_after_drop =
             matches!(event, MouseEvent::Drop { .. }).then(|| event.position()).flatten();
         let accepted = dispatch_accepted | grab_accepted;
+        let moved_on = mouse_input_state.delayed_press_moved_on(&event).then(|| event.clone());
 
         if last_top_item != mouse_input_state.top_item_including_delayed() {
             self.click_state.reset();
@@ -1217,6 +1218,12 @@ impl WindowInner {
 
         let drag_action = mouse_input_state.drop_target_action();
         self.mouse_input_state.set(mouse_input_state);
+        // LIQUIFY-PATCH: what's inside the item that holds the press back gets it now, and this
+        // move with it. (A flick across a shelf was over before the page let the shelf know.)
+        if let Some(event) = moved_on {
+            self.process_delayed_event();
+            return self.process_mouse_input(event);
+        }
         self.set_image_overlay(&self.drag_image_overlay, self.drag_image_at_pointer());
         self.set_image_overlay(&self.cursor_image_overlay, self.software_cursor_at_pointer());
 

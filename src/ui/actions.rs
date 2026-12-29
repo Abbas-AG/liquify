@@ -1081,7 +1081,7 @@ pub(crate) fn seek_to(c: &mut Ctx, ms: u64) {
         return;
     }
     c.intents.want_seek(ms, Instant::now());
-    super::nowplaying::set_position(&s, ms);
+    super::nowplaying::set_position(c, &s, ms);
     player_cmd!(c, |p| p.seek(ms));
 }
 

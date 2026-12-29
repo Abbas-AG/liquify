@@ -1437,11 +1437,13 @@ impl FlickableData {
 
         // We should capture the mouse movement, if the flickable can move in this
         // axis, and the mouse has moved more than the threshold in this axis.
-        let should_capture_x = (content_width > flickable_width || flick.content_x() != zero)
-            && abs(mouse_delta.x_length()) > DISTANCE_THRESHOLD;
-        let should_capture_y = (content_height > flickable_height || flick.content_y() != zero)
-            && abs(mouse_delta.y_length()) > DISTANCE_THRESHOLD;
-        should_capture_x || should_capture_y
+        // LIQUIFY-PATCH: one that only goes up and down leaves a finger that goes more sideways
+        // to a shelf on it, and the other way round.
+        let (dx, dy) = (abs(mouse_delta.x_length()), abs(mouse_delta.y_length()));
+        let can_pan_x = content_width > flickable_width || flick.content_x() != zero;
+        let can_pan_y = content_height > flickable_height || flick.content_y() != zero;
+        (can_pan_x && dx > DISTANCE_THRESHOLD && (can_pan_y || dx >= dy))
+            || (can_pan_y && dy > DISTANCE_THRESHOLD && (can_pan_x || dy >= dx))
     }
 
     /// Whether the flickable has any content to pan in either direction, regardless of mouse movement.

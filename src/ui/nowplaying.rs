@@ -202,7 +202,8 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_album(ss(&np.album));
     s.set_np_quality(ss(&np.quality));
     s.set_np_duration_ms(np.duration_ms.min(i32::MAX as u64) as i32);
-    set_position(&s, c.intents.position(np.position_now(), playing, now));
+    let at = c.intents.position(np.position_now(), playing, now);
+    set_position(c, &s, at);
     s.set_volume(c.intents.volume(np.volume, now) as i32);
     s.set_shuffle(c.intents.shuffle(np.shuffle, now));
     s.set_smart_shuffle(c.intents.smart(np.smart, now));
@@ -321,11 +322,14 @@ pub(crate) fn retick(c: &mut Ctx) {
     super::visualizer::refresh(c);
 }
 
-/// The shown position: the bar's milliseconds, and the labels' seconds
-/// (which change, and redraw, once a second).
-pub(crate) fn set_position(s: &State, ms: u64) {
+/// The shown position: the bar's milliseconds, the labels' seconds (which change, and
+/// redraw, once a second), and the line of the lyrics that's sung there.
+pub(crate) fn set_position(c: &Ctx, s: &State, ms: u64) {
     s.set_np_position_ms(ms.min(i32::MAX as u64) as i32);
     s.set_np_position_s((ms / 1000).min(i32::MAX as u64) as i32);
+    if !c.lyrics.is_empty() && s.get_lyrics_synced() {
+        s.set_lyric_index(lyrics::current_line(&c.lyrics, ms + 250).map_or(-1, |i| i as i32));
+    }
 }
 
 /// Position ticks so far (LIQUIFY_FRAME_STATS=verbose compares them with frames).
@@ -344,13 +348,7 @@ fn tick() {
         let s = ui.global::<State>();
         let shown_playing = s.get_np_playing();
         let pos = c.intents.position(c.np.position_now(), shown_playing, std::time::Instant::now());
-        set_position(&s, pos);
-        if !c.lyrics.is_empty() && s.get_lyrics_synced() {
-            let idx = lyrics::current_line(&c.lyrics, pos + 250).map(|i| i as i32).unwrap_or(-1);
-            if s.get_lyric_index() != idx {
-                s.set_lyric_index(idx);
-            }
-        }
+        set_position(c, &s, pos);
         // Follows the bar in view (a resize, Now Playing opened).
         if shown_playing {
             schedule_next_tick(pos, current_interval(c, &ui));
@@ -668,10 +666,12 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
                     c.lyrics = lyrics::parse_lrc(l.synced.as_deref().unwrap_or(""));
                     s.set_lyrics_synced(true);
                     s.set_lyrics_rtl(super::lyrics_rtl(&c.lyrics));
+                    // (A song that stands still has no tick to find its line.)
+                    let at = c.intents.position(c.np.position_now(), s.get_np_playing(), std::time::Instant::now());
+                    set_position(c, &s, at);
                     s.set_lyrics(super::lyric_lines(&c.lyrics));
                     s.set_lyrics_status(ss(""));
                     retick(c);
-                    tick();
                 }
                 Ok(l) if l.plain.is_some() => {
                     c.lyrics = l.plain.unwrap_or_default().lines().map(|t| lyrics::Line { ms: 0, text: t.to_string() }).collect();

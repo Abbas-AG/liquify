@@ -1537,6 +1537,20 @@ impl MouseInputState {
         }
     }
 
+    /// LIQUIFY-PATCH: `event` moves a finger on from where it was put down, and the item that
+    /// holds its press back didn't want it.
+    pub(crate) fn delayed_press_moved_on(&self, event: &MouseEvent) -> bool {
+        let Some(DelayedPress { _timer: Some(_), original_event: press, .. }) = &self.delayed else {
+            return false;
+        };
+        let (MouseEvent::Moved { position, .. }, Some(from)) = (event, press.position()) else {
+            return false;
+        };
+        press.is_from_touch()
+            && press.touch_finger_id() == event.touch_finger_id()
+            && (*position - self.offset.to_vector() - from).length() > 8 as crate::Coord
+    }
+
     /// Returns true if there is a pending delayed event (e.g. from a Flickable)
     pub fn has_delayed_event(&self) -> bool {
         self.delayed.is_some()

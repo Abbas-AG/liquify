@@ -295,23 +295,42 @@ fn follow_now_playing(
         });
     });
     rt.spawn(async move {
-        let mut art_for: Option<Art> = None;
-        let mut art_path = String::new();
-        let mut art_n = 0u32;
+        // The newest cover that came: its number, whose it is, its file.
+        let (cover_tx, mut cover_rx) = tokio::sync::watch::channel((0u32, Art::None, String::new()));
+        let mut asked = Art::None;
+        let mut n = 0u32;
         let mut last: Option<MediaInfo> = None;
         let mut sent_at = std::time::Instant::now();
         loop {
             let np = np_rx.borrow_and_update().clone();
-            if art_for.as_ref() != Some(&np.art) {
-                art_for = Some(np.art.clone());
+            if asked != np.art {
+                asked = np.art.clone();
+                n += 1;
                 // A new name for new art: the session reloads the picture when the path changes.
-                art_n = art_n.wrapping_add(1);
-                let file = config::cache_dir().join(format!("media-art-{}", art_n % 2));
-                art_path = match art.bytes(&np.art).await {
-                    Ok(b) if std::fs::write(&file, &b).is_ok() => file.to_string_lossy().into_owned(),
-                    _ => String::new(),
-                };
+                let (n, file) = (n, config::cache_dir().join(format!("media-art-{}", n % 4)));
+                let (art, want, cover_tx) = (art.clone(), np.art.clone(), cover_tx.clone());
+                tokio::spawn(async move {
+                    if let Ok(b) = art.bytes(&want).await
+                        && tokio::fs::write(&file, &b).await.is_ok()
+                    {
+                        // (A slow one for a song long gone replaces no newer one.)
+                        cover_tx.send_if_modified(|c| {
+                            let newer = n > c.0;
+                            if newer {
+                                *c = (n, want, file.to_string_lossy().into_owned());
+                            }
+                            newer
+                        });
+                    }
+                });
+                // At hand, it comes with the song's name; from a slow network it follows.
+                let here = cover_rx.wait_for(|c| c.0 >= n);
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(150), here).await;
             }
+            let art_path = {
+                let c = cover_rx.borrow_and_update();
+                if c.1 == np.art { c.2.clone() } else { String::new() }
+            };
             let info = MediaInfo {
                 service: "io.github.abbas_ag.liquify.PlaybackService".into(),
                 title: np.title.clone(),
@@ -339,8 +358,9 @@ fn follow_now_playing(
                 sent_at = std::time::Instant::now();
                 let _ = slint::invoke_from_event_loop(move || i_slint_backend_android_activity::media_update(&info));
             }
-            if np_rx.changed().await.is_err() {
-                break;
+            tokio::select! {
+                song = np_rx.changed() => if song.is_err() { break },
+                _ = cover_rx.changed() => {}
             }
         }
     });
@@ -498,11 +518,6 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
     // (Another theme draws no glass; Reduce transparency none either.)
     let mut trial = settings.lite_glass.is_none() && !settings.reduce_transparency && settings.theme.is_empty();
     let mut gpu: Option<GpuTimer> = None;
-    if measure_gpu {
-        // TUNING: which parts aren't drawn (State.lab).
-        thread_local!(static LAB: slint::Timer = slint::Timer::default());
-        LAB.with(|t| t.start(slint::TimerMode::Repeated, std::time::Duration::from_millis(400), || crate::ui::set_lab(property("debug.liquify.lab").and_then(|v| v.trim().parse().ok()).unwrap_or(0))));
-    }
     let _ = window.window().set_rendering_notifier(move |state, api| {
         if (measure_gpu || trial)
             && matches!(state, slint::RenderingState::RenderingSetup)

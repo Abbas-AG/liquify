@@ -257,8 +257,8 @@ component Player inherits Rectangle {
     property <length> cy: root.from-y + (root.fy - root.from-y) * root.open;
     property <bool> settled: root.open > 0.999 && root.q < 0.001;
 
-    Backdrop { stage: true; visible: State.drawn(1); }
-    if State.drawn(2): BassLight { cx: parent.width / 2; cy: root.art-y + root.art / 2; size: root.art * 2.2; strength: 1.1; }
+    Backdrop { stage: true; }
+    BassLight { cx: parent.width / 2; cy: root.art-y + root.art / 2; size: root.art * 2.2; strength: 1.1; }
     // Anywhere on the page: sideways for the next song, down to close.
     CoverSwipe {
         height: root.panel ? root.top + 112px : root.bar-y;
@@ -339,7 +339,6 @@ component Player inherits Rectangle {
     }
 
     pbar := GlassSlider {
-        visible: State.drawn(32);
         x: root.side;
         y: root.bar-y;
         width: parent.width - 2 * root.side;
@@ -362,7 +361,7 @@ component Player inherits Rectangle {
         alignment: space-between;
         Mode { label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; on: State.shuffle; active: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
         StepKey { width: 64px; size: 32px; accessible-label: "Previous"; icon: Icons.prev; active: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
-        VerticalLayout { alignment: center; visible: State.drawn(16); PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
+        VerticalLayout { alignment: center; PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
         StepKey { width: 64px; size: 32px; accessible-label: "Next"; icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
         Mode { label: State.repeat == "one" ? "Repeat one" : State.repeat == "all" ? "Repeat (on)" : "Repeat"; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; on: State.repeat != "off"; active: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
     }
@@ -394,8 +393,7 @@ component Player inherits Rectangle {
         drift: 0px;
         // (Concentric with the dock's corner, then the large cover's own.)
         radius: !Skin.glass ? min(Skin.r-art, root.cs * 0.12) : 11px * (1 - root.open) + root.open * (22px * (1 - root.q) + 10px * root.q);
-        shade: !State.drawn(4) ? 0px : Skin.glass ? 44px * root.open * (1 - root.q) : 14px;
-        visible: State.drawn(8);
+        shade: Skin.glass ? 44px * root.open * (1 - root.q) : 14px;
     }
     if Skin.meter == Face.hills && root.settled && rail.resting && State.np-active: Rectangle {
         x: root.fx; y: root.fy; width: root.fs; height: root.fs;
