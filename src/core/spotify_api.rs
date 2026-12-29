@@ -172,6 +172,9 @@ const MAX_ENDPOINT_BLOCK: Duration = Duration::from_secs(3600);
 /// After the native session fails to connect, wait this long before trying again.
 const NATIVE_RETRY: Duration = Duration::from_secs(30);
 
+/// How a failure for want of a connection begins.
+const UNREACHABLE: &str = "Can't reach Spotify";
+
 /// Cached responses are served (and revalidated in the background) for this
 /// long after they expire.
 const MAX_STALE: Duration = Duration::from_secs(30 * 24 * 3600);
@@ -385,7 +388,7 @@ enum Fail {
 impl Fail {
     fn message(&self) -> String {
         match self {
-            Fail::Offline(_) => "Can't reach Spotify. Check your internet connection — Liquify will keep trying.".into(),
+            Fail::Offline(_) => format!("{UNREACHABLE}. Check your internet connection — Liquify will keep trying."),
             Fail::Limited(d) => format!(
                 "Spotify is busy for every app that uses its desktop login. Liquify will load this automatically in {}.",
                 webcache::human_wait(*d)
@@ -487,9 +490,14 @@ impl Spotify {
         {
             return Ok(p);
         }
-        self.cache.forget(&webcache::cache_key("/me", None));
-        let v = self.request("GET", "/me", None, None).await?;
+        let v = self.ask_now("/me").await?;
         v["product"].as_str().filter(|p| !p.is_empty()).map(str::to_string).ok_or_else(|| anyhow!("Spotify didn't say which plan this account has"))
+    }
+
+    /// `rel` from Spotify itself. What's saved of it stays until the answer is here: without
+    /// a connection that's all there is.
+    pub async fn ask_now(&self, rel: &str) -> Result<Value> {
+        self.get_shared(webcache::cache_key(rel, None), rel.into(), None, true).await.map_err(|e| anyhow!(e))
     }
 
     pub(super) fn owner_known(&self) -> bool {
@@ -803,7 +811,13 @@ impl Spotify {
     /// No token: only final when the sign-in is gone. Otherwise it's the connection, and an
     /// edit made meanwhile waits instead of being dropped.
     fn token_fail(&self, e: anyhow::Error) -> Fail {
-        if self.has_refresh_token() { Fail::Offline(e.to_string()) } else { Fail::Other(e.to_string()) }
+        if !self.has_refresh_token() {
+            return Fail::Other(e.to_string());
+        }
+        if e.to_string().starts_with(UNREACHABLE) {
+            self.publish(|s| s.offline = true);
+        }
+        Fail::Offline(e.to_string())
     }
 
     async fn send(&self, method: Method, rel: String, query: Option<Vec<(String, String)>>, body: Option<Value>) -> Result<Value, Fail> {
@@ -999,7 +1013,7 @@ impl Inner {
     /// Turn transport errors into something a person can act on.
     fn friendly(e: reqwest::Error) -> anyhow::Error {
         if e.is_connect() || e.is_timeout() || e.is_request() {
-            anyhow!("Can't reach Spotify. Check your internet connection and try again.")
+            anyhow!("{UNREACHABLE}. Check your internet connection and try again.")
         } else {
             anyhow!("Network error talking to Spotify: {e}")
         }
@@ -1470,6 +1484,11 @@ mod tests {
         // Nothing listens on port 9: no connection.
         let s = Spotify::with_all(WebCache::in_memory(), API_BASE.into(), "http://127.0.0.1:9/token".into(), secrets.clone());
         assert_eq!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Retry(None)));
+        assert!(s.net_state().borrow().offline, "said, and looked for again");
+        // The plan is asked for at every start: the account saved here outlives a start offline.
+        s.cache.put(&webcache::cache_key("/me", None), &json!({"id": "ana"}));
+        assert!(s.plan_now().await.is_err());
+        assert_eq!(s.request("GET", "/me", None, None).await.unwrap()["id"], "ana");
         config::save_secrets_at(&secrets, &config::Secrets::default()).unwrap();
         assert_eq!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Retry(None)), "signed out: kept for the next sign-in");
     }

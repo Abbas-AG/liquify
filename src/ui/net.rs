@@ -1,17 +1,27 @@
-//! Spotify network status → the UI's status pill, and automatic recovery:
-//! when Spotify answers again after a rate limit or outage, a page that
-//! couldn't load reloads by itself (no Retry button).
+//! Network status → the UI's status pill, and automatic recovery: when Spotify answers again
+//! after a rate limit or outage, or the connection is back, a page that couldn't load reloads
+//! by itself (no Retry button).
 
 use super::slint_ui::State;
 use super::{Ctx, on, ss};
 use crate::core::spotify_api::NetState;
 use crate::core::writes::{Edit, Outcome};
 use slint::{ComponentHandle, Timer, TimerMode};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
+
+/// Without a connection, it's looked for this often (while someone is looking).
+const LOOK: Duration = Duration::from_secs(4);
 
 thread_local! {
     static COUNTDOWN: Timer = Timer::default();
     static LAST: std::cell::RefCell<NetState> = std::cell::RefCell::new(NetState::default());
+    /// YouTube Music or SoundCloud can't be reached (Spotify's own state is in `LAST`).
+    static AWAY: Cell<bool> = const { Cell::new(false) };
+    static LOOKING: Timer = Timer::default();
+    static ASKING: Cell<bool> = const { Cell::new(false) };
+    /// When the connection was last back.
+    static BACK_AT: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 pub(crate) fn start() {
@@ -67,6 +77,68 @@ fn outcome(c: &mut Ctx, o: Outcome) {
     }
 }
 
+/// Something couldn't be loaded for want of a connection. It's said, and looked for; what
+/// didn't load does when it's back.
+pub(crate) fn lost(c: &mut Ctx) {
+    // (Just back, and this still can't be reached: that's not the connection.)
+    if LAST.with(|l| l.borrow().offline) || BACK_AT.get().is_some_and(|at| at.elapsed() < 4 * LOOK) {
+        return;
+    }
+    AWAY.set(true);
+    let st = LAST.with(|l| l.borrow().clone());
+    show(c, &st);
+    look();
+}
+
+fn look() {
+    LOOKING.with(|t| {
+        if !t.running() {
+            t.start(TimerMode::Repeated, LOOK, || on(ask));
+        }
+    });
+}
+
+fn ask(c: &mut Ctx) {
+    let (spotify, other) = (LAST.with(|l| l.borrow().offline), AWAY.get());
+    if !spotify && !other {
+        return LOOKING.with(|t| t.stop());
+    }
+    let seen = c.ui().is_some_and(|ui| ui.window().is_visible()) && super::visualizer::FOREGROUND.load(std::sync::atomic::Ordering::Relaxed);
+    if !seen || ASKING.replace(true) {
+        return;
+    }
+    let (sp, yt) = (c.svc.spotify.clone(), c.svc.player.youtube.clone());
+    let asked = async move {
+        if spotify {
+            let _ = sp.ask_now("/me").await; // (Its answer is news by itself: `apply`.)
+        }
+        other && yt.reachable().await
+    };
+    c.spawn(asked, |c, there| {
+        ASKING.set(false);
+        if there {
+            AWAY.set(false);
+            let st = LAST.with(|l| l.borrow().clone());
+            show(c, &st);
+            back(c);
+        }
+    });
+}
+
+/// Reachable again: what waited goes on.
+fn back(c: &mut Ctx) {
+    BACK_AT.set(Some(Instant::now()));
+    super::hearts::send_youtube(c); // (its likes waited for the network too)
+    if c.me.is_none() {
+        super::pages::refresh_me(c);
+    }
+    if c.page_failed {
+        log::info!("the connection is back; reloading the page");
+        c.page_failed = false;
+        c.reload();
+    }
+}
+
 fn apply(c: &mut Ctx, st: NetState) {
     let prev = LAST.with(|l| std::mem::replace(&mut *l.borrow_mut(), st.clone()));
     let recovered = (prev.cooldown_until.is_some() || prev.offline) && st.cooldown_until.is_none() && !st.offline;
@@ -86,13 +158,11 @@ fn apply(c: &mut Ctx, st: NetState) {
     } else {
         COUNTDOWN.with(|t| t.stop());
     }
-    if recovered {
-        super::hearts::send_youtube(c); // (its likes waited for the network too)
+    if st.offline {
+        look();
     }
-    if recovered && c.page_failed {
-        log::info!("Spotify answers again; reloading the page");
-        c.page_failed = false;
-        c.reload();
+    if recovered {
+        back(c);
     }
     // Spotify ended the saved login: sign in again with the Spotify
     // session saved in Liquify's Spotify component, without a window. Only
@@ -116,7 +186,7 @@ fn show(c: &mut Ctx, st: &NetState) {
         1 => " · 1 change waiting".into(),
         n => format!(" · {n} changes waiting"),
     };
-    if st.offline {
+    if st.offline || AWAY.get() {
         s.set_net_visible(true);
         s.set_net_kind(ss("offline"));
         s.set_net_text(ss(if s.get_phone() { format!("Offline{waiting}") } else { format!("Offline · showing saved content{waiting}") }));

@@ -211,7 +211,7 @@ fn follow_plan(c: &mut Ctx) {
 pub(crate) fn error_kind(msg: &str) -> &'static str {
     if msg.contains("busy for every app") || msg.contains("rate") {
         "limited"
-    } else if msg.contains("Can't reach") || msg.contains("connection") {
+    } else if ["Can't reach", "Couldn't reach", "connection", "cut off"].iter().any(|x| msg.contains(x)) {
         "offline"
     } else {
         "other"
@@ -225,6 +225,9 @@ pub(crate) fn set_error(c: &mut Ctx, msg: &str) {
     s.set_error_kind(ss(if msg.is_empty() { "" } else { error_kind(msg) }));
     // Remember to reload this page automatically once Spotify answers again.
     c.page_failed = !msg.is_empty() && error_kind(msg) != "other";
+    if !msg.is_empty() && error_kind(msg) == "offline" {
+        super::net::lost(c);
+    }
 }
 
 const HOME_SLOTS: usize = 5;
@@ -382,7 +385,13 @@ fn home_youtube(c: &mut Ctx) {
                     render_home(c);
                 }
                 Err(e) if c.home_youtube.is_empty() => set_error(c, &e.to_string()),
-                Err(e) => log::info!("YouTube Music home: showing the last one ({e:#})"),
+                Err(e) => {
+                    log::info!("YouTube Music home: showing the last one ({e:#})");
+                    if youtube::offline(&e) {
+                        c.page_failed = true;
+                        super::net::lost(c);
+                    }
+                }
             }
         },
     );
@@ -946,6 +955,9 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                         c.load_liked_flags("search:tracks", None);
                     }
                     c.page_failed = true;
+                    if kind == "offline" {
+                        super::net::lost(c);
+                    }
                 }
                 None => {}
             }
