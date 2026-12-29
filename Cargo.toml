@@ -111,6 +111,10 @@ codegen-units = 1
 opt-level = 3
 strip = true
 
+# (Most of this crate is the interface's generated code: 4 MB smaller this way, and as fast.)
+[profile.release.package.liquify]
+opt-level = 2
+
 # Faster optimized builds while iterating (same code, no LTO).
 [profile.fastrel]
 inherits = "release"

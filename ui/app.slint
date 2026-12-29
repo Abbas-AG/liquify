@@ -633,7 +633,7 @@ component PlayerBar inherits Rectangle {
                 moved(v) => { State.set-volume(round(v * 100)); }
                 changed(v) => { State.set-volume(round(v * 100)); }
             }
-            ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
+            if !State.touch: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
         }
         if root.size-class == 1: HorizontalLayout {
             spacing: 2px;
@@ -645,7 +645,7 @@ component PlayerBar inherits Rectangle {
             VolumeHover { ground: root.ink; y: (parent.height - self.height) / 2; }
             // (Only with room for it: narrower, the transport's side would be pushed under the
             // buttons. The full player and the M key have it too.)
-            if root.width >= 860px: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
+            if root.width >= 860px && !State.touch: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: "Mini player"; icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
         }
     }
     // progress along the bottom edge in compact mode
@@ -681,7 +681,7 @@ component NowPlaying inherits Rectangle {
 
     TouchArea { }   // the sheet takes clicks on its backdrop
     // Room for the grab bar, or for another theme's title bar, which lies over this.
-    property <length> drop: Skin.glass ? 18px : Skin.top;
+    property <length> drop: !Skin.glass ? Skin.top : State.touch ? 0px : 18px;
     Backdrop {
         stage: true;
         taken: root.panel ? 450px : 0px;
@@ -716,7 +716,8 @@ component NowPlaying inherits Rectangle {
             Text { text: "PLAYING FROM"; color: Skin.stage-ink == Theme.text ? Theme.text-3 : Skin.stage-ink.with-alpha(0.8); font-size: 10.5px; font-weight: 700; letter-spacing: 1.2px; horizontal-alignment: center; }
             Text { text: State.np-album != "" ? State.np-album : State.np-youtube ? State.np-service : "Liquify"; color: Skin.glass ? Theme.text : Skin.stage-ink; font-size: 13px; font-weight: 650; horizontal-alignment: center; overflow: elide; }
         }
-        GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
+        if State.touch: Rectangle { width: 44px; }
+        if !State.touch: GlassButton { width: 44px; height: 44px; material: 2; has-icon: true; icon: Icons.mini; icon-size: 19px; clicked => { State.np-expanded = false; State.toggle-mini(); } }
     }
 
     main := Rectangle {
@@ -1247,6 +1248,8 @@ component DesktopShell inherits Rectangle {
     changed open-page => { root.keep-page(root.open-page); }
     init => { root.keep-page(State.page); }
     Backdrop {
+        y: -State.safe-top;
+        height: parent.height + State.safe-top + State.safe-bottom;
         DetailLight { page-x: content.x; shown: State.page == "detail" && !State.entering; }
     }
     // The bass visualizer: the light the glass picks up, and one by the player.
@@ -1269,9 +1272,9 @@ component DesktopShell inherits Rectangle {
         // (Another theme: beside its sidebar, under its title bar, and above the player
         // where that isn't something floating.)
         x: root.page-x;
-        y: Skin.glass ? State.safe-top : Skin.top;
+        y: Skin.top;
         width: parent.width - self.x - (Skin.glass ? 0px : Skin.border + (Skin.clear ? Skin.gap : 0px));
-        height: !Skin.glass && Skin.clear ? player-bar.y - self.y - (Skin.docked ? 0px : 10px) : parent.height - self.y - (Skin.glass ? 0px : Skin.border);
+        height: !Skin.glass && Skin.clear ? player-bar.y - self.y - (Skin.docked ? 0px : 10px) : parent.height - self.y + (Skin.glass ? State.safe-bottom : -Skin.border);
         clip: true;
         page := Rectangle {
             // (Beside the Jam's panel, where there's room for both.)
@@ -1522,7 +1525,10 @@ export component AppWindow inherits Window {
           // Everything beneath a fully open Now Playing sheet is hidden:
           // the renderer has no occlusion culling, and the shell's glass
           // would otherwise be drawn under the opaque sheet every frame.
+          // (Between the bars of a tablet's system; what scrolls goes under the lower one.)
           if !root.phone: DesktopShell {
+            y: State.safe-top;
+            height: parent.height - State.safe-top - State.safe-bottom;
             visible: !root.np-covers;
             np-covers: root.np-covers;
             boot: root.boot;
@@ -1567,7 +1573,7 @@ export component AppWindow inherits Window {
 
             // Over the pages and the full player alike. The grab bar: the top of the window moves it (twice quickly: maximize), as a title
             // bar does, and shows it: glass that blurs what scrolls beneath it, and a handle.
-            if !root.phone && Skin.glass: grab := TouchArea {
+            if !State.touch && Skin.glass: grab := TouchArea {
                 x: State.np-expanded ? 0px : root.page-x;
                 width: parent.width - self.x;
                 height: 30px;
@@ -1593,8 +1599,8 @@ export component AppWindow inherits Window {
             }
 
             // Another theme's window: its edges and its title bar.
-            if !root.phone && !Skin.glass: FrameFace { face: Skin.scene; tone: Skin.tone; border: Skin.border; }
-            if !root.phone && !Skin.glass: TouchArea {
+            if !State.touch && !Skin.glass: FrameFace { face: Skin.scene; tone: Skin.tone; border: Skin.border; }
+            if !State.touch && !Skin.glass: TouchArea {
                 y: 0;
                 height: Skin.top;
                 pointer-event(e) => {
@@ -1710,7 +1716,7 @@ export component AppWindow inherits Window {
             }
             // Above everything, the full player too: on the line of the page's title (or the
             // full player's header) and the size of the buttons there.
-            if !root.phone: WindowControls {
+            if !State.touch: WindowControls {
                 x: parent.width - self.width - (Skin.glass ? 16px : Skin.border + (Skin.caption == Face.panes || Skin.caption == Face.bare || Skin.caption == Face.ink || Skin.caption == Face.wood ? 0px : 5px));
                 y: !Skin.glass ? 0px : root.np-covers ? 36px : 31px;
                 animate y { duration: Motion.sheet; easing: spring(0.2); }

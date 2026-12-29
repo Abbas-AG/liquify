@@ -27,5 +27,5 @@ export CXX_aarch64_linux_android="$_tc/aarch64-linux-android$LIQUIFY_ANDROID_API
 export AR_aarch64_linux_android="$_tc/llvm-ar"
 export RANLIB_aarch64_linux_android="$_tc/llvm-ranlib"
 # 16 KB pages (Android 15+ devices may use them): align the native library's segments.
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C link-arg=-Wl,-z,max-page-size=16384 -C link-arg=-Wl,--pack-dyn-relocs=android"
 unset _tc

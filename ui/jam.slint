@@ -212,9 +212,9 @@ export component JamSheet inherits Rectangle {
     }
     panel := GlassSurface {
         width: root.side ? 392px : parent.width;
-        height: root.side ? parent.height - 78px - 122px : (Jam.stage == "" ? min(first.preferred-height + 44px + State.safe-bottom, parent.height - root.above) : parent.height - root.above) + 32px;
+        height: root.side ? parent.height - 200px - State.safe-top - State.safe-bottom : (Jam.stage == "" ? min(first.preferred-height + 44px + State.safe-bottom, parent.height - root.above) : parent.height - root.above) + 32px;
         x: !root.side ? 0px : root.shown ? parent.width - self.width - 16px : parent.width + 40px;
-        y: root.side ? 78px : (root.shown ? parent.height - self.height + 32px : parent.height) + root.drag;
+        y: root.side ? 78px + State.safe-top : (root.shown ? parent.height - self.height + 32px : parent.height) + root.drag;
         animate x { duration: Motion.sheet; easing: spring(0.14); }
         animate y { duration: grab.pressed ? 0ms : Motion.sheet; easing: spring(0.1); }
         radius: State.phone ? 26px : Theme.r-xl;

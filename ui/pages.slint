@@ -12,7 +12,7 @@ import { ContentCard, Icon, Artwork, PlayButton, ActionButton, PhoneBar, TrackRo
 // Room under every page for the floating player bar (on a phone, also for
 // the navigation bar beneath it and the gesture bar).
 global Page {
-    out property <length> bottom: State.phone ? State.dock + 24px : !Skin.glass ? Skin.foot : 120px;
+    out property <length> bottom: State.phone ? State.dock + 24px : !Skin.glass ? Skin.foot : 120px + State.safe-bottom;
     out property <length> side: State.phone ? 16px : State.width-class == 0 ? 22px : 34px;
 }
 
@@ -1679,7 +1679,7 @@ export component SettingsPage inherits Rectangle {
                 GlassTabs {
                     width: min(640px, root.width - 2 * Page.side);
                     item-min: 80px;
-                    labels: ["Account", "Playback", "Sound", "Library", "Desktop", "About"];
+                    labels: ["Account", "Playback", "Sound", "Library", State.touch ? "Display" : "Desktop", "About"];
                     values: ["account", "playback", "sound", "library", "desktop", "about"];
                     current: State.settings-section;
                     picked(v) => { State.settings-section = v; }
@@ -2087,24 +2087,24 @@ export component SettingsPage inherits Rectangle {
                         detail: State.reduce-motion ? "Off while Reduce motion is on." : State.phone ? "Snow falling behind the glass. It settles when you leave the screen alone, to save battery." : "Snow falling behind the glass, and the Christmas lights twinkling.";
                         GlassSwitch { label: "Snowfall"; checked: State.snowfall; toggled(v) => { State.set-toggle("snowfall", v); } }
                     }
-                    if State.phone: SettingRow {
+                    if State.touch: SettingRow {
                         title: "See-through glass";
-                        detail: !Skin.glass ? "Part of Liquid Glass." : State.lite-glass ? "Off: this phone's graphics chip is too slow for it to stay smooth. It can be turned on anyway." : "What lies under the glass bends through it. Off, it's lighter on the battery.";
+                        detail: !Skin.glass ? "Part of Liquid Glass." : State.lite-glass ? "Off: the graphics chip here is too slow for it to stay smooth. It can be turned on anyway." : "What lies under the glass bends through it. Off, it's lighter on the battery.";
                         GlassSwitch { label: "See-through glass"; enabled: Skin.glass && !State.reduce-transparency; checked: !State.lite-glass && !State.reduce-transparency; toggled(v) => { State.set-toggle("real-glass", v); } }
                     }
                     SettingRow { title: "Reduce transparency"; detail: Skin.glass || Skin.face == Face.panes ? "Solid surfaces instead of glass. Easier to read, lighter on the " + (State.phone ? "battery." : "GPU.") : Skin.now.name + " has solid surfaces already."; GlassSwitch { label: "Reduce transparency"; enabled: Skin.glass || Skin.face == Face.panes; checked: State.reduce-transparency; toggled(v) => { State.set-toggle("reduce-transparency", v); } } }
                     SettingRow { title: "Bass visualizer"; detail: !Skin.glass ? (Skin.now.wave ? "What moves with the music in " + Skin.now.name + ". Off, it stays still." : "Nothing in " + Skin.now.name + " moves with the music.") : State.phone ? "The light behind Liquify and its glass pulse with the bass. Uses more battery: the screen redraws with every beat." : "The light behind Liquify and its glass pulse with the music's bass."; GlassSwitch { label: "Bass visualizer"; enabled: Skin.glass || Skin.now.wave; checked: State.s-bass-viz; toggled(v) => { State.set-toggle("bass-viz", v); } } }
                     SettingRow {
                         title: "Reduce motion";
-                        last: State.phone;
+                        last: State.touch;
                         detail: Motion.still ? Skin.now.name + " never moves." : State.s-reduce-motion-system ? (State.phone ? "On because the phone's animations are off." : "On because the desktop has animations turned off.") : "No springs, stretching or travel: changes happen at once.";
                         GlassSwitch { label: "Reduce motion"; checked: State.reduce-motion; enabled: !State.s-reduce-motion-system && !Motion.still; toggled(v) => { State.set-toggle("reduce-motion", v); } }
                     }
-                    if !State.phone: SettingRow { title: "Keep running in the tray when closed"; last: State.windows; GlassSwitch { label: "Keep running in the tray when closed"; checked: State.s-close-to-tray; toggled(v) => { State.set-toggle("close-to-tray", v); } } }
-                    if !State.phone: SettingRow { title: "Notify on track change"; detail: "Only while Liquify's window isn't focused."; GlassSwitch { label: "Notify on track change"; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }
-                    if !State.phone && !State.windows: SettingRow { title: "Translucent window (KDE blur)"; detail: "Lets KWin blur your desktop behind Liquify. Applies after restart."; last: true; GlassSwitch { label: "Translucent window (KDE blur)"; checked: State.s-blur; toggled(v) => { State.set-toggle("blur", v); } } }
+                    if !State.touch: SettingRow { title: "Keep running in the tray when closed"; last: State.windows; GlassSwitch { label: "Keep running in the tray when closed"; checked: State.s-close-to-tray; toggled(v) => { State.set-toggle("close-to-tray", v); } } }
+                    if !State.touch: SettingRow { title: "Notify on track change"; detail: "Only while Liquify's window isn't focused."; GlassSwitch { label: "Notify on track change"; checked: State.s-notifications; toggled(v) => { State.set-toggle("notifications", v); } } }
+                    if !State.touch && !State.windows: SettingRow { title: "Translucent window (KDE blur)"; detail: "Lets KWin blur your desktop behind Liquify. Applies after restart."; last: true; GlassSwitch { label: "Translucent window (KDE blur)"; checked: State.s-blur; toggled(v) => { State.set-toggle("blur", v); } } }
                 }
-                if !State.phone: Group {
+                if !State.touch: Group {
                     SettingRow { title: "Space  ·  Ctrl ← →  ·  Shift ← →"; detail: "Play/pause · previous/next · seek 10 s"; }
                     SettingRow { title: "Enter  ·  Ctrl ↑ ↓  ·  M  ·  S  ·  R"; detail: "Play the selected song · volume · mute · shuffle · repeat"; }
                     SettingRow { title: "Ctrl K or /  ·  Q  ·  L  ·  F"; detail: "Search · queue · lyrics · full-screen player"; }
