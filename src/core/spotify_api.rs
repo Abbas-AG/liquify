@@ -846,6 +846,9 @@ impl Spotify {
             // a Web API call is a fallback, and the per-app limits live here: each is logged.
             log::info!("Web API {method} {}", rel.split('?').next().unwrap_or(&rel));
             let resp = req.send().await;
+            if resp.is_ok() {
+                self.publish(|s| s.offline = false); // (whatever it says, it was reached)
+            }
             // Arm the cooldown before releasing the probe so waiters see it.
             if let Ok(r) = &resp
                 && r.status() == StatusCode::TOO_MANY_REQUESTS
@@ -1189,13 +1192,15 @@ impl Inner {
                 Ok(r) => r.status().is_server_error() || r.status() == StatusCode::TOO_MANY_REQUESTS,
                 Err(e) => e.is_connect() || e.is_timeout() || e.is_request(),
             };
-            if retry && hiccups < 2 {
+            // (Known to be offline, it isn't: everyone behind this one would wait for it.)
+            if retry && hiccups < 2 && !self.net_tx.borrow().offline {
                 hiccups += 1;
                 log::info!("refreshing the sign-in: {}; trying again", sent.as_ref().map(|r| r.status().to_string()).unwrap_or_else(|e| e.to_string()));
                 tokio::time::sleep(Duration::from_millis(1200 * hiccups)).await;
                 continue;
             }
             let resp = sent.map_err(Self::friendly)?;
+            self.net_tx.send_if_modified(|n| std::mem::replace(&mut n.offline, false));
             if resp.status() == StatusCode::BAD_REQUEST {
                 // invalid_grant. If another Liquify process rotated the token
                 // meanwhile, the file now holds a newer one: use that.
@@ -1486,8 +1491,10 @@ mod tests {
         assert_eq!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Retry(None)));
         assert!(s.net_state().borrow().offline, "said, and looked for again");
         // The plan is asked for at every start: the account saved here outlives a start offline.
-        s.cache.put(&webcache::cache_key("/me", None), &json!({"id": "ana"}));
+        s.cache.put(&webcache::cache_key("/me", None), &serde_json::json!({"id": "ana"}));
+        let asked = Instant::now();
         assert!(s.plan_now().await.is_err());
+        assert!(asked.elapsed() < Duration::from_secs(1), "known to be offline: no second and third try");
         assert_eq!(s.request("GET", "/me", None, None).await.unwrap()["id"], "ana");
         config::save_secrets_at(&secrets, &config::Secrets::default()).unwrap();
         assert_eq!(s.write("PUT", "/me/library", None, None).await, Err(WriteFail::Retry(None)), "signed out: kept for the next sign-in");

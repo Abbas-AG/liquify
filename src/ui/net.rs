@@ -10,7 +10,8 @@ use slint::{ComponentHandle, Timer, TimerMode};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-/// Without a connection, it's looked for this often (while someone is looking).
+/// Without a connection, or after Spotify's pause, it's asked again this often (while someone
+/// is looking).
 const LOOK: Duration = Duration::from_secs(4);
 
 thread_local! {
@@ -99,9 +100,14 @@ fn look() {
 }
 
 fn ask(c: &mut Ctx) {
-    let (spotify, other) = (LAST.with(|l| l.borrow().offline), AWAY.get());
-    if !spotify && !other {
+    let (st, other) = (LAST.with(|l| l.borrow().clone()), AWAY.get());
+    if !st.offline && st.cooldown_until.is_none() && !other {
         return LOOKING.with(|t| t.stop());
+    }
+    // (Requests that wait for the end of a pause go on by themselves.)
+    let spotify = if st.offline { true } else { st.waiting == 0 && st.cooldown_until.is_some_and(|t| t <= Instant::now()) };
+    if !spotify && !other {
+        return;
     }
     let seen = c.ui().is_some_and(|ui| ui.window().is_visible()) && super::visualizer::FOREGROUND.load(std::sync::atomic::Ordering::Relaxed);
     if !seen || ASKING.replace(true) {
@@ -118,6 +124,7 @@ fn ask(c: &mut Ctx) {
         ASKING.set(false);
         if there {
             AWAY.set(false);
+            BACK_AT.set(Some(Instant::now()));
             let st = LAST.with(|l| l.borrow().clone());
             show(c, &st);
             back(c);
@@ -127,13 +134,12 @@ fn ask(c: &mut Ctx) {
 
 /// Reachable again: what waited goes on.
 fn back(c: &mut Ctx) {
-    BACK_AT.set(Some(Instant::now()));
     super::hearts::send_youtube(c); // (its likes waited for the network too)
     if c.me.is_none() {
         super::pages::refresh_me(c);
     }
     if c.page_failed {
-        log::info!("the connection is back; reloading the page");
+        log::info!("reachable again; reloading the page");
         c.page_failed = false;
         c.reload();
     }
@@ -141,7 +147,8 @@ fn back(c: &mut Ctx) {
 
 fn apply(c: &mut Ctx, st: NetState) {
     let prev = LAST.with(|l| std::mem::replace(&mut *l.borrow_mut(), st.clone()));
-    let recovered = (prev.cooldown_until.is_some() || prev.offline) && st.cooldown_until.is_none() && !st.offline;
+    let online = prev.offline && !st.offline;
+    let recovered = online || (prev.cooldown_until.is_some() && st.cooldown_until.is_none() && !st.offline);
     show(c, &st);
     if st.cooldown_until.is_some() {
         // 1 Hz countdown only while a cooldown is active.
@@ -158,8 +165,11 @@ fn apply(c: &mut Ctx, st: NetState) {
     } else {
         COUNTDOWN.with(|t| t.stop());
     }
-    if st.offline {
+    if st.offline || st.cooldown_until.is_some() {
         look();
+    }
+    if online {
+        BACK_AT.set(Some(Instant::now()));
     }
     if recovered {
         back(c);
