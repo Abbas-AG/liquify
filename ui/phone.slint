@@ -520,66 +520,92 @@ export component PhoneShell inherits Rectangle {
     property <bool> kept-detail;
     property <string> top;      // the page over the place (kept while it slides away)
 
+    // What opens is built and drawn once, just out of sight, before it moves: that takes several
+    // frames' time, and a movement begun with it was half over by the time it was seen.
+    property <bool> player-there;
+    property <bool> page-there;
+    Timer { interval: 17ms; running: State.np-expanded && !root.player-there; triggered => { root.player-there = true; } }
+    Timer { interval: 17ms; running: root.over && !root.page-there; triggered => { root.page-there = true; } }
+    changed open => { if root.open > 0.01 { root.player-there = true; } else if root.open == 0 && !State.np-expanded { root.player-there = false; } }
+    changed over => { if !root.over { root.page-there = false; } }
+
     // The full player, 0 (in the dock) … 1.
-    property <float> open: State.np-expanded ? 1 - State.np-drag / max(1px, self.height) : clamp(State.np-lift / max(1px, self.height - 160px), 0, 1);
+    property <float> open: State.np-expanded && root.player-there ? 1 - State.np-drag / max(1px, self.height) : clamp(State.np-lift / max(1px, self.height - 160px), 0, 1);
     animate open { duration: State.np-dragging ? 0ms : Motion.sheet; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
     out property <bool> covered: root.open > 0.999;
 
     // How far the opened page is in: it comes from the right, the place gives way a little.
-    property <float> in: root.over ? 1 : 0;
+    property <float> in: root.over && root.page-there ? 1 : 0;
     animate in { duration: Motion.full ? 340ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
 
-    pages := Rectangle {
+    // (No page is drawn where the player, or another page, already is: two whole ones at a time
+    // are too much for a small phone's graphics.)
+    Rectangle {
+        y: 0;
+        height: root.height * (1 - root.open);
+        clip: root.open > 0.0001;
         visible: !root.covered;
-        GroundFace { }
-        if State.snowfall && State.frozen: Snowfall { covered: root.covered; }
-        under := Rectangle {
-            x: -root.in * parent.width * 0.22;
-            visible: root.in < 0.999;
-            clip: true;
-            PhoneHome { visible: root.place == "home"; }
-            if root.kept-search: PhoneSearch { visible: root.place == "search"; }
-            if root.kept-library: PhoneLibrary { visible: root.place == "library"; }
-        }
         Rectangle {
-            x: (1 - root.in) * parent.width;
-            visible: root.in > 0.001;
-            clip: true;
-            GroundFace { }
-            inner := Rectangle {
-                // (From one list straight to another: a short step.)
-                x: State.entering && root.in > 0.999 ? 26px * State.nav-dir : 0px;
-                animate x { duration: State.entering ? 0ms : Motion.full ? 240ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
-                if root.kept-detail: PhoneDetail { visible: root.top == "detail"; sliding: root.in < 0.98; }
-                if root.top == "settings": Rectangle { y: State.safe-top; height: parent.height - self.y; SettingsPage { } }
-                if root.top == "wrapped": Rectangle { y: State.safe-top; height: parent.height - self.y; PhoneWrapped { } }
-                if root.top == "games": Rectangle { y: State.safe-top; height: parent.height - self.y; GamesPage { } }
+            y: 0;
+            height: root.height;
+            Rectangle {
+                x: 0;
+                width: (1 - root.in) * root.width;
+                clip: root.in > 0.001;
+                visible: root.in < 0.999;
+                Rectangle {
+                    x: 0;
+                    width: root.width;
+                    GroundFace { }
+                    if State.snowfall && State.frozen: Snowfall { covered: root.covered; }
+                    Rectangle {
+                        x: -root.in * parent.width * 0.22;
+                        PhoneHome { visible: root.place == "home"; }
+                        if root.kept-search: PhoneSearch { visible: root.place == "search"; }
+                        if root.kept-library: PhoneLibrary { visible: root.place == "library"; }
+                    }
+                }
             }
-        }
-        // The page fades out under the dock, and down to the window's foot.
-        if !(Skin.docked && !Skin.glass): Rectangle {
-            y: dock.y - 34px;
-            height: parent.height - self.y;
-            property <color> c: Skin.glass ? Ground.base : Theme.paper;
-            background: @linear-gradient(180deg, self.c.with-alpha(0) 0%, self.c.with-alpha(0.55) 34%, self.c.with-alpha(0.94) 70%, self.c 100%);
-        }
-        dock := Dock {
-            x: self.gap;
-            y: parent.height - self.below - self.height;
-            width: parent.width - 2 * self.gap;
-            up: root.open;
-            place: root.place;
-            go(v) => {
-                if v == root.place && !root.over {
-                    State.top-wanted += 1;
-                    if v == "search" { State.search-wanted += 1; }
-                } else { State.navigate(v); }
+            Rectangle {
+                x: min((1 - root.in) * parent.width, parent.width - 1px);
+                visible: root.in > 0.001 || root.over;
+                clip: true;
+                GroundFace { }
+                Rectangle {
+                    // (From one list straight to another: a short step.)
+                    x: State.entering && root.in > 0.999 ? 26px * State.nav-dir : 0px;
+                    animate x { duration: State.entering ? 0ms : Motion.full ? 240ms : 0ms; easing: cubic-bezier(0.25, 0.95, 0.3, 1); }
+                    if root.kept-detail: PhoneDetail { visible: root.top == "detail"; sliding: root.in < 0.98; }
+                    if root.top == "settings": Rectangle { y: State.safe-top; height: parent.height - self.y; SettingsPage { } }
+                    if root.top == "wrapped": Rectangle { y: State.safe-top; height: parent.height - self.y; PhoneWrapped { } }
+                    if root.top == "games": Rectangle { y: State.safe-top; height: parent.height - self.y; GamesPage { } }
+                }
+            }
+            // The page fades out under the dock, and down to the window's foot.
+            if !(Skin.docked && !Skin.glass): Rectangle {
+                y: dock.y - 34px;
+                height: parent.height - self.y;
+                property <color> c: Skin.glass ? Ground.base : Theme.paper;
+                background: @linear-gradient(180deg, self.c.with-alpha(0) 0%, self.c.with-alpha(0.55) 34%, self.c.with-alpha(0.94) 70%, self.c 100%);
+            }
+            dock := Dock {
+                x: self.gap;
+                y: parent.height - self.below - self.height;
+                width: parent.width - 2 * self.gap;
+                up: root.open;
+                place: root.place;
+                go(v) => {
+                    if v == root.place && !root.over {
+                        State.top-wanted += 1;
+                        if v == "search" { State.search-wanted += 1; }
+                    } else { State.navigate(v); }
+                }
             }
         }
     }
 
     if root.open > 0.0001 || State.np-expanded: Player {
-        y: (1 - root.open) * parent.height;
+        y: min((1 - root.open) * parent.height, parent.height - 1px);
         open: root.open;
         from-x: dock.cover-x;
         from-y: dock.cover-y;
