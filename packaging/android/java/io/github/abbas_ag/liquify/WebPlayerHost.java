@@ -32,6 +32,7 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import android.window.OnBackInvokedDispatcher;
 import androidx.webkit.ScriptHandler;
 import androidx.webkit.UserAgentMetadata;
 import androidx.webkit.WebSettingsCompat;
@@ -419,13 +420,24 @@ public final class WebPlayerHost {
             @Override
             public boolean dispatchKeyEvent(KeyEvent e) {
                 if (e.getKeyCode() == KeyEvent.KEYCODE_BACK) {
-                    if (e.getAction() == KeyEvent.ACTION_UP) {
-                        if (web != null && web.canGoBack()) web.goBack();
-                        else cancelSignin();
-                    }
+                    if (e.getAction() == KeyEvent.ACTION_UP) back();
                     return true;
                 }
                 return super.dispatchKeyEvent(e);
+            }
+
+            // (From Android 16 on, Back isn't a key any more.)
+            @Override
+            protected void onAttachedToWindow() {
+                super.onAttachedToWindow();
+                if (Build.VERSION.SDK_INT >= 33) {
+                    findOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
+                }
+            }
+
+            private void back() {
+                if (web != null && web.canGoBack()) web.goBack();
+                else cancelSignin();
             }
         };
         col.setOrientation(LinearLayout.VERTICAL);

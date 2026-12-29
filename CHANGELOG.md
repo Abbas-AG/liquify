@@ -19,6 +19,9 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **Lists**: share one, or put all of it into the queue. Back finds it where you left it, and what "Find in this list" finds stands above the keyboard.
 - **Lyrics** scrolled by hand find the song again after a moment, and are there at once in the full player.
 - **A jump within a song is remembered**, even if Android closes Liquify right after it.
+- **Larger text**: Liquify grows with the text size you set in Android. Changing that, or the phone's language, no longer restarts it and ends the music.
+- **The app icon is sharp in every launcher's shape**, and takes your colours where your home screen tints icons.
+- **Back closes the sign-in window** on Android 16 and newer, too.
 - **Themes reach the edges of a phone**, and the status bar can be read over every player.
 - **Tablets** no longer show a window's buttons and handle.
 - **Video stills lose their black bars**, and a single saved as MP3 has an album.
