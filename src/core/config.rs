@@ -132,7 +132,9 @@ pub struct Settings {
     /// this many minutes without playback; play then starts it again where
     /// it was (0 = never).
     pub webplayer_idle_minutes: u32,
-    /// The phone's idle time moved from 5 to 30 minutes once (see android.rs).
+    /// The phone's idle time moved from 5 to 30 minutes once (see android.rs). Missing in a
+    /// file = saved before that (as `phone_calm`): not what a new phone starts with.
+    #[serde(default)]
     pub phone_idle_30: bool,
     /// Free plan: allow Spotify's own web player (a separate Chromium-based
     /// process) for Free playback. Off by default: Liquify then never starts a
@@ -144,6 +146,7 @@ pub struct Settings {
     /// once (android.rs), or chosen in Settings. None: not looked at yet.
     pub lite_glass: Option<bool>,
     /// Snow was turned off on phones once, with 0.8's calmer look (see android.rs).
+    #[serde(default)]
     pub phone_calm: bool,
     /// Accessibility: no backdrop blur, more opaque glass (also lighter on the GPU).
     pub reduce_transparency: bool,
