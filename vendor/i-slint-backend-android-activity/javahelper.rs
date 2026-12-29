@@ -19,19 +19,13 @@ use i_slint_core::graphics::{Color, euclid};
 use i_slint_core::input::{InternalKeyEvent, KeyEvent, KeyEventType};
 use i_slint_core::item_rendering::HasFont;
 use i_slint_core::items::{CapitalizationMode, ColorScheme, InputType};
-use i_slint_core::lengths::{LogicalLength, PhysicalEdges};
+use i_slint_core::lengths::PhysicalEdges;
 use i_slint_core::platform::{Key, WindowAdapter, WindowEvent, WindowEventDispatchResult};
 use jni::objects::{JClass, JClassLoader, JString, LoaderContext};
 use jni::sys::{jfloat, jint, jlong}; // jlong: Liquify patch (media_command)
 use jni::{Env, JavaVM, bind_java_type};
 use std::sync::OnceLock;
 use std::time::Duration;
-
-/// Maps an Android `Configuration.fontScale` to a Slint default font size.
-/// 14 LP = Material Design body-text size at `fontScale = 1.0`.
-pub(crate) fn font_scale_to_logical_length(font_scale: f32) -> Option<LogicalLength> {
-    (font_scale.is_finite() && font_scale > 0.0).then(|| LogicalLength::new(14.0 * font_scale))
-}
 
 const DEX_DATA: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/classes.dex"));
 
@@ -1004,16 +998,12 @@ fn callback_volume_changed<'local>(
 fn callback_set_font_scale<'local>(
     _env: &mut Env<'local>,
     _class: JClass<'local>,
-    font_scale: jfloat,
+    _font_scale: jfloat,
 ) -> Result<(), jni::errors::Error> {
-    // Skip rather than clobber: an OEM/ROM that hands us 0.0 or NaN during a
-    // transient configuration change must not zero out the value `bind_context`
-    // already set.
-    let Some(size) = font_scale_to_logical_length(font_scale) else { return Ok(()) };
+    // (Liquify patch: it's part of the window's scale.)
     i_slint_core::api::invoke_from_event_loop(move || {
         if let Some(w) = CURRENT_WINDOW.with_borrow(|x| x.upgrade()) {
-            let ctx = i_slint_core::window::WindowInner::from_pub(&w.window).context();
-            ctx.set_platform_default_font_size(Some(size));
+            w.rescale().unwrap_or_else(|e| eprintln!("{e}"));
         }
     })
     .unwrap();

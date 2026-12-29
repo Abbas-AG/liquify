@@ -253,6 +253,9 @@ loop and Liquify was gone, at start or in the middle of a song.
 - `i-slint-renderer-femtovg/lib.rs`, `clear_graphics_context`: the caches go even when the context
   can't be made current any more.
 - `androidwindowadapter.rs`, `input_method_request`: no cursor handle in an empty field.
+- `androidwindowadapter.rs`, `wanted_scale`, `rescale`: the phone's text size (`fontScale`) is
+  part of the window's scale. Slint only changes its default font size by it, and every text in
+  Liquify has a size of its own.
 - `SlintAndroidJavaHelper.java`, `setText`: text the app changed by itself (a field cleared with
   its ×) starts the keyboard's input anew. It went on with the word it was on, and a suggestion
   brought the deleted text back. `mTyped` tells such a change from a late echo of fast typing.

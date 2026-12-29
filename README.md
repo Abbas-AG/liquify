@@ -48,6 +48,17 @@ When a new version is out, Liquify says *"Liquify X is out"*. With the Flatpak, 
 
 ---
 
+## 🆕 New in 0.8.0
+
+- 📱 **Android, made anew.** Three places, one dock with your song on it, big sheets for the rest. Twice as smooth on small phones, lighter on the battery, and it opens finished.
+- 🖼️ **The right cover, always**, however fast you skip.
+- 🧩 **Playlists on your device take any song**: Spotify's, YouTube Music's, SoundCloud's and your own files.
+- 🛟 **Your list goes on**: a song only Spotify has plays there and the queue stays yours. A call or a voice message pauses the music and gives it back.
+
+And from 0.6.0:
+
+- 🎉 **Jam.** The same song at the same moment with friends anywhere, or one speaker everyone adds songs to. Any account, free ones too.
+
 ## 🆕 New in 0.5.1
 
 - 🪶 **Much less memory** on Linux when a song needs the hidden player: around 200 MB less, and the player closes 20 seconds after it's last needed.
@@ -181,7 +192,7 @@ Good for: less memory and battery, gapless playback, the equaliser on everything
 
 ## 🎁 Wrapped
 
-In the sidebar, or the button on Home on a phone: a year, the last 30 days, or all time. It counts everything Liquify plays, from 30 seconds on: your files, YouTube Music, and Spotify's songs wherever their sound came from.
+In the sidebar, or behind your picture on a phone: a year, the last 30 days, or all time. It counts everything Liquify plays, from 30 seconds on: your files, YouTube Music, and Spotify's songs wherever their sound came from.
 
 It's worked out on your device, from what that device played, and nothing is sent anywhere. Your computer and your phone each have their own.
 

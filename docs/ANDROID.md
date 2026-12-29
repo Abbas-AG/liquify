@@ -50,11 +50,20 @@ Chrome's DevTools. Never publish one.
 - **TLS**: reqwest and librespot both check servers against Android's system CA store
   (`SSL_CERT_DIR` set to the Conscrypt APEX and `/system` folders).
 - **Fonts**: Inter ships in the APK's assets and reaches Slint through `SLINT_FONT_PATH`.
-- **The phone layout** (`State.phone`: a touch screen at the compact width): navigation in
-  a floating glass bar along the bottom (the glass tabs with icons: tap, or hold and drag),
-  pages the full width beneath the status bar, everything clear of the status and gesture
-  bars (`State.safe-top` / `safe-bottom`), a tap on a song plays it and a long press opens its
-  menu, Back goes back through what's open and the pages, then to the background.
+- **A phone's own shell** (`State.phone`: a touch screen at the compact width;
+  `ui/phone.slint`, `ui/phone-pages.slint`, `src/ui/phone.rs`): three places (Home, Search,
+  Library) in one dock with the song above them, pages lying flat beneath the status bar,
+  everything clear of the status and gesture bars (`State.safe-top` / `safe-bottom`). A tap on
+  a song plays it, a long press or its "⋯" opens its sheet, and Back goes back through what's
+  open and the pages, then to the background. Upright only. A tablet has the desktop's shell
+  without a window's parts.
+- **Glass**: see-through glass reads what's behind it, which small graphics chips can't do at
+  60 frames a second. The first start times one frame (`src/ui/phone.rs`, `glass_took`), and a slow
+  chip gets glass that's a solid body with a rim (`State.lite-glass`).
+- **The graphics context** is kept while the window is away (Mali's driver keeps ten threads
+  for every one ever made), and its shaders are kept on the phone.
+- **Audio focus**: something short turns Liquify down, a call pauses it until it's over,
+  another player stops it (`SlintAndroidJavaHelper.java`, `audio_focus`).
 - **Touch** (`State.touch`): what follows a finger tracks it directly, and the highlights
   don't turn with touches.
 - **Background playback**: the media session (lock screen, notification shade, Bluetooth and
@@ -74,7 +83,7 @@ Chrome's DevTools. Never publish one.
 ## Not there yet
 
 Choosing other folders (Android hands out `content://` URIs), reverb (PipeWire on the
-desktop) and landscape.
+desktop) and landscape on phones.
 
 On phones whose refresh-rate setting lets the system pick (HONOR's "Dynamic"), animations
 that start a few seconds after the last touch can run at 60 Hz: the app votes for the top

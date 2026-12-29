@@ -1689,7 +1689,7 @@ export component SettingsPage inherits Rectangle {
             if root.section == "account": SettingsSection {
                 Group {
                     SettingRow {
-                        title: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in") : "Not signed in";
+                        title: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in") : "Spotify";
                         picture: State.user-avatar;
                         has-picture: State.logged-in && State.has-user-avatar;
                         detail: State.logged-in

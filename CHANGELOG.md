@@ -2,6 +2,28 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.8.0 (beta) — The phone, made anew
+
+- **Liquify on Android is designed anew.** Three places (Home, Search, Library), one dock with the song above them, and large sheets for what can be done with a song or a list. Settings, Wrapped, a Jam and the games are behind your picture. Bigger text, bigger things to press, and nothing twice.
+- **The cover is always the right one.** However fast you skip or swipe, the old cover leaves as the old one and the new one comes in as the new one, together with its title. The covers around the song are there before you get to them.
+- **Twice as smooth on small phones.** Home scrolls at 60 frames a second on a phone where 0.7.0 managed 27 to 30. Liquify times your phone's graphics chip once and picks the glass it can draw; a fast phone keeps the see-through one.
+- **It opens finished**: no black gap, no changing colours, no covers popping in. A page you open has its name, picture and colour from the first moment.
+- **Lighter on the battery**: far less is drawn while a song plays, and nothing at all with the screen off. Snow is off on phones until you switch it on (Settings → Display).
+- **It makes room.** Liquify turns itself down for a navigation voice, pauses for a call or a voice message and goes on by itself, and stops when another app plays.
+- **Nothing ends the music**: a picture the graphics driver couldn't draw used to close Liquify, song and all.
+- **A song only Spotify has no longer costs you your list.** It plays in Spotify's own player, and your order, Next, Previous and the queue stay as they were. Songs you pick in Spotify's player count in Recently played and Wrapped, and songs your country's Spotify doesn't have are no longer grey when they play from YouTube Music.
+- **Without a connection**, Home, your library, lists you've opened and Search show what's kept, say so, and load the rest by themselves once you're back.
+- **Playlists on your device take any song**, from Spotify, YouTube Music, SoundCloud or your files. "Add to playlist" shows them and your account's in one list, with their covers.
+- **Search answers sooner**: when Spotify takes its time, YouTube Music's answer comes first.
+- **Signing in to Spotify on a phone can't hang** any more.
+- **Lists**: share one, or put all of it into the queue. Back finds it where you left it, and what "Find in this list" finds stands above the keyboard.
+- **Lyrics** scrolled by hand find the song again after a moment, and are there at once in the full player.
+- **A jump within a song is remembered**, even if Android closes Liquify right after it.
+- **Themes reach the edges of a phone**, and the status bar can be read over every player.
+- **Tablets** no longer show a window's buttons and handle.
+- **Video stills lose their black bars**, and a single saved as MP3 has an album.
+- **Smaller**: the APK is 58 MB instead of 64, and the fonts take less memory everywhere.
+
 ## Frozen 0.7.0 (beta) — SoundCloud, and songs that just play
 
 - **SoundCloud, built in.** No account: search, Home, artists, sets, radio and pasted links, beside Spotify and YouTube in Search. Songs play on Liquify's own engine, download and save as MP3 like YouTube Music's. The few SoundCloud only hands out encrypted come from YouTube Music when the same recording is there, else they play in SoundCloud's own player, hidden inside Liquify.

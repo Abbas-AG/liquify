@@ -36,6 +36,7 @@ export global Jam {
     callback start();
     callback join(string);
     callback leave();
+    callback share(string);             // a phone's own sheet of where to send it
     callback listen(bool);
     callback allow(bool, bool);
     callback ask(string);
@@ -161,12 +162,19 @@ component Invite inherits VerticalLayout {
         }
     }
     ActionButton {
-        text: root.copied ? "Link copied" : "Copy link";
+        text: State.touch ? "Send the link" : root.copied ? "Link copied" : "Copy link";
         has-icon: root.copied;
         icon: Icons.check;
         primary: true;
         height: 46px;
-        clicked => { words.select-all(); words.copy(); words.clear-selection(); root.copied = true; State.haptic(1); }
+        clicked => {
+            State.haptic(1);
+            if State.touch { Jam.share(root.link); return; }
+            words.select-all();
+            words.copy();
+            words.clear-selection();
+            root.copied = true;
+        }
     }
     // (What the clipboard takes the link from.)
     Rectangle { height: 0px; clip: true; words := TextInput { text: root.link; read-only: true; } }

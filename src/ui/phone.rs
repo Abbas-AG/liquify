@@ -85,13 +85,17 @@ pub(super) fn me(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let (s, ic) = (ui.global::<State>(), icons(&ui));
     let name = [s.get_user_name(), s.get_yt_name()].into_iter().find(|n| !n.is_empty());
+    let nobody = name.is_none();
     let head = Head { title: name.map_or("Liquify".into(), |n| n.into()), sub: String::new(), image: s.get_has_user_avatar().then(|| s.get_user_avatar()) };
-    let e = vec![
+    let mut e = vec![
         menu_entry("go:settings", "Settings", ic.get_settings(), false),
         menu_entry("np:jam", if ui.global::<Jam>().get_active() { "Your Jam" } else { "Listen together (Jam)" }, ic.get_people(), false),
         menu_entry("go:wrapped", "Wrapped", ic.get_bars(), false),
         menu_entry("go:games", "Games", ic.get_game(), false),
     ];
+    if nobody {
+        e.insert(0, menu_entry("go:account", "Sign in", ic.get_artist(), false));
+    }
     show_menu(c, head, e, 0.0, 0.0);
 }
 
@@ -121,8 +125,8 @@ pub(super) fn pick(c: &mut Ctx, id: &str) -> bool {
         "go:games" => c.navigate(Page::Games, true),
         "np:sleep" => super::actions::open_sleep_picker(c, 0.0, 0.0),
         "np:jam" => ui.global::<Jam>().invoke_show(),
-        "np:sound" => {
-            s.set_settings_section(ss("sound"));
+        "np:sound" | "go:account" => {
+            s.set_settings_section(ss(if id == "np:sound" { "sound" } else { "account" }));
             s.set_settings_list(false);
             c.navigate(Page::Settings, true);
         }

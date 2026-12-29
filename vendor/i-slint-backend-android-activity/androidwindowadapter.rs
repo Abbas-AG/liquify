@@ -213,7 +213,6 @@ impl AndroidWindowAdapter {
 
     pub fn new(app: AndroidApp) -> Rc<Self> {
         let java_helper = JavaHelper::new(&app).unwrap_or_else(|e| print_jni_error(&app, e));
-        let density = app.config().density();
         let this = Rc::<Self>::new_cyclic(|w| Self {
             app,
             window: Window::new(w.clone()),
@@ -235,10 +234,35 @@ impl AndroidWindowAdapter {
         });
         // Liquify patch: known before the interface is built. It was 1 until the window came,
         // so the first covers were decoded for a 1x screen: blurred, and read again.
-        if let Some(dpi) = density {
-            this.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: dpi as f32 / 160.0 });
-        }
+        this.window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: this.wanted_scale() });
         this
+    }
+
+    /// Liquify patch: the display's scale, larger with the phone's text size. Liquify's sizes are
+    /// fixed, so all of it grows, as far as 320 points still fit across.
+    fn wanted_scale(&self) -> f32 {
+        let config = self.app.config();
+        let Some(density) = config.density().map(|dpi| dpi as f32 / 160.0) else { return 1.0 };
+        let text = self.java_helper.font_scale().ok().filter(|s| s.is_finite()).unwrap_or(1.0);
+        let room = config.smallest_screen_width_dp().map_or(1.0, |dp| dp as f32 / 320.0);
+        density * text.min(room).max(1.0)
+    }
+
+    /// Liquify patch: after a change of the display's size or the phone's text size.
+    pub fn rescale(&self) -> Result<(), PlatformError> {
+        let scale_factor = self.wanted_scale();
+        if (scale_factor - self.window.scale_factor()).abs() > f32::EPSILON {
+            self.window.dispatch_event_with_result(WindowEvent::ScaleFactorChanged { scale_factor })?;
+            self.window.dispatch_event_with_result(WindowEvent::Resized {
+                size: self.size().to_logical(scale_factor),
+            })?;
+            WindowInner::from_pub(&self.window).set_window_item_safe_area(
+                self.internal(i_slint_core::InternalToken)
+                    .map(|internal| internal.safe_area_inset().to_logical(scale_factor))
+                    .unwrap_or_default(),
+            );
+        }
+        Ok(())
     }
 
     pub fn process_event(&self, event: &PollEvent<'_>) -> Result<ControlFlow<()>, PlatformError> {
@@ -254,8 +278,7 @@ impl AndroidWindowAdapter {
             PollEvent::Main(MainEvent::InputAvailable) => self.process_inputs()?,
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 if self.app.native_window().is_some() {
-                    let scale_factor =
-                        self.app.config().density().map(|dpi| dpi as f32 / 160.0).unwrap_or(1.0);
+                    let scale_factor = self.wanted_scale();
 
                     if (scale_factor - self.window.scale_factor()).abs() > f32::EPSILON {
                         self.window.dispatch_event_with_result(
@@ -296,24 +319,7 @@ impl AndroidWindowAdapter {
             PollEvent::Main(MainEvent::LostFocus) => {
                 self.window.dispatch_event_with_result(WindowEvent::WindowActiveChanged(false))?;
             }
-            PollEvent::Main(MainEvent::ConfigChanged { .. }) => {
-                let scale_factor =
-                    self.app.config().density().map(|dpi| dpi as f32 / 160.0).unwrap_or(1.0);
-
-                if (scale_factor - self.window.scale_factor()).abs() > f32::EPSILON {
-                    self.window.dispatch_event_with_result(WindowEvent::ScaleFactorChanged {
-                        scale_factor,
-                    })?;
-                    self.window.dispatch_event_with_result(WindowEvent::Resized {
-                        size: self.size().to_logical(scale_factor),
-                    })?;
-                    WindowInner::from_pub(&self.window).set_window_item_safe_area(
-                        self.internal(i_slint_core::InternalToken)
-                            .map(|internal| internal.safe_area_inset().to_logical(scale_factor))
-                            .unwrap_or_default(),
-                    );
-                }
-            }
+            PollEvent::Main(MainEvent::ConfigChanged { .. }) => self.rescale()?,
             PollEvent::Main(MainEvent::Destroy) => {
                 return Ok(ControlFlow::Break(()));
             }

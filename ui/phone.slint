@@ -463,8 +463,9 @@ component Notes inherits Rectangle {
     property <float> k: State.toast-visible ? 1 : 0;
     animate k { duration: Motion.full ? 280ms : 0ms; easing: cubic-bezier(0.25, 1, 0.5, 1); }
     if root.k > 0.01: Rectangle {
-        // (A long text beside a button was a narrow column: the button goes under it then.)
-        property <bool> under: act.visible && words.preferred-width > self.width - act.width - 100px;
+        // (Beside a button the text has two lines; one that needs more was a narrow column: the
+        // button goes under it then.)
+        property <bool> under: act.visible && words.preferred-width > 1.8 * (self.width - act.width - 100px);
         x: 14px;
         width: parent.width - 28px;
         height: max(50px, words.preferred-height + 24px) + (self.under ? act.height + 4px : 0px);

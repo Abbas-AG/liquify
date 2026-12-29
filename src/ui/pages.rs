@@ -1173,8 +1173,9 @@ pub(crate) fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     s.set_d_reco_loading(false);
     s.set_d_can_smart(matches!(kind, "Local album" | "Local playlist"));
     s.set_d_can_download(matches!(kind, "Album" | "Playlist"));
-    s.set_d_tint(slint::Color::from_rgb_u8(58, 63, 106));
-    s.set_d_glow(slint::Color::from_rgb_u8(91, 100, 200));
+    // (Until there's a cover: the colour that's everywhere.)
+    s.set_d_tint(s.get_base());
+    s.set_d_glow(s.get_accent());
     let m = c.set_rows("detail", vec![], None);
     s.set_d_rows(m);
     let m = c.set_cards("detail-cards", vec![]);
@@ -1622,9 +1623,6 @@ pub(crate) fn liked(c: &mut Ctx) {
     clear_detail(c, "Playlist", "Liked Songs");
     if let Some(ui) = c.ui() {
         let s = ui.global::<State>();
-        s.set_d_image(super::liked_cover());
-        s.set_d_has_image(true);
-        s.set_d_tint(slint::Color::from_rgb_u8(80, 60, 200));
         s.set_d_subtitle(ss(c.me.as_ref().map(|m| m.name.clone()).unwrap_or_default()));
         s.set_d_can_smart(premium(c));
     }

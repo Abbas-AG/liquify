@@ -89,6 +89,7 @@ pub(crate) fn wire(ui: &super::AppWindow) {
         })
     });
     j.on_leave(|| on(|c| leave(c, "")));
+    j.on_share(|link| crate::share(&link));
     j.on_listen(|v| on(move |c| listen(c, v)));
     j.on_allow(|add, control| {
         room(|r| (r.can_add, r.can_control) = (add, control));

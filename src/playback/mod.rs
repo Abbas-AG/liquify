@@ -3074,6 +3074,7 @@ impl Player {
             g.np.position_at = Instant::now();
         }
         self.publish();
+        self.save_position(); // (killed right after it, Liquify went back to before the jump)
         match self.source() {
             Source::Local => {
                 // A streamed song that isn't all in yet starts again there, as soon as it's in

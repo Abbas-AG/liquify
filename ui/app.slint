@@ -1702,7 +1702,7 @@ export component AppWindow inherits Window {
                             icon: Icons.playlist;
                             text <=> State.prompt-text;
                             placeholder: "Name";
-                            init => { self.focus-input(); }
+                            init => { self.focus-input(); self.to-end(); }
                             accepted(t) => { State.prompt-accept(t); }
                         }
                         HorizontalLayout {
