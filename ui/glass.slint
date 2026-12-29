@@ -220,13 +220,16 @@ export component GlassSurface inherits Rectangle {
         join-smooth: root.join-smooth;
     }
     // Liquify Frozen: frost along the glass's top edge, a cold light settling on it.
+    // (As high as its corners are round, or they'd stand out beside the glass's.)
     if State.frozen && root.height > 24px: Rectangle {
+        property <length> frost: min(26px, root.height * 0.4);
+        property <float> k: self.frost / self.height;
         y: 0;
-        height: min(26px, root.height * 0.4);
+        height: min(root.height, max(self.frost, 2 * root.radius));
         border-top-left-radius: root.radius;
         border-top-right-radius: root.radius;
         opacity: root.fade;
-        background: @linear-gradient(180deg, #e8f4ff26 0%, #e8f4ff0d 55%, #e8f4ff00 100%);
+        background: @linear-gradient(180deg, #e8f4ff26 0%, #e8f4ff0d self.k * 55%, #e8f4ff00 self.k * 100%);
     }
     // An ancestor of the children: it follows the pointer over them
     // without taking their input (TouchArea hovers before its children).

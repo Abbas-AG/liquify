@@ -293,7 +293,7 @@ impl Library {
         // (No other connection: its index of the newest changes needs no file of its own then.)
         let _ = old.execute_batch("PRAGMA locking_mode=EXCLUSIVE");
         let tx = self.conn.unchecked_transaction()?;
-        for table in ["tracks", "playlists", "playlist_tracks", "saved_tracks", "account_likes", "like_queue", "like_twins", "history", "kv", "loudness", "lyrics_cache"] {
+        for table in ["tracks", "playlists", "playlist_tracks", "playlist_songs", "saved_tracks", "account_likes", "like_queue", "like_twins", "history", "kv", "loudness", "lyrics_cache"] {
             // From both ends, up to the damage.
             for order in ["ASC", "DESC"] {
                 if let Err(e) = copy_rows(&old, &self.conn, table, order) {
@@ -328,6 +328,9 @@ impl Library {
                playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
                track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
                pos INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS playlist_songs(
+               playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+               json TEXT NOT NULL, pos INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS lyrics_cache(key TEXT PRIMARY KEY, json TEXT NOT NULL,
                fetched_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
              CREATE TABLE IF NOT EXISTS loudness(key TEXT PRIMARY KEY, stamp INTEGER NOT NULL, lufs REAL NOT NULL, peak REAL NOT NULL, secs REAL NOT NULL);
@@ -428,7 +431,7 @@ impl Library {
 
     pub fn playlists(&self) -> Result<Vec<LocalPlaylist>> {
         let mut st = self.conn.prepare(
-            "SELECT p.id, p.name, (SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id=p.id) FROM playlists p ORDER BY p.name COLLATE NOCASE",
+            "SELECT p.id, p.name, (SELECT COUNT(*) FROM playlist_tracks WHERE playlist_id=p.id) + (SELECT COUNT(*) FROM playlist_songs WHERE playlist_id=p.id) FROM playlists p ORDER BY p.name COLLATE NOCASE",
         )?;
         Ok(st
             .query_map([], |r| Ok(LocalPlaylist { id: r.get(0)?, name: r.get(1)?, track_count: r.get(2)? }))?
@@ -454,15 +457,40 @@ impl Library {
         Ok(())
     }
 
-    pub fn playlist_tracks(&self, id: i64) -> Result<Vec<LocalTrack>> {
-        let mut st = self.conn.prepare("SELECT t.* FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=?1 ORDER BY pt.pos")?;
-        Ok(st.query_map([id], row_to_track)?.collect::<rusqlite::Result<Vec<_>>>()?)
+    /// A playlist's songs in order: files as the library has them now, and the songs of
+    /// YouTube Music, SoundCloud and Spotify as they were when they came in.
+    pub fn playlist(&self, id: i64) -> Result<Vec<Track>> {
+        let mut st = self.conn.prepare("SELECT t.*, pt.pos FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=?1")?;
+        let files = st.query_map([id], |r| Ok((r.get("pos")?, row_to_track(r)?.to_track())))?;
+        let mut st = self.conn.prepare("SELECT json, pos FROM playlist_songs WHERE playlist_id=?1")?;
+        // (One that can't be read keeps its line: songs are removed by their place.)
+        let songs = st.query_map([id], |r| Ok((r.get(1)?, serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default())))?;
+        let mut all = files.chain(songs).collect::<rusqlite::Result<Vec<(i64, Track)>>>()?;
+        all.sort_by_key(|(pos, _)| *pos);
+        Ok(all.into_iter().map(|(_, t)| t).collect())
     }
 
+    /// Adds a song at the end, wherever it's from.
+    pub fn playlist_add_song(&self, id: i64, t: &Track) -> Result<()> {
+        if t.is_local() {
+            let file = self.track_by_path(&t.path)?.context("This file isn't in your library")?;
+            return self.playlist_add(id, &[file.id]);
+        }
+        let t = Track { position: None, ..t.clone() }; // (its place in the list it came from)
+        self.conn.execute("INSERT INTO playlist_songs(playlist_id,json,pos) VALUES(?1,?2,?3)", params![id, serde_json::to_string(&t)?, self.playlist_end(id)?])?;
+        Ok(())
+    }
+
+    fn playlist_end(&self, id: i64) -> Result<i64> {
+        let sql = "SELECT COALESCE(MAX(pos)+1,0) FROM (SELECT pos FROM playlist_tracks WHERE playlist_id=?1 UNION ALL SELECT pos FROM playlist_songs WHERE playlist_id=?1)";
+        Ok(self.conn.query_row(sql, [id], |r| r.get(0))?)
+    }
+
+    /// Adds files by their rows in the library.
     pub fn playlist_add(&self, id: i64, track_ids: &[i64]) -> Result<()> {
         // (All or none; its caller may have a transaction open already.)
         let tx = self.conn.is_autocommit().then(|| self.conn.unchecked_transaction()).transpose()?;
-        let mut pos: i64 = self.conn.query_row("SELECT COALESCE(MAX(pos)+1,0) FROM playlist_tracks WHERE playlist_id=?1", [id], |r| r.get(0))?;
+        let mut pos = self.playlist_end(id)?;
         for t in track_ids {
             self.conn.execute("INSERT INTO playlist_tracks(playlist_id,track_id,pos) VALUES(?1,?2,?3)", params![id, t, pos])?;
             pos += 1;
@@ -472,16 +500,17 @@ impl Library {
 
     /// Remove the entry at `index` (0-based position in the ordered list).
     pub fn playlist_remove_at(&self, id: i64, index: usize) -> Result<()> {
-        let rowid: Option<i64> = self
+        // (In `playlist`'s order: a Liquify from before 0.8 may have put a file at a song's place.)
+        let row: Option<(i64, bool)> = self
             .conn
             .query_row(
-                "SELECT rowid FROM playlist_tracks WHERE playlist_id=?1 ORDER BY pos LIMIT 1 OFFSET ?2",
+                "SELECT rowid, 0 AS song, pos FROM playlist_tracks WHERE playlist_id=?1 UNION ALL SELECT rowid, 1, pos FROM playlist_songs WHERE playlist_id=?1 ORDER BY pos, song LIMIT 1 OFFSET ?2",
                 params![id, index as i64],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .optional()?;
-        if let Some(r) = rowid {
-            self.conn.execute("DELETE FROM playlist_tracks WHERE rowid=?1", [r])?;
+        if let Some((row, song)) = row {
+            self.conn.execute(&format!("DELETE FROM {} WHERE rowid=?1", if song { "playlist_songs" } else { "playlist_tracks" }), [row])?;
         }
         Ok(())
     }
@@ -1022,7 +1051,7 @@ mod tests {
         let l = Library::open(&path).unwrap();
         assert!(l.unsaved && !l.rescued);
         let p = &l.playlists().unwrap()[0];
-        assert_eq!((p.name.as_str(), l.playlist_tracks(p.id).unwrap()[0].title.as_str()), ("Mine", "One"));
+        assert_eq!((p.name.as_str(), l.playlist(p.id).unwrap()[0].title.as_str()), ("Mine", "One"));
         l.kv_put("works", "yes").unwrap();
         drop(l);
         assert_eq!(std::fs::read(&path).unwrap(), before);
@@ -1046,7 +1075,9 @@ mod tests {
             let tx = l.conn.unchecked_transaction().unwrap();
             let ids: Vec<i64> = (0..3000).map(|i| l.upsert(&t(&format!("a song with a long enough title, number {i}")), 1).unwrap()).collect();
             let p = l.create_playlist("Kept").unwrap();
-            l.playlist_add(p, &[ids[0], ids[2999], ids[1]]).unwrap();
+            l.playlist_add(p, &[ids[0], ids[2999]]).unwrap();
+            l.playlist_add_song(p, &Track { uri: "ytmusic:track:x".into(), title: format!("{} streamed", "-".repeat(31)), ..Default::default() }).unwrap();
+            l.playlist_add(p, &[ids[1]]).unwrap();
             tx.commit().unwrap();
             l.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)").unwrap();
         }
@@ -1067,8 +1098,8 @@ mod tests {
         let left = l.tracks(None).unwrap().len();
         assert!((2000..3000).contains(&left), "{left}");
         let p = &l.playlists().unwrap()[0];
-        let songs: Vec<String> = l.playlist_tracks(p.id).unwrap().into_iter().map(|t| t.title[32..].to_string()).collect();
-        assert_eq!((p.name.as_str(), songs), ("Kept", vec![" number 0".to_string(), " number 2999".into(), " number 1".into()]));
+        let songs: Vec<String> = l.playlist(p.id).unwrap().into_iter().map(|t| t.title[32..].to_string()).collect();
+        assert_eq!((p.name.as_str(), songs), ("Kept", vec![" number 0".to_string(), " number 2999".into(), "streamed".into(), " number 1".into()]));
         drop(l);
         assert!(!Library::open(&path).unwrap().rescued, "once");
         // No database at all: a new, empty one, and Liquify starts.
@@ -1198,12 +1229,28 @@ mod tests {
         assert_eq!(l.upsert(&t("one"), 2).unwrap(), a);
         let p = l.create_playlist("Mix").unwrap();
         l.playlist_add(p, &[b, a, b]).unwrap();
-        let names: Vec<_> = l.playlist_tracks(p).unwrap().into_iter().map(|t| t.title).collect();
-        assert_eq!(names, ["two", "one", "two"]);
+        let names = || l.playlist(p).unwrap().into_iter().map(|t| t.title).collect::<Vec<_>>();
+        assert_eq!(names(), ["two", "one", "two"]);
         l.playlist_remove_at(p, 1).unwrap();
-        let names: Vec<_> = l.playlist_tracks(p).unwrap().into_iter().map(|t| t.title).collect();
-        assert_eq!(names, ["two", "two"]);
+        assert_eq!(names(), ["two", "two"]);
         assert_eq!(l.playlists().unwrap()[0].track_count, 2);
+        // Songs from elsewhere stand between the files, in the order they came.
+        let song = |title: &str| Track { uri: format!("ytmusic:track:{title}"), title: title.into(), position: Some(7), ..Default::default() };
+        l.playlist_add_song(p, &song("three")).unwrap();
+        l.playlist_add_song(p, &l.track_by_path("/m/one.flac").unwrap().unwrap().to_track()).unwrap();
+        l.playlist_add_song(p, &song("three")).unwrap();
+        assert_eq!(names(), ["two", "two", "three", "one", "three"]);
+        assert_eq!(l.playlists().unwrap()[0].track_count, 5);
+        assert_eq!(l.playlist(p).unwrap()[2], Track { position: None, ..song("three") });
+        assert!(l.playlist_add_song(p, &Track { path: "/not/here.mp3".into(), ..Default::default() }).is_err());
+        l.playlist_remove_at(p, 2).unwrap();
+        l.playlist_remove_at(p, 9).unwrap();
+        assert_eq!(names(), ["two", "two", "one", "three"]);
+        // A file an older Liquify put at a song's place: one at a time goes.
+        l.conn.execute("INSERT INTO playlist_tracks SELECT playlist_id, ?1, pos FROM playlist_songs", [a]).unwrap();
+        assert_eq!(names(), ["two", "two", "one", "one", "three"]);
+        l.playlist_remove_at(p, 4).unwrap();
+        assert_eq!(names(), ["two", "two", "one", "one"]);
         assert_eq!(l.tracks(Some("on")).unwrap().len(), 1);
         assert_eq!(l.tracks(Some("100%")).unwrap().len(), 0);
         l.delete_playlist(p).unwrap();

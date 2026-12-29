@@ -801,7 +801,7 @@ component NowPlaying inherits Rectangle {
                         // (Else it takes half the line from the title.)
                         horizontal-stretch: 0;
                         spacing: 0px;
-                        if !State.np-youtube: ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
+                        ToolbarButton { y: parent.height - self.height; label: "Add to a playlist"; icon: Icons.plus; tint: Theme.text; size: 40px; icon-size: 20px; clicked => { State.haptic(0); State.add-current-to-playlist(self.absolute-position.x, self.absolute-position.y + self.height); } }
                         NowHeart { y: parent.height - self.height; idle: Theme.text; size: 40px; icon-size: 20px; }
                     }
                 }

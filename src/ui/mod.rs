@@ -188,11 +188,11 @@ pub(crate) struct DetailCtx {
     pub reco_spare: Vec<Track>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum PromptFor {
     SpotifyPlaylist,
     /// ... starting with this song.
-    LocalPlaylist(Option<i64>),
+    LocalPlaylist(Option<Track>),
     RenameSpotify,
     RenameLocal,
 }

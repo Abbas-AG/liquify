@@ -476,7 +476,8 @@ component Notes inherits Rectangle {
         height: self.preferred-height;
         visible: !root.over;
         spacing: 8px;
-        if State.dl-visible: HorizontalLayout {
+        // (Its own page has it already.)
+        if State.dl-visible && State.page != "downloads": HorizontalLayout {
             alignment: center;
             Pill {
                 icon: Icons.import; text: State.dl-text; done: State.dl-progress; stop: true;

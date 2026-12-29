@@ -999,10 +999,17 @@ pub(crate) fn library(c: &mut Ctx) {
     let t2 = tab.clone();
     let from_youtube = youtube_source(c);
     let ytm = c.svc.player.youtube.clone();
+    // (A phone's Library is all there is; the desktop has them under Local Music.)
+    let here = (tab == "playlists" && s.get_phone()).then(|| c.svc.library.clone());
     c.spawn_page(
         async move {
-            // What's liked, wherever it's kept (no account needed).
+            // What's liked, wherever it's kept, and the playlists kept here (no account needed).
             let mut yt: Vec<Card> = (t2 == "playlists").then(super::liked::card).into_iter().collect();
+            if let Some(lib) = here {
+                let mut mine = tokio::task::spawn_blocking(move || local_playlists(&lib.lock())).await.unwrap_or_default();
+                mine.iter_mut().for_each(|p| p.subtitle.push_str(" · on this phone"));
+                yt.extend(mine);
+            }
             if from_youtube {
                 if ytm.account().is_some() {
                     // (Its Liked Music is a tab of Liked Songs.)
@@ -1056,6 +1063,13 @@ pub(crate) fn library(c: &mut Ctx) {
 
 // ------------------------------------------------------------------ local
 
+/// The playlists kept on this device, each with its first song's picture.
+fn local_playlists(l: &crate::core::library::Library) -> Vec<Card> {
+    let first = |id| l.playlist(id).unwrap_or_default().into_iter().next().map(|t| t.art).unwrap_or_default();
+    let all = l.playlists().unwrap_or_default().into_iter();
+    all.map(|p| Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), art: first(p.id), title: p.name, subtitle: model::songs(p.track_count), ..Default::default() }).collect()
+}
+
 pub(crate) fn local(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
@@ -1067,15 +1081,7 @@ pub(crate) fn local(c: &mut Ctx) {
             tokio::task::spawn_blocking(move || {
                 let l = lib.lock();
                 match t2.as_str() {
-                    "playlists" => (
-                        l.playlists()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(|p| Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), title: p.name, subtitle: crate::core::model::songs(p.track_count), ..Default::default() })
-                            .collect(),
-                        vec![],
-                        false,
-                    ),
+                    "playlists" => (local_playlists(&l), vec![], false),
                     "tracks" => {
                         let t = l.tracks(None).unwrap_or_default();
                         let empty = t.is_empty();
@@ -1098,9 +1104,9 @@ pub(crate) fn local(c: &mut Ctx) {
             }
             s.set_loading(false);
             s.set_grid_empty(ss(if empty {
-                "No music found yet. Add the folders that hold your music (FLAC, MP3, WAV, Ogg, Opus, M4A …)."
+                if cfg!(target_os = "android") { "Songs in this phone's Music and Download folders show up here (MP3, FLAC, Opus, M4A …)." } else { "No music found yet. Add the folders that hold your music (FLAC, MP3, WAV, Ogg, Opus, M4A …)." }
             } else if tab == "playlists" && cards.is_empty() {
-                "Create one, then add songs to it with their + button."
+                if s.get_phone() { "Create one, then add songs to it from their menu (⋯)." } else { "Create one, then add songs to it with their + button." }
             } else {
                 ""
             }));
@@ -1171,7 +1177,7 @@ pub(crate) fn load_reco(c: &mut Ctx, refresh: bool) {
         return;
     }
     let local = rows.iter().all(|t| t.is_local());
-    if !local && not_logged_in(c) {
+    if !local && (not_logged_in(c) || c.detail.local_playlist.is_some()) {
         return;
     }
     c.detail.reco_key = key.clone();
@@ -1272,9 +1278,8 @@ pub(crate) fn reco_add(c: &mut Ctx, i: usize) {
     let s = ui.global::<State>();
     let name = s.get_d_title().to_string();
     if let Some(id) = c.detail.local_playlist {
-        let Ok(track_id) = t.id.parse::<i64>() else { return };
-        let lib = c.svc.library.clone();
-        c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlist_add(id, &[track_id])).await? }, |c, r| {
+        let (lib, song) = (c.svc.library.clone(), t.clone());
+        c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlist_add_song(id, &song)).await? }, |c, r| {
             if let Err(e) = r {
                 c.toast(format!("Couldn't add the song: {e:#}"), true);
             }
@@ -1396,7 +1401,8 @@ pub(crate) fn downloads(c: &mut Ctx) {
     let ms: u64 = tracks.iter().map(|t| t.duration_ms).sum();
     s.set_dl_count(ss(model::thousands(tracks.len() as u64)));
     s.set_dl_count_label(ss(if tracks.len() == 1 { "song downloaded" } else { "songs downloaded" }));
-    s.set_dl_summary(ss(format!("{} of music that plays without a connection", model::fmt_total(ms))));
+    let long = model::fmt_total(ms);
+    s.set_dl_summary(ss(if s.get_phone() { long } else { format!("{long} of music that plays without a connection") }));
     let spotify = tracks.iter().filter(|t| t.uri.starts_with("spotify:")).count();
     let soundcloud = tracks.iter().filter(|t| crate::core::soundcloud::is_soundcloud(&t.uri)).count();
     let youtube = tracks.len() - spotify - soundcloud;
@@ -1706,12 +1712,12 @@ fn local_playlist(c: &mut Ctx, id: i64) {
             tokio::task::spawn_blocking(move || {
                 let l = lib.lock();
                 let name = l.playlists().unwrap_or_default().into_iter().find(|p| p.id == id).map(|p| p.name).unwrap_or_default();
-                (name, l.playlist_tracks(id).unwrap_or_default())
+                (name, l.playlist(id).unwrap_or_default())
             })
             .await
             .unwrap_or_default()
         },
-        |c, (name, tracks)| {
+        |c, (name, rows)| {
             let Some(ui) = c.ui() else { return };
             let s = ui.global::<State>();
             s.set_loading(false);
@@ -1721,10 +1727,13 @@ fn local_playlist(c: &mut Ctx, id: i64) {
             s.set_d_can_delete(true);
             s.set_d_can_export(cfg!(not(target_os = "android")));
             c.detail.editable = true;
-            let total: u64 = tracks.iter().map(|t| t.duration_ms).sum();
-            s.set_d_meta(ss(format!("{} · {}", crate::core::model::songs(tracks.len()), model::fmt_total(total))));
-            let art = tracks.first().map(|t| Art::File(t.path.clone())).unwrap_or_default();
-            let rows: Vec<Track> = tracks.iter().map(local_track).collect();
+            let total: u64 = rows.iter().map(|t| t.duration_ms).sum();
+            s.set_d_meta(ss(format!("{} · {}", crate::core::model::songs(rows.len()), model::fmt_total(total))));
+            // (Smart Shuffle's songs come from the music here: into a list of it.)
+            s.set_d_can_smart(!rows.is_empty() && rows.iter().all(|t| t.is_local()));
+            s.set_d_can_shuffle(!rows.is_empty());
+            s.set_d_can_download(rows.iter().any(youtube::can_download));
+            let art = rows.first().map(|t| t.art.clone()).unwrap_or_default();
             let m = c.set_rows("detail", rows, None);
             s.set_d_rows(m);
             header_art(c, art);
@@ -1819,13 +1828,11 @@ pub(crate) fn play_card(c: &mut Ctx, card: Card) {
                 async move {
                     let tracks = tokio::task::spawn_blocking(move || {
                         let l = lib.lock();
-                        let t: Vec<LocalTrack> = if card.kind == CardKind::LocalPlaylist {
-                            card.id.parse().ok().map(|id| l.playlist_tracks(id).unwrap_or_default()).unwrap_or_default()
-                        } else {
-                            let album = card.id.split_once('\u{1f}').map(|(_, b)| b.to_string()).unwrap_or_default();
-                            l.tracks(Some(&album)).unwrap_or_default().into_iter().filter(|t| album_key(t) == card.id).collect()
-                        };
-                        t.iter().map(local_track).collect::<Vec<_>>()
+                        if card.kind == CardKind::LocalPlaylist {
+                            return card.id.parse().ok().and_then(|id| l.playlist(id).ok()).unwrap_or_default();
+                        }
+                        let album = card.id.split_once('\u{1f}').map(|(_, b)| b.to_string()).unwrap_or_default();
+                        l.tracks(Some(&album)).unwrap_or_default().iter().filter(|t| album_key(t) == card.id).map(local_track).collect()
                     })
                     .await
                     .unwrap_or_default();

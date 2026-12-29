@@ -141,7 +141,11 @@ fn finished(c: &mut Ctx, batch: u64, job: Job, r: anyhow::Result<()>) {
     let mut msg = match (mp3s, done) {
         (0, 0) => String::new(),
         (0, n) => format!("Downloaded {}: ready to play offline", crate::core::model::songs(n)),
-        (n, _) => format!("Saved {} as MP3 in {}", crate::core::model::songs(n), mp3::export_dir().display()),
+        (n, _) => {
+            // (A phone calls its storage by another name than its path.)
+            let dir = mp3::export_dir();
+            format!("Saved {} as MP3 in {}", crate::core::model::songs(n), dir.strip_prefix("/storage/emulated/0").unwrap_or(&dir).display())
+        }
     };
     if failed > 0 {
         let why = if failed == 1 { err.unwrap_or_default() } else { format!("{failed} songs couldn't be (first: {})", err.unwrap_or_default()) };

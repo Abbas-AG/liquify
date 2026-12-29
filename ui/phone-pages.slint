@@ -774,10 +774,11 @@ component Running inherits Rectangle {
     height: 56px;
     border-radius: Skin.glass ? 14px : Skin.shape.card;
     background: Theme.fill-1;
-    Text { x: 14px; y: 12px; width: parent.width - 100px; text: State.dl-text; font-size: 14px; font-weight: 560; color: Theme.text; overflow: elide; }
-    Rectangle { x: 14px; y: 38px; width: parent.width - 100px; height: 4px; border-radius: 2px; background: Theme.fill-3; }
-    Rectangle { x: 14px; y: 38px; width: (parent.width - 100px) * State.dl-progress; height: 4px; border-radius: 2px; background: Theme.accent; }
-    ActionButton { x: parent.width - self.width - 10px; y: 10px; text: "Stop"; clicked => { State.dl-stop(); } }
+    property <length> line: stop.x - 28px;
+    Text { x: 14px; y: 12px; width: root.line; text: State.dl-text; font-size: 14px; font-weight: 560; color: Theme.text; overflow: elide; }
+    Rectangle { x: 14px; y: 38px; width: root.line; height: 4px; border-radius: 2px; background: Theme.fill-3; }
+    Rectangle { x: 14px; y: 38px; width: root.line * State.dl-progress; height: 4px; border-radius: 2px; background: Theme.accent; }
+    stop := ActionButton { x: parent.width - self.width - 10px; y: 10px; width: self.min-width; text: "Stop"; clicked => { State.dl-stop(); } }
 }
 
 // Play, and beside it Shuffle: the two things a list is opened for.
@@ -853,7 +854,7 @@ export component PhoneLibrary inherits Rectangle {
     PhoneHead {
         y: State.safe-top + 8px;
         title: "Library";
-        if (root.shown == "playlists" && State.logged-in && !root.youtube) || (root.shown == "local" && State.local-tab == "playlists"): RowIcon { width: 44px; accessible-label: "New playlist"; icon: Icons.plus; size: 22px; tint: Theme.text; clicked => { State.haptic(0); State.new-playlist(); } }
+        if root.shown == "playlists" || (root.shown == "local" && State.local-tab == "playlists"): RowIcon { width: 44px; accessible-label: "New playlist"; icon: Icons.plus; size: 22px; tint: Theme.text; clicked => { State.haptic(0); State.new-playlist(); } }
         if root.shown == "local" && State.local-tab != "playlists": RowIcon { width: 44px; accessible-label: "Look for new music"; icon: Icons.refresh; size: 20px; tint: Theme.text; clicked => { State.haptic(0); State.rescan(); } }
     }
     Chips {
@@ -927,7 +928,7 @@ export component PhoneLibrary inherits Rectangle {
                     padding-right: Phone.side;
                     padding-bottom: 14px;
                     spacing: 14px;
-                    Text { text: State.dl-count + " " + State.dl-count-label + (State.dl-summary != "" ? " · " + State.dl-summary : ""); font-size: 13.5px; color: Theme.text-3; wrap: word-wrap; }
+                    Text { text: State.dl-count + " " + State.dl-count-label + " · " + State.dl-summary + (State.dl-facts.length > 0 ? " · " + State.dl-facts[0].value : ""); font-size: 13.5px; color: Theme.text-3; wrap: word-wrap; }
                     PlayPair { play => { State.downloads-play(false); } shuffle => { State.downloads-play(true); } }
                     if State.dl-visible: Running { }
                 }
@@ -958,6 +959,7 @@ export component PhoneDetail inherits Rectangle {
     property <bool> reco: State.d-reco-title != "" && root.nrows > 0 && State.find == "";
     property <int> nreco: root.reco ? State.d-reco.length : 0;
     property <bool> cards: State.d-cards.length > 0;
+    property <bool> empty: !State.loading && State.d-title != "" && root.nrows == 0 && !root.cards && State.find == "" && State.error-kind == "";
     // "Find in this list" has a place of its own on a long list; on a short one it's asked for.
     property <bool> finding;
     property <bool> find: State.page == "detail" && State.find-can && (root.finding || State.find != "" || root.nrows >= 30);
@@ -1011,7 +1013,7 @@ export component PhoneDetail inherits Rectangle {
                     drop-shadow-blur: 28px;
                     drop-shadow-offset-y: 12px;
                     drop-shadow-color: Skin.glass ? (Theme.dark ? #00000073 : #1b1e2a38) : Skin.solid ? #00000059 : #00000000;
-                    Artwork { source: State.d-image; has-image: State.d-has-image; round: State.d-round; radius: 16px; shimmer: false; fallback-icon: State.d-kind == "Artist" ? Icons.artist : Icons.album; }
+                    Artwork { source: State.d-image; has-image: State.d-has-image; round: State.d-round; radius: 16px; shimmer: false; fallback-icon: State.d-kind == "Artist" ? Icons.artist : State.d-can-rename ? Icons.playlist : Icons.album; }
                 }
             }
             Rectangle { height: 18px; }
@@ -1032,16 +1034,17 @@ export component PhoneDetail inherits Rectangle {
             }
             Text {
                 height: 20px;
-                text: State.d-title == "" ? "" : State.d-kind + (State.d-subtitle != "" ? " · " + State.d-subtitle : "");
+                text: State.d-title == "" ? "" : (State.d-kind == "Local playlist" ? "Playlist on this phone" : State.d-kind == "Local album" ? "Album on this phone" : State.d-kind) + (State.d-subtitle != "" ? " · " + State.d-subtitle : "");
                 font-size: 14px;
                 color: Theme.text-2;
                 horizontal-alignment: center;
                 vertical-alignment: center;
                 overflow: elide;
             }
-            if State.d-meta != "": Text { height: 20px; text: State.d-meta; font-size: 13px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
+            if State.d-meta != "" && !root.empty: Text { height: 20px; text: State.d-meta; font-size: 13px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
             Rectangle { height: 16px; }
-            HorizontalLayout {
+            if root.empty: Text { text: State.d-can-rename ? "No songs yet. Tap ⋯ beside any song,\nthen “Add to playlist”." : "No songs here."; font-size: 15px; color: Theme.text-2; horizontal-alignment: center; }
+            if !root.empty: HorizontalLayout {
                 padding-left: Phone.side;
                 padding-right: Phone.side;
                 PlayPair {

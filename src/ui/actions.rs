@@ -121,13 +121,20 @@ pub(crate) fn wire(ui: &AppWindow) {
     s.on_row_art(|list, i| on(move |c| c.request_art(&list, i as usize, super::ROW_ART)));
     s.on_play_row(|list, i| on(move |c| play_row(c, &list, i as usize)));
     s.on_row_menu(|list, i, x, y| on(move |c| open_row_menu(c, &list, i as usize, x, y)));
-    s.on_add_row_to_playlist(|list, i, x, y| on(move |c| add_to_playlist_picker(c, &list, i.max(0) as usize, x, y)));
+    s.on_add_row_to_playlist(|list, i, x, y| {
+        on(move |c| {
+            let i = i.max(0) as usize;
+            let account = c.rows(&list).and_then(|(r, _)| r.get(i)).is_some_and(|t| in_account(c, t));
+            add_to_playlist_picker(c, &list, i, account, x, y);
+        })
+    });
     s.on_add_current_to_playlist(|x, y| {
         on(move |c| {
             // The song playing, as a one-row list for the picker (see `menu_pick`).
-            let Some(t) = super::hearts::playing(c).filter(|t| t.is_local() || t.uri.starts_with("spotify:track:")) else { return };
+            let Some(t) = super::hearts::playing(c) else { return };
+            let account = in_account(c, &t);
             let _ = c.set_rows("np-current", vec![t], None);
-            add_to_playlist_picker(c, "np-current", 0, x, y);
+            add_to_playlist_picker(c, "np-current", 0, account, x, y);
         });
     });
     s.on_row_hover(|list, i| {
@@ -484,7 +491,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     });
     s.on_new_playlist(|| {
         on(move |c| {
-            let local = c.page == Page::Local;
+            let local = c.page == Page::Local || pages::not_logged_in(c) || pages::youtube_source(c);
             ask_playlist_name(c, if local { PromptFor::LocalPlaylist(None) } else { PromptFor::SpotifyPlaylist });
         });
     });
@@ -527,9 +534,13 @@ pub(crate) fn wire(ui: &AppWindow) {
             c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().delete_playlist(id)).await? }, |c, r| match r {
                 Ok(()) => {
                     c.toast("Playlist deleted", false);
-                    if let Some(ui) = c.ui() {
-                        ui.global::<State>().set_local_tab(ss("playlists"));
+                    let Some(ui) = c.ui() else { return };
+                    let s = ui.global::<State>();
+                    // (A phone's Library lists them, too: back to wherever it was opened.)
+                    if s.get_phone() {
+                        return c.go_back();
                     }
+                    s.set_local_tab(ss("playlists"));
                     c.navigate(Page::Local, false);
                 }
                 Err(e) => c.error(e),
@@ -1489,10 +1500,6 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
         if !on_album {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
         }
-        e.push(menu_entry("add-local", "Add to local playlist…", ic.get_playlist(), false));
-        if list == "detail" && c.detail.local_playlist.is_some() {
-            e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
-        }
         if !phone {
             e.push(menu_entry("folder", "Show in folder", ic.get_folder(), false));
         }
@@ -1516,15 +1523,21 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
         if t.artists.first().is_some_and(|(_, id)| !id.is_empty() && c.page != Page::Artist(id.clone())) {
             e.push(menu_entry("artist", "Go to artist", ic.get_artist(), false));
         }
-        e.push(menu_entry("add-spotify", "Add to playlist…", ic.get_playlist(), false));
-        if list == "detail" && c.detail.editable && !c.detail.playlist_id.is_empty() {
-            e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
-        }
         e.push(menu_entry("open-web", "Open in Spotify web", ic.get_globe(), false));
         // Kept from this country by Spotify: the listener's YouTube Music has it.
         if !t.playable {
             e.push(menu_entry("youtube-music", "Find on YouTube Music", ic.get_globe(), false));
         }
+    }
+    // Any song goes into a playlist kept here; a Spotify one into the account's too.
+    let account = in_account(c, &t);
+    if account {
+        e.push(menu_entry("add-spotify", "Add to playlist…", ic.get_playlist(), false));
+    }
+    let label = if !account { "Add to playlist…" } else if phone { "Add to a playlist on this phone…" } else { "Add to local playlist…" };
+    e.push(menu_entry("add-local", label, ic.get_playlist(), false));
+    if list == "detail" && c.detail.editable && (c.detail.local_playlist.is_some() || !c.detail.playlist_id.is_empty()) {
+        e.push(menu_entry("remove", "Remove from this playlist", ic.get_close(), true));
     }
     // (A finger has no right click on the heart: here is the way to its card, too. With no
     // account a like has one place to be.)
@@ -1546,7 +1559,7 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
         e.push(menu_entry("download", if kept { "Remove download" } else { "Download" }, if kept { ic.get_close() } else { ic.get_import() }, kept));
     }
     if phone {
-        e.sort_by_key(|m| super::phone::rank(&m.id));
+        e.sort_by_key(|m| (m.danger, super::phone::rank(&m.id)));
     }
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
@@ -1554,14 +1567,19 @@ pub(super) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
     show_menu(c, head, e, x, y);
 }
 
-/// The playlists a song can go into, as a menu at (x, y): the account's own playlists
-/// for a Spotify song, the local playlists for a file. A pick adds it (`menu_pick`).
-fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32) {
+/// Whether `t` can go into a playlist of the Spotify account.
+fn in_account(c: &Ctx, t: &crate::core::model::Track) -> bool {
+    t.uri.starts_with("spotify:track:") && c.ui().is_some_and(|ui| ui.global::<State>().get_logged_in())
+}
+
+/// The playlists a song can go into, as a menu at (x, y): the account's own (`account`), or
+/// those kept on this device. A pick adds it (`menu_pick`).
+fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, account: bool, x: f32, y: f32) {
     let Some(t) = c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
     const TITLE: Option<&str> = Some("Add to playlist");
-    if t.is_local() {
+    if !account {
         let (lib, list) = (c.svc.library.clone(), list.to_string());
         c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlists().unwrap_or_default()).await.unwrap_or_default() }, move |c, pls| {
             let Some(ui) = c.ui() else { return };
@@ -1686,14 +1704,18 @@ fn menu_pick(c: &mut Ctx, id: &str) {
         return;
     }
     if let Some(pid) = id.strip_prefix("lpl:") {
-        let Ok(tid) = t.id.parse::<i64>() else { return };
         if pid == "new" {
-            return ask_playlist_name(c, PromptFor::LocalPlaylist(Some(tid)));
+            return ask_playlist_name(c, PromptFor::LocalPlaylist(Some(t)));
         }
         let Ok(pid) = pid.parse::<i64>() else { return };
         let lib = c.svc.library.clone();
-        c.spawn(async move { tokio::task::spawn_blocking(move || lib.lock().playlist_add(pid, &[tid])).await? }, |c, r| match r {
-            Ok(()) => c.toast("Added to playlist", false),
+        let add = move || {
+            let l = lib.lock();
+            l.playlist_add_song(pid, &t)?;
+            Ok(l.playlists()?.into_iter().find(|p| p.id == pid).map(|p| p.name).unwrap_or_default())
+        };
+        c.spawn(async move { tokio::task::spawn_blocking(add).await? }, |c, r: anyhow::Result<String>| match r {
+            Ok(name) => c.toast(format!("Added to {name}"), false),
             Err(e) => c.error(e),
         });
         return;
@@ -1779,7 +1801,7 @@ fn menu_pick(c: &mut Ctx, id: &str) {
         "add-spotify" | "add-local" => {
             let Some(ui) = c.ui() else { return };
             let (x, y) = (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y());
-            add_to_playlist_picker(c, &list, idx, x, y);
+            add_to_playlist_picker(c, &list, idx, id == "add-spotify", x, y);
         }
         "remove" => {
             if let Some(lp) = c.detail.local_playlist {
@@ -1815,10 +1837,14 @@ fn menu_pick(c: &mut Ctx, id: &str) {
 }
 
 fn ask_playlist_name(c: &mut Ctx, which: PromptFor) {
-    c.prompt = Some(which);
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
-    s.set_prompt_title(ss(if which == PromptFor::SpotifyPlaylist { "New Spotify playlist" } else { "New local playlist" }));
+    s.set_prompt_title(ss(match which {
+        PromptFor::SpotifyPlaylist => "New Spotify playlist",
+        _ if s.get_phone() => "New playlist on this phone",
+        _ => "New local playlist",
+    }));
+    c.prompt = Some(which);
     s.set_prompt_text(ss(""));
     s.set_prompt_action(ss("Create"));
     s.set_prompt_open(true);
@@ -1836,16 +1862,19 @@ fn prompt_accept(c: &mut Ctx, name: String) {
     match which {
         Some(PromptFor::LocalPlaylist(song)) => {
             let lib = c.svc.library.clone();
+            let with = song.is_some();
             let make = move || {
                 let lib = lib.lock();
                 let id = lib.create_playlist(&name)?;
-                song.map_or(Ok(()), |t| lib.playlist_add(id, &[t]))
+                song.map_or(Ok(()), |t| lib.playlist_add_song(id, &t))
             };
             c.spawn(async move { tokio::task::spawn_blocking(make).await? }, move |c, r| match r {
                 Ok(()) => {
-                    c.toast(if song.is_some() { "Playlist created, with the song in it" } else { "Playlist created" }, false);
-                    if c.page == Page::Local {
-                        pages::local(c);
+                    c.toast(if with { "Playlist created, with the song in it" } else { "Playlist created" }, false);
+                    match c.page {
+                        Page::Local => pages::local(c),
+                        Page::Library => pages::library(c),
+                        _ => {}
                     }
                 }
                 Err(e) => c.error(e),

@@ -818,7 +818,7 @@ export component TrackRow inherits Rectangle {
             }
             // Add to a playlist: the song's playlist picker, right under the button. (Rows
             // that already offer "Add" to the list on screen don't need a second one.)
-            if !root.add-button && !root.data.youtube: ToolbarButton {
+            if !root.add-button: ToolbarButton {
                 label: "Add " + root.data.title + " to a playlist";
                 y: (parent.height - self.height) / 2;
                 size: Motion.touch ? 40px : 32px;
@@ -830,8 +830,6 @@ export component TrackRow inherits Rectangle {
                     State.add-row-to-playlist(root.data.list, root.data.index, self.absolute-position.x, self.absolute-position.y + self.height);
                 }
             }
-            // (Everything liked is a mixed list: its columns stay in line.)
-            if !root.add-button && root.data.youtube && root.data.list == "detail" && State.d-liked != "": Rectangle { width: Motion.touch ? 40px : 32px; }
             // Always there (no hunting for it under the pointer, and a finger has nothing to
             // hover), quiet until the song is liked.
             HeartButton {

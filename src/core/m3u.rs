@@ -2,19 +2,22 @@
 //! saved as one, and one made into a local playlist.
 
 use super::library::{Library, LocalTrack, is_audio, mtime, read_track, sanitize};
+use super::model::{Art, Track, parse_spotify_link, share_link};
+use super::{soundcloud, youtube};
 use anyhow::{Context, Result, bail};
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
 /// The playlist's text, for a file in `dir`: paths relative to it where they can be (the
-/// folder can then move, or be on a drive that's somewhere else on another computer).
-pub fn write(name: &str, tracks: &[LocalTrack], dir: &Path) -> String {
+/// folder can then move, or be on a drive that's somewhere else on another computer), and the
+/// web address of a song that's no file (SoundCloud's have none to give: their own ID).
+pub fn write(name: &str, tracks: &[Track], dir: &Path) -> String {
     let line = |s: &str| s.replace(['\n', '\r'], " ");
     let mut out = format!("#EXTM3U\n#PLAYLIST:{}\n", line(name));
     for t in tracks {
-        let title = if t.artist.is_empty() { t.title.clone() } else { format!("{} - {}", t.artist, t.title) };
-        let path = relative(Path::new(&t.path), dir).to_string_lossy().into_owned();
+        let title = if t.artists.is_empty() { t.title.clone() } else { format!("{} - {}", t.artist_names(), t.title) };
+        let path = if t.is_local() { relative(Path::new(&t.path), dir).to_string_lossy().into_owned() } else { share_link(&t.uri).unwrap_or_else(|| t.uri.clone()) };
         // (A name starting with # would read as a comment.)
         let path = if path.starts_with('#') { format!("./{path}") } else { path };
         out.push_str(&format!("#EXTINF:{},{}\n{path}\n", t.duration_ms.div_ceil(1000), line(&title)));
@@ -38,7 +41,7 @@ pub fn export(lib: &Mutex<Library>, id: i64, dir: &Path) -> Result<PathBuf> {
     let (name, tracks) = {
         let l = lib.lock();
         let name = l.playlists()?.into_iter().find(|p| p.id == id).context("The playlist is gone")?.name;
-        (name, l.playlist_tracks(id)?)
+        (name, l.playlist(id)?)
     };
     if tracks.is_empty() {
         bail!("This playlist is empty");
@@ -65,6 +68,22 @@ struct Entry {
     path: String,
     /// "Artist - Title", when the file says.
     label: String,
+    /// A song that's no file, by the address `write` gives it.
+    song: Option<Track>,
+}
+
+/// The song at such an address.
+fn song_at(link: &str, label: &str, secs: u64) -> Option<Track> {
+    let uri = match link.strip_prefix("https://music.youtube.com/watch?v=") {
+        Some(id) => format!("ytmusic:track:{}", id.split('&').next().unwrap_or(id)),
+        None if soundcloud::is_soundcloud(link) => link.into(),
+        None => parse_spotify_link(link).filter(|u| u.starts_with("spotify:track:"))?,
+    };
+    let (artist, title) = label.split_once(" - ").unwrap_or(("", label));
+    let id = uri.rsplit(':').next().unwrap_or_default().to_string();
+    let art = if youtube::is_youtube(&uri) { Art::Url(format!("https://i.ytimg.com/vi/{id}/hqdefault.jpg")) } else { Art::None };
+    let artists = artist.split(", ").filter(|a| !a.is_empty()).map(|a| (a.to_string(), String::new())).collect();
+    (!title.is_empty()).then(|| Track { id, uri, title: title.into(), artists, duration_ms: secs * 1000, playable: true, art, ..Default::default() })
 }
 
 /// The playlist's name (if it says one) and its entries. Web addresses are left out, and counted.
@@ -74,14 +93,19 @@ fn parse(bytes: &[u8]) -> (Option<String>, Vec<Entry>, usize) {
         Ok(t) => t.trim_start_matches('\u{feff}').to_string(),
         Err(_) => bytes.iter().map(|b| *b as char).collect(),
     };
-    let (mut name, mut label, mut out, mut web) = (None, String::new(), vec![], 0);
+    let (mut name, mut label, mut secs, mut out, mut web) = (None, String::new(), 0, vec![], 0);
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         if let Some(n) = l.strip_prefix("#PLAYLIST:") {
             name = Some(n.trim().to_string()).filter(|n| !n.is_empty());
         } else if let Some(i) = l.strip_prefix("#EXTINF:") {
-            label = i.split_once(',').map(|(_, t)| t.trim().to_string()).unwrap_or_default();
+            let (s, t) = i.split_once(',').unwrap_or_default();
+            (label, secs) = (t.trim().to_string(), s.trim().parse().unwrap_or(0));
         } else if !l.starts_with('#') {
             let label = std::mem::take(&mut label);
+            if let Some(song) = song_at(l, &label, std::mem::take(&mut secs)) {
+                out.push(Entry { path: String::new(), label, song: Some(song) });
+                continue;
+            }
             let path = match url::Url::parse(l) {
                 Ok(u) if u.scheme() == "file" => u.to_file_path().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default(),
                 // (C:\… reads as an address with the scheme "c".)
@@ -91,7 +115,7 @@ fn parse(bytes: &[u8]) -> (Option<String>, Vec<Entry>, usize) {
                 }
                 _ => l.to_string(),
             };
-            out.push(Entry { path, label });
+            out.push(Entry { path, label, song: None });
         }
     }
     (name, out, web)
@@ -140,9 +164,13 @@ pub fn import(lib: &Mutex<Library>, file: &Path) -> Result<Imported> {
         by_file.entry(ending(&t.path, 1)).or_default().push(t);
         by_label.entry(format!("{} - {}", t.artist, t.title).to_lowercase()).or_insert(t.id);
     }
-    let mut ids = vec![];
+    let mut found = vec![];
     let mut missing = web;
     for e in &entries {
+        if let Some(t) = &e.song {
+            found.push(Err(t));
+            continue;
+        }
         let there = |p: &str| {
             let p = plain(&dir.join(p));
             if let Some(id) = by_path.get(p.to_string_lossy().as_ref()) {
@@ -166,18 +194,23 @@ pub fn import(lib: &Mutex<Library>, file: &Path) -> Result<Imported> {
         let labelled = || by_label.get(&e.label.to_lowercase()).copied();
         let id = there(&e.path).or_else(|| there(&e.path.replace('\\', "/"))).or_else(elsewhere).or_else(labelled);
         match id {
-            Some(id) => ids.push(id),
+            Some(id) => found.push(Ok(id)),
             None => missing += 1,
         }
     }
-    if ids.is_empty() {
+    if found.is_empty() {
         bail!("None of the {} in this playlist are on this device", super::model::songs(entries.len() as i64));
     }
     let name = name.unwrap_or_else(|| file.file_stem().unwrap_or_default().to_string_lossy().into_owned());
     let l = lib.lock();
     let id = l.create_playlist(&name)?;
-    l.playlist_add(id, &ids)?;
-    Ok(Imported { id, name, songs: ids.len(), missing })
+    for f in &found {
+        match f {
+            Ok(file) => l.playlist_add(id, &[*file])?,
+            Err(song) => l.playlist_add_song(id, song)?,
+        }
+    }
+    Ok(Imported { id, name, songs: found.len(), missing })
 }
 
 /// The last `n` parts of a path from any system, without regard to case.
@@ -220,7 +253,30 @@ mod tests {
         let r = import(&lib, &out.join("Road_ trip (2).m3u8")).unwrap();
         assert_eq!((r.name.as_str(), r.songs, r.missing), ("Road: trip", 4, 0));
         let l = lib.lock();
-        assert_eq!(l.playlist_tracks(r.id).unwrap(), l.playlist_tracks(id).unwrap());
+        assert_eq!(l.playlist(r.id).unwrap(), l.playlist(id).unwrap());
+    }
+
+    #[test]
+    fn songs_that_are_no_files_come_back_from_a_playlist_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Mutex::new(Library::open_in_memory().unwrap());
+        let song = |uri: &str, title: &str, artists: &[&str]| Track { uri: uri.into(), title: title.into(), artists: artists.iter().map(|a| (a.to_string(), "x".into())).collect(), duration_ms: 61_000, ..Default::default() };
+        let songs = [song("ytmusic:track:dQw4w9WgXcQ", "Up - Down", &["A", "B"]), song("spotify:track:4uLU6hMCjMI75M1A2tKUQC", "Two", &["C"]), song("soundcloud:track:sc.12", "Three", &["D"])];
+        let id = {
+            let l = lib.lock();
+            let file = l.upsert(&super::tests::song("/m/z.mp3", "Z", "Four"), 0).unwrap();
+            let id = l.create_playlist("Mixed").unwrap();
+            songs.iter().for_each(|t| l.playlist_add_song(id, t).unwrap());
+            l.playlist_add(id, &[file]).unwrap();
+            id
+        };
+        let file = export(&lib, id, dir.path()).unwrap();
+        let r = import(&lib, &file).unwrap();
+        assert_eq!((r.songs, r.missing), (4, 0));
+        let l = lib.lock();
+        let told = |id| l.playlist(id).unwrap().iter().map(|t| (t.target().to_string(), t.title.clone(), t.artist_names(), t.duration_ms)).collect::<Vec<_>>();
+        assert_eq!(told(r.id), told(id));
+        assert!(l.playlist(r.id).unwrap()[0].playable);
     }
 
     #[test]
@@ -237,7 +293,7 @@ mod tests {
         let r = import(&lib, &file).unwrap();
         assert_eq!((r.name.as_str(), r.songs, r.missing), ("Mix", 3, 3), "the Intro of nowhere, the radio and the café aren't here");
         let l = lib.lock();
-        let paths: Vec<String> = l.playlist_tracks(r.id).unwrap().into_iter().map(|t| t.path).collect();
+        let paths: Vec<String> = l.playlist(r.id).unwrap().into_iter().map(|t| t.path).collect();
         assert_eq!(paths, ["/m/Blur/13/01 - Tender.mp3", "/m/Y/Two/01 - Intro.mp3", "/m/Z/z.mp3"]);
         drop(l);
         // Nothing of it here, or not a playlist: said, and no empty playlist is left.

@@ -1066,7 +1066,7 @@ component DetailHeader inherits Rectangle {
             has-image: State.d-has-image;
             round: State.d-round;
             radius: 22px;
-            fallback-icon: State.d-kind == "Artist" ? Icons.artist : Icons.album;
+            fallback-icon: State.d-kind == "Artist" ? Icons.artist : State.d-can-rename ? Icons.playlist : Icons.album;
         }
     }
     // The buttons with their words when they fit beside Play, else as icons (Download made
