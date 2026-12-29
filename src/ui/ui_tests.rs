@@ -63,6 +63,11 @@ fn app() -> (AppWindow, Log) {
 
 /// Lets springs and fades finish.
 fn settle() {
+    // (A few frames first: what opens on a phone is built, then moves, `player-there` in
+    // ui/phone.slint.)
+    for _ in 0..4 {
+        mock_elapsed_time(Duration::from_millis(20));
+    }
     mock_elapsed_time(Duration::from_millis(2000));
 }
 
