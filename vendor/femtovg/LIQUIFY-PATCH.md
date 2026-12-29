@@ -170,3 +170,13 @@ Test: `glass::tests::joined_glass_is_one_draw_over_all_its_shapes`.
 `GlassMaterial::Paper` (sixteen greys, Bayer dither), `Tube` (the tint's ramp, scanlines, a little
 bleed and vignette) and `RedOnly` (greys, red kept) go through `renderGlass` in `main-fs.glsl` with
 the glass's shape but no refraction, blur or rim: one read of the frame drawn so far.
+
+## Liquify 0.8: shaders at a phone's start
+
+- `renderer/opengl/program.rs`: linked programs are kept as files (`PROGRAM_CACHE`, a folder the
+  app names; none by default) and loaded back with `glProgramBinary`. The file's name carries the
+  sources' and the driver's checksum, its content one of its own; a program the driver won't take
+  is built from its sources again. Building them took 160 ms of the start on a Mali-G57, loading
+  takes 3.
+- `renderer/opengl.rs`: on Android a program is built when something is first drawn with it
+  (`has_program`), not all of them at the start.

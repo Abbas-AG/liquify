@@ -136,7 +136,7 @@ impl ArtCache {
     fn decoder(&self, art: &Art, bytes: Vec<u8>) -> impl FnOnce() -> Result<DynamicImage> + use<> {
         let kept = if let Art::Url(u) = art { Some(self.disk_path(u)) } else { None };
         move || {
-            image::load_from_memory(&bytes).map_err(|e| {
+            image::load_from_memory(&bytes).map(without_bars).map_err(|e| {
                 if let Some(p) = kept {
                     let _ = std::fs::remove_file(p);
                 }
@@ -237,6 +237,25 @@ pub fn shrink(p: &Pixels, size: u32) -> Pixels {
         Some(img) => Pixels::from_image(downscale(DynamicImage::ImageRgba8(img), size)),
         None => p.clone(),
     }
+}
+
+/// A video's still without the black bars a wide film has above and below: they stayed in the
+/// square cut out of its middle.
+fn without_bars(img: DynamicImage) -> DynamicImage {
+    let DynamicImage::ImageRgb8(p) = &img else { return img };
+    let (w, h) = p.dimensions();
+    if w * 3 < h * 4 {
+        return img;
+    }
+    let black = |y: &u32| (0..w).step_by(4).all(|x| p.get_pixel(x, *y).0.iter().all(|c| *c < 24));
+    let top = (0..h / 4).take_while(black).count() as u32;
+    let bottom = (h - h / 4..h).rev().take_while(black).count() as u32;
+    // (Bars are as high as each other; a dark picture's own black rarely is.)
+    if top.min(bottom) * 25 < h || top.abs_diff(bottom) * 40 > h {
+        return img;
+    }
+    // (Two more lines each: JPEG smears a bar's edge.)
+    img.crop_imm(0, top + 2, w, h - top - bottom - 4)
 }
 
 fn downscale(img: DynamicImage, size: u32) -> RgbaImage {
@@ -420,6 +439,7 @@ pub fn palette(img: &RgbaImage) -> Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::GenericImageView;
 
     #[test]
     fn hsv_roundtrip() {
@@ -445,6 +465,19 @@ mod tests {
     }
 
     /// A cover fills a square: its short side has the pixels. Two steps look like one.
+    #[test]
+    fn a_wide_films_bars_are_cut_off_its_still() {
+        let still = |w, h, bar| DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb(if y < bar || y >= h - bar { [3, 3, 3] } else { [90, 60, (x % 200) as u8] })));
+        assert_eq!(without_bars(still(400, 225, 28)).dimensions(), (400, 225 - 2 * 30));
+        // Nothing to cut, only a hair's breadth, a square cover's own black frame
+        for (w, h, bar) in [(400, 225, 0), (400, 225, 4), (544, 544, 60)] {
+            assert_eq!(without_bars(still(w, h, bar)).dimensions(), (w, h), "{w}x{h} with {bar}");
+        }
+        // Black above only: a dark sky
+        let sky = DynamicImage::ImageRgb8(image::RgbImage::from_fn(400, 225, |_, y| image::Rgb(if y < 40 { [0; 3] } else { [120; 3] })));
+        assert_eq!(without_bars(sky).dimensions(), (400, 225));
+    }
+
     #[test]
     fn a_cover_is_scaled_for_the_square_it_fills() {
         let img = |w, h| DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| image::Rgb([(x * 255 / w) as u8, (y * 255 / h) as u8, if (x / 9 + y / 7) % 2 == 0 { 230 } else { 20 }])));

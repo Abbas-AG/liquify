@@ -205,3 +205,24 @@ loop and Liquify was gone, at start or in the middle of a song.
   screen away then: it showed a black window for ~0.4 s before the first frame.
 - `i-slint-backend-android-activity`: `frame_period_ms`; the Java helper keeps phones upright;
   the screen's scale is known before the interface is built.
+- The graphics driver is loaded on a thread of its own as soon as the process runs
+  (`glcontext::warm_up`, called first in `android_main`), and `get_proc_address` asks
+  `libGLESv3.so` before the driver: only extensions (names that end in a capital) need it.
+- Linked shader programs are kept in `code_cache/shaders` (see `femtovg/LIQUIFY-PATCH.md`):
+  Android empties that folder with every update of the app or the system.
+- `share`: Android's sheet for sending a text to someone.
+
+## Liquify 0.8: a finger on a list
+
+- `Flickable`'s `snap-x` (`builtin_elements.rs`, `items/flickable.rs`,
+  `animations/simulations/android.rs`): let go, the content comes to rest on a multiple of it.
+  Steps wider than half of the element go by one at a time, as a pager's.
+- A touch that stops a glide does only that: it isn't also a press on what's under it (as
+  Android's own lists).
+- A `Flickable` that only goes up and down takes a finger only when it goes more that way than
+  sideways, so a shelf on a page gets its swipes; the other way round too.
+- `input.rs`, `window.rs`: the press a `Flickable` holds back (100 ms) goes to what's inside as
+  soon as the finger has moved on in a way the `Flickable` doesn't scroll. A quick flick across a
+  shelf was over before the shelf knew of it, and got lost.
+- Tests (in Liquify): `a_shelfs_songs_go_by_a_column_at_a_time`,
+  `a_phones_long_list_builds_only_what_is_on_the_screen`.
