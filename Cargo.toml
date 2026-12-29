@@ -114,6 +114,8 @@ strip = true
 # (Most of this crate is the interface's generated code: 4 MB smaller this way, and as fast.)
 [profile.release.package.liquify]
 opt-level = 2
+# (Said again: Cargo forgets the profile's for a package with a section of its own.)
+strip = true
 
 # Faster optimized builds while iterating (same code, no LTO).
 [profile.fastrel]
