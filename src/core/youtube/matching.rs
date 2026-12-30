@@ -38,14 +38,12 @@ pub(super) fn known_match(uri: &str) -> Option<Option<String>> {
 /// shortcut: the whole list is written for each new match (~70 bytes a song); fine into the
 /// tens of thousands of songs, a table after that.
 pub(super) fn remember_match(uri: &str, id: &str) {
-    let data = {
-        let mut m = MATCHES.lock();
-        m.insert(uri.to_string(), (id.to_string(), unix_now()));
-        serde_json::to_vec(&*m).unwrap_or_default()
-    };
-    tokio::task::spawn_blocking(move || {
+    MATCHES.lock().insert(uri.to_string(), (id.to_string(), unix_now()));
+    tokio::task::spawn_blocking(|| {
         static WRITING: Mutex<()> = Mutex::new(());
+        // (As it is at this one's turn: an older list written last lost the newest match.)
         let _one = WRITING.lock();
+        let data = serde_json::to_vec(&*MATCHES.lock()).unwrap_or_default();
         let (file, tmp) = (dir().join("matches.json"), dir().join("matches.tmp"));
         let _ = std::fs::create_dir_all(dir());
         if std::fs::write(&tmp, data).is_ok() {
