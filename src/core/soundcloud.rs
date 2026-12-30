@@ -21,8 +21,9 @@ use std::time::{Duration, Instant};
 const API: &str = "https://api-v2.soundcloud.com";
 const PREFIX: &str = "soundcloud:";
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
-/// An audio address looked up ahead is good for this long.
-const FRESH: Duration = Duration::from_secs(10 * 60);
+/// An audio address looked up ahead is good for this long. (SoundCloud's last about 2 h, and one
+/// refused is asked for anew.)
+const FRESH: Duration = Duration::from_secs(60 * 60);
 
 pub fn is_soundcloud(uri: &str) -> bool {
     uri.starts_with(PREFIX)
@@ -180,7 +181,7 @@ fn cards(v: &Value) -> Vec<Card> {
 
 /// Plays whole and without a key: what Liquify's own engine can play.
 fn open(v: &Value) -> bool {
-    v["policy"] != "SNIP" && v["policy"] != "BLOCK" && pick(&v["media"]["transcodings"]).is_some()
+    !cut(v) && pick(&v["media"]["transcodings"]).is_some()
 }
 
 /// Its best unencrypted AAC in MP4 (what the engine reads): 160 kbps, else the lower one.
@@ -329,7 +330,8 @@ pub async fn find(http: &reqwest::Client, t: &Track) -> Result<Option<String>> {
 /// Where `id`'s audio is. (What was kept of it is over then: asked again, it's looked up anew.)
 pub async fn audio(http: &reqwest::Client, id: &str) -> Result<Audio> {
     AHEAD.lock().remove(id);
-    let seen = SEEN.lock().remove(id);
+    // (That it's only a preview stays known.)
+    let seen = if is_preview(id) { SEEN.lock().get(id).cloned() } else { SEEN.lock().remove(id) };
     if let Some(v) = seen {
         match audio_in(http, id, &v).await {
             Err(e) if !super::youtube::refused(&e) => log::info!("SoundCloud: {e:#}; asking about the song again"),
@@ -341,9 +343,20 @@ pub async fn audio(http: &reqwest::Client, id: &str) -> Result<Audio> {
     audio_in(http, id, &v).await
 }
 
+/// Not played whole here, by what SoundCloud says of it.
+fn cut(v: &Value) -> bool {
+    v["policy"] == "SNIP" || v["policy"] == "BLOCK"
+}
+
+/// `id` (seen in a list or a search) is one SoundCloud plays only a preview of: in an artist's
+/// songs that's often most of them.
+pub fn is_preview(id: &str) -> bool {
+    SEEN.lock().get(id).is_some_and(cut)
+}
+
 /// The audio of the song `v` describes.
 async fn audio_in(http: &reqwest::Client, id: &str, v: &Value) -> Result<Audio> {
-    if v["policy"] == "SNIP" || v["policy"] == "BLOCK" {
+    if cut(v) {
         bail!("SoundCloud won't play this here (only a preview without SoundCloud Go)");
     }
     let Some(at) = pick(&v["media"]["transcodings"]) else {
