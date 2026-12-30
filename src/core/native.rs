@@ -108,8 +108,8 @@ fn region_file() -> std::path::PathBuf {
     super::config::cache_dir().join("spotify-region")
 }
 
-/// Spotify names a few regions for its servers, the nearest first by its own reckoning: for
-/// Iraq that's Hong Kong (420 ms an answer) before Europe (180). So those it named are timed,
+/// Spotify names a few regions for its servers, the nearest first by its own reckoning:
+/// one 420 ms away has come before one at 180. So those it named are timed,
 /// once a day, and from the next session on one that's clearly quicker goes first.
 async fn nearest() {
     if region_file().metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(24 * 3600))) {

@@ -19,7 +19,7 @@
     delete Navigator.prototype.serviceWorker;
   } catch (e) {}
   // Spotify names a few servers for its player, the nearest first by its own reckoning. That can
-  // be far off: Iraq gets Hong Kong's (420 ms an answer) before Europe's (180), and a start
+  // be far off: one 420 ms away came before one at 180, and a start
   // asks a dozen times in a row. So the page times the ones Spotify named, once a day, and from
   // then on one that's clearly quicker goes first.
   let near = {};
