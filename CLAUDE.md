@@ -118,6 +118,12 @@ publish when the user says so.
   name you rename or move.
 - `with(|c| …)` gives `None` when the context is already borrowed; `on(…)` runs later instead. Never call
   back into the interface expecting `with` to work inside `with`.
+- Every HTTP client comes from `http_client_builder()` (`src/lib.rs`): its resolver (`core/net.rs` `Twice`) is what
+  makes a stalled connection start a second one after 300 ms. A plain `reqwest::Client` waits 1 to 7 s.
+- Spotify's server order: `core/native.rs` `nearest()` for browsing (kept in the cache folder's `spotify-region`,
+  used by the patched `vendor/librespot-core/src/apresolve.rs`), `nearFirst` in `player/bridge.js` for the hidden
+  player. Only servers Spotify itself named, never one from elsewhere.
+- Spotify's page ignores or undoes a start made before its restored song is in: `settled()` in `player/bridge.js`.
 - Don't hold `Player.inner` across an await or while calling another `Player` method.
 - Late answers: `c.spawn_page` drops results once the page changed, `c.spawn` doesn't.
 - Two background threads run everything async: never block one (`spawn_blocking` for disk and CPU work).
