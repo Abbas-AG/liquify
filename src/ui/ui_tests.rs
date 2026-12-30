@@ -1409,14 +1409,15 @@ fn an_artists_albums_come_after_five_songs() {
         s.set_d_rows(ModelRc::new(VecModel::from((0..40).map(|i| row("detail", i, &format!("Song {i}"))).collect::<Vec<_>>())));
         s.set_d_cards(ModelRc::new(VecModel::from(vec![crate::ui::slint_ui::Card { list: "detail-cards".into(), title: "An album".into(), ..Default::default() }])));
         settle();
-        let there = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).any(|e| visible(&e) && rect(&e).1 < h);
+        // (`visible` knows a window of 820 only.)
+        let at = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).filter(|e| e.computed_opacity() > 0.01).map(|e| rect(&e)).find(|(_, y, w, eh)| *w > 0.0 && *eh > 0.0 && *y < h);
+        let there = |label: &str| at(label).is_some();
         let songs = || (0..40).filter(|i| there(&format!("Song {i}"))).count();
         assert_eq!(songs(), 5, "phone {phone}");
-        let (_, more, ..) = rect(&find(&ui, "Show more"));
-        let (_, album, ..) = rect(&find(&ui, "An album"));
-        assert!(more < album && album < h, "phone {phone}: {more}, {album}");
-        let (x, y) = center(&find(&ui, "Show more"));
-        click(&ui, x, y, 60);
+        let (x, more, width, height) = at("Show more").unwrap();
+        let (_, album, ..) = at("An album").unwrap_or_else(|| panic!("phone {phone}: no album in sight"));
+        assert!(more < album, "phone {phone}: {more}, {album}");
+        click(&ui, x + width / 2.0, more + height / 2.0, 60);
         settle();
         assert!(songs() > 5 && !there("Show more"), "phone {phone}");
     }
@@ -1441,8 +1442,9 @@ fn shuffles_choice_stands_beside_it() {
         assert!(ElementHandle::find_by_accessible_label(&ui, "Choose what Shuffle plays").find(visible).is_none(), "nothing to choose");
         s.set_d_mixes(true);
         s.set_d_mix_name("Smart shuffle".into());
+        s.set_d_mix_label("Spotify + YouTube mix".into());
         settle();
-        for (label, does) in [("Smart shuffle", "shuffle"), ("Choose what Shuffle plays", "choose")] {
+        for (label, does) in [(if phone { "Shuffle" } else { "Smart shuffle" }, "shuffle"), ("Choose what Shuffle plays", "choose")] {
             let (x, _, width, _) = rect(&find(&ui, label));
             assert!(x >= 0.0 && x + width <= w, "{label} at {w}: {x} + {width}");
             let (x, y) = center(&find(&ui, label));

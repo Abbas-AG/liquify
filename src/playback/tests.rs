@@ -590,8 +590,8 @@ fn late_spotify_start_does_not_take_over_local_music() {
 }
 
 /// Shuffle's choices are those that work for the list, plain shuffle first.
-#[test]
-fn shuffle_offers_only_what_works_for_the_list() {
+#[tokio::test]
+async fn shuffle_offers_only_what_works_for_the_list() {
     let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
     let at = |uri: &str| Track { uri: uri.into(), ..Default::default() };
     let (spotify, youtube, file) = (at("spotify:track:a"), at("ytmusic:track:b"), Track { path: "/m/a.flac".into(), ..Default::default() });

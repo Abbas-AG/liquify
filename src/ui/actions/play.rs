@@ -149,8 +149,10 @@ fn detail_mix(c: &Ctx) -> Mix {
 pub(crate) fn show_detail_mix(c: &Ctx, rows: &[crate::core::model::Track]) {
     let Some(ui) = c.ui() else { return };
     let mixes = detail_mixes(c, rows);
-    ui.global::<State>().set_d_mixes(mixes.len() > 1);
-    ui.global::<State>().set_d_mix_name(ss(mix_name(chosen_mix(&mixes))));
+    let (s, mix) = (ui.global::<State>(), chosen_mix(&mixes));
+    s.set_d_mixes(mixes.len() > 1);
+    s.set_d_mix_name(ss(mix_name(mix)));
+    s.set_d_mix_label(ss(mix_label(mix)));
 }
 
 /// Shuffle's choices, for what plays (`playing`) or the open list. With one there's nothing
