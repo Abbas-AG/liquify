@@ -174,7 +174,7 @@ impl Player {
     /// YouTube Music now, once each ever, so that a tap on one starts ~0.5 s sooner (a
     /// phone has no pointer resting on a row first).
     pub fn look_up(&self, rows: &[Track]) {
-        let todo: Vec<Track> = rows.iter().take(8).filter(|t| is_spotify_song(&t.uri) && self.own(t) && !youtube::looked_up(&t.uri)).cloned().collect();
+        let todo: Vec<Track> = rows.iter().take(8).filter(|t| (is_spotify_song(&t.uri) || soundcloud::is_preview(&t.id)) && self.own(t) && !youtube::looked_up(&t.uri)).cloned().collect();
         if todo.is_empty() {
             return;
         }

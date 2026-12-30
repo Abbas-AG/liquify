@@ -41,6 +41,10 @@ impl AccessPoints {
     }
 }
 
+// LIQUIFY-PATCH: the region ("gew4") whose spclient answers quickest from here, and those
+// Spotify named: see `core::native::nearest`.
+pub static NEAREST: std::sync::Mutex<(String, Vec<String>)> = std::sync::Mutex::new((String::new(), Vec::new()));
+
 component! {
     ApResolver : ApResolverInner {
         data: AccessPoints = AccessPoints::default(),
@@ -104,6 +108,11 @@ impl ApResolver {
             };
 
             inner.data = self.parse_resolve_to_access_points(data);
+            if let Ok(mut near) = NEAREST.lock() {
+                near.1 = inner.data.spclient.iter().map(|(host, _)| host.clone()).collect();
+                // (Stable: the others keep Spotify's order.)
+                inner.data.spclient.make_contiguous().sort_by_key(|(host, _)| near.0.is_empty() || !host.starts_with(&near.0));
+            }
 
             if inner.data.is_any_empty() {
                 warn!("Failed to resolve all access points, using fallbacks");

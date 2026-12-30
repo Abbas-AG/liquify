@@ -83,21 +83,27 @@ impl YouTube {
     /// The video a song plays from (see [`id_of`]), looked for when it isn't known yet:
     /// among YouTube Music's songs, then everything it has (videos, uploads). None: not there.
     pub async fn match_song(&self, t: &Track) -> Result<Option<String>> {
-        if let Some(id) = id_of(t) {
+        // (SoundCloud has only a preview of it: it's looked for like one from elsewhere, now and
+        // not once it's refused.)
+        let preview = id_of(t).filter(|id| soundcloud::is_preview(id));
+        if let Some(id) = id_of(t).filter(|_| preview.is_none()) {
             return Ok(Some(id));
         }
         if let Some(known) = known_match(&t.uri) {
             return Ok(known);
         }
         // Its row was pointed at, its list opened, and now it's wanted: one search for all.
-        let looking = {
-            let mut g = LOOKING.lock();
-            g.retain(|_, l| Arc::strong_count(l) > 1);
-            g.entry(t.uri.clone()).or_default().clone()
-        };
+        let looking = looking(&t.uri);
         let _one = looking.lock().await;
         if let Some(known) = known_match(&t.uri) {
             return Ok(known);
+        }
+        if let Some(id) = preview {
+            // (One question answers it mostly, the other way asks two.)
+            let Some(found) = self.find_song(t).await?.filter(|c| same_recording(t, c)) else { return self.match_another(t, &[id]).await };
+            let id = video_id(&found.uri).map(str::to_string);
+            id.iter().for_each(|id| remember_match(&t.uri, id));
+            return Ok(id);
         }
         let found = match self.find_song(t).await? {
             Some(c) => Some(c),

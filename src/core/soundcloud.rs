@@ -23,8 +23,9 @@ use std::time::{Duration, Instant};
 
 const PREFIX: &str = "soundcloud:";
 pub(super) const UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
-/// An audio address looked up ahead is good for this long.
-const FRESH: Duration = Duration::from_secs(10 * 60);
+/// An audio address looked up ahead is good for this long. (SoundCloud's last about 2 h, and one
+/// refused is asked for anew.)
+const FRESH: Duration = Duration::from_secs(60 * 60);
 
 pub fn is_soundcloud(uri: &str) -> bool {
     uri.starts_with(PREFIX)
@@ -238,7 +239,7 @@ fn cards(v: &Value) -> Vec<Card> {
 
 /// Plays whole and without a key: what Liquify's own engine can play.
 fn open(v: &Value) -> bool {
-    v["policy"] != "SNIP" && v["policy"] != "BLOCK" && pick(&v["media"]["transcodings"]).is_some()
+    !cut(v) && pick(&v["media"]["transcodings"]).is_some()
 }
 
 /// Its best unencrypted AAC in MP4 (what the engine reads): 160 kbps, else the lower one.
@@ -483,7 +484,8 @@ pub async fn find(http: &reqwest::Client, t: &Track) -> Result<Option<String>> {
 /// Where `id`'s audio is. (What was kept of it is over then: asked again, it's looked up anew.)
 pub async fn audio(http: &reqwest::Client, id: &str) -> Result<Audio> {
     AHEAD.lock().remove(id);
-    let seen = SEEN.lock().remove(id);
+    // (That it's only a preview stays known.)
+    let seen = if is_preview(id) { SEEN.lock().get(id).cloned() } else { SEEN.lock().remove(id) };
     if let Some(v) = seen {
         match audio_in(http, id, &v).await {
             Err(e) if !super::youtube::refused(&e) => log::info!("SoundCloud: {e:#}; asking about the song again"),
@@ -503,13 +505,24 @@ pub async fn audio(http: &reqwest::Client, id: &str) -> Result<Audio> {
     }
 }
 
+/// Not played whole here, by what SoundCloud says of it.
+fn cut(v: &Value) -> bool {
+    v["policy"] == "SNIP" || v["policy"] == "BLOCK"
+}
+
+/// `id` (seen in a list or a search) is one SoundCloud plays only a preview of: in an artist's
+/// songs that's often most of them.
+pub fn is_preview(id: &str) -> bool {
+    SEEN.lock().get(id).is_some_and(cut)
+}
+
 /// The audio of the song `v` describes.
 async fn audio_in(http: &reqwest::Client, id: &str, v: &Value) -> Result<Audio> {
     audio_as(http, id, v, None).await
 }
 
 async fn audio_as(http: &reqwest::Client, id: &str, v: &Value, token: Option<&str>) -> Result<Audio> {
-    if v["policy"] == "SNIP" || v["policy"] == "BLOCK" {
+    if cut(v) {
         bail!("SoundCloud won't play this here (only a preview without SoundCloud Go)");
     }
     let Some(at) = pick(&v["media"]["transcodings"]) else {
@@ -628,6 +641,18 @@ mod tests {
         let page = format!(r#"[{{"hydratable":"apiClient","data":{{"id":"{}","isExpiring":false}}}}]"#, "a1".repeat(16));
         assert_eq!(client_in(&page), Some("a1".repeat(16)));
         assert_eq!(part("soundcloud:playlist:soundcloud:system-playlists:x:y"), "soundcloud:system-playlists:x:y");
+    }
+
+    #[tokio::test]
+    async fn a_preview_stays_known_as_one() {
+        let song = |id: u64, policy: &str| track(&json!({"id": id, "title": "x", "policy": policy, "media": {"transcodings": []}})).unwrap().id;
+        let (whole, cut) = (song(900_001, "ALLOW"), song(900_002, "SNIP"));
+        assert!(is_preview(&cut) && !is_preview(&whole) && !is_preview("sc.900003"));
+        // (Refused without a word to SoundCloud, each time.)
+        for _ in 0..2 {
+            assert!(audio(&reqwest::Client::new(), &cut).await.unwrap_err().to_string().contains("only a preview"));
+        }
+        assert!(is_preview(&cut));
     }
 
     #[test]

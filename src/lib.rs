@@ -83,7 +83,7 @@ pub fn share(link: &str) {
 /// set-up goes through rustls-platform-verifier, which there needs JNI set-up and its Java
 /// classes in the app.
 pub fn http_client_builder() -> reqwest::ClientBuilder {
-    let b = reqwest::Client::builder();
+    let b = reqwest::Client::builder().dns_resolver(core::net::Twice);
     #[cfg(target_os = "android")]
     let b = match android::tls_config() {
         Some(c) => b.tls_backend_preconfigured(c),
@@ -438,7 +438,6 @@ pub fn run_desktop() -> anyhow::Result<()> {
                 use winit::platform::windows::{CornerPreference, IconExtWindows, WindowAttributesExtWindows};
                 attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok()).with_undecorated_shadow(false).with_corner_preference(CornerPreference::DoNotRound)
             };
-            let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(w as f64, h as f64));
             // (Transparent for the window's round corners: see ui::frame, app.slint `framed`.)
             let attrs = if blur || cfg!(any(target_os = "linux", windows)) { attrs.with_transparent(true) } else { attrs };
             if blur { attrs.with_blur(true) } else { attrs }

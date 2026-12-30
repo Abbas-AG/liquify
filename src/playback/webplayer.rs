@@ -624,6 +624,7 @@ impl WebPlayer {
                 on_status(self.status());
             }
             Some("primed") => emit(v.clone()),
+            Some("near") => log::info!("Spotify's servers answer its player in {} ms: {} first", v["took"], v["at"].as_str().filter(|a| !a.is_empty()).unwrap_or("its own choice")),
             Some("started") => log::debug!("web player started {}{}", v["index"], if v["already"] == true { " (already playing)" } else { "" }),
             Some("search") => {
                 let id = v["id"].as_i64().unwrap_or(0);
