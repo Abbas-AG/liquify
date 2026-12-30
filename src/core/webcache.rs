@@ -82,7 +82,7 @@ impl WebCache {
             }
             let c = Connection::open(path)?;
             c.execute_batch(
-                "PRAGMA journal_mode=WAL;
+                "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
                  CREATE TABLE IF NOT EXISTS responses(key TEXT PRIMARY KEY, body TEXT NOT NULL, fetched_at INTEGER NOT NULL);",
             )?;
             Ok(c)

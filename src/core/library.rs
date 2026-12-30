@@ -314,7 +314,7 @@ impl Library {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
              CREATE TABLE IF NOT EXISTS tracks(
                id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL, artist TEXT NOT NULL,
                album TEXT NOT NULL, album_artist TEXT NOT NULL, track_no INTEGER, disc_no INTEGER, year INTEGER,
@@ -331,6 +331,9 @@ impl Library {
              CREATE TABLE IF NOT EXISTS playlist_songs(
                playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
                json TEXT NOT NULL, pos INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS playlist_tracks_list ON playlist_tracks(playlist_id);
+             CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(track_id);
+             CREATE INDEX IF NOT EXISTS playlist_songs_list ON playlist_songs(playlist_id);
              CREATE TABLE IF NOT EXISTS lyrics_cache(key TEXT PRIMARY KEY, json TEXT NOT NULL,
                fetched_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
              CREATE TABLE IF NOT EXISTS loudness(key TEXT PRIMARY KEY, stamp INTEGER NOT NULL, lufs REAL NOT NULL, peak REAL NOT NULL, secs REAL NOT NULL);
