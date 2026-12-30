@@ -317,7 +317,13 @@ impl YouTube {
             .or_insert_with(|| {
                 let (me, id) = (self.clone(), video_id.to_string());
                 let task = tokio::spawn(async move {
-                    let r = me.download(&id).await.map_err(|e| format!("{e:#}"));
+                    let mut r = me.download(&id).await.map_err(out_of_room);
+                    // (Songs kept from before make room for it, once. One from its middle has its
+                    // place no more: it's asked for from its start.)
+                    if r.as_ref().is_err_and(full) && tokio::task::spawn_blocking(make_room).await.is_ok_and(|freed| freed > 0) && split_name(&id).1 == 0 {
+                        r = me.download(&id).await.map_err(out_of_room);
+                    }
+                    let r = r.map_err(|e| format!("{e:#}"));
                     me.0.downloads.lock().remove(&id);
                     let mut first = FIRST.lock();
                     if first.as_deref() == Some(id.as_str()) {
@@ -753,7 +759,20 @@ pub(super) fn pick_audio(formats: &Value) -> Option<(String, u64)> {
 
 /// Keeps the downloaded songs under [`CACHE_BYTES`], the least recently played going first.
 pub(super) fn prune() {
-    let Ok(rd) = std::fs::read_dir(dir()) else { return };
+    trim(&dir(), |_| CACHE_BYTES);
+}
+
+/// The storage is full: the songs played longest ago go (their bytes), enough for some 15 new ones.
+fn make_room() -> u64 {
+    let freed = trim(&dir(), |all| all.saturating_sub(64 * 1024 * 1024));
+    log::warn!("the storage is full: {} MB of songs kept from before removed", freed >> 20);
+    freed
+}
+
+/// Removes the songs in `dir` played longest ago until what's left is as `most` says of all
+/// their bytes; how many went.
+pub(super) fn trim(dir: &std::path::Path, most: impl FnOnce(u64) -> u64) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "m4a" || x == "part"))
@@ -768,16 +787,18 @@ pub(super) fn prune() {
         let stale = p.extension().is_some_and(|x| x == "part") && !PARTIALS.lock().values().any(|d| d.part == *p) && at.elapsed().is_ok_and(|age| age > Duration::from_secs(15 * 60));
         !(stale && std::fs::remove_file(p).is_ok())
     });
-    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    let all: u64 = files.iter().map(|f| f.1).sum();
+    let (most, mut total) = (most(all), all);
     files.sort();
     for (_, len, p) in files {
-        if total <= CACHE_BYTES {
+        if total <= most {
             break;
         }
         if std::fs::remove_file(&p).is_ok() {
             total -= len;
         }
     }
+    all - total
 }
 
 /// A song fetched from its middle on (a jump far into a long one) is a file of its own: its

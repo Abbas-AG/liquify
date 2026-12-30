@@ -156,6 +156,9 @@ impl Player {
                     continue;
                 }
                 log::warn!("YouTube Music audio for “{}”: {e:#}", t.title);
+                if youtube::full(&e) {
+                    me.say_once("full", format!("{e:#}, so songs may not play. Free up some space."));
+                }
                 return me.play_own_elsewhere(t, turn).await;
             }
         });

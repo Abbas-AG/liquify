@@ -125,6 +125,10 @@ fn finished(c: &mut Ctx, batch: u64, job: Job, r: anyhow::Result<()>) {
         Err(e) => {
             log::warn!("{job:?}: {e:#}");
             j.failed += 1;
+            // (The others won't fit either.)
+            if youtube::full(&e) {
+                j.failed += std::mem::take(&mut j.todo).len();
+            }
             j.first_error.get_or_insert(format!("{e:#}"));
         }
     }
