@@ -7,7 +7,7 @@ use super::slint_ui::State;
 use super::{AppWindow, Ctx, on, ss, with};
 use crate::core::catalog;
 use crate::core::lyrics;
-use crate::core::art::{Palette, Pixels};
+use crate::core::art::{Palette, Pixels, may_come};
 use crate::core::model::Art;
 use crate::playback::{Notice, NowPlaying, Origin, Repeat, Source};
 use slint::{ComponentHandle, Model, Timer, TimerMode};
@@ -540,12 +540,6 @@ fn show_covers(c: &mut Ctx) {
     }
 }
 
-/// A picture that failed may come later: not a file's without one, nor one its server hasn't.
-/// (A song without a cover had its file read every 5 s for as long as it played.)
-fn may_come(art: &Art, e: &anyhow::Error) -> bool {
-    matches!(art, Art::Url(_)) && !e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).is_some_and(|s| s.is_client_error())
-}
-
 /// (The network was away: asked again while the song plays.)
 fn ask_again(id: u32) {
     Timer::single_shot(Duration::from_secs(5), move || {
@@ -972,13 +966,6 @@ mod tests {
         let ms = |step| ticker_interval(240_000, 480.0, step).as_millis();
         assert_eq!((ms(0.25), ms(1.0)), (125, 500));
         assert_eq!(ticker_interval(1_000, 480.0, 0.25).as_millis(), 33, "never faster than 30 a second");
-    }
-
-    #[test]
-    fn a_cover_that_isnt_there_is_not_asked_for_again() {
-        let e = anyhow::anyhow!("file has no artwork");
-        assert!(!may_come(&Art::File("/m/x.flac".into()), &e) && !may_come(&Art::None, &e));
-        assert!(may_come(&Art::Url("https://i.scdn.co/x".into()), &e), "the network was away");
     }
 
     #[test]

@@ -71,6 +71,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         art_inflight: HashSet::new(),
         card_px: HashMap::new(),
         art_queue: Vec::new(),
+        art_missed: Vec::new(),
         art_running: [0; 2],
         images: ImageCache::default(),
         covered: HashMap::new(),

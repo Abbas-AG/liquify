@@ -199,6 +199,8 @@ pub(crate) struct Ctx {
     /// it stopped at waited ~40 s on the phone). Each: whether it's at hand
     /// (`ArtCache::here`), its list and row, the picture and its size.
     art_queue: Vec<(bool, String, usize, Art, u32)>,
+    /// Artwork that couldn't come for want of a connection (see `art_again`).
+    art_missed: Vec<(bool, String, usize, Art, u32)>,
     /// Loading now: over the network, and at hand.
     art_running: [usize; 2],
     images: ImageCache,

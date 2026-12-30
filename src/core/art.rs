@@ -67,6 +67,12 @@ pub struct ArtCache {
 /// Those kept (at most 64 KB each).
 const MADE: usize = 24;
 
+/// A picture that failed may come later: not a file's without one, nor one its server hasn't.
+/// (A song without a cover had its file read every 5 s for as long as it played.)
+pub fn may_come(art: &Art, e: &anyhow::Error) -> bool {
+    matches!(art, Art::Url(_)) && !e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).is_some_and(|s| s.is_client_error())
+}
+
 impl ArtCache {
     pub fn new(http: reqwest::Client, dir: PathBuf) -> Self {
         let _ = std::fs::create_dir_all(&dir);
@@ -141,8 +147,9 @@ impl ArtCache {
                     return Ok(b);
                 }
                 let _permit = self.net.acquire().await?;
-                let resp = self.http.get(u).timeout(Duration::from_secs(15)).send().await?.error_for_status()?;
+                let resp = super::net::send(self.http.get(u).timeout(Duration::from_secs(15))).await?.error_for_status()?;
                 let b = resp.bytes().await?.to_vec();
+                super::net::heard();
                 if b.len() < 8 * 1024 * 1024 {
                     let tmp = path.with_extension("part");
                     if tokio::fs::write(&tmp, &b).await.is_ok() {
@@ -563,6 +570,13 @@ mod tests {
         assert!(px.rgba.chunks(4).all(|p| p[..3].iter().zip(first).all(|(a, b)| a.abs_diff(*b) <= 2)));
         let g = grain_tile();
         assert!(g.rgba.chunks(4).all(|p| p[3] < 8));
+    }
+
+    #[test]
+    fn a_cover_that_isnt_there_is_not_asked_for_again() {
+        let e = anyhow::anyhow!("file has no artwork");
+        assert!(!may_come(&Art::File("/m/x.flac".into()), &e) && !may_come(&Art::None, &e));
+        assert!(may_come(&Art::Url("https://i.scdn.co/x".into()), &e), "the network was away");
     }
 
     #[tokio::test]

@@ -134,7 +134,7 @@ impl YouTube {
 
     /// Whether YouTube Music can be reached: a question with an empty answer.
     pub async fn reachable(&self) -> bool {
-        self.0.http.get("https://music.youtube.com/generate_204").timeout(Duration::from_secs(5)).send().await.is_ok()
+        net::send(self.0.http.get("https://music.youtube.com/generate_204").timeout(Duration::from_secs(6))).await.is_ok()
     }
 
     /// `t` as YouTube Music or else SoundCloud has it, to play where Spotify can't.
