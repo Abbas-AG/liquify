@@ -727,6 +727,9 @@ public final class WebPlayerHost {
                     if (n++ > 0) linked.append(',');
                     linked.append('\'').append(t).append('\'');
                 }
+                // Shuffle for that list from its first song on (none: as Spotify has it).
+                String sh = c.optString("shuffle");
+                String shuffle = sh.equals("on") || sh.equals("off") || sh.equals("smart") ? "'" + sh + "'" : "null";
                 if (play) setActive(true);
                 // A list opened ahead of time is left for the light page later too.
                 MAIN.removeCallbacks(rest);
@@ -734,7 +737,7 @@ public final class WebPlayerHost {
                 if (c.optBoolean("show")) setActive(true);
                 js("window.__liquify && window.__liquify.openAndPlay('" + path + "', " + play + ", "
                         + (index >= 0 ? Integer.toString(index) : "null") + ", " + (uri.isEmpty() ? "null" : "'" + uri + "'")
-                        + ", [" + linked + "], " + c.optBoolean("alone") + ")");
+                        + ", [" + linked + "], " + c.optBoolean("alone") + ", " + shuffle + ")");
                 break;
             }
             case "resume": {

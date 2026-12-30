@@ -132,6 +132,8 @@
       window.Audio.prototype = A.prototype;
     }
   } catch (e) {}
+  // Muted by a start until its song is in (see "starts"), never what the page mutes itself.
+  const hush = (el) => { if (!el.muted) { el.__liquifyHush = true; el.muted = true; } };
   try {
     const play = HTMLMediaElement.prototype.play;
     HTMLMediaElement.prototype.play = function () {
@@ -141,9 +143,10 @@
       for (const el of R.media) {
         if (R.media.size <= 4) break;
         if (el === this || !(el.paused || el.ended)) continue;
-        if (el.__liquifyMuted) { el.muted = false; el.__liquifyMuted = false; }
+        if (el.__liquifyMuted || el.__liquifyHush) { el.muted = false; el.__liquifyMuted = el.__liquifyHush = false; }
         R.media.delete(el);
       }
+      if (R.hushed) hush(this);
       try { if (R.fxAttach) R.fxAttach(this); } catch (e) {}
       return play.apply(this, arguments);
     };
@@ -372,13 +375,9 @@
   // The track playing, by its ID: as the player's own interface says (it can have another title
   // there than in the list it was picked from), else as the page's list shows it. Only while
   // both speak of the same song: one can be a moment ahead of the other.
-  let apiAskedAt = 0;
   const trackUri = () => {
-    if (!playerApi && Date.now() - apiAskedAt > 5000) { apiAskedAt = Date.now(); findPlayerApi(); }
-    try {
-      const i = playerApi && playerApi.getState().item;
-      if (i && /^spotify:track:[A-Za-z0-9]{22}$/.test(i.uri) && ms && ms.metadata && i.name === ms.metadata.title) return i.uri;
-    } catch (e) {}
+    const i = (apiState() || {}).item;
+    if (i && /^spotify:track:[A-Za-z0-9]{22}$/.test(i.uri) && ms && ms.metadata && i.name === ms.metadata.title) return i.uri;
     return playingRowUri();
   };
 
@@ -420,6 +419,7 @@
   // row). Returns whether there was one.
   const cancelPending = () => {
     let had = !!(R.pending && R.pending.play) || !!R.fastPending;
+    if (R.fastPending) endStart();
     R.fastPending = null;
     try {
       const s = JSON.parse(sessionStorage.getItem("liquify.pending") || "null");
@@ -464,6 +464,12 @@
     if (takingOver) return takingOver;
     takingOver = (async () => {
       const t0 = Date.now();
+      // Asked directly (1.1 s, against 2-3.7 s through its device list).
+      const h = (findPlayerApi() || {})._harmony;
+      if (h && h.transfer) {
+        const asked = await Promise.race([h.transfer("@local", { paused: false }).then(() => true, () => false), sleep(5000)]);
+        if (asked && await waitFor(() => !remoteDevice(), 3000)) { send({ type: "took_over", from, ms: Date.now() - t0 }); return true; }
+      }
       let b = hereButton();
       if (!b) {
         const open = $('button[aria-label="Connect to a device"]');
@@ -486,6 +492,14 @@
   R.remoteDevice = remoteDevice;
 
   R.act = (action, extra, here) => {
+    // A start on its way: what's pressed is about the song shown, which isn't in yet.
+    // (Paused before the page could even take it: it's off, below.)
+    if (coming()) {
+      if (action === "play") { asked.then = asked.then.filter((x) => x[0] !== "pause"); R.userPaused = false; return true; }
+      if (action !== "pause" || !R.fastPending) asked.then.push([action, extra]);
+      if (action !== "pause") return true;
+    }
+    if (sent && action !== "pause") sent.fresh = false;
     // Play brings the playback here first when another device has it.
     if (action === "play" && !here && remoteDevice() && !takeOverGaveUp()) {
       R.userPaused = false;
@@ -587,9 +601,12 @@
   // React provider. Asked directly, a list starts at its row in ~1.6 s (measured, Dec 2026):
   // no page to open, no row to wait for, scroll to and press (1.5-2.8 s, and the step that
   // failed now and then). Found once; null until the page has it (the old way then).
-  let playerApi = null;
+  let playerApi = null, lookedAt = -1e9;
   const findPlayerApi = () => {
     if (playerApi) return playerApi;
+    // (A look goes through the whole page: often while it starts, then now and then.)
+    if (performance.now() - lookedAt < (performance.now() < 30000 ? 200 : 5000)) return null;
+    lookedAt = performance.now();
     try {
       const main = document.getElementById("main");
       if (!main) return null;
@@ -610,6 +627,8 @@
     return null;
   };
   R.findPlayerApi = findPlayerApi;
+  // What it says: {item, context, playbackId, shuffle, smartShuffle, repeat, restrictions, …}.
+  const apiState = () => { try { return findPlayerApi().getState() || null; } catch (e) { return null; } };
   const contextOf = (path, a) => {
     const m = /^\/(playlist|album|artist|track)\/([A-Za-z0-9]{22})$/.exec(path);
     if (m) return "spotify:" + m[1] + ":" + m[2];
@@ -622,50 +641,141 @@
     const a = findPlayerApi();
     return a ? !!contextOf(path, a) : /^\/(playlist|album|artist|track)\/[A-Za-z0-9]{22}$/.test(path) || path === "/collection/tracks";
   };
-  // A start through the interface: true when it was asked (the old way otherwise).
-  const fastStart = (path, index, uri) => {
+
+  // ---------------------------------------------------------------- starts
+  // One at a time. Spotify plays every start it's asked for, one after the other: with quick
+  // picks the songs in between were heard, on a slow phone for seconds. So the newest pick waits
+  // until the one before is in, and from a pick on nothing is heard until its song is.
+  let asked = null, sent = null, startTimer = 0;
+  const coming = () => !!asked && !asked.landed;
+  const heard = () => {
+    R.hushed = false;
+    for (const el of R.media) if (el.__liquifyHush) { el.__liquifyHush = false; el.muted = false; }
+  };
+  const endStart = () => { clearInterval(startTimer); startTimer = 0; asked = sent = null; heard(); };
+  const sendStart = (s) => {
+    const a = findPlayerApi(), h = a._harmony, real = h && h.playURI, st = apiState();
+    sent = s;
+    Object.assign(s, { at: Date.now(), before: st && st.playbackId, fresh: !(st && st.item), answer: undefined, landed: 0, offAt: 0 });
+    const opts = s.skip ? { skipTo: s.skip } : {};
+    if (s.seek > 0) opts.seekTo = Math.round(s.seek * 1000);
+    const shuffle = s.shuffle || ("shuffle" in want ? (want.shuffle === "smart" ? "smart" : want.shuffle ? "on" : "off") : null);
+    if (shuffle) {
+      opts.shuffle = shuffle !== "off";
+      opts.modes = { context_enhancement: shuffle === "smart" ? "RECOMMENDATION" : "NONE" };
+      delete want.shuffle;
+    }
+    // The page asks without naming a device, so a start plays wherever the account last did, and
+    // throws away what Spotify answers. Here it's always this player: brought over first, the
+    // other device's song played here until the picked one came (seen live, 0.6 s to seconds).
+    let answer;
+    if (real) h.playURI = function (uri, device, o) { return (answer = real.call(this, uri, device || "@local", o)); };
+    try { a.play({ uri: s.ctx }, {}, opts).catch(() => {}); } catch (e) { answer = Promise.reject(e); } finally { if (real) h.playURI = real; }
+    Promise.resolve(answer).then((v) => { s.answer = v !== false; }, (e) => { s.answer = false; s.why = String((e && e.message) || e); });
+    if (!startTimer) startTimer = setInterval(followStart, 40);
+  };
+  const followStart = () => {
+    const s = sent, st = apiState(), item = st && st.item, t = Date.now();
+    const isIn = !!item && st.playbackId !== s.before;
+    const isIt = !!item && (!s.uris.length || s.uris.includes(item.uri) || s.uris.includes((item.metadata || {}).requested_uri));
+    if (!s.landed) {
+      const over = t - s.at > 8000;
+      if (asked !== s) { if (isIn || s.answer !== undefined || over) sendStart(asked); return; }
+      if (s.answer === false) return refused(s);
+      if (!(isIn && (isIt || s.answer))) { if (over) endStart(); return; }   // (Liquify's own watch goes on from there)
+      // Another song in that row (the list changed since): the song itself then.
+      if (!isIt && s.skip && s.skip.index !== undefined) {
+        s.skip = { uri: s.uris[0] };
+        send({ type: "other_song", index: s.index });
+        return sendStart(s);
+      }
+      s.landed = t;
+      send({ type: "started", index: s.index, fast: true, ms: t - s.first });
+      // What was pressed meanwhile (pause, next, a seek), now that it means this song.
+      s.hearAt = s.then.length ? t + 400 : t;
+      for (const [action, extra] of s.then) R.act(action, extra);
+    }
+    // (Paused meanwhile: Spotify can still play a moment of it first.)
+    if (R.hushed && t >= s.hearAt && !(R.userPaused && t - s.landed < 12000)) heard();
+    // A page that has just loaded can put its last song back over it. (For a moment it always
+    // does, on its way.)
+    s.offAt = s.fresh && !isIt && !s.again ? s.offAt || t : 0;
+    if (s.offAt && t - s.offAt > 500) {
+      s.again = true;
+      send({ type: "put_back" });
+      R.hushed = true;
+      R.media.forEach(hush);
+      return sendStart(s);
+    }
+    if (!R.hushed && t - s.landed > (s.fresh ? 8000 : 0)) endStart();
+  };
+  // Spotify said no: that row by its song, then the song on its own, then all of it once more.
+  const refused = (s) => {
+    send({ type: "refused", why: s.why || null, path: s.path, skip: s.skip || null });
+    const uri = s.uris[0];
+    if (s.why && !s.waited) { s.waited = true; s.answer = undefined; s.at = Date.now(); setTimeout(() => { if (sent === s && asked === s) sendStart(s); }, 1000); return; }
+    if (uri && s.skip && s.skip.index !== undefined) s.skip = { uri };
+    else if (uri && s.ctx !== uri) { s.ctx = uri; s.skip = null; }
+    else { endStart(); send({ type: "error", message: "Spotify didn't start that. Try again in a moment." }); return; }
+    sendStart(s);
+  };
+  // The start goes now, once the one before is in, or once the page is ready for one.
+  const begin = (s) => {
+    asked = s;
+    R.hushed = true;
+    R.media.forEach(hush);
     const a = findPlayerApi();
-    const ctx = a && contextOf(path, a);
-    if (!ctx) return false;
-    // A playlist's or album's row by its place (the same song twice stays apart);
-    // Liked Songs by the song (its order is Spotify's to keep).
-    const opts = /^\/track\//.test(path) ? {} : path !== "/collection/tracks" && Number.isInteger(index) ? { skipTo: { index } } : uri ? { skipTo: { uri } } : {};
+    // (Its own connection holds a start back until it's up; without that, the page's session
+    // has to be in first.)
+    if (!a || !(a._harmony || settled())) { R.fastPending = s; kick(); return; }
+    R.fastPending = null;
+    s.ctx = contextOf(s.path, a);
+    // A playlist's or album's row by its place (the same song twice stays apart); Liked Songs
+    // by the song (its order is Spotify's to keep).
+    // (With another device playing nothing of this page's can be heard before the song asked for,
+    // and its state here lags a second behind: heard at once, so by the song too.)
+    const away = !!remoteDevice() && !sent && !!s.uris[0];
+    const byRow = !away && !/^\/track\//.test(s.path) && s.path !== "/collection/tracks" && s.index !== null;
+    if (away) heard();
+    s.skip = byRow ? { index: s.index } : s.uris[0] && s.ctx !== s.uris[0] ? { uri: s.uris[0] } : null;
     R.pending = null;
     try { sessionStorage.removeItem("liquify.pending"); } catch (e) {}
-    const t0 = Date.now();
-    R.fastLast = { key: path + "#" + index + "#" + uri, t: t0 };
+    R.fastLast = { key: s.key, t: Date.now() };
+    if (sent && !sent.landed) return;
     watchStart(now());
-    a.play({ uri: ctx }, {}, opts).catch((e) => send({ type: "error", message: "Spotify didn't start that (" + (e && e.message || e) + "). Try again." }));
-    send({ type: "started", index: Number.isInteger(index) ? index : null, fast: true, ms: Date.now() - t0 });
-    return true;
+    sendStart(s);
   };
 
   // `alone`: Liquify plays what comes after this song, not Spotify (see `endAlone`); left out,
   // it's the same start once more.
-  R.openAndPlay = (path, play, index, uri, linked, alone) => {
+  // `shuffle`: "on", "off", "smart", or none (as Spotify last had it for that list). `seek`: where
+  // in the song (s).
+  R.openAndPlay = (path, play, index, uri, linked, alone, shuffle, seek) => {
     if (play && alone !== undefined) R.alone = alone ? [uri || "spotify:track:" + path.slice("/track/".length)].concat(linked || []) : null;
     // A page opened ahead of time (Liquify shows that list, so a click in
     // it starts at once) never replaces a start or a search under way.
     if (!play && ((R.pending && R.pending.play) || R.searching)) return;
     // Starts go to the player's interface: a page opened ahead is no use then.
     if (!play && findPlayerApi()) return;
-    // (Not before the page has settled its own session, nor while another device has
-    // the playback: the old way handles both.)
+    const key = path + "#" + index + "#" + uri;
+    // (Asked again while it's still on its way: Spotify is slow, that's all.)
+    if (play && coming() && asked.key === key && !asked.then.length) return;
     // The same start asked again within seconds: the quick way didn't take, so the old one.
     const last = R.fastLast;
-    const again = !!last && last.key === path + "#" + index + "#" + uri && Date.now() - last.t > 1500 && Date.now() - last.t < 15000;
-    if (play && !again && !R.seekOnStart && !remoteDevice() && !R.slowStart && startable(path) && (findPlayerApi() || location.hostname === "open.spotify.com")) {
+    const again = !!last && last.key === key && Date.now() - last.t > 1500 && Date.now() - last.t < 15000;
+    if (play && !again && !R.slowStart && startable(path) && (findPlayerApi() || location.hostname === "open.spotify.com") && (!remoteDevice() || !findPlayerApi() || findPlayerApi()._harmony)) {
       R.userPaused = false;
       R.pausedAt = 0;
       R.waitingPlay = null;
       R.resuming = null;
-      if (settled() && fastStart(path, index, uri)) return;
-      // A page still starting: the start waits for it (tryPending), then goes the
-      // quick way; past 8 s without the interface, the old way.
-      R.fastPending = { path, index, uri, linked, t: Date.now() };
-      kick();
+      R.seekOnStart = null;
+      const song = uri || (/^\/track\//.test(path) ? "spotify:track:" + path.slice("/track/".length) : null);
+      begin({ key, path, index: Number.isInteger(index) ? index : null, uris: song ? [song].concat(linked || []) : [], shuffle: shuffle || null, seek: seek || 0, then: [], first: Date.now(), linked, uri });
       return;
     }
+    if (play && asked) endStart();
+    if (play && shuffle) { want.shuffle = shuffle === "smart" ? "smart" : shuffle === "on"; setTimeout(applyControls); }
+    if (play && seek > 3) R.seekOnStart = { title: null, uri: uri || null, pos: seek, t: Date.now() };
     if (play) {
       R.userPaused = false;
       R.pausedAt = 0;
@@ -822,11 +932,12 @@
   const tryPending = () => {
     const f = R.fastPending;
     if (f) {
-      if (settled() && !remoteDevice() && fastStart(f.path, f.index, f.uri)) { R.fastPending = null; return; }
-      if (Date.now() - f.t < 8000 && !remoteDevice() && startable(f.path)) return;
+      if (findPlayerApi() && startable(f.path)) return begin(f);
+      if (Date.now() - f.first < 8000 && startable(f.path)) return;
+      // Past 8 s without the interface: the old way.
       R.fastPending = null;
       R.slowStart = true;
-      try { R.openAndPlay(f.path, true, f.index, f.uri, f.linked); } finally { R.slowStart = false; }
+      try { R.openAndPlay(f.path, true, f.index, f.uri, f.linked, undefined, f.shuffle, f.seek); } finally { R.slowStart = false; }
       return;
     }
     let p = R.pending;
@@ -969,6 +1080,10 @@
         send({ type: "primed", same: null, title: null, remote });
         return;
       }
+      const seek = w.pos > 1 ? w.pos : 0;
+      const start = () => R.openAndPlay(w.path, true, Number.isInteger(w.index) ? w.index : null, w.uri || null, w.linked || [], undefined, null, seek);
+      // The song shown, whatever the account plays elsewhere.
+      if (remote && w.path && findPlayerApi()) { clearInterval(tick); R.resuming = null; start(); return; }
       if (remote && !takeOverGaveUp()) { takeOver(); return; }
       // The device bar comes with the player's controls, not always in the
       // same report: getting ready waits a moment more for it.
@@ -995,8 +1110,7 @@
         return;
       }
       if (!w.path) { send({ type: "error", message: "Spotify's player didn't come back in time. Try again." }); return; }
-      R.openAndPlay(w.path, true, Number.isInteger(w.index) ? w.index : null, w.uri || null, w.linked || []);
-      R.seekOnStart = w.pos > 3 ? { title: w.title, uri: w.uri || null, pos: w.pos, t: Date.now() } : null;
+      start();
     }, 100);
   };
   // A pause pressed while Spotify was still getting a song ready (its first
@@ -1018,14 +1132,15 @@
     if (!k) return;
     if (Date.now() - k.t > 30000) { R.seekOnStart = null; return; }
     const t = ms && ms.metadata ? ms.metadata.title : null;
-    if (pb !== "playing" || !t || norm(t) !== norm(k.title)) return;
+    if (pb !== "playing" || !t || (k.title && norm(t) !== norm(k.title))) return;
     R.seekOnStart = null;
     R.act("seekto", { seekTime: k.pos });
   };
 
   // ------------------------------------------------------- shuffle, repeat
-  // Read from and set with the player's own buttons, the way a listener
-  // presses them. Shuffle may cycle through Smart Shuffle (counted as on).
+  // Read and set through the player's interface: 0.5 to 0.9 s, at any time. Its buttons are gone
+  // or still loading for a moment at every start, which Liquify showed as "Spotify doesn't allow
+  // shuffle right now". They're for a page without the interface.
   // Spotify's cookie notice (OneTrust) lies over the player's buttons and
   // swallows their presses, scripted ones included (seen live on the phone,
   // Dec 2026: shuffle presses did nothing until it was gone). Nobody sees
@@ -1038,6 +1153,7 @@
     (document.head || document.documentElement).appendChild(st);
   };
   if (document.documentElement) hideNotice(); else document.addEventListener("DOMContentLoaded", hideNotice);
+  const REPEATS = ["off", "all", "one"];
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const control = (id) => $('[data-testid="' + id + '"]');
   // Logged in, the shuffle button has no test id and names the list
@@ -1049,6 +1165,8 @@
   const shuffleButton = () => control("control-button-shuffle")
     || [...document.querySelectorAll('[data-testid="player-controls"] button, footer button')].find((b) => /shuffle/i.test(b.getAttribute("aria-label") || ""));
   const shuffleState = () => {
+    const s = apiState();
+    if (s && s.item && typeof s.shuffle === "boolean") return s.shuffle ? (s.smartShuffle ? "smart" : "on") : "off";
     const b = shuffleButton();
     if (!b) return null;
     const l = (b.getAttribute("aria-label") || "").toLowerCase();
@@ -1067,6 +1185,8 @@
     return null;
   };
   const repeatState = () => {
+    const s = apiState();
+    if (s && s.item && s.repeat in REPEATS) return REPEATS[s.repeat];
     const b = control("control-button-repeat");
     if (!b) return null;
     const l = (b.getAttribute("aria-label") || "").toLowerCase();
@@ -1075,20 +1195,12 @@
     if (/repeat one/.test(l) || c === "true") return "all";
     return "off";
   };
-  // One worker applies the latest request for each: a click is followed
-  // by waiting for the button's label to change (Spotify updates it once
-  // its player has the new mode, often later than a fixed pause: a second
-  // click in that gap went one mode too far, e.g. shuffle → Smart Shuffle
-  // → off). Shuffle is kept per list by Spotify, so a change asked for
-  // while a start is on its way waits for the new list to be in.
+  // What was asked for and isn't confirmed yet: {shuffle: false | true | "smart", repeat}.
   const want = {};
   let applying = false;
   // Shuffle by its keyboard shortcut (Alt+S in the web player): it goes
   // straight between off and shuffle, and from Smart Shuffle to off. The
-  // button instead cycles through Smart Shuffle, and Spotify sends a press
-  // made while Smart Shuffle is still being set up back to plain shuffle
-  // rather than off (seen live: presses bounced between the two and
-  // never got to off). The button is kept for when the shortcut does nothing.
+  // button instead cycles through Smart Shuffle.
   const shortcut = (key, code, keyCode) => () => {
     const a = document.activeElement;
     if (a && a !== document.body && a.blur) a.blur();   // shortcuts don't work while typing
@@ -1097,76 +1209,77 @@
     }
   };
   const CONTROLS = {
-    // want: false | true (plain shuffle) | "smart" (Smart Shuffle).
-    shuffle: { key: shortcut("s", "KeyS", 83), find: () => shuffleButton(), read: () => shuffleState(), done: (st, w) => (w === "smart" ? st === "smart" : w ? st === "on" : st === "off") },
-    repeat: { find: () => control("control-button-repeat"), read: () => repeatState(), done: (st, w) => st === w },
+    shuffle: { key: shortcut("s", "KeyS", 83), find: () => shuffleButton(), read: () => shuffleState(), done: (st, w) => (w === "smart" ? st === "smart" : w ? st === "on" : st === "off"), allowed: (r) => r.canToggleShuffle },
+    repeat: { find: () => control("control-button-repeat"), read: () => repeatState(), done: (st, w) => st === w, allowed: (r) => r.canToggleRepeatContext || r.canToggleRepeatTrack },
   };
+  // Through the interface: true when Spotify was asked.
+  const setThere = async (what, w) => {
+    const a = findPlayerApi(), s = apiState(), h = a && a._harmony;
+    if (!s || !s.item) return false;
+    if (what === "repeat") await a.setRepeat(REPEATS.indexOf(w));
+    else if (h && h.setShuffleMode) await h.setShuffleMode(w === "smart" ? 2 : w ? 1 : 0, null, { contextURI: s.context.uri });
+    else return false;
+    return true;
+  };
+  // One press of the button, or its shortcut, until its label has changed and held still for a
+  // second. (The label flips at once and Spotify's player follows ~0.7 s later: a second press in
+  // between went one mode too far.)
+  const press1 = async (what, w) => {
+    const c = CONTROLS[what], b = c.find();
+    if (!b || b.disabled || b.getAttribute("aria-disabled") === "true") return;
+    const label = () => { const x = c.find(); return x ? (x.getAttribute("aria-label") || "") + "|" + (x.getAttribute("aria-checked") || "") : ""; };
+    const before = label();
+    let moved = false;
+    // (The shortcut only turns plain shuffle on and off: on to Smart Shuffle takes the button.)
+    if (c.key && !c.keyFailed && !(w === "smart" && c.read() === "on")) {
+      c.key();
+      moved = !!(await waitFor(() => label() !== before, 1500));
+      if (!moved) c.keyFailed = true;   // the button from now on
+    }
+    if (!moved) { b.click(); await waitFor(() => label() !== before, 2500); }
+    let seen = label(), since = Date.now();
+    await waitFor(() => { const l = label(); if (l !== seen) { seen = l; since = Date.now(); } return Date.now() - since >= 1000; }, 4000);
+  };
+  const isLoaded = () => { const s = apiState(); return s ? !!s.item : !!(ms && ms.metadata && ms.metadata.title); };
+  // The latest wish for each is applied until it holds: a refusal of the moment is tried again
+  // quietly. With nothing loaded it waits for the next start, which takes it along.
   const applyControls = async () => {
     if (applying) return;
     applying = true;
     try {
-      for (let i = 0; i < 160 && (R.pending || (R.verify && !R.verify.started)); i++) await sleep(60);
+      // Spotify keeps shuffle per list, so a list on its way has to be in first.
+      await waitFor(() => !coming() && !R.pending && !(R.verify && !R.verify.started), 10000);
       for (const what of ["shuffle", "repeat"]) {
         const c = CONTROLS[what];
-        let presses = 0;
-        while (what in want && presses < 6) {
-          const st = c.read();
-          if (st == null) { send({ type: "error", message: `Spotify's ${what} button isn't there right now.` }); delete want[what]; break; }
-          // Smart Shuffle asked for on a list Spotify doesn't offer it on
-          // (its button goes shuffle → off there): plain shuffle it is.
-          // (A list still loading reads so for a moment: only a reading that
-          // stays counts.)
-          if (what === "shuffle" && want.shuffle === "smart" && st === "on" && smartOk() === false) {
-            if (await waitFor(() => smartOk() !== false || want.shuffle !== "smart", 3000)) continue;
+        for (let go = 0; what in want && isLoaded(); go++) {
+          const w = want[what], from = c.read();
+          if (c.done(from, w)) {
+            // (Spotify can take a change back a moment later.)
+            if (go && await waitFor(() => want[what] !== w || !c.done(c.read(), w), 1200)) continue;
+            if (want[what] === w) delete want[what];
+            continue;
+          }
+          if (go >= 6) {
+            const r = (apiState() || {}).restrictions;
+            delete want[what];
+            send({ type: "notice", message: r && c.allowed(r) === false ? `Spotify doesn't allow ${what} for what's playing.` : `Spotify didn't change ${what}. Try again in a moment.` });
+            break;
+          }
+          let there = false, why = null;
+          if (go < 4) try { there = await setThere(what, w); } catch (e) { there = true; why = String((e && e.message) || e); }
+          if (!there) await press1(what, w);
+          const ok = !!(await waitFor(() => want[what] !== w || c.done(c.read(), w), why ? 300 : 2500));
+          send({ type: "control", what, from, want: w, now: c.read(), go, why });
+          // Smart Shuffle isn't there for every list: plain shuffle then.
+          if (!ok && w === "smart" && go > 0 && c.read() === "on") {
             want.shuffle = true;
             send({ type: "notice", message: "Smart Shuffle isn't available for this list, so it's shuffled instead." });
-            continue;
-          }
-          if (c.done(st, want[what])) {
-            // Spotify can still undo the last press a moment later (its
-            // player state lags the label; seen live with Smart Shuffle):
-            // watched for a while, pressed again if it does.
-            const w = want[what];
-            const undone = presses > 0 && await waitFor(() => want[what] !== w || !c.done(c.read(), w), 2500);
-            if (!undone) { if (want[what] === w) delete want[what]; break; }
-            continue;
-          }
-          const b = c.find();
-          if (!b || b.disabled || b.getAttribute("aria-disabled") === "true") { send({ type: "error", message: `Spotify doesn't allow ${what} right now.` }); delete want[what]; break; }
-          // (The label, not the mode read from it: shuffle on and Smart
-          // Shuffle can read alike.)
-          const label = () => { const x = c.find(); return x ? (x.getAttribute("aria-label") || "") + "|" + (x.getAttribute("aria-checked") || "") : ""; };
-          const before = label();
-          presses++;
-          let moved = false;
-          // (Spotify's shortcut only turns plain shuffle on and off: on to Smart
-          // Shuffle takes the button.)
-          const viaKey = c.key && !c.keyFailed && !(what === "shuffle" && want.shuffle === "smart" && st === "on");
-          if (viaKey) {
-            c.key();
-            moved = !!(await waitFor(() => label() !== before, 1500));
-            if (!moved) c.keyFailed = true;   // the button from now on
-          }
-          if (!moved) {
-            b.click();
-            await waitFor(() => label() !== before, 2500);
-          }
-          // Then until Spotify has confirmed it: the label flips at once,
-          // the player's state follows ~0.7 s later (seen live: a second
-          // press in between, on the way from shuffle through Smart Shuffle
-          // to off, was undone by the late confirmations and it ended in
-          // Smart Shuffle). Settled = unchanged for a second.
-          let seen = label(), since = Date.now();
-          const flips = [seen];
-          await waitFor(() => { const l = label(); if (l !== seen) { seen = l; since = Date.now(); flips.push(l); } return Date.now() - since >= 1000; }, 4000);
-          send({ type: "control", what, from: st, want: want[what], labels: flips });
+          } else if (!ok) await sleep(400 * (go + 1));
         }
-        if (what in want) { delete want[what]; send({ type: "error", message: `Spotify didn't change ${what}.` }); }
       }
     } finally {
       applying = false;
       last = "";   // report the result at once
-      if (Object.keys(want).length) applyControls();
     }
   };
   R.setShuffle = (on, smart) => { want.shuffle = smart ? "smart" : !!on; applyControls(); };
@@ -1499,6 +1612,8 @@
     seekOnStart(pb);
     latePlay(pb);
     const p = barPosition() || (R.pos ? { position: R.pos.position + (Date.now() - R.pos.at) / 1000, duration: R.pos.duration } : null);
+    const shuffle = "shuffle" in want ? (want.shuffle === "smart" ? "smart" : want.shuffle ? "on" : "off") : (coming() && asked.shuffle) || shuffleState() || "off";
+    if (Object.keys(want).length && !applying && isLoaded()) applyControls();
     const state = {
       type: "state",
       path: location.pathname,
@@ -1516,8 +1631,8 @@
       drm_error: drm,
       // While a change asked for is on its way (Smart Shuffle can lie in
       // between), what was asked for; else what the buttons say.
-      shuffle: "shuffle" in want ? !!want.shuffle : (shuffleState() || "off") !== "off",
-      smart: "shuffle" in want ? want.shuffle === "smart" : shuffleState() === "smart",
+      shuffle: shuffle !== "off",
+      smart: shuffle === "smart",
       smart_ok: smartOk(),
       repeat: "repeat" in want ? want.repeat : repeatState() || "off",
     };

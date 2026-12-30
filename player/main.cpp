@@ -417,7 +417,9 @@ int main(int argc, char **argv) {
   g_adblock->passAll = signinMode() || ytMode();
   profile->setUrlRequestInterceptor(g_adblock);
 
-  QFile f(ytMode() ? ":/ytm.js" : ":/bridge.js");
+  // (Development: LIQUIFY_WEB_BRIDGE is a bridge.js to try without building this again.)
+  const QString tried = qEnvironmentVariableIsSet("LIQUIFY_WEB_DEV") ? qEnvironmentVariable("LIQUIFY_WEB_BRIDGE") : QString();
+  QFile f(!tried.isEmpty() ? tried : ytMode() ? ":/ytm.js" : ":/bridge.js");
   if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "bridge script missing\n"); return 3; }
   QString bridgeSource = QString::fromUtf8(f.readAll());
   // (Each of the two only starts on its own site.)
@@ -626,12 +628,15 @@ int main(int argc, char **argv) {
       QStringList linked;
       for (const QJsonValue &l : c.value("linked").toArray())
         if (track.match(l.toString()).hasMatch() && linked.size() < 8) linked << "'" + l.toString() + "'";
+      // Shuffle for that list from its first song on ("on", "off", "smart"; none: as Spotify has it).
+      const QString sh = c.value("shuffle").toString();
+      const QString shuffle = sh == "on" || sh == "off" || sh == "smart" ? "'" + sh + "'" : QString("null");
       if (g_setActive && play) g_setActive(true);
       // A list opened ahead of time (Liquify shows it) is left for the light
       // page again later, like one that was started.
       if (g_restTimer) { if (!play && !c.value("show").toBool()) g_restTimer->start(restMs()); else g_restTimer->stop(); }
-      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5], %6)")
-                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(","), c.value("alone").toBool() ? "true" : "false"));
+      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5], %6, %7)")
+                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(","), c.value("alone").toBool() ? "true" : "false", shuffle));
       if (c.value("show").toBool()) { win.show(); win.raise(); win.activateWindow(); emitLine({{"type", "window"}, {"visible", true}}); }
     }
     else if (cmd == "resume") {
