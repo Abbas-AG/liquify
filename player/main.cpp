@@ -439,22 +439,6 @@ int main(int argc, char **argv) {
   QString bridgeSource = QString::fromUtf8(f.readAll());
   // (Each of the two only starts on its own site.)
   if (QFile sc(":/sc.js"); ytMode() && sc.open(QIODevice::ReadOnly)) bridgeSource += "\n" + QString::fromUtf8(sc.readAll());
-  // The bridge starts with the blocker's current state: installed again on
-  // each change (`adblock`), so a page that reloads later starts with it too.
-  auto installBridge = [profile, bridgeSource](bool adblock) {
-    for (const QWebEngineScript &old : profile->scripts()->find("liquify-bridge")) profile->scripts()->remove(old);
-    QWebEngineScript s;
-    s.setName("liquify-bridge");
-    s.setSourceCode(QString("window.__liquifyAdblock = %1;\n").arg(adblock ? "true" : "false") + bridgeSource);
-    s.setInjectionPoint(QWebEngineScript::DocumentCreation);
-    s.setWorldId(QWebEngineScript::MainWorld);   // needs the page's navigator.mediaSession
-    s.setRunsOnSubFrames(false);
-    profile->scripts()->insert(s);
-  };
-  // The bridge drives the player; the sign-in pages get nothing injected.
-  // (YouTube Music: its ad blocker lives in its page script; no request of it is blocked.)
-  if (!signinMode()) installBridge(ytMode() ? qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" : g_adblock->on.load());
-
   Window win;
   g_mainWindow = &win;
   win.setWindowTitle(googleSignin() ? "Sign in to YouTube Music · Liquify" : soundcloudSignin() ? "Sign in to SoundCloud · Liquify" : signinMode() ? "Sign in to Spotify · Liquify" : ytMode() ? "Liquify · YouTube Music" : "Liquify · Spotify");
@@ -463,6 +447,22 @@ int main(int argc, char **argv) {
   auto *view = new QWebEngineView(&win);
   auto *page = new Page(profile, view);
   view->setPage(page);
+  // The bridge starts with the blocker's current state: installed again on
+  // each change (`adblock`), so a page that reloads later starts with it too. (The page's
+  // script, not the profile's: Qt leaves those out of the process that follows a crash.)
+  auto installBridge = [page, bridgeSource](bool adblock) {
+    for (const QWebEngineScript &old : page->scripts().find("liquify-bridge")) page->scripts().remove(old);
+    QWebEngineScript s;
+    s.setName("liquify-bridge");
+    s.setSourceCode(QString("window.__liquifyAdblock = %1;\n").arg(adblock ? "true" : "false") + bridgeSource);
+    s.setInjectionPoint(QWebEngineScript::DocumentCreation);
+    s.setWorldId(QWebEngineScript::MainWorld);   // needs the page's navigator.mediaSession
+    s.setRunsOnSubFrames(false);
+    page->scripts().insert(s);
+  };
+  // The bridge drives the player; the sign-in pages get nothing injected.
+  // (YouTube Music: its ad blocker lives in its page script; no request of it is blocked.)
+  if (!signinMode()) installBridge(ytMode() ? qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" : g_adblock->on.load());
   page->settings()->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
   // A music player needs none of these; each costs memory or work. The
   // sign-in window keeps a normal browser's (WebGL, canvas, the PDF viewer
@@ -506,12 +506,21 @@ int main(int argc, char **argv) {
     QObject::connect(liquify, &QAction::triggered, []() { emitLine({{"type", "show_liquify"}}); });
   }
   win.addToolBar(Qt::TopToolBarArea, tb);
-  QObject::connect(page, &QWebEnginePage::loadFinished, [](bool ok) {
-    emitLine({{"type", "load"}, {"ok", ok}});
+  QObject::connect(page, &QWebEnginePage::loadFinished, [page](bool ok) {
+    if (ok || signinMode() || ytMode()) return emitLine({{"type", "load"}, {"ok", ok}});
+    // No connection: the player comes up by itself once there is one. (A load another one
+    // replaced isn't "ok" either: only the error page counts.)
+    QTimer::singleShot(2000, page, [page]() {
+      page->runJavaScript("location.protocol", [page](const QVariant &v) {
+        if (v.toString() != "chrome-error:") return;
+        emitLine({{"type", "load"}, {"ok", false}});
+        page->load(QUrl(startUrl()));
+      });
+    });
   });
   QObject::connect(page, &QWebEnginePage::renderProcessTerminated, [page](QWebEnginePage::RenderProcessTerminationStatus st, int code) {
     emitLine({{"type", "crashed"}, {"message", QString("The Spotify page crashed (status %1, code %2); reloading.").arg(int(st)).arg(code)}});
-    page->triggerAction(QWebEnginePage::Reload);
+    QTimer::singleShot(0, page, [page]() { page->triggerAction(QWebEnginePage::Reload); });   // (as Qt asks: not from in here)
   });
   g_restTimer = new QTimer(&app);
   g_restTimer->setSingleShot(true);

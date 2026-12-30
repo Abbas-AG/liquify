@@ -9,7 +9,7 @@
 // is disabled too. Ads are left alone unless the listener switched on the
 // ad blocker (see "ad blocker" below).
 (() => {
-  if (window.__liquify) return;
+  if (window.__liquify || location.protocol === "chrome-error:") return;
   const R = (window.__liquify = { handlers: {}, pos: null, adblock: !!window.__liquifyAdblock, media: new Set() });
   // No service worker: it copies the whole web app for offline use and compiles all of it
   // ~10 s after the page loads (~100 MB the page never gives back, 2 s of a core; measured
@@ -511,6 +511,13 @@
     if (action === "seekto" && !R.handlers.seekto && extra && typeof extra.seekTime === "number") {
       if (R.seekViaSlider(extra.seekTime)) return true;
     }
+    // (Played before its pause was through, as when a slow phone gets both at once, Spotify's
+    // player sounds on and calls itself paused from then on.)
+    const pausedAt = R.pausedAt;
+    if (action === "play" && Date.now() - (pausedAt || 0) < 100) {
+      setTimeout(() => { if (R.userPaused && R.pausedAt === pausedAt) R.act("play", extra); }, 100);
+      return true;
+    }
     // Pause also cancels a start still on its way (the listener chose
     // something else before Spotify got to it), and with nothing playing
     // there is nothing to pause: not an error.
@@ -548,11 +555,36 @@
 
   // On to the next song, or back to the one before (never just to this one's start: Liquify
   // seeks for that). False: not through the interface.
+  // (Spotify loses a press while the one before is still on its way: they're counted, and the
+  // rest is made in one go.)
+  let steps = 0, stepping = false;
+  const walk = async () => {
+    stepping = true;
+    R.hushed = true;   // (songs only passed on the way aren't heard)
+    R.media.forEach(hush);
+    // (Its queue follows a moment after the song.)
+    const moved = (was) => { const s = apiState(), c = s && s.playbackId !== was && playerApi.getQueue().current; return !!c && !!s.item && c.uri === s.item.uri; };
+    const start = asked, mine = () => !asked || asked === start;   // (a song picked meanwhile ends it)
+    for (let lost = 0; steps && lost < 3 && mine();) {
+      const n = steps > 0 ? steps : -1, was = (apiState() || {}).playbackId;
+      try {
+        const q = n > 1 ? playerApi.getQueue() : null, to = q && q.queued.concat(q.nextUp)[n - 1];
+        await (n < 0 ? playerApi._harmony.previousTrack(null) : playerApi.skipToNext(to ? { uri: to.uri, uid: to.uid } : undefined));
+        if (await waitFor(() => moved(was), 1500)) { steps -= to ? n : Math.sign(n); lost = 0; } else lost++;
+      } catch (e) {
+        lost = 3;
+        send({ type: "step_failed", on: n > 0, why: String((e && e.message) || e) });
+      }
+    }
+    steps = 0;
+    stepping = false;
+    if (mine()) heard();
+  };
   const step = (on) => {
     const s = apiState(), can = s && s.item && s.restrictions;
-    if (can && playerApi._harmony && (on ? can.canSkipNext : can.canSkipPrevious) !== false) {
-      const failed = (e) => send({ type: "step_failed", on, why: String((e && e.message) || e) });
-      (on ? playerApi.skipToNext() : playerApi._harmony.previousTrack(null)).catch(failed);
+    if (can && playerApi._harmony && (stepping || (on ? can.canSkipNext : can.canSkipPrevious) !== false)) {
+      steps += on ? 1 : -1;
+      if (!stepping) walk();
       return true;
     }
     // Its own Previous starts a song past its first seconds over: pressed twice then.
@@ -717,6 +749,8 @@
     Promise.resolve(answer).then((v) => { s.answer = v !== false; }, (e) => { s.answer = false; s.why = String((e && e.message) || e); });
     if (!startTimer) startTimer = setInterval(followStart, 40);
   };
+  // Whether Spotify can be reached at all.
+  const reachable = () => fetch("/robots.txt", { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(4000) }).then(() => true, () => false);
   const followStart = () => {
     const s = sent, st = apiState(), item = st && st.item, t = Date.now();
     const isIn = !!item && st.playbackId !== s.before;
@@ -726,7 +760,14 @@
       const over = t - s.at > 12000;   // (Spotify's own "no answer" comes after 8 s.)
       if (asked !== s) { if (isIn || s.answer !== undefined || over) sendStart(asked); return; }
       if (s.answer === false) return refused(s);
+      // (Said early: Liquify would start this player afresh after 11 s.)
+      if (t - s.at > 3000 && !s.asking) {
+        s.asking = true;
+        reachable().then((there) => { if (!there && sent === s && !s.landed) send({ type: "waiting" }); });
+      }
       if (!(isIn && (isIt || s.answer))) { if (over) giveUp({ type: "start_lost" }); return; }   // (Liquify's own watch goes on from there)
+      // (A page that has just loaded shows its last song first.)
+      if (!isIt && s.fresh && t - (s.offAt = s.offAt || t) < 1500) return;
       // Another song in that row (the list changed since): the song itself then.
       if (!isIt && s.skip && s.skip.index !== undefined) {
         s.skip = { uri: s.uris[0] };
@@ -734,6 +775,7 @@
         return sendStart(s);
       }
       s.landed = t;
+      s.offAt = 0;
       send({ type: "started", index: s.index, fast: true, ms: t - s.first });
       // What was pressed meanwhile (pause, next, a seek), now that it means this song.
       s.hearAt = s.then.length ? t + 400 : t;
@@ -754,8 +796,6 @@
     if (!R.hushed && t - s.landed > (s.fresh ? 8000 : 0)) endStart();
   };
   // Spotify said no: that row by its song, then the song on its own, then all of it once more.
-  // Whether Spotify can be reached at all.
-  const reachable = () => fetch("/robots.txt", { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(4000) }).then(() => true, () => false);
   const refused = async (s) => {
     send({ type: "refused", why: s.why || null, path: s.path, skip: s.skip || null });
     const uri = s.uris[0];
@@ -1249,6 +1289,7 @@
   const repeatState = () => {
     const s = apiState();
     if (s && s.item && s.repeat in REPEATS) return REPEATS[s.repeat];
+    if (findPlayerApi()) return null;   // (nothing loaded: the button says "one" then)
     const b = control("control-button-repeat");
     if (!b) return null;
     const l = (b.getAttribute("aria-label") || "").toLowerCase();

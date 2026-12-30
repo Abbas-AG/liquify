@@ -1022,6 +1022,32 @@ public class SlintAndroidJavaHelper {
         } else if (!hold && mWakeLock.isHeld()) {
             mWakeLock.release();
         }
+        if (FREEZES && hold != (mSilence != null)) playSilence(hold);
+    }
+
+    // Phones by Tecno, Infinix and itel look about 5 s after the screen goes off (or another app
+    // comes in front), and an app without sound at that moment is frozen for good: also in the
+    // second between two songs, playback service or not (measured on a Tecno KM4, Dec 2026).
+    // So there silence plays along with the music.
+    private static final boolean FREEZES = android.os.Build.MANUFACTURER.toLowerCase(java.util.Locale.ROOT).matches("(tecno|infinix|itel).*");
+    private android.media.AudioTrack mSilence;
+
+    private void playSilence(boolean on) {
+        if (mSilence != null) mSilence.release();
+        mSilence = null;
+        if (!on) return;
+        try {
+            byte[] none = new byte[2 * 8000];
+            mSilence = new android.media.AudioTrack.Builder()
+                    .setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(new android.media.AudioFormat.Builder().setSampleRate(8000).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(android.media.AudioTrack.MODE_STATIC).setBufferSizeInBytes(none.length).build();
+            mSilence.write(none, 0, none.length);
+            mSilence.setLoopPoints(0, none.length / 2, -1);
+            mSilence.play();
+        } catch (RuntimeException e) {
+            android.util.Log.w("Liquify", "silence: " + e);
+        }
     }
 
     // The session's state as last reported (the heart is added to it again when it changes).

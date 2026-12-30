@@ -130,11 +130,14 @@ impl Player {
         // 90 s): starting Spotify's player afresh meanwhile would only lose it.
         if kind == "waiting" {
             let mut g = self.inner.lock();
+            let Some((_, until)) = g.pending_start.as_mut() else { return };
+            let already = *until > Instant::now() + std::time::Duration::from_secs(60);
+            *until = Instant::now() + std::time::Duration::from_secs(100);
             g.start_watch = None;
-            if let Some((_, until)) = g.pending_start.as_mut() {
-                *until = Instant::now() + std::time::Duration::from_secs(100);
-            }
             drop(g);
+            if already {
+                return;
+            }
             return self.notice(Notice::Info("No connection. The song starts when it's back.".into()));
         }
         if kind == "upnext" {

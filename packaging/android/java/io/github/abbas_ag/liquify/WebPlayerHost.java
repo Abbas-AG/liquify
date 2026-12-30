@@ -993,6 +993,8 @@ public final class WebPlayerHost {
         @Override
         public void onPageFinished(WebView v, String url) {
             emit(obj("type", "load", "ok", !mainFrameFailed));
+            // No connection: the player comes up by itself once there is one.
+            if (mainFrameFailed && !signin && !ytmusic) MAIN.postDelayed(() -> { if (!closed && mainFrameFailed) web.loadUrl(startUrl()); }, 3000);
             if (!signin) return;
             if (isAnswer(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             handOver(url);

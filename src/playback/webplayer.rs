@@ -200,6 +200,11 @@ fn song_list(context: &[(String, String)], at: usize) -> Option<(Vec<&str>, usiz
     (list.len() > 1 && context.get(at)?.0.starts_with("spotify:track:")).then_some((list, place - from))
 }
 
+/// Whether a command to the page starts something.
+fn plays(m: &Value) -> bool {
+    (m["cmd"] == "open" && m["play"] == true) || (m["cmd"] == "media" && m["action"] == "play") || m["cmd"] == "resume"
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -350,6 +355,8 @@ struct Inner {
     page_ready: bool,
     /// When its page crashed lately.
     crashes: Vec<Instant>,
+    /// Since when its page can't be loaded (no connection).
+    away: Option<Instant>,
     /// Spotify's player has set up its media controls (it can play/pause).
     /// Logged when it changes, so a problem report shows when it got ready.
     controls_ready: bool,
@@ -439,7 +446,7 @@ impl WebPlayer {
         let headless = matches!(mode, Mode::Headless | Mode::YtMusic);
         let (proc_, stdin, stdout, pid) = launch(widevine, data, cache, &mode, adblock, no_images, sink)?;
         let wp = Self {
-            inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, crashes: vec![], controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
+            inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, crashes: vec![], away: None, controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
             status: Arc::new(Mutex::new(WebStatus { running: true, headless, ..Default::default() })),
             emit: emit.clone(),
         };
@@ -749,6 +756,27 @@ impl WebPlayer {
                 log::warn!("Spotify's player wouldn't start {}", v["uri"]);
                 emit(v.clone())
             }
+            // Its page couldn't load: it tries again until there's a connection, and a start waits
+            // as long as one in the page does.
+            Some("load") => {
+                let mut g = self.inner.lock();
+                let Some(i) = g.as_mut() else { return };
+                if v["ok"] != false {
+                    i.away = None;
+                    return;
+                }
+                let long = i.away.get_or_insert_with(Instant::now).elapsed() > std::time::Duration::from_secs(90);
+                let waits = i.pending.iter().any(plays);
+                if long {
+                    i.pending.retain(|m| !plays(m));
+                }
+                drop(g);
+                match (waits, long) {
+                    (true, true) => emit(json!({"type": "error", "message": "Spotify can't be reached. Check the connection and try again."})),
+                    (true, false) => emit(json!({"type": "waiting"})),
+                    _ => {}
+                }
+            }
             Some("waiting") => {
                 log::info!("Spotify can't be reached; the start waits for the connection");
                 emit(v.clone())
@@ -796,7 +824,7 @@ impl WebPlayer {
         // A pause before the page has loaded: nothing plays yet, and the
         // start still waiting (if any) is cancelled rather than run later.
         if !i.page_ready && msg["cmd"] == "media" && msg["action"] == "pause" {
-            i.pending.retain(|m| !((m["cmd"] == "open" && m["play"] == true) || (m["cmd"] == "media" && m["action"] == "play") || m["cmd"] == "resume"));
+            i.pending.retain(|m| !plays(m));
             return Ok(());
         }
         if (msg["cmd"] == "open" && msg["play"] == true) || (msg["cmd"] == "resume" && msg["prime"] != true) {

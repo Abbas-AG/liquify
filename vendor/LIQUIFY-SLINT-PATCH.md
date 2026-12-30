@@ -170,7 +170,8 @@ The vendored copy draws with the patched femtovg renderer instead:
   builds the media notification (channel "playback", the app's `ic_stat_media` drawable),
   starts the app's foreground service with it (the service, a class of the app, is named in
   `MediaInfo::service`; the notification travels in the start intent, as the two live in
-  different class loaders) and holds a partial wake lock while playing; the session's
+  different class loaders) and holds a partial wake lock while playing (on Tecno, Infinix and
+  itel phones silence plays along, `playSilence`: they freeze an app without sound); the session's
   transport controls come back through the native `mediaCommand` (bound as
   `media_command`: the binding macro maps native names to camelCase) to
   `set_media_command_hook` on the UI thread.
