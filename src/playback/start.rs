@@ -69,8 +69,8 @@ impl Player {
         self.play_on_spotify(tracks, index, context_uri).await
     }
 
-    /// A list's Play (`shuffle`: None) or Shuffle on Liquify's own engine: in that order,
-    /// whatever shuffle was left at before.
+    /// A list's Play (`shuffle`: None) or Shuffle: in that order, whatever shuffle was left at
+    /// before.
     pub async fn play_list_as(&self, tracks: Vec<Track>, index: usize, context: Option<String>, shuffle: Option<Mix>) -> Result<()> {
         {
             // (Only noted here: the new list takes them. Changing the list still playing
@@ -79,6 +79,8 @@ impl Player {
             g.queue.shuffle = shuffle.is_some();
             g.queue.smart = false;
             g.mix = shuffle.unwrap_or(g.mix);
+            g.np.shuffle = shuffle.is_some();
+            g.np.smart = shuffle.is_some_and(|m| m != Mix::List);
         }
         self.play_list(tracks, index, context).await
     }
@@ -89,6 +91,7 @@ impl Player {
         if !t.playable {
             return Err(anyhow!("“{}” isn't available in your country", t.title));
         }
+        let known = self.now().active();
         self.begin_spotify();
         let web = self.engine.is_webplayer();
         // What Spotify will play from here on (either engine): it skips local files and
@@ -107,9 +110,12 @@ impl Player {
                 None => json!({"command": "load", "context_uri": ctx, "offset_uri": t.uri}),
             },
             None => {
-                let uris: Vec<&str> = tracks.iter().filter(|t| !t.is_local() && t.playable).map(|t| t.uri.as_str()).take(200).collect();
-                let idx = uris.iter().position(|u| *u == t.uri).unwrap_or(0);
-                json!({"command": "load", "uris": uris, "offset_index": idx})
+                // (By its place: further down than the 200 sent, the first song played instead.)
+                let plays = |t: &&Track| !t.is_local() && t.playable;
+                let place = tracks[..index].iter().filter(plays).count();
+                let from = place.saturating_sub(20);
+                let uris: Vec<&str> = tracks.iter().filter(plays).skip(from).take(200).map(|t| t.uri.as_str()).collect();
+                json!({"command": "load", "uris": uris, "offset_index": place - from})
             }
         };
         if web {
@@ -132,6 +138,10 @@ impl Player {
                     .map(|t| if t.linked.is_empty() { json!({"uri": t.uri, "title": t.title}) } else { json!({"uri": t.uri, "title": t.title, "linked": t.linked}) })
                     .collect(),
             );
+        }
+        // Shuffle as it's shown (Spotify keeps it per list, and would use what that one last had).
+        if web && known {
+            cmd["shuffle"] = json!(self.shuffle_shown());
         }
         // One song in another's place: Liquify plays what follows, not Spotify.
         if self.inner.lock().stand_in.is_some() {
@@ -318,6 +328,15 @@ impl Player {
         here.checked_add_signed(step).filter(|&to| to < l.tracks.len())
     }
 
+    /// What Spotify itself plays next, where that isn't the list's next row: its shuffled order, a
+    /// song queued there, its own picks after the list.
+    pub(super) fn spotify_order(g: &Inner) -> Option<&Upcoming> {
+        let up = Some(&g.spotify_next).filter(|u| g.np.source == Source::Spotify && g.stand_in.is_none() && u.now == g.np.target && !u.next.is_empty())?;
+        let row = Self::list_row(g, 1).and_then(|i| g.list.as_ref()?.tracks.get(i));
+        // (A song Spotify keeps from here isn't in its queue: Liquify plays it in between.)
+        row.is_none_or(|t| !is_banned(t) && !t.is_local() && !t.plays_as(&up.next[0].0.uri)).then_some(up)
+    }
+
     /// Next/Previous in a list Liquify knows: a song Spotify keeps from here is played in
     /// its place (Spotify's own buttons skip it); another song is shown at once and
     /// Spotify moves on (or, after a song from elsewhere, starts it).
@@ -326,8 +345,14 @@ impl Player {
         if is_banned(&tracks[to]) || elsewhere_now || self.own(&tracks[to]) {
             return self.play_index(tracks, to, context).await;
         }
-        self.show_now(&tracks[to], PENDING_START);
+        self.show_now(&tracks[to], PENDING_SKIP);
         self.engine_cmd(json!({"command": if step > 0 { "skip_next" } else { "skip_prev" }})).await
+    }
+
+    /// Shuffle as shown, in the web player's words.
+    fn shuffle_shown(&self) -> &'static str {
+        let np = self.now();
+        if np.smart { "smart" } else if np.shuffle { "on" } else { "off" }
     }
 
     pub(super) fn begin_spotify(&self) {
@@ -350,32 +375,28 @@ impl Player {
         self.publish();
     }
 
-    /// Play a whole Spotify album/playlist/artist: in order from the start,
-    /// or shuffled (`shuffle` is set either way, so Play never shuffles
-    /// because shuffle was left on).
-    pub async fn play_context(&self, uri: &str, shuffle: bool) -> Result<()> {
+    /// Play a whole Spotify album/playlist/artist: in order from the start (`shuffle`: None),
+    /// or shuffled (it's set either way, so Play never shuffles because shuffle was left on).
+    pub async fn play_context(&self, uri: &str, shuffle: Option<Mix>) -> Result<()> {
         if self.youtube_all() {
             let tracks = self.songs_of(uri).await?;
-            let start = if shuffle { rand::random_range(0..tracks.len()) } else { 0 };
-            self.inner.lock().queue.shuffle = shuffle;
-            return self.play_list(tracks, start, Some(uri.to_string())).await;
+            let start = if shuffle.is_some() { rand::random_range(0..tracks.len()) } else { 0 };
+            return self.play_list_as(tracks, start, Some(uri.to_string()), shuffle).await;
         }
         {
             let mut g = self.inner.lock();
             g.stand_in = None;
             g.list = None;
             g.started_at = Some(Instant::now());
+            g.np.shuffle = shuffle.is_some();
+            g.np.smart = shuffle.is_some_and(|m| m != Mix::List);
         }
         self.begin_spotify();
         if self.engine.is_webplayer() {
-            // Spotify's web player keeps shuffle per list: it's set once the
-            // new list is in (the page bridge waits for the start), else it
-            // would change the list playing before.
-            self.start_cmd(json!({"command": "load", "context_uri": uri})).await?;
-            return self.engine_cmd(json!({"command": "set_shuffle", "enabled": shuffle})).await;
+            return self.start_cmd(json!({"command": "load", "context_uri": uri, "shuffle": self.shuffle_shown()})).await;
         }
         // Shuffle first: Spotify then starts the list at a random song.
-        let _ = self.engine_cmd(json!({"command": "set_shuffle", "enabled": shuffle})).await;
+        let _ = self.engine_cmd(json!({"command": "set_shuffle", "enabled": shuffle.is_some()})).await;
         self.start_cmd(json!({"command": "load", "context_uri": uri})).await
     }
 
@@ -394,6 +415,6 @@ impl Player {
             self.begin_spotify();
             return self.start_cmd(json!({"command": "load", "uris": [uri], "offset_index": 0})).await;
         }
-        self.play_context(uri, false).await
+        self.play_context(uri, None).await
     }
 }

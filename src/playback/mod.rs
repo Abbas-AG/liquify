@@ -198,6 +198,8 @@ struct Inner {
     /// The Spotify list playing, all of it (songs Spotify keeps from this country
     /// included: Spotify's player leaves them out, Liquify plays them in their place).
     list: Option<ListPlay>,
+    /// What Spotify's web player says comes next (see [`Upcoming`]).
+    spotify_next: Upcoming,
     /// When the listener last started something themselves (a row, a list): Spotify's
     /// next song after that isn't the list moving on by itself.
     started_at: Option<Instant>,
@@ -261,6 +263,15 @@ impl Inner {
     fn own_order(&self) -> bool {
         self.own_queue() && self.stand_in.as_ref().is_none_or(|s| s.own)
     }
+}
+
+/// Spotify's own order around its song `now`: also shuffled, songs queued there, and its own
+/// picks after a list. Each song ahead with the name its queue has for it.
+#[derive(Default)]
+struct Upcoming {
+    now: String,
+    prev: Option<Track>,
+    next: Vec<(Track, String)>,
 }
 
 #[derive(Clone)]
@@ -426,7 +437,7 @@ impl Player {
             effects: fx,
             local,
             level,
-            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, mix: Mix::parse(&settings.shuffle_mix), mix_turn: 0, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false, told: Default::default(), radio_of: None, at_end: None })),
+            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, spotify_next: Upcoming::default(), stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, mix: Mix::parse(&settings.shuffle_mix), mix_turn: 0, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false, told: Default::default(), radio_of: None, at_end: None })),
             turn: Default::default(),
             np_tx: Arc::new(np_tx),
             notice_tx,

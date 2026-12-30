@@ -73,7 +73,9 @@ Chrome's DevTools. Never publish one.
   headset buttons) follows Now Playing and sends its commands to the player as `SysCmd`s,
   as MPRIS does on the desktop. While a song is loaded, `PlaybackService` (the APK's one Java
   class) holds the media notification in the foreground, so Android keeps Liquify playing in
-  the background; a partial wake lock is held while it plays.
+  the background; a partial wake lock is held while it plays. Tecno, Infinix and itel freeze an
+  app that has no sound 5 s after the screen goes off, also in the second between two songs, so
+  there silence plays along (`playSilence`).
 
 - **Signing in**: Spotify on its page in the phone's browser. Android freezes an app behind
   another one, and the answer comes to a port of Liquify's, so `SignInService` (a short foreground

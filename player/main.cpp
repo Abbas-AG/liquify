@@ -179,6 +179,21 @@ static int restMs() {
   return ms;
 }
 
+// A command's `list`: only track IDs get through (it becomes part of a script).
+static QJsonArray songList(const QJsonObject &c) {
+  static const QRegularExpression track("^spotify:track:[A-Za-z0-9]{22}$");
+  QJsonArray list;
+  for (const QJsonValue &u : c.value("list").toArray())
+    if (track.match(u.toString()).hasMatch() && list.size() < 500) list.append(u);
+  return list;
+}
+
+// A command's `shuffle`, for its list from its first song on ("": as Spotify has it).
+static QString shuffleOf(const QJsonObject &c) {
+  const QString s = c.value("shuffle").toString();
+  return s == "on" || s == "off" || s == "smart" ? s : QString();
+}
+
 static void emitLine(const QJsonObject &o) {
   QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact);
   fwrite(b.constData(), 1, b.size(), stdout);
@@ -417,27 +432,13 @@ int main(int argc, char **argv) {
   g_adblock->passAll = signinMode() || ytMode();
   profile->setUrlRequestInterceptor(g_adblock);
 
-  QFile f(ytMode() ? ":/ytm.js" : ":/bridge.js");
+  // (Development: LIQUIFY_WEB_BRIDGE is a bridge.js to try without building this again.)
+  const QString tried = qEnvironmentVariableIsSet("LIQUIFY_WEB_DEV") ? qEnvironmentVariable("LIQUIFY_WEB_BRIDGE") : QString();
+  QFile f(!tried.isEmpty() ? tried : ytMode() ? ":/ytm.js" : ":/bridge.js");
   if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "bridge script missing\n"); return 3; }
   QString bridgeSource = QString::fromUtf8(f.readAll());
   // (Each of the two only starts on its own site.)
   if (QFile sc(":/sc.js"); ytMode() && sc.open(QIODevice::ReadOnly)) bridgeSource += "\n" + QString::fromUtf8(sc.readAll());
-  // The bridge starts with the blocker's current state: installed again on
-  // each change (`adblock`), so a page that reloads later starts with it too.
-  auto installBridge = [profile, bridgeSource](bool adblock) {
-    for (const QWebEngineScript &old : profile->scripts()->find("liquify-bridge")) profile->scripts()->remove(old);
-    QWebEngineScript s;
-    s.setName("liquify-bridge");
-    s.setSourceCode(QString("window.__liquifyAdblock = %1;\n").arg(adblock ? "true" : "false") + bridgeSource);
-    s.setInjectionPoint(QWebEngineScript::DocumentCreation);
-    s.setWorldId(QWebEngineScript::MainWorld);   // needs the page's navigator.mediaSession
-    s.setRunsOnSubFrames(false);
-    profile->scripts()->insert(s);
-  };
-  // The bridge drives the player; the sign-in pages get nothing injected.
-  // (YouTube Music: its ad blocker lives in its page script; no request of it is blocked.)
-  if (!signinMode()) installBridge(ytMode() ? qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" : g_adblock->on.load());
-
   Window win;
   g_mainWindow = &win;
   win.setWindowTitle(googleSignin() ? "Sign in to YouTube Music · Liquify" : soundcloudSignin() ? "Sign in to SoundCloud · Liquify" : signinMode() ? "Sign in to Spotify · Liquify" : ytMode() ? "Liquify · YouTube Music" : "Liquify · Spotify");
@@ -446,6 +447,22 @@ int main(int argc, char **argv) {
   auto *view = new QWebEngineView(&win);
   auto *page = new Page(profile, view);
   view->setPage(page);
+  // The bridge starts with the blocker's current state: installed again on
+  // each change (`adblock`), so a page that reloads later starts with it too. (The page's
+  // script, not the profile's: Qt leaves those out of the process that follows a crash.)
+  auto installBridge = [page, bridgeSource](bool adblock) {
+    for (const QWebEngineScript &old : page->scripts().find("liquify-bridge")) page->scripts().remove(old);
+    QWebEngineScript s;
+    s.setName("liquify-bridge");
+    s.setSourceCode(QString("window.__liquifyAdblock = %1;\n").arg(adblock ? "true" : "false") + bridgeSource);
+    s.setInjectionPoint(QWebEngineScript::DocumentCreation);
+    s.setWorldId(QWebEngineScript::MainWorld);   // needs the page's navigator.mediaSession
+    s.setRunsOnSubFrames(false);
+    page->scripts().insert(s);
+  };
+  // The bridge drives the player; the sign-in pages get nothing injected.
+  // (YouTube Music: its ad blocker lives in its page script; no request of it is blocked.)
+  if (!signinMode()) installBridge(ytMode() ? qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" : g_adblock->on.load());
   page->settings()->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, false);
   // A music player needs none of these; each costs memory or work. The
   // sign-in window keeps a normal browser's (WebGL, canvas, the PDF viewer
@@ -489,12 +506,21 @@ int main(int argc, char **argv) {
     QObject::connect(liquify, &QAction::triggered, []() { emitLine({{"type", "show_liquify"}}); });
   }
   win.addToolBar(Qt::TopToolBarArea, tb);
-  QObject::connect(page, &QWebEnginePage::loadFinished, [](bool ok) {
-    emitLine({{"type", "load"}, {"ok", ok}});
+  QObject::connect(page, &QWebEnginePage::loadFinished, [page](bool ok) {
+    if (ok || signinMode() || ytMode()) return emitLine({{"type", "load"}, {"ok", ok}});
+    // No connection: the player comes up by itself once there is one. (A load another one
+    // replaced isn't "ok" either: only the error page counts.)
+    QTimer::singleShot(2000, page, [page]() {
+      page->runJavaScript("location.protocol", [page](const QVariant &v) {
+        if (v.toString() != "chrome-error:") return;
+        emitLine({{"type", "load"}, {"ok", false}});
+        page->load(QUrl(startUrl()));
+      });
+    });
   });
   QObject::connect(page, &QWebEnginePage::renderProcessTerminated, [page](QWebEnginePage::RenderProcessTerminationStatus st, int code) {
-    emitLine({{"type", "error"}, {"message", QString("The Spotify page crashed (status %1, code %2); reloading.").arg(int(st)).arg(code)}});
-    page->triggerAction(QWebEnginePage::Reload);
+    emitLine({{"type", "crashed"}, {"message", QString("The Spotify page crashed (status %1, code %2); reloading.").arg(int(st)).arg(code)}});
+    QTimer::singleShot(0, page, [page]() { page->triggerAction(QWebEnginePage::Reload); });   // (as Qt asks: not from in here)
   });
   g_restTimer = new QTimer(&app);
   g_restTimer->setSingleShot(true);
@@ -626,12 +652,14 @@ int main(int argc, char **argv) {
       QStringList linked;
       for (const QJsonValue &l : c.value("linked").toArray())
         if (track.match(l.toString()).hasMatch() && linked.size() < 8) linked << "'" + l.toString() + "'";
+      const QJsonArray list = songList(c);
+      const QString shuffle = shuffleOf(c).isEmpty() ? QString("null") : "'" + shuffleOf(c) + "'";
       if (g_setActive && play) g_setActive(true);
       // A list opened ahead of time (Liquify shows it) is left for the light
       // page again later, like one that was started.
       if (g_restTimer) { if (!play && !c.value("show").toBool()) g_restTimer->start(restMs()); else g_restTimer->stop(); }
-      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5], %6)")
-                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(","), c.value("alone").toBool() ? "true" : "false"));
+      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5], %6, %7, 0, %8)")
+                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(","), c.value("alone").toBool() ? "true" : "false", shuffle, list.isEmpty() ? "null" : QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact))));
       if (c.value("show").toBool()) { win.show(); win.raise(); win.activateWindow(); emitLine({{"type", "window"}, {"visible", true}}); }
     }
     else if (cmd == "resume") {
@@ -652,6 +680,8 @@ int main(int argc, char **argv) {
       for (const QJsonValue &l : c.value("linked").toArray())
         if (track.match(l.toString()).hasMatch() && linked.size() < 8) linked.append(l);
       w["linked"] = linked;
+      if (const QJsonArray list = songList(c); !list.isEmpty()) w["list"] = list;
+      w["shuffle"] = shuffleOf(c);
       // `prime`: only get the song ready (someone is at Liquify; nothing
       // was pressed): the page stays hidden.
       const bool prime = c.value("prime").toBool();
@@ -673,6 +703,13 @@ int main(int argc, char **argv) {
     // The visualizer's bass meter in the page (bridge.js `setViz`).
     else if (cmd == "viz") {
       page->runJavaScript(QString("window.__liquify && window.__liquify.setViz(%1)").arg(c.value("on").toBool() ? "true" : "false"));
+    }
+    // A song for Spotify's own queue, or (`uid`) one of it to go on to.
+    else if (cmd == "queue") {
+      static const QRegularExpression track("^spotify:track:[A-Za-z0-9]{22}$"), id("^[A-Za-z0-9_-]{1,64}$");
+      const QString uri = c.value("uri").toString(), uid = c.value("uid").toString();
+      if (track.match(uri).hasMatch() && (uid.isEmpty() || id.match(uid).hasMatch()))
+        page->runJavaScript(QString("window.__liquify && window.__liquify.queue('%1', '%2')").arg(uri, uid));
     }
     else if (cmd == "repeat") {
       const QString mode = c.value("mode").toString();

@@ -1926,4 +1926,35 @@ mod tests {
         d.set_day(7);
         assert_eq!(release_date(&d), "1999-03-07");
     }
+
+    /// A connection that's dead without a word (a phone slept, the network changed): what's
+    /// asked on it is asked again on a new one, and a change to a list isn't made twice.
+    #[tokio::test]
+    async fn a_dead_connection_doesnt_hold_a_request_up() {
+        crate::install_crypto_provider();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = l.local_addr().unwrap();
+        let asked = Arc::new(AtomicU64::new(0));
+        let n = asked.clone();
+        tokio::spawn(async move {
+            let mut dead = vec![];
+            while let Ok((mut s, _)) = l.accept().await {
+                let _ = s.read(&mut [0; 2048]).await;
+                // (The first connection never answers.)
+                if n.fetch_add(1, Ordering::Relaxed) > 0 {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok").await;
+                }
+                dead.push(s);
+            }
+        });
+        let http = librespot_core::http_client::HttpClient::new(None);
+        let ask = |m: Method, path: &str| http.request_body(tokio_tungstenite::tungstenite::http::Request::builder().method(m).uri(format!("http://{at}{path}")).body(Default::default()).unwrap());
+        let t0 = Instant::now();
+        assert_eq!(&ask(Method::GET, "/x").await.unwrap()[..], b"ok");
+        assert!(t0.elapsed() < Duration::from_secs(4), "{:?}", t0.elapsed());
+        asked.store(0, Ordering::Relaxed);
+        let _ = tokio::time::timeout(Duration::from_secs(4), ask(Method::POST, "/playlist/v2/playlist/x/changes")).await;
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
+    }
 }

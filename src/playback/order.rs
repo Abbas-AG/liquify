@@ -29,7 +29,7 @@ impl Player {
     pub async fn set_shuffle(&self, on: bool) -> Result<()> {
         match self.now().queue_source() {
             Source::YouTube => Ok(()),
-            Source::Spotify => self.engine_cmd(json!({"command": "set_shuffle", "enabled": on})).await,
+            Source::Spotify => self.spotify_shuffle(on, false).await,
             _ => {
                 let next = {
                     let mut g = self.inner.lock();
@@ -55,7 +55,7 @@ impl Player {
         self.inner.lock().mix = mix;
         match self.now().queue_source() {
             Source::YouTube => Ok(()),
-            Source::Spotify => self.engine_cmd(json!({"command": "set_shuffle", "enabled": true, "smart": mix != Mix::List})).await,
+            Source::Spotify => self.spotify_shuffle(true, mix != Mix::List).await,
             _ => {
                 self.set_shuffle(true).await?;
                 let turn = self.inner.lock().mix_turn;
@@ -232,6 +232,15 @@ impl Player {
                 Ok(())
             }
         }
+    }
+
+    /// (Noted at once: a song picked right after takes it along.)
+    async fn spotify_shuffle(&self, on: bool, smart: bool) -> Result<()> {
+        {
+            let mut g = self.inner.lock();
+            (g.np.shuffle, g.np.smart) = (on, smart);
+        }
+        self.engine_cmd(json!({"command": "set_shuffle", "enabled": on, "smart": smart})).await
     }
 
     pub(super) async fn spotify_repeat(&self, next: Repeat) -> Result<()> {

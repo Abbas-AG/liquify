@@ -73,6 +73,8 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
     // for the search alone.)
     let all_youtube = c.svc.player.youtube_all();
     let web = remote_ok && !yt && !all_youtube && c.svc.player.engine.is_webplayer();
+    // Its songs may play in Spotify's place, so they may be found there too.
+    let tube = all_youtube || crate::core::config::load_settings().youtube_fallback;
     let player = c.svc.player.clone();
     let ytm = c.svc.player.youtube.clone();
     let current = c.search_gen.clone();
@@ -122,7 +124,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                 remote = Some(if sc { ytm.search_soundcloud(&q).await } else { ytm.search(&q).await });
             } else if remote_ok && remote.is_none() {
                 let spotify = catalog::search(&sp, &q);
-                remote = Some(if all_youtube { first_found(spotify, ytm.search(&q)).await } else { spotify.await });
+                remote = Some(if tube { first_found(spotify, ytm.search(&q)).await } else { spotify.await });
             }
             Some((q, local, remote, more))
         },

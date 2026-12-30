@@ -143,7 +143,8 @@ debug = "line-tables-only"
 # librespot-core with upstream PR #1855 (no process exit on non-Premium accounts),
 # Liquify's browse-only mode (SessionConfig::metadata_only: stays connected for
 # any plan, refuses audio keys/storage/CDN audio; see docs/SPOTIFY.md §7), and on
-# Android the desktop (Linux) identity its logins belong to (config::OS).
+# Android the desktop (Linux) identity its logins belong to (config::OS). Its HTTP client
+# doesn't wait for ever on a dead connection (http_client.rs).
 [patch."https://github.com/librespot-org/librespot"]
 librespot-core = { path = "vendor/librespot-core" }
 

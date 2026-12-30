@@ -211,4 +211,35 @@ document.getElementById("rep").onclick = (e) => {
 };
 a.onseeked = () => pos();
 meta();
+// The page's own interface (playerAPI), as far as starts and skips need it, with the live one's
+// ways: the queue follows a second after the song, a skip goes by the queue, a skip while another
+// is on its way is lost, and the last session can come back over a start (undoNext).
+window.fakeApi = () => {
+  const song = (l, i) => ({ type: "track", uri: "spotify:track:" + (l + i).padEnd(22, "x"), uid: l + i, name: "Row " + l + i, metadata: {}, artists: [], album: {} });
+  let list = "O", at = 0, id = 0, queued = ["O", 0], busy = false;
+  const heard = (window.heardRows = []);
+  setInterval(() => { if (!a.paused && !a.muted && heard.at(-1) !== title) heard.push(title); }, 20);
+  const go = (l, i, paused) => {
+    list = l; at = i; id++; title = "Row " + l + i; meta(); a.currentTime = 0;
+    if (paused) a.pause(); else a.play();
+    const mine = id;
+    setTimeout(() => { if (id === mine) queued = [l, i]; }, 1000);
+  };
+  const skip = (by) => { if (busy) return; busy = true; setTimeout(() => { busy = false; go(queued[0], queued[1] + by); }, 250); };
+  const api = {
+    getState: () => ({ item: song(list, at), playbackId: "p" + id, context: { uri: "spotify:playlist:" + list }, restrictions: {}, shuffle: false, smartShuffle: false, repeat: 0, isPaused: a.paused }),
+    getQueue: () => ({ current: song(...queued), queued: [], nextUp: [1, 2, 3, 4, 5].map((k) => song(queued[0], queued[1] + k)) }),
+    getEvents: () => ({ addListener() {} }),
+    play: async (ctx, _, opts) => {
+      const old = [list, at];
+      setTimeout(() => go("N", (opts.skipTo || {}).index || 0), 150);
+      if (window.undoNext) { window.undoNext = false; setTimeout(() => go(...old, true), 300); }
+    },
+    skipToNext: async (to) => skip(to ? +to.uid.slice(1) - queued[1] : 1),
+    _harmony: { previousTrack: async () => skip(-1), transfer: async () => {} },
+  };
+  document.querySelector("main").id = "main";
+  document.querySelector("main")["__reactContainer$x"] = { memoizedProps: { playerAPI: api } };
+  (window.oldList = (paused) => { go("O", 0, paused); queued = ["O", 0]; })();
+};
 </script>

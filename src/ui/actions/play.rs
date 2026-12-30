@@ -253,20 +253,12 @@ pub(super) fn detail_start(c: &mut Ctx, mix: Option<Mix>) {
         if !playable.is_empty() {
             let start = if shuffle { shuffle_start(&rows, &playable, &playing).unwrap_or(playable[0]) } else { playable[0] };
             let p = c.svc.player.clone();
-            starting(c, key, kind, async move {
-                p.play_list(rows, start, Some(uri)).await?;
-                // Spotify keeps shuffle per list: set once this one is in
-                // (the web player waits for the start).
-                if smart { p.set_mix(Mix::Spotify).await } else { p.set_shuffle(shuffle).await }
-            });
+            starting(c, key, kind, async move { p.play_list_as(rows, start, Some(uri), mix).await });
             return;
         }
     }
     let p = c.svc.player.clone();
-    starting(c, key, kind, async move {
-        p.play_context(&uri, shuffle).await?;
-        if smart { p.set_mix(Mix::Spotify).await } else { Ok(()) }
-    });
+    starting(c, key, kind, async move { p.play_context(&uri, mix).await });
 }
 
 /// Every song of the open list downloaded (or saved as MP3): the whole list, also the part

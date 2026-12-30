@@ -6,6 +6,10 @@ use super::*;
 /// How long the clicked song is shown on trust before Spotify must confirm it.
 pub(super) const PENDING_START: std::time::Duration = std::time::Duration::from_secs(8);
 
+/// The same for Next, Previous and a song ahead: the player is there already, so past this it
+/// went on to another one than shown.
+pub(super) const PENDING_SKIP: std::time::Duration = std::time::Duration::from_secs(4);
+
 /// The same for play when Spotify's player first starts again (it was
 /// stopped while idle): its page boots before the song goes on.
 pub(super) const PENDING_WAKE: std::time::Duration = std::time::Duration::from_secs(16);
@@ -107,6 +111,56 @@ impl Player {
             }
             return;
         }
+        // Its page went and comes back with the song (seconds): shown as starting, and watched.
+        if kind == "reloading" {
+            {
+                let mut g = self.inner.lock();
+                if g.np.source != Source::Spotify {
+                    return;
+                }
+                g.np.position_ms = g.np.position_now();
+                g.np.position_at = Instant::now();
+                g.np.buffering = true;
+                g.pending_start = Some((g.np.title.clone(), Instant::now() + PENDING_WAKE));
+            }
+            self.publish();
+            return self.watch_start(json!({"command": "play"}), true, false);
+        }
+        // The start asked for waits for the connection, and is asked again when it's back (for
+        // 90 s): starting Spotify's player afresh meanwhile would only lose it.
+        if kind == "waiting" {
+            let mut g = self.inner.lock();
+            let Some((_, until)) = g.pending_start.as_mut() else { return };
+            let already = *until > Instant::now() + std::time::Duration::from_secs(60);
+            *until = Instant::now() + std::time::Duration::from_secs(100);
+            g.start_watch = None;
+            drop(g);
+            if already {
+                return;
+            }
+            return self.notice(Notice::Info("No connection. The song starts when it's back.".into()));
+        }
+        if kind == "upnext" {
+            let up = Upcoming {
+                now: v["now"].as_str().unwrap_or("").to_string(),
+                prev: ahead_track(&v["prev"]),
+                next: v["next"].as_array().into_iter().flatten().filter_map(|x| Some((ahead_track(x)?, x["uid"].as_str().unwrap_or("").to_string()))).collect(),
+            };
+            let mut g = self.inner.lock();
+            g.spotify_next = up;
+            // Its row in Liquify's list, where it's one (its cover there is loaded already).
+            let Inner { spotify_next, list, .. } = &mut *g;
+            if let Some(l) = list {
+                for t in spotify_next.next.iter_mut().map(|(t, _)| t).chain(&mut spotify_next.prev) {
+                    if let Some(i) = row_of(&l.tracks, &t.uri) {
+                        *t = l.tracks[i].clone();
+                    }
+                }
+            }
+            drop(g);
+            self.notice(Notice::QueueChanged);
+            return self.publish();
+        }
         // Spotify's player couldn't load a song (librespot, for this account or country):
         // YouTube Music plays it in its place.
         if kind == "unavailable" {
@@ -135,6 +189,10 @@ impl Player {
                     self.notice(Notice::Error(m.to_string()));
                 }
             }
+            return;
+        }
+        // Another device plays Spotify, and this player only says so: what plays here goes on.
+        if v["remote"] == true && matches!(self.source(), Source::Local | Source::YouTube) {
             return;
         }
         let mut started = false;
@@ -509,7 +567,9 @@ impl Player {
             // First the cheap way (well under a second): play, when the song is the one
             // loaded (starting it again would load it twice: a jump back to 0:00), else the
             // same start once more.
-            if !retried {
+            // (A Play on a running player is through in a moment, and its page pressed twice.)
+            let resumes = cmd["command"] == "play" && cmd["uri"].is_null();
+            if !retried && (cold || !resumes) {
                 let loaded = same_title(&me.inner.lock().reported_title, &title);
                 log::info!("Spotify's player hasn't started “{title}” yet; {}", if loaded { "pressing play" } else { "asking again" });
                 let again = if loaded { json!({"command": "play"}) } else { cmd.clone() };
@@ -572,7 +632,7 @@ impl Player {
             }
             // Then afresh: Spotify's player starts again (~5 s) and gets the start.
             log::warn!("Spotify's player didn't start “{title}”; starting it afresh and trying again");
-            me.engine.stop_webplayer();
+            if resumes { me.engine.stop_webplayer_to_resume() } else { me.engine.stop_webplayer() }
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             {
                 let mut g = me.inner.lock();
@@ -597,6 +657,25 @@ pub(super) fn same_title(a: &str, b: &str) -> bool {
     let bare = |t: &str| letters([" - ", " (", " ["].iter().filter_map(|m| t.find(m)).min().map_or(t, |i| &t[..i]));
     let (x, y) = (letters(a), letters(b));
     !x.is_empty() && (x == y || x == bare(b) || bare(a) == y)
+}
+
+/// A song of the web player's `upnext`.
+fn ahead_track(x: &Value) -> Option<Track> {
+    let s = |v: &Value| v.as_str().unwrap_or("").to_string();
+    let id = |uri: &Value| uri.as_str().and_then(|u| u.rsplit(':').next()).unwrap_or("").to_string();
+    Some(Track {
+        id: id(&x["uri"]),
+        uri: x["uri"].as_str().filter(|u| is_spotify_song(u))?.to_string(),
+        title: x["title"].as_str().filter(|t| !t.is_empty())?.to_string(),
+        artists: x["artists"].as_array().into_iter().flatten().map(|a| (s(&a[0]), id(&a[1]))).collect(),
+        album: s(&x["album"][0]),
+        album_id: id(&x["album"][1]),
+        album_uri: s(&x["album"][1]),
+        duration_ms: x["ms"].as_u64().unwrap_or(0),
+        playable: true,
+        art: x["image"].as_str().filter(|u| u.starts_with("https://")).map(|u| Art::Url(u.into())).unwrap_or_default(),
+        ..Default::default()
+    })
 }
 
 pub(super) fn repeat_of(s: Option<&str>) -> Repeat {

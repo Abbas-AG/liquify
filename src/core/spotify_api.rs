@@ -169,8 +169,11 @@ const LONG_RETRY: Duration = Duration::from_secs(10 * 60);
 /// Longest such endpoint block (Spotify has sent `Retry-After: 86400` for
 /// endpoints that answered normally a second later).
 const MAX_ENDPOINT_BLOCK: Duration = Duration::from_secs(3600);
-/// After the native session fails to connect, wait this long before trying again.
-const NATIVE_RETRY: Duration = Duration::from_secs(30);
+/// After the native session fails to connect, wait this long before trying again (after one
+/// failure it's tried again soon: a phone that just woke has no network for a second or two).
+fn native_retry(failures: u32) -> Duration {
+    Duration::from_secs(30).min(Duration::from_secs(2) * 2u32.saturating_pow(failures.saturating_sub(1)))
+}
 
 /// How a failure for want of a connection begins.
 const UNREACHABLE: &str = "Can't reach Spotify";
@@ -257,7 +260,7 @@ pub struct Inner {
     blocked: parking_lot::Mutex<HashMap<String, Instant>>,
     /// Native browse session (Spotify's client protocol, per-user limits).
     native: tokio::sync::Mutex<Option<Arc<Browse>>>,
-    native_failed: parking_lot::Mutex<Option<Instant>>,
+    native_failed: parking_lot::Mutex<Option<(Instant, u32)>>,
     native_enabled: std::sync::atomic::AtomicBool,
     /// Songs Spotify keeps from this country → another release that plays here (None:
     /// none does), found this run (see [`Spotify::stand_in`]).
@@ -612,7 +615,10 @@ impl Spotify {
     /// One GET from the network: the native session when it serves the
     /// path, else the Web API through the gate.
     async fn fetch(&self, rel: String, query: Option<Vec<(String, String)>>) -> Result<Value, Fail> {
-        if let Some(b) = self.browse().await {
+        // A session that turns out to have ended (a phone slept, the network changed) is
+        // replaced: the Web API's shared limits made a page say "Spotify is busy" for that.
+        for _ in 0..2 {
+            let Some(b) = self.browse().await else { break };
             match b.get(&rel, query.as_deref()).await {
                 Some(Ok(v)) => {
                     self.stats.native.fetch_add(1, Ordering::Relaxed);
@@ -621,15 +627,23 @@ impl Spotify {
                     return Ok(v);
                 }
                 Some(Err(e)) => {
-                    log::info!("GET {rel}: native session failed ({e:#}); using the Web API");
-                    if !b.is_alive() {
-                        self.native.lock().await.take();
+                    log::info!("GET {rel}: native session failed ({e:#})");
+                    if b.is_alive() {
+                        break;
                     }
                 }
-                None => {}
+                None => break,
             }
         }
-        self.send(Method::GET, rel, query, None).await
+        let r = self.send(Method::GET, rel.clone(), query.clone(), None).await;
+        // Busy there: by now the native session may connect again.
+        if let Err(Fail::Limited(_)) = &r
+            && let Some(b) = self.browse().await
+            && let Some(Ok(v)) = b.get(&rel, query.as_deref()).await
+        {
+            return Ok(v);
+        }
+        r
     }
 
     /// Send an edit (non-GET) once, sorting failures into "try again later"
@@ -925,7 +939,7 @@ impl Inner {
             log::info!("browse session ended; reconnecting");
             slot.take();
         }
-        if self.native_failed.lock().is_some_and(|t| t.elapsed() < NATIVE_RETRY) {
+        if self.native_failed.lock().is_some_and(|(at, n)| at.elapsed() < native_retry(n)) {
             return None;
         }
         let dir = config::librespot_dir();
@@ -954,7 +968,8 @@ impl Inner {
             }
             Err(e) => {
                 log::info!("native session unavailable ({e:#}); using the Web API");
-                *self.native_failed.lock() = Some(Instant::now());
+                let mut failed = self.native_failed.lock();
+                *failed = Some((Instant::now(), failed.map_or(0, |(_, n)| n) + 1));
                 None
             }
         }

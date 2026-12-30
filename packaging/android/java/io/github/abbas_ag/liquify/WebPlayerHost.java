@@ -183,6 +183,22 @@ public final class WebPlayerHost {
     /** The desktop window's size, in CSS pixels: Spotify's desktop layout. */
     private static final int PAGE_W = 1000, PAGE_H = 760;
     /** A finite number within [lo, hi] (0 for anything else). */
+    /** A command's "list": only track IDs get through (it becomes part of a script). */
+    private static JSONArray songList(JSONObject c) {
+        JSONArray l = c.optJSONArray("list");
+        if (l == null) return null;
+        JSONArray out = new JSONArray();
+        for (int i = 0; i < l.length() && out.length() < 500; i++)
+            if (TRACK.matcher(l.optString(i)).matches()) out.put(l.optString(i));
+        return out;
+    }
+
+    /** A command's "shuffle", for its list from its first song on ("": as Spotify has it). */
+    private static String shuffleOf(JSONObject c) {
+        String s = c.optString("shuffle");
+        return s.equals("on") || s.equals("off") || s.equals("smart") ? s : "";
+    }
+
     private static double num(double v, double lo, double hi) {
         return Double.isNaN(v) || Double.isInfinite(v) ? 0 : Math.max(lo, Math.min(hi, v));
     }
@@ -675,6 +691,7 @@ public final class WebPlayerHost {
     private static final Pattern OPEN_PATH = Pattern.compile("^(/|/search|/collection/(tracks|albums|artists|playlists)|/(track|album|playlist|artist|episode|show)/[A-Za-z0-9]{22})$");
     private static final Pattern RESUME_PATH = Pattern.compile("^(/collection/tracks|/(track|album|playlist|artist|episode|show)/[A-Za-z0-9]{22})$");
     private static final Pattern TRACK = Pattern.compile("^spotify:track:[A-Za-z0-9]{22}$");
+    private static final Pattern QUEUE_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
     private static final Set<String> MEDIA_ACTIONS = new HashSet<>(java.util.Arrays.asList(
             "play", "pause", "nexttrack", "previoustrack", "seekto", "seekforward", "seekbackward", "stop"));
 
@@ -727,6 +744,7 @@ public final class WebPlayerHost {
                     if (n++ > 0) linked.append(',');
                     linked.append('\'').append(t).append('\'');
                 }
+                String shuffle = shuffleOf(c).isEmpty() ? "null" : "'" + shuffleOf(c) + "'";
                 if (play) setActive(true);
                 // A list opened ahead of time is left for the light page later too.
                 MAIN.removeCallbacks(rest);
@@ -734,7 +752,7 @@ public final class WebPlayerHost {
                 if (c.optBoolean("show")) setActive(true);
                 js("window.__liquify && window.__liquify.openAndPlay('" + path + "', " + play + ", "
                         + (index >= 0 ? Integer.toString(index) : "null") + ", " + (uri.isEmpty() ? "null" : "'" + uri + "'")
-                        + ", [" + linked + "], " + c.optBoolean("alone") + ")");
+                        + ", [" + linked + "], " + c.optBoolean("alone") + ", " + shuffle + ", 0, " + songList(c) + ")");
                 break;
             }
             case "resume": {
@@ -753,6 +771,8 @@ public final class WebPlayerHost {
                     for (int i = 0; l != null && i < l.length() && linked.length() < 8; i++)
                         if (TRACK.matcher(l.optString(i)).matches()) linked.put(l.optString(i));
                     w.put("linked", linked);
+                    w.put("list", songList(c));
+                    w.put("shuffle", shuffleOf(c));
                     boolean prime = c.optBoolean("prime");
                     if (!prime) { setActive(true); MAIN.removeCallbacks(rest); }
                     js("window.__liquify && window.__liquify.resume(" + w + ", " + prime + ")");
@@ -763,6 +783,13 @@ public final class WebPlayerHost {
             case "shuffle":
                 js("window.__liquify && window.__liquify.setShuffle(" + c.optBoolean("on") + ", " + c.optBoolean("smart") + ")");
                 break;
+            // A song for Spotify's own queue, or ("uid") one of it to go on to.
+            case "queue": {
+                String uri = c.optString("uri"), uid = c.optString("uid");
+                if (TRACK.matcher(uri).matches() && (uid.isEmpty() || QUEUE_ID.matcher(uid).matches()))
+                    js("window.__liquify && window.__liquify.queue('" + uri + "', '" + uid + "')");
+                break;
+            }
             // The phone's equaliser, bass boost and width (bridge.js `setFx`): rebuilt
             // from plain numbers, so nothing else reaches the page's script.
             case "fx": {
@@ -966,6 +993,8 @@ public final class WebPlayerHost {
         @Override
         public void onPageFinished(WebView v, String url) {
             emit(obj("type", "load", "ok", !mainFrameFailed));
+            // No connection: the player comes up by itself once there is one.
+            if (mainFrameFailed && !signin && !ytmusic) MAIN.postDelayed(() -> { if (!closed && mainFrameFailed) web.loadUrl(startUrl()); }, 3000);
             if (!signin) return;
             if (isAnswer(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             handOver(url);
@@ -993,7 +1022,7 @@ public final class WebPlayerHost {
 
         @Override
         public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
-            emit(obj("type", "error", "message", "The Spotify page crashed" + (d.didCrash() ? "" : " (Android ended it)") + "; reloading."));
+            emit(obj("type", "crashed", "message", "The Spotify page crashed" + (d.didCrash() ? "" : " (Android ended it)") + "; reloading."));
             if (closed) return true;
             // A WebView whose page process is gone can't be used again: a new one.
             ScriptHandler old = bridgeScript;

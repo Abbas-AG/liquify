@@ -1,10 +1,13 @@
 use std::{
-    sync::OnceLock,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 use bytes::Bytes;
-use futures_util::{FutureExt, future::IntoStream};
+use futures_util::{
+    FutureExt,
+    future::{Either, IntoStream, select},
+};
 use governor::{
     Quota, RateLimiter, clock::MonotonicClock, middleware::NoOpMiddleware,
     state::keyed::DefaultKeyedStateStore,
@@ -39,6 +42,13 @@ use crate::{
 pub const RATE_LIMIT_INTERVAL: Duration = Duration::from_secs(30);
 pub const RATE_LIMIT_MAX_WAIT: Duration = Duration::from_secs(10);
 pub const RATE_LIMIT_CALLS_PER_INTERVAL: u32 = 300;
+
+// LIQUIFY-PATCH: a connection kept from before a sleep, or on another network, can be dead
+// without a word, and every request on it (HTTP/2 shares the one) waited for minutes. Without an
+// answer after SLOW, reads are asked once more over a new connection; STALL without anything is
+// an error.
+const SLOW: Duration = Duration::from_millis(2500);
+const STALL: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Error)]
 pub enum HttpClientError {
@@ -97,7 +107,8 @@ type HyperClient = Client<ProxyConnector<HttpsConnector<HttpConnector>>, Full<by
 pub struct HttpClient {
     user_agent: HeaderValue,
     proxy_url: Option<Url>,
-    hyper_client: OnceLock<HyperClient>,
+    /// The client in use, and how many came before it.
+    hyper_client: Mutex<(u32, Option<HyperClient>)>,
 
     rate_limiter:
         RateLimiter<String, DefaultKeyedStateStore<String>, MonotonicClock, NoOpMiddleware>,
@@ -139,7 +150,7 @@ impl HttpClient {
         Self {
             user_agent,
             proxy_url: proxy_url.cloned(),
-            hyper_client: OnceLock::new(),
+            hyper_client: Mutex::new((0, None)),
             rate_limiter,
         }
     }
@@ -173,9 +184,52 @@ impl HttpClient {
         Ok(client)
     }
 
-    fn hyper_client(&self) -> &HyperClient {
-        self.hyper_client
-            .get_or_init(|| Self::try_create_hyper_client(self.proxy_url.as_ref()).unwrap())
+    fn hyper_client(&self) -> (u32, HyperClient) {
+        let mut inner = self.hyper_client.lock().unwrap();
+        let client = inner
+            .1
+            .get_or_insert_with(|| {
+                Self::try_create_hyper_client(self.proxy_url.as_ref()).unwrap()
+            })
+            .clone();
+        (inner.0, client)
+    }
+
+    /// Client `n` got no answer: the connections it kept are left, once.
+    fn renew(&self, n: u32) {
+        let mut inner = self.hyper_client.lock().unwrap();
+        if inner.0 == n {
+            *inner = (n + 1, None);
+        }
+    }
+
+    /// The answer to `make`'s request, asked for again (`twice`) when it's slow to come.
+    async fn answer(
+        &self,
+        make: impl Fn() -> Result<Request<Bytes>, Error>,
+        twice: bool,
+    ) -> Result<Response<Incoming>, Error> {
+        let n = self.hyper_client().0;
+        let mut first = self.request_fut(make()?)?;
+        if let Ok(response) = tokio::time::timeout(SLOW, &mut first).await {
+            return Ok(response?);
+        }
+        self.renew(n);
+        let late = |_| Error::deadline_exceeded("no answer");
+        if !twice {
+            return Ok(tokio::time::timeout(STALL, first).await.map_err(late)??);
+        }
+        debug!("No answer yet; asking again over a new connection");
+        let second = self.request_fut(make()?)?;
+        match tokio::time::timeout(STALL, select(first, second))
+            .await
+            .map_err(late)?
+        {
+            Either::Left((Ok(response), _)) | Either::Right((Ok(response), _)) => Ok(response),
+            Either::Left((Err(_), other)) | Either::Right((Err(_), other)) => {
+                Ok(tokio::time::timeout(STALL, other).await.map_err(late)??)
+            }
+        }
     }
 
     pub async fn request(&self, req: Request<Bytes>) -> Result<Response<Incoming>, Error> {
@@ -185,17 +239,23 @@ impl HttpClient {
         // As correct as that may be technically, we now need all this boilerplate to clone it
         // ourselves, as any `Request` is moved in the loop.
         let (parts, body_as_bytes) = req.into_parts();
+        // (Reads only: a change to a playlist asked for twice could be made twice.)
+        let twice = parts.method == hyper::Method::GET
+            || ["/extended-metadata", "/paging", "/extendp/", "/v3/login", "/v1/clienttoken"]
+                .iter()
+                .any(|p| parts.uri.path().ends_with(p));
 
         loop {
-            let mut req = Request::builder()
-                .method(parts.method.clone())
-                .uri(parts.uri.clone())
-                .version(parts.version)
-                .body(body_as_bytes.clone())?;
-            *req.headers_mut() = parts.headers.clone();
-
-            let request = self.request_fut(req)?;
-            let response = request.await;
+            let make = || {
+                let mut req = Request::builder()
+                    .method(parts.method.clone())
+                    .uri(parts.uri.clone())
+                    .version(parts.version)
+                    .body(body_as_bytes.clone())?;
+                *req.headers_mut() = parts.headers.clone();
+                Ok(req)
+            };
+            let response = self.answer(make, twice).await;
 
             if let Ok(response) = &response {
                 let code = response.status();
@@ -222,8 +282,17 @@ impl HttpClient {
     }
 
     pub async fn request_body(&self, req: Request<Bytes>) -> Result<Bytes, Error> {
-        let response = self.request(req).await?;
-        Ok(response.into_body().collect().await?.to_bytes())
+        let mut body = self.request(req).await?.into_body();
+        let mut all = Vec::new();
+        while let Some(frame) = tokio::time::timeout(STALL, body.frame())
+            .await
+            .map_err(|_| Error::deadline_exceeded("the answer stopped coming"))?
+        {
+            if let Ok(data) = frame?.into_data() {
+                all.extend_from_slice(&data);
+            }
+        }
+        Ok(all.into())
     }
 
     pub fn request_stream(&self, req: Request<Bytes>) -> Result<IntoStream<ResponseFuture>, Error> {
@@ -253,7 +322,7 @@ impl HttpClient {
             ))
         })?;
 
-        Ok(self.hyper_client().request(req.map(Full::new)))
+        Ok(self.hyper_client().1.request(req.map(Full::new)))
     }
 
     pub fn get_retry_after(headers: &HeaderMap<HeaderValue>) -> Option<Duration> {

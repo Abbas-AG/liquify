@@ -370,6 +370,24 @@ try:
     seen = [x.split("@")[0] for x in json.loads(log() or "[]")[n0:]]
     check("pause goes to the device that plays" + ("" if seen == ["remote:pause"] else f" (saw {seen})"), seen == ["remote:pause"])
     ev("setRemote(null); 1"); pump(0.6)
+    # Through the page's own interface: only the song asked for is heard.
+    ev("fakeApi(); 1"); pump(6)   # (it looks for one every 5 s)
+    def starts(name, want, then=(), gap=0.0, undo=False):
+        ev(f"oldList({str(undo).lower()}); 1"); pump(0.5)
+        ev(f"undoNext = {str(undo).lower()}; if (undoNext) navigator.mediaSession.metadata = null; heardRows.length = 0; 1")
+        cmd({"cmd": "open", "path": "/playlist/PPPPPPPPPPPPPPPPPPPPPP", "play": True, "index": 2, "uri": "spotify:track:" + "N2".ljust(22, "x")})
+        pump(gap)
+        for x in then: cmd({"cmd": "media", "action": x}); pump(0.1)
+        pump(6)
+        rows = json.loads(ev("JSON.stringify(heardRows)") or "[]")
+        if not undo and rows[:1] == ["Row O0"]: rows = rows[1:]   # (what played before, until the click)
+        good = rows[-1:] == [want] and not any(x.startswith("Row O") for x in rows)
+        check(name + ("" if good else f" (heard {rows})"), good)
+    starts("a start through the interface", "Row N2")
+    starts("Next right after a pick goes on from it", "Row N3", ["nexttrack"])
+    starts("three quick Nexts all count", "Row N5", ["nexttrack"] * 3)
+    ev("location.reload(); 1"); pump(5); ev("fakeApi(); 1"); pump(1)
+    starts("the last session put back over a start isn't played", "Row N2", undo=True)
     errs = [e.get("message") for e in events if e.get("type") == "bridge_error"]
     check("no bridge errors" + ("" if not errs else f" ({errs})"), not errs)
     cmd({"cmd": "open", "path": "/../../etc/passwd", "play": True}); pump(1)
