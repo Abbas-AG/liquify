@@ -20,6 +20,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use futures_util::{StreamExt, stream};
 use librespot_core::{
     FileId, SpotifyId,
+    apresolve::NEAREST,
     authentication::Credentials,
     cache::Cache,
     config::SessionConfig,
@@ -103,6 +104,46 @@ pub struct Browse {
     snapshots: parking_lot::Mutex<HashMap<String, Arc<PlaylistSnap>>>,
 }
 
+fn region_file() -> std::path::PathBuf {
+    super::config::cache_dir().join("spotify-region")
+}
+
+/// Spotify names a few regions for its servers, the nearest first by its own reckoning: for
+/// Iraq that's Hong Kong (420 ms an answer) before Europe (180). So those it named are timed,
+/// once a day, and from the next session on one that's clearly quicker goes first.
+async fn nearest() {
+    if region_file().metadata().and_then(|m| m.modified()).is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(24 * 3600))) {
+        return;
+    }
+    // (Not while the app starts.)
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    let named = NEAREST.lock().map(|n| n.1.clone()).unwrap_or_default();
+    let mut took = vec![];
+    for host in &named {
+        let mut best = Duration::MAX;
+        // (The first one opens the connection.)
+        for i in 0..4 {
+            let t = Instant::now();
+            let r = super::net::client().1.get(format!("https://{host}/")).timeout(Duration::from_secs(5)).send().await;
+            if i > 0 && r.is_ok() {
+                best = best.min(t.elapsed());
+            }
+        }
+        took.push(best);
+    }
+    let at = quickest(&named, &took);
+    log::info!("Spotify's servers answer in {took:?}: {} first", if at.is_empty() { "its own choice" } else { at });
+    let _ = std::fs::write(region_file(), at);
+}
+
+/// The region to ask first, by how long each of `named` took: "" is Spotify's own first.
+fn quickest<'a>(named: &'a [String], took: &[Duration]) -> &'a str {
+    match (0..took.len()).min_by_key(|i| took[*i]) {
+        Some(i) if took[0].saturating_sub(took[i]) > Duration::from_millis(100) => named[i].split('-').next().unwrap_or(""),
+        _ => "",
+    }
+}
+
 impl Browse {
     /// Open a browse-only session with librespot's stored credentials (in
     /// `creds_dir`), or with a Web API access token when none are stored yet.
@@ -115,6 +156,10 @@ impl Browse {
             Some(c) => c,
             None => Credentials::with_access_token(access_token.ok_or_else(|| anyhow!("no Spotify login"))?),
         };
+        if let (Ok(at), Ok(mut near)) = (std::fs::read_to_string(region_file()), NEAREST.lock()) {
+            near.0 = at;
+        }
+        tokio::spawn(nearest());
         let session = Session::new(config, Some(cache));
         session.connect(creds, true).await.map_err(|e| anyhow!("Spotify session: {e}"))?;
         // The account attributes (plan, country) arrive right after login.
@@ -1697,6 +1742,18 @@ mod proto {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_clearly_quicker_region_goes_first() {
+        let named: Vec<String> = ["gae2-spclient.spotify.com", "guc3-spclient.spotify.com", "gew4-spclient.spotify.com"].map(String::from).into();
+        let ms = |t: [u64; 3]| t.map(Duration::from_millis);
+        assert_eq!(quickest(&named, &ms([420, 270, 180])), "gew4");
+        assert_eq!(quickest(&named, &ms([240, 270, 180])), "", "not worth leaving Spotify's own choice");
+        assert_eq!(quickest(&[], &[]), "");
+        // One that didn't answer.
+        assert_eq!(quickest(&named, &[Duration::MAX, Duration::MAX, Duration::from_millis(180)]), "gew4");
+        assert_eq!(quickest(&named, &[Duration::MAX; 3]), "");
+    }
 
     #[test]
     fn release_notes_are_left_out_of_a_songs_title() {

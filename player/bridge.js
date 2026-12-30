@@ -18,6 +18,60 @@
     navigator.serviceWorker.getRegistrations().then((all) => all.forEach((r) => r.unregister()), () => {});
     delete Navigator.prototype.serviceWorker;
   } catch (e) {}
+  // Spotify names a few servers for its player, the nearest first by its own reckoning. That can
+  // be far off: Iraq gets Hong Kong's (420 ms an answer) before Europe's (180), and a start
+  // asks a dozen times in a row. So the page times the ones Spotify named, once a day, and from
+  // then on one that's clearly quicker goes first.
+  let near = {};
+  try { near = JSON.parse(localStorage.getItem("liquify.near") || "{}"); } catch (e) {}
+  let named = [];
+  const nearFirst = (o) => {
+    const first = !named.length && !!o && Array.isArray(o.spclient);
+    if (first) named = o.spclient.slice();
+    for (const list of Object.values(o || {})) if (near.at && Array.isArray(list)) list.sort((a, b) => b.startsWith(near.at + "-") - a.startsWith(near.at + "-"));
+    // (The page needs it a second later: connected by then.)
+    if (first && o.spclient[0]) try { document.head.append(Object.assign(document.createElement("link"), { rel: "preconnect", crossOrigin: "", href: "https://" + o.spclient[0] })); } catch (e) {}
+    return o;
+  };
+  const timeServers = async () => {
+    const took = [];
+    for (const host of named) {
+      let best = Infinity;
+      // (The first one opens the connection.)
+      for (let i = 0; i < 4; i++) {
+        const t = performance.now();
+        try { await plainFetch("https://" + host.replace(/:443$/, "") + "/", { mode: "no-cors", cache: "no-store", credentials: "omit" }); } catch (e) { break; }
+        if (i) best = Math.min(best, performance.now() - t);
+      }
+      took.push(best);
+    }
+    const i = took.indexOf(Math.min(...took));
+    near = { at: took[0] - took[i] > 100 ? named[i].split("-")[0] : "", day: Date.now() };
+    localStorage.setItem("liquify.near", JSON.stringify(near));
+    send({ type: "near", at: near.at, took: took.map(Math.round) });
+  };
+  const plainFetch = window.fetch.bind(window);
+  const asksServers = (u) => /^https:\/\/apresolve\.spotify\.com\//.test(u);
+  window.fetch = function (u, ...rest) {
+    const r = plainFetch(u, ...rest);
+    if (!asksServers(String((u && u.url) || u))) return r;
+    return r.then((a) => a.clone().json().then((o) => new Response(JSON.stringify(nearFirst(o)), { status: a.status, headers: a.headers })).catch(() => a));
+  };
+  const xhrOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (m, u, ...rest) {
+    if (asksServers(String(u))) {
+      for (const k of ["response", "responseText"]) {
+        const get = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, k).get;
+        Object.defineProperty(this, k, { get() {
+          const v = get.call(this);
+          try { return typeof v === "string" ? JSON.stringify(nearFirst(JSON.parse(v))) : nearFirst(v); } catch (e) { return v; }
+        } });
+      }
+    }
+    return xhrOpen.call(this, m, u, ...rest);
+  };
+  // (Once the page and a first song are through.)
+  setTimeout(() => { if (named.length > 1 && !(Date.now() - near.day < 864e5)) timeServers().catch(() => {}); }, 20000);
   // The player's media elements (not in the document): playing ones are
   // remembered so an ad that gets through the ad blocker can be muted and
   // ended. Nothing is changed unless the listener turned the blocker on.
