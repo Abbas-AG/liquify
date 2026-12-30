@@ -802,14 +802,19 @@
   // where it was) a moment after its controls appear. A start pressed
   // before that was undone by it (seen live: a row started 5.6 s after
   // launch, the restore 2 s later put the previous song back and played
-  // that). So starts wait until the restored song is in (and 0.6 s more),
-  // or the controls have been up 4 s without one (nothing to restore).
+  // that). So starts wait until the restored song is in: the player's own
+  // interface says so (a start right after is kept, 8 of 8 tries), else the
+  // page's media session does (then 0.6 s more). Or the controls have been
+  // up 4 s without one: nothing to restore. (On a slow network that song
+  // can take past 8 s, and a start just before it was lost.)
   let handlersAt = 0, restoredAt = 0, isSettled = false;
   const settled = () => {
     if (isSettled) return true;
     if (R.handlers.play && !handlersAt) handlersAt = Date.now();
     if (ms && ms.metadata && ms.metadata.title && !restoredAt) restoredAt = Date.now();
-    isSettled = (restoredAt && Date.now() - restoredAt > 600) || (handlersAt && Date.now() - handlersAt > 4000) || performance.now() > 8000;
+    let item = null;
+    try { item = findPlayerApi().getState().item; } catch (e) {}
+    isSettled = !!item || (restoredAt && Date.now() - restoredAt > 600) || (handlersAt ? Date.now() - handlersAt > 4000 : performance.now() > 8000);
     return isSettled;
   };
   R.settled = settled;
