@@ -438,7 +438,6 @@ pub fn run_desktop() -> anyhow::Result<()> {
                 use winit::platform::windows::{CornerPreference, IconExtWindows, WindowAttributesExtWindows};
                 attrs.with_window_icon(winit::window::Icon::from_resource(1, None).ok()).with_undecorated_shadow(false).with_corner_preference(CornerPreference::DoNotRound)
             };
-            let attrs = attrs.with_inner_size(winit::dpi::LogicalSize::new(w as f64, h as f64));
             // (Transparent for the window's round corners: see ui::frame, app.slint `framed`.)
             let attrs = if blur || cfg!(any(target_os = "linux", windows)) { attrs.with_transparent(true) } else { attrs };
             if blur { attrs.with_blur(true) } else { attrs }
@@ -460,6 +459,8 @@ pub fn run_desktop() -> anyhow::Result<()> {
     let tray_cell = svc.tray.clone();
     log::debug!("startup: backend at {} ms", started.elapsed().as_millis());
     let window = ui::build(svc, np_rx.clone(), notices)?;
+    // (Set here: in the attributes above it gave way to the size the interface prefers.)
+    window.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
     log::debug!("startup: ui built at {} ms", started.elapsed().as_millis());
 
     // ---- desktop integration

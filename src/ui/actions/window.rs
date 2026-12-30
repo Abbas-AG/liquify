@@ -47,10 +47,11 @@ pub(super) fn wire_window(ui: &AppWindow, s: &State) {
 
 pub(crate) fn quit() {
     on(move |c| {
-        // remember the window size (not the mini player's)
+        // remember the window size (not the mini player's, nor the whole screen's)
         if let Some(ui) = c.ui() {
             let mini = ui.global::<State>().get_mini_mode();
-            let size = if mini { c.saved_size } else { Some(ui.window().size().to_logical(ui.window().scale_factor())) };
+            let whole = ui.window().is_maximized() || ui.window().is_fullscreen();
+            let size = if mini { c.saved_size } else if whole { None } else { Some(ui.window().size().to_logical(ui.window().scale_factor())) };
             if let Some(sz) = size {
                 update_settings(c, |s| {
                     s.window_width = sz.width.round() as u32;
