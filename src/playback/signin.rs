@@ -362,6 +362,25 @@ mod tests {
         assert_eq!(sc(""), None);
     }
 
+    /// `cargo test -- --ignored --exact …the_browsers_session_opens_the_library`: with the
+    /// session bus and a config folder of its own, on a computer whose browser is signed in to
+    /// YouTube Music. Reads, changes nothing, and says counts only.
+    #[cfg(target_os = "linux")]
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn the_browsers_session_opens_the_library() {
+        let mut look = Look::new(Service::YouTube).expect("a browser Liquify can read");
+        let found = look.now().await.unwrap();
+        println!("{}: {} profiles signed in", look.browser(), found.len());
+        let yt = crate::core::youtube::YouTube::new();
+        let name = yt.sign_in(&found[0].1.cookies).await.unwrap();
+        println!("signed in, has a name: {}", !name.is_empty());
+        for tab in ["playlists", "albums", "artists"] {
+            println!("library {tab}: {}", yt.library(tab).await.map_or_else(|e| format!("{e:#}"), |v| v.len().to_string()));
+        }
+        yt.sign_out();
+    }
+
     /// `LIQUIFY_TEST_BROWSER=<chromium> cargo test -- --ignored a_browser_hands_over`: the
     /// way through a browser's window, against a page of the test's own that sets cookies.
     #[cfg(unix)]
