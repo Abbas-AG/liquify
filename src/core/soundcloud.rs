@@ -23,9 +23,8 @@ use std::time::{Duration, Instant};
 
 const PREFIX: &str = "soundcloud:";
 pub(super) const UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
-/// An audio address looked up ahead is good for this long. (SoundCloud's last about 2 h, and one
-/// refused is asked for anew.)
-const FRESH: Duration = Duration::from_secs(60 * 60);
+/// An audio address looked up ahead is good for this long.
+const FRESH: Duration = Duration::from_secs(10 * 60);
 
 pub fn is_soundcloud(uri: &str) -> bool {
     uri.starts_with(PREFIX)

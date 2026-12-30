@@ -93,7 +93,11 @@ impl YouTube {
             return Ok(known);
         }
         // Its row was pointed at, its list opened, and now it's wanted: one search for all.
-        let looking = looking(&t.uri);
+        let looking = {
+            let mut g = LOOKING.lock();
+            g.retain(|_, l| Arc::strong_count(l) > 1);
+            g.entry(t.uri.clone()).or_default().clone()
+        };
         let _one = looking.lock().await;
         if let Some(known) = known_match(&t.uri) {
             return Ok(known);
