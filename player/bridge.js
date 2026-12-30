@@ -1788,7 +1788,7 @@
     const s = apiState();
     if (!s || !s.item) return;
     const q = playerApi.getQueue(), next = q.queued.concat(q.nextUp).filter((x) => x.type === "track").slice(0, 50);
-    const prev = s.previousItems[s.previousItems.length - 1];
+    const prev = (s.previousItems || []).at(-1);
     const key = [s.item.uri, prev && prev.uri].concat(next.map((x) => x.uid + x.uri)).join();
     if (key === upKey) return;
     upKey = key;
