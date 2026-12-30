@@ -7,7 +7,7 @@ pkgname=liquify
 epoch=1
 pkgver=0.9.0_beta
 pkgrel=1
-pkgdesc="Liquify Frozen (beta): native Rust music player for your own files, Spotify (Premium and Free), YouTube Music and SoundCloud (no account), which can play your Spotify library too"
+pkgdesc="Liquify Frozen (beta): native Rust music player for your own files, Spotify (Premium and Free), YouTube Music and SoundCloud, which can play your Spotify library too"
 arch=('x86_64')
 license=('MIT')
 # Riffle is Liquify's old name: installing Liquify takes its place (and
