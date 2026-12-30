@@ -5,6 +5,8 @@ use super::*;
 
 /// How long a song waits for the network to come back.
 const OFFLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// A song that takes longer than this to come: the listener hears why it's quiet.
+const SLOW: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// A YouTube Music download that wouldn't decode: dropped from the cache so it's fetched
 /// again (true), once per song and run.
@@ -106,7 +108,15 @@ impl Player {
             let at = Instant::now();
             let (mut tries, mut again) = (0u32, 0);
             loop {
-                let r = me.youtube.song_audio(&t, Some(from)).await;
+                let r = {
+                    let mut song = std::pin::pin!(me.youtube.song_audio(&t, Some(from)));
+                    let soon = tokio::time::timeout(SLOW, &mut song).await;
+                    // (A network that's there and doesn't answer: a minute until it's given up.)
+                    if soon.is_err() && tries == 0 && me.wanted(turn, &t) && !me.passed_by() && me.now().playing {
+                        me.notice(Notice::Info(format!("The connection is slow: “{}” plays as soon as it's here", t.title)));
+                    }
+                    if let Ok(r) = soon { r } else { song.await }
+                };
                 // Still the song wanted.
                 if !me.wanted(turn, &t) || me.passed_by() {
                     return;
