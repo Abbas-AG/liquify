@@ -401,8 +401,8 @@ impl Ctx {
     }
 
     /// Hands freed heap back to the OS once the UI has been quiet for 4 s
-    /// (after startup, a page switch, closing to the tray): glibc keeps
-    /// what a page's models and decoded artwork freed until then. One
+    /// (after startup, a page switch, a new song, closing to the tray): glibc keeps
+    /// what a page's models, decoded artwork and songs freed until then. One
     /// wake-up after the last call, on a blocking thread.
     pub fn schedule_trim(&self) {
         thread_local! {

@@ -232,6 +232,7 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
 
     if track_changed {
         c.refresh_rows();
+        c.schedule_trim(); // (the last one's sound and covers)
         if spotify_track && !c.likes.known(&np.target) && c.svc.spotify.has_refresh_token() {
             let sp = c.svc.spotify.clone();
             let uri = np.target.clone();
