@@ -322,7 +322,8 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                         _ => match what.as_str() {
                             "play" => s.invoke_detail_play(),
                             "shuffleplay" => s.invoke_detail_shuffle(),
-                            "smartplay" => s.invoke_detail_smart(),
+                            "smartplay" => s.invoke_pick_detail_shuffle(400.0, 300.0),
+                            "shuffles" => s.invoke_pick_shuffle(400.0, 700.0),
                             "shuffle" => s.invoke_toggle_shuffle(),
                             "repeat" => s.invoke_cycle_repeat(),
                             "next" => s.invoke_next(),

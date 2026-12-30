@@ -339,7 +339,6 @@ impl Player {
                         } else if let Some(ok) = v["options"]["smart_ok"].as_bool() {
                             np.smart_ok = Some(ok);
                         }
-                        np.pick = false;
                         np.repeat = repeat;
                     }
                     // Spotify Free: ads, and the controls Spotify allows right now.

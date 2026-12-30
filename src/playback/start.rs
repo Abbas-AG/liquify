@@ -37,6 +37,7 @@ impl Player {
                 }
                 let shuffle = g.queue.shuffle;
                 let repeat = g.queue.repeat;
+                g.mix_turn += 1;
                 g.queue.set(tracks, index);
                 g.queue.shuffle = false;
                 g.queue.set_shuffle(shuffle);
@@ -50,12 +51,17 @@ impl Player {
             self.load_own(&t);
             self.notice(Notice::QueueChanged);
             self.publish();
-            // Smart Shuffle stays on for the new list, with picks for it.
-            if self.inner.lock().queue.smart {
+            // What shuffle mixes in stays chosen: new songs for the new list.
+            let (shuffle, mix, turn) = {
+                let g = self.inner.lock();
+                (g.queue.shuffle, g.mix, g.mix_turn)
+            };
+            if shuffle && mix != Mix::List && self.mixes_now(true, false).contains(&mix) {
                 let me = self.clone();
                 tokio::spawn(async move {
-                    let picks = me.local_picks().await;
-                    me.apply_local_smart(true, picks);
+                    if let Err(e) = me.mix_in(mix, turn).await {
+                        me.notice(Notice::Info(e.to_string()));
+                    }
                 });
             }
             return Ok(());
@@ -63,18 +69,18 @@ impl Player {
         self.play_on_spotify(tracks, index, context_uri).await
     }
 
-    /// A list's Play, Shuffle or Smart Shuffle on Liquify's own engine: in that order,
+    /// A list's Play (`shuffle`: None) or Shuffle on Liquify's own engine: in that order,
     /// whatever shuffle was left at before.
-    pub async fn play_list_as(&self, tracks: Vec<Track>, index: usize, context: Option<String>, shuffle: bool, smart: bool) -> Result<()> {
+    pub async fn play_list_as(&self, tracks: Vec<Track>, index: usize, context: Option<String>, shuffle: Option<Mix>) -> Result<()> {
         {
             // (Only noted here: the new list takes them. Changing the list still playing
             // would fetch a next song that never plays.)
             let mut g = self.inner.lock();
-            g.queue.shuffle = shuffle;
+            g.queue.shuffle = shuffle.is_some();
             g.queue.smart = false;
+            g.mix = shuffle.unwrap_or(g.mix);
         }
-        self.play_list(tracks, index, context).await?;
-        if smart { self.set_smart_shuffle(true).await } else { Ok(()) }
+        self.play_list(tracks, index, context).await
     }
 
     /// [`Player::play_list`]'s Spotify half: `tracks` from `index` in Spotify's player.

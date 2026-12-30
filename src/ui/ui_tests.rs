@@ -1391,3 +1391,64 @@ fn every_theme_is_readable() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// An artist's page: five songs and "Show more", then the albums, on the PC and a phone. (All
+/// of a hundred songs stood before the first album.)
+#[test]
+fn an_artists_albums_come_after_five_songs() {
+    for (phone, w, h) in [(false, 1280.0, 1000.0), (true, 412.0, 1500.0)] {
+        let (ui, _log) = app();
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+        let s = ui.global::<State>();
+        s.set_touch(phone);
+        s.set_page("detail".into());
+        s.set_d_kind("Artist".into());
+        s.set_d_title("Someone".into());
+        s.set_d_rows_title("Popular".into());
+        s.set_d_cards_title("Discography".into());
+        s.set_d_rows(ModelRc::new(VecModel::from((0..40).map(|i| row("detail", i, &format!("Song {i}"))).collect::<Vec<_>>())));
+        s.set_d_cards(ModelRc::new(VecModel::from(vec![crate::ui::slint_ui::Card { list: "detail-cards".into(), title: "An album".into(), ..Default::default() }])));
+        settle();
+        let there = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).any(|e| visible(&e) && rect(&e).1 < h);
+        let songs = || (0..40).filter(|i| there(&format!("Song {i}"))).count();
+        assert_eq!(songs(), 5, "phone {phone}");
+        let (_, more, ..) = rect(&find(&ui, "Show more"));
+        let (_, album, ..) = rect(&find(&ui, "An album"));
+        assert!(more < album && album < h, "phone {phone}: {more}, {album}");
+        let (x, y) = center(&find(&ui, "Show more"));
+        click(&ui, x, y, 60);
+        settle();
+        assert!(songs() > 5 && !there("Show more"), "phone {phone}");
+    }
+}
+
+/// What Shuffle plays is chosen beside it, wherever that's possible, in a window of any width.
+#[test]
+fn shuffles_choice_stands_beside_it() {
+    for (phone, w) in [(false, 1280.0), (false, 700.0), (true, 360.0)] {
+        let (ui, log) = app();
+        ui.window().set_size(slint::LogicalSize::new(w, 800.0));
+        let s = ui.global::<State>();
+        let (all, pick) = (log.clone(), log.clone());
+        s.on_detail_shuffle(move || all.borrow_mut().push("shuffle".into()));
+        s.on_pick_detail_shuffle(move |_, _| pick.borrow_mut().push("choose".into()));
+        s.set_touch(phone);
+        s.set_page("detail".into());
+        s.set_d_kind("Playlist".into());
+        s.set_d_title("Evening drive".into());
+        s.set_d_rows(ModelRc::new(VecModel::from(vec![row("detail", 0, "A")])));
+        settle();
+        assert!(ElementHandle::find_by_accessible_label(&ui, "Choose what Shuffle plays").find(visible).is_none(), "nothing to choose");
+        s.set_d_mixes(true);
+        s.set_d_mix_name("Smart shuffle".into());
+        settle();
+        for (label, does) in [("Smart shuffle", "shuffle"), ("Choose what Shuffle plays", "choose")] {
+            let (x, _, width, _) = rect(&find(&ui, label));
+            assert!(x >= 0.0 && x + width <= w, "{label} at {w}: {x} + {width}");
+            let (x, y) = center(&find(&ui, label));
+            click(&ui, x, y, 60);
+            settle();
+            assert_eq!(taken(&log), [does], "{label} at {w}");
+        }
+    }
+}

@@ -257,7 +257,6 @@ export component SongRow inherits Rectangle {
         width: end.x - self.x - 4px;
         height: 18px;
         spacing: 5px;
-        if root.data.pick: Icon { y: 2px; source: Icons.sparkle; width: 13px; height: 13px; tint: root.on; }
         if !root.data.playable && !root.data.local: Icon { y: 2.5px; source: Icons.globe; width: 13px; height: 13px; tint: Theme.text-3; }
         if root.data.downloaded && root.data.list != "downloads": Icon { y: 2.5px; source: Icons.import; width: 13px; height: 13px; tint: root.on; }
         if root.data.explicit: Rectangle {
@@ -793,13 +792,17 @@ component Running inherits Rectangle {
 // Play, and beside it Shuffle: the two things a list is opened for.
 component PlayPair inherits HorizontalLayout {
     in property <bool> can-shuffle: true;
+    in property <string> shuffle-name: "Shuffle";
+    in property <bool> choices;         // what Shuffle plays can be chosen
     in property <string> starting;
+    callback choose();
     callback play();
     callback shuffle();
     height: 48px;
     spacing: 10px;
     GlassButton { horizontal-stretch: 1; preferred-width: 100px; height: 48px; text: "Play"; font-size: 15.5px; icon: Icons.play; has-icon: true; icon-size: 16px; tint: Theme.accent; foreground: Theme.lit-ink; spinning: root.starting == "play"; success: State.d-play-ok; clicked => { State.haptic(1); root.play(); } }
-    if root.can-shuffle: GlassButton { horizontal-stretch: 1; preferred-width: 100px; height: 48px; text: "Shuffle"; font-size: 15.5px; icon: Icons.shuffle; has-icon: true; icon-size: 17px; spinning: root.starting == "shuffle" || root.starting == "smart"; success: State.d-shuffle-ok; clicked => { State.haptic(1); root.shuffle(); } }
+    if root.can-shuffle: GlassButton { horizontal-stretch: 1; preferred-width: 100px; height: 48px; text: root.shuffle-name; font-size: 15.5px; icon: root.shuffle-name == "Shuffle" ? Icons.shuffle : Icons.shuffle-smart; has-icon: true; icon-size: 17px; spinning: root.starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.haptic(1); root.shuffle(); } }
+    if root.can-shuffle && root.choices: RoundIcon { y: 2px; label: "Choose what Shuffle plays"; icon: Icons.chevron-down; clicked => { State.haptic(0); root.choose(); } }
 }
 
 // A long list's own search, and its order.
@@ -1066,7 +1069,10 @@ export component PhoneDetail inherits Rectangle {
                 padding-right: Phone.side;
                 PlayPair {
                     can-shuffle: State.d-can-shuffle;
+                    shuffle-name: State.d-mix-name;
+                    choices: State.d-mixes;
                     starting: State.d-starting;
+                    choose => { State.pick-detail-shuffle(0px, 0px); }
                     play => { State.detail-play(); }
                     shuffle => { State.detail-shuffle(); }
                 }
@@ -1098,9 +1104,9 @@ export component PhoneDetail inherits Rectangle {
             y: songs.y + songs.height;
             height: root.five ? 44px : 0px;
             visible: root.five;
-            accessible-label: "Show all songs";
+            accessible-label: "Show more";
             clicked => { State.haptic(0); State.d-every = true; }
-            Text { x: Phone.side; height: parent.height; text: "Show all " + root.nrows; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
+            Text { x: Phone.side; height: parent.height; text: "Show more"; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
         }
         reco := Rectangle {
             y: more.y + more.height;

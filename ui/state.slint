@@ -33,7 +33,6 @@ export struct Row {
     downloaded: bool,  // on this device: plays without a connection
     local: bool,
     youtube: bool,     // a YouTube Music song (saved in Liquify; no playlists)
-    pick: bool,        // Smart Shuffle added it (a recommendation)
 }
 
 // A song on the strip of covers (src/ui/covers.rs): the one playing (at State.cover-at), the
@@ -245,7 +244,9 @@ export global State {
     in property <bool> d-reco-add;          // the open list takes songs (Add)
     in property <bool> d-reco-loading;
     // The open list can start in Smart Shuffle.
-    in property <bool> d-can-smart;
+    // Shuffle can mix in suggested songs here, and what it does now (chosen last).
+    in property <bool> d-mixes;
+    in property <string> d-mix-name: "Shuffle";
     in property <color> d-tint: #3a3f6a;
     // Light from the page's artwork: a glow behind the cover.
     in property <color> d-glow: #5b64c8;
@@ -296,11 +297,8 @@ export global State {
     in property <string> np-service: "YouTube Music"; // which of the two
     in-out property <int> volume: 70;
     in property <bool> shuffle;
-    // Smart Shuffle (shuffle with recommended songs mixed in) is on.
+    // Shuffle with suggested songs mixed in is on.
     in property <bool> smart-shuffle;
-    // The playing list allows Smart Shuffle (the shuffle button goes
-    // off → shuffle → Smart Shuffle → off there).
-    in property <bool> can-smart-shuffle;
     in property <string> repeat: "off";     // off|all|one
 
     // ------------------------------------------------------------ dynamic backdrop
@@ -433,6 +431,7 @@ export global State {
     in property <bool> s-crossfade;
     in property <int> s-crossfade-secs: 6;
     in property <bool> s-discord: true;
+    in property <bool> s-keep-playing: true;
     in property <string> fx-status;
     // An equaliser band is held: the Settings page mustn't take the drag as a scroll.
     in-out property <bool> fx-dragging;
@@ -506,7 +505,8 @@ export global State {
     callback set-music-source(string);
     callback detail-play();
     callback detail-shuffle();
-    callback detail-smart();
+    callback pick-detail-shuffle(length, length);   // what it mixes in: a menu there
+    callback pick-shuffle(length, length);          // ... of what plays
     callback reco-add(int);
     callback reco-refresh();
     callback detail-save();

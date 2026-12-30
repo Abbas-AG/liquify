@@ -13,7 +13,7 @@ use super::nowplaying;
 use super::pages;
 use super::{AppWindow, Ctx, Page, PromptFor, icons, interaction, menu_choice, menu_entry, on, ss, with};
 use crate::core::jam::Ask;
-use crate::playback::Repeat;
+use crate::playback::{Mix, Repeat};
 use std::time::Instant;
 use crate::core::catalog;
 use crate::core::config;

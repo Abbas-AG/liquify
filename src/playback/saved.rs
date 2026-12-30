@@ -23,6 +23,9 @@ pub(super) struct SavedQueue {
     #[serde(default)]
     pub(super) order: Option<(Vec<usize>, usize)>,
     pub(super) repeat: u8,
+    /// How many of `list` are the list's own: the rest are the radio's after it.
+    #[serde(default)]
+    pub(super) own: Option<usize>,
 }
 
 pub(super) fn saved_queue_path() -> PathBuf {
@@ -108,15 +111,22 @@ impl Player {
             let (at, queued) = g.queue.queued();
             // shortcut: 500 songs of the list are kept, up to 100 of them before this one; all, once
             // someone misses the rest (the file is written again at every song).
-            let from = at.saturating_sub(100).min(g.queue.list().len().saturating_sub(500));
-            let mut list: Vec<Track> = g.queue.list().iter().skip(from).take(500).cloned().collect();
+            let (all, own) = (g.queue.list_and_radio(), g.queue.list().len());
+            let from = at.saturating_sub(100).min(all.len().saturating_sub(500));
+            let mut list: Vec<Track> = all.into_iter().skip(from).take(500).collect();
+            let mut own = own.saturating_sub(from).min(list.len());
             let mut at = (at - from).min(list.len());
+            if at <= own {
+                own += queued.len();
+            }
             list.splice(at..at, queued);
             if list.get(at).is_none_or(|t| t.target() != cur.target()) {
                 at = at.saturating_sub(1); // the list's own song, before the queued ones
             }
+            // (A suggested song.)
             if !list.iter().any(|t| t.target() == cur.target()) {
-                list.push(cur.clone());
+                list.insert(own, cur.clone());
+                own += 1;
             }
             SavedQueue {
                 current: cur.target().to_string(),
@@ -130,6 +140,7 @@ impl Player {
                     Repeat::All => 1,
                     Repeat::One => 2,
                 },
+                own: Some(own),
             }
         })
     }
@@ -156,6 +167,7 @@ impl Player {
             }
             g.queue.shuffle = false;
             g.queue.set(q.list.clone(), index);
+            g.queue.set_radio(q.own.map_or(0, |own| q.list.len().saturating_sub(own)));
             g.queue.set_shuffle(q.shuffle);
             if let Some((order, pos)) = q.order {
                 g.queue.set_shuffled(order, pos);

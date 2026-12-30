@@ -27,6 +27,9 @@ impl Ctx {
             let _rt = self.svc.rt.enter();
             self.svc.player.look_up(&tracks);
         }
+        if list == "detail" {
+            crate::ui::actions::show_detail_mix(self, &tracks);
+        }
         // The same songs again: the model already shown (see `set_cards`).
         if let Some(ListData::Rows { model, items, context: was }) = self.lists.get(list)
             && *items == tracks
@@ -214,6 +217,7 @@ impl Ctx {
                 (true, true) => "Not available".to_string(),
                 (true, false) => format!("Not available here · {artists}"),
                 _ if missing => format!("File not found · {artists}"),
+                _ if let Some(from) = self.queue_from.get(t.target()).filter(|_| list == "queue") => format!("{from} · {artists}"),
                 _ => artists,
             }),
             album: ss(&t.album),
@@ -233,7 +237,6 @@ impl Ctx {
             waiting,
             local: t.is_local(),
             youtube: crate::core::youtube::is_streamed(&t.uri),
-            pick: list == "queue" && self.queue_picks.contains(t.target()),
         }
     }
 

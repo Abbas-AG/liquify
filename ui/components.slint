@@ -769,7 +769,6 @@ export component TrackRow inherits Rectangle {
                 }
                 HorizontalLayout {
                     spacing: 6px;
-                    if root.data.pick: Icon { y: 1px; source: Icons.sparkle; width: 14px; height: 14px; tint: root.ink-on; }
                     // Spotify keeps it from this country: it plays from another release, the
                     // listener's own copy or YouTube Music (a tap finds out which).
                     if !root.data.playable && !root.data.local: Icon { y: 1px; source: Icons.globe; width: 13px; height: 13px; tint: root.ink-3; }

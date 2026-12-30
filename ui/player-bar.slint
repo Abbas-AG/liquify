@@ -300,7 +300,7 @@ export component PlayerBar inherits Rectangle {
             HorizontalLayout {
                 alignment: root.size-class == 0 ? end : center;
                 spacing: 8px;
-                if root.size-class > 0: ToolbarButton { y: 5px; ground: root.ink; ground-on: root.ink-on; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.toggle-shuffle(); } }
+                if root.size-class > 0: ToolbarButton { y: 5px; ground: root.ink; ground-on: root.ink-on; label: State.smart-shuffle ? "Shuffle (on, with suggested songs)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.pick-shuffle(self.absolute-position.x, self.absolute-position.y - 8px); } }
                 if root.size-class > 0: ToolbarButton { y: 2px; ground: root.ink; ground-on: root.ink-on; label: "Previous"; icon: Icons.prev; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-prev; clicked => { State.prev(); } }
                 // Compact: Liked Songs before play.
                 if root.size-class == 0 && State.np-can-like: NowHeart { idle: root.ink-2;

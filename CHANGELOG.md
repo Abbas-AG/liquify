@@ -2,6 +2,15 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.9.0 (beta)
+
+- **Shuffle plays your list, and only your list.** Each song comes once before any comes again, and an artist's songs are spread over the whole of it instead of coming in clumps. Until now, songs from YouTube Music's radio got into the list once it had come near its end, long lists were shuffled from their first hundred songs, and a second press on Shuffle brought in songs nobody asked for.
+- **You choose what Shuffle mixes in**: nothing (as it is at first), Spotify's suggestions, YouTube Music's, or both. Press Shuffle in the player, or the arrow beside a list's Shuffle button. Your choice is kept, and only what works with your accounts is offered. Up next says which songs were suggested, and by whom.
+- **What plays after a list is a setting of its own**: Settings → Playback → Keep playing after a list. Up next says where your list ends and the radio begins.
+- **An artist's page shows five popular songs, then the albums.** "Show more" has the rest.
+- **The window opens at the size you left it.** A maximized window isn't taken for a size.
+- **Next at the end of a list is quicker** when the last song is hard to find on YouTube Music, and the play button shows that it's working on it.
+
 ## Frozen 0.8.0 (beta) — The phone, made anew
 
 - **Liquify on Android is designed anew.** Three places (Home, Search, Library), one dock with the song above them, and large sheets for what can be done with a song or a list. Settings, Wrapped, a Jam and the games are behind your picture. Bigger text, bigger things to press, and nothing twice.

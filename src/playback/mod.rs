@@ -42,7 +42,7 @@ use crate::core::youtube::{self, YouTube};
 use anyhow::{Result, anyhow};
 use local::{LocalAudio, LocalEvent};
 use parking_lot::Mutex;
-pub use queue::Repeat;
+pub use queue::{Mix, Origin, Repeat};
 use queue::Queue;
 use serde_json::{Value, json};
 use spotify_engine::{Engine, EngineEvent, EngineStatus};
@@ -89,8 +89,6 @@ pub struct NowPlaying {
     /// Whether the list playing allows Smart Shuffle (Spotify decides for
     /// its lists; read from its player once shuffle is on), when known.
     pub smart_ok: Option<bool>,
-    /// The song playing is one Smart Shuffle added (local music).
-    pub pick: bool,
     pub repeat: Repeat,
     pub quality: String,
     /// Spotify Free: an advertisement is playing.
@@ -128,7 +126,6 @@ impl Default for NowPlaying {
             shuffle: false,
             smart: false,
             smart_ok: None,
-            pick: false,
             repeat: Repeat::Off,
             quality: String::new(),
             ad: false,
@@ -222,6 +219,10 @@ struct Inner {
     /// The Spotify list in Liquify's own queue (everything on YouTube Music), if it's one,
     /// and how many of its rows are in: the rest join as they load ([`Player::list_grew`]).
     own_context: Option<(String, usize)>,
+    /// What shuffle mixes in (chosen by the listener, kept in the settings), and which asking
+    /// for suggestions is the latest: an older one's songs come too late.
+    mix: Mix,
+    mix_turn: u64,
     /// A song was given to Liquify's own engine and hasn't started: what the engine still
     /// says about the one before (its end, its position) doesn't count.
     loading: bool,
@@ -313,7 +314,6 @@ fn show_own(inner: &mut Inner, t: &Track, duration_ms: u64) {
     np.shuffle = inner.queue.shuffle;
     np.smart = inner.queue.smart;
     np.smart_ok = Some(true);
-    np.pick = inner.queue.is_pick(t);
     np.repeat = inner.queue.repeat;
 }
 
@@ -426,7 +426,7 @@ impl Player {
             effects: fx,
             local,
             level,
-            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false, told: Default::default(), radio_of: None, at_end: None })),
+            inner: Arc::new(Mutex::new(Inner { queue: Queue::default(), np, web_list: vec![], superseded: None, pending_start: None, stand_in: None, list: None, started_at: None, back_to: None, start_watch: None, start_gen: 0, paused_at: None, reported_title: String::new(), broken: (0, None), own_context: None, mix: Mix::parse(&settings.shuffle_mix), mix_turn: 0, loading: false, resuming: false, heard: Default::default(), playing_since: None, cuts: (0, 0), held: None, asked: vec![], last_load: None, unheard: false, told: Default::default(), radio_of: None, at_end: None })),
             turn: Default::default(),
             np_tx: Arc::new(np_tx),
             notice_tx,

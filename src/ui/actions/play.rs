@@ -1,14 +1,15 @@
-//! Playing from the page in view (rows, Play, Shuffle, Smart Shuffle), the player's buttons,
-//! and the queue's.
+//! Playing from the page in view (rows, Play, Shuffle and what it mixes in), the player's
+//! buttons, and the queue's.
 
 use super::*;
 
 pub(super) fn wire_play(s: &State) {
     s.on_play_row(|list, i| on(move |c| play_row(c, &list, i as usize)));
     s.on_pick_sleep(|x, y| on(move |c| open_sleep_picker(c, x, y)));
-    s.on_detail_play(|| on(move |c| detail_play(c, false)));
-    s.on_detail_shuffle(|| on(move |c| detail_play(c, true)));
-    s.on_detail_smart(|| on(detail_smart));
+    s.on_detail_play(|| on(move |c| detail_start(c, None)));
+    s.on_detail_shuffle(|| on(move |c| detail_start(c, Some(detail_mix(c)))));
+    s.on_pick_detail_shuffle(|x, y| on(move |c| open_shuffle_picker(c, false, x, y)));
+    s.on_pick_shuffle(|x, y| on(move |c| open_shuffle_picker(c, true, x, y)));
     s.on_detail_save(|| on(detail_save));
     s.on_detail_download(|| on(|c| detail_jobs(c, crate::ui::jobs::Job::Download)));
     s.on_downloads_play(|shuffle| on(move |c| downloads_play(c, shuffle)));
@@ -103,25 +104,102 @@ pub(super) fn shuffle_start(rows: &[crate::core::model::Track], candidates: &[us
     (!pool.is_empty()).then(|| pool[rand::random_range(0..pool.len())])
 }
 
-/// The open list's Play and Shuffle, as Apple Music has them: Play plays it
+/// A choice of shuffle, in the menu.
+fn mix_label(mix: Mix) -> &'static str {
+    match mix {
+        Mix::List => "Only this list",
+        Mix::Spotify => "Spotify smart shuffle",
+        Mix::YouTube => "YouTube mix",
+        Mix::Both => "Spotify + YouTube mix",
+        Mix::Library => "With similar songs",
+    }
+}
+
+/// ... and on a list's Shuffle button.
+fn mix_name(mix: Mix) -> &'static str {
+    match mix {
+        Mix::List => "Shuffle",
+        Mix::Spotify => "Smart shuffle",
+        Mix::YouTube => "YouTube mix",
+        Mix::Both => "Both mixes",
+        Mix::Library => "Shuffle mix",
+    }
+}
+
+/// The shuffle chosen last, if it's one of `mixes`; else only the list.
+fn chosen_mix(mixes: &[Mix]) -> Mix {
+    let mix = Mix::parse(&config::load_settings().shuffle_mix);
+    if mixes.contains(&mix) { mix } else { Mix::List }
+}
+
+fn detail_mixes(c: &Ctx, rows: &[crate::core::model::Track]) -> Vec<Mix> {
+    let mut mixes = c.svc.player.mixes(rows, !pages::not_logged_in(c), pages::premium(c));
+    // (Spotify's player has it for one's own playlists and Liked Songs.)
+    if !c.svc.player.youtube_all() && !c.detail.editable && !c.detail.uri.ends_with(":collection") {
+        mixes.retain(|m| *m != Mix::Spotify);
+    }
+    mixes
+}
+
+fn detail_mix(c: &Ctx) -> Mix {
+    chosen_mix(&detail_mixes(c, c.rows("detail").map(|(r, _)| r).unwrap_or_default()))
+}
+
+/// The open list's Shuffle button says what it does, and offers the others when there are any.
+pub(crate) fn show_detail_mix(c: &Ctx, rows: &[crate::core::model::Track]) {
+    let Some(ui) = c.ui() else { return };
+    let mixes = detail_mixes(c, rows);
+    ui.global::<State>().set_d_mixes(mixes.len() > 1);
+    ui.global::<State>().set_d_mix_name(ss(mix_name(chosen_mix(&mixes))));
+}
+
+/// Shuffle's choices, for what plays (`playing`) or the open list. With one there's nothing
+/// to choose: it goes on or off.
+pub(super) fn open_shuffle_picker(c: &mut Ctx, playing: bool, x: f32, y: f32) {
+    let Some(ui) = c.ui() else { return };
+    let (s, ic) = (ui.global::<State>(), icons(&ui));
+    let mixes = if playing { mixes_now(c) } else { detail_mixes(c, c.rows("detail").map(|(r, _)| r).unwrap_or_default()) };
+    if mixes.len() < 2 {
+        return if playing { toggle_shuffle(c) } else { detail_start(c, Some(Mix::List)) };
+    }
+    let to = if playing { "now" } else { "list" };
+    // (Suggestions that found nothing aren't on.)
+    let on = if !playing { Some(chosen_mix(&mixes)) } else if !s.get_shuffle() { None } else if s.get_smart_shuffle() { Some(chosen_mix(&mixes)) } else { Some(Mix::List) };
+    let mut entries: Vec<_> = mixes
+        .iter()
+        .map(|m| menu_choice(&format!("mix:{to}:{}", m.id()), mix_label(*m), if *m == Mix::List { ic.get_shuffle() } else { ic.get_shuffle_smart() }, on == Some(*m)))
+        .collect();
+    if playing && s.get_shuffle() {
+        entries.push(menu_entry("mix:now:off", "Shuffle off", ic.get_close(), false));
+    }
+    c.menu_target = None;
+    c.menu_mode = "picker".into();
+    show_menu(c, if playing { "Shuffle" } else { "Shuffle this list" }.into(), entries, x, y);
+}
+
+/// `pick`: "now:<mix>", "now:off" or "list:<mix>" (see [`open_shuffle_picker`]). Remembered.
+pub(super) fn pick_mix(c: &mut Ctx, pick: &str) {
+    let Some((to, id)) = pick.split_once(':') else { return };
+    if id == "off" {
+        return shuffle_now(c, None);
+    }
+    let mix = Mix::parse(id);
+    update_settings(c, |s| s.shuffle_mix = mix.id().into());
+    let rows = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
+    show_detail_mix(c, &rows);
+    if to == "now" { shuffle_now(c, Some(mix)) } else { detail_start(c, Some(mix)) }
+}
+
+/// The open list's Play (`shuffle`: None) and Shuffle, as Apple Music has them: Play plays it
 /// in order from the top (shuffle off), Shuffle plays it shuffled from a
 /// random song (never the one already playing). Both always do exactly
 /// that, whatever shuffle was left at before (the player bar's toggle, or
 /// Spotify's own per-list setting, which made Play shuffle after the first
 /// song). The button shows that it's starting until the music does, and a
 /// second press meanwhile is taken as the same press.
-pub(super) fn detail_play(c: &mut Ctx, shuffle: bool) {
-    detail_start(c, shuffle, false);
-}
-
-/// The open list in Smart Shuffle: shuffled, with recommended songs mixed
-/// in (Spotify's own for its lists; songs from the library for local ones).
-pub(super) fn detail_smart(c: &mut Ctx) {
-    detail_start(c, true, true);
-}
-
-pub(super) fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
-    let kind = if smart { "smart" } else if shuffle { "shuffle" } else { "play" };
+pub(super) fn detail_start(c: &mut Ctx, mix: Option<Mix>) {
+    let (shuffle, smart) = (mix.is_some(), mix.is_some_and(|m| m != Mix::List));
+    let kind = if shuffle { "shuffle" } else { "play" };
     let key = detail_key(c);
     if let Some((k, what, at)) = &c.starting
         && *k == key
@@ -138,19 +216,14 @@ pub(super) fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
     // Liquify's own queue.
     let all_local = !rows.is_empty() && (c.svc.player.youtube_all() || rows.iter().all(|t| t.is_local() || crate::core::youtube::is_streamed(&t.uri)));
     // The player bar's shuffle shows the new state at once.
-    c.intents.want_shuffle(shuffle, Instant::now());
-    c.intents.want_smart(smart, Instant::now());
-    if let Some(ui) = c.ui() {
-        ui.global::<State>().set_shuffle(shuffle);
-        ui.global::<State>().set_smart_shuffle(smart);
-    }
+    want_shuffle(c, shuffle, smart);
     if all_local || (uri.is_empty() && !rows.is_empty()) {
         let all: Vec<usize> = (0..rows.len()).collect();
         let start = if shuffle { shuffle_start(&rows, &all, &playing).unwrap_or(0) } else { 0 };
+        // (Shuffled, the order it's shown in doesn't matter: the rest of a long list joins.)
+        let uri = if shuffle && all_local { c.detail.uri.clone() } else { uri };
         let p = c.svc.player.clone();
-        starting(c, key, kind, async move {
-            p.play_list_as(rows, start, Some(uri).filter(|u| !u.is_empty()), shuffle, smart).await
-        });
+        starting(c, key, kind, async move { p.play_list_as(rows, start, Some(uri).filter(|u| !u.is_empty()), mix).await });
         return;
     }
     if uri.is_empty() {
@@ -170,7 +243,7 @@ pub(super) fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
                 p.play_list(rows, start, Some(uri)).await?;
                 // Spotify keeps shuffle per list: set once this one is in
                 // (the web player waits for the start).
-                if smart { p.set_smart_shuffle(true).await } else { p.set_shuffle(shuffle).await }
+                if smart { p.set_mix(Mix::Spotify).await } else { p.set_shuffle(shuffle).await }
             });
             return;
         }
@@ -178,7 +251,7 @@ pub(super) fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
     let p = c.svc.player.clone();
     starting(c, key, kind, async move {
         p.play_context(&uri, shuffle).await?;
-        if smart { p.set_smart_shuffle(true).await } else { Ok(()) }
+        if smart { p.set_mix(Mix::Spotify).await } else { Ok(()) }
     });
 }
 
@@ -224,12 +297,9 @@ pub(super) fn downloads_play(c: &mut Ctx, shuffle: bool) {
     let playing = if c.np.active() { c.np.target.clone() } else { String::new() };
     let all: Vec<usize> = (0..rows.len()).collect();
     let start = if shuffle { shuffle_start(&rows, &all, &playing).unwrap_or(0) } else { 0 };
-    c.intents.want_shuffle(shuffle, Instant::now());
-    if let Some(ui) = c.ui() {
-        ui.global::<State>().set_shuffle(shuffle);
-    }
+    want_shuffle(c, shuffle, false);
     let p = c.svc.player.clone();
-    c.spawn(async move { p.play_list_as(rows, start, None, shuffle, false).await }, |c, r| {
+    c.spawn(async move { p.play_list_as(rows, start, None, shuffle.then_some(Mix::List)).await }, |c, r| {
         if let Err(e) = r {
             c.player_error(e);
         }
@@ -386,22 +456,34 @@ pub(super) fn send_volume(c: &mut Ctx) {
 
 /// The shuffle button, as in Spotify's apps: off → shuffle → Smart Shuffle
 /// (where the list allows it) → off.
+fn mixes_now(c: &Ctx) -> Vec<Mix> {
+    c.svc.player.mixes_now(!pages::not_logged_in(c), pages::premium(c))
+}
+
+/// Shuffle shows as asked at once (held until the player says so).
+fn want_shuffle(c: &mut Ctx, shuffle: bool, smart: bool) {
+    c.intents.want_shuffle(shuffle, Instant::now());
+    c.intents.want_smart(smart, Instant::now());
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_shuffle(shuffle);
+        ui.global::<State>().set_smart_shuffle(smart);
+    }
+}
+
+/// What plays is shuffled with `mix`, or not (None).
+fn shuffle_now(c: &mut Ctx, mix: Option<Mix>) {
+    want_shuffle(c, mix.is_some(), mix.is_some_and(|m| m != Mix::List));
+    match mix {
+        Some(mix) => player_cmd!(c, |p| p.set_mix(mix)),
+        None => player_cmd!(c, |p| p.set_shuffle(false)),
+    }
+}
+
+/// On as last chosen, or off (the S key, and where there's nothing to choose).
 pub(super) fn toggle_shuffle(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
-    let s = ui.global::<State>();
-    let now = Instant::now();
-    let (shuffle, smart) = (s.get_shuffle(), s.get_smart_shuffle());
-    let to_smart = shuffle && !smart && s.get_can_smart_shuffle();
-    let want = !shuffle || to_smart;
-    c.intents.want_shuffle(want, now);
-    c.intents.want_smart(to_smart, now);
-    s.set_shuffle(want);
-    s.set_smart_shuffle(to_smart);
-    if to_smart {
-        player_cmd!(c, |p| p.set_smart_shuffle(true));
-    } else {
-        player_cmd!(c, |p| p.set_shuffle(want));
-    }
+    let mix = (!ui.global::<State>().get_shuffle()).then(|| chosen_mix(&mixes_now(c)));
+    shuffle_now(c, mix);
 }
 
 pub(super) fn cycle_repeat(c: &mut Ctx) {

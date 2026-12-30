@@ -51,8 +51,8 @@ pub(super) fn list(c: &mut Ctx) {
         e.push(menu_entry("list:next", "Play next", ic.get_next(), false));
         e.push(menu_entry("list:queue", "Add to queue", ic.get_queue(), false));
     }
-    if s.get_d_can_smart() {
-        e.push(menu_entry("list:smart", "Smart Shuffle: with songs that fit", ic.get_shuffle_smart(), false));
+    if s.get_d_mixes() {
+        e.push(menu_entry("list:shuffle", "Shuffle with…", ic.get_shuffle_smart(), false));
     }
     if s.get_find_can() {
         e.push(menu_entry("list:find", "Find in this list", ic.get_search(), false));
@@ -147,7 +147,7 @@ pub(super) fn pick(c: &mut Ctx, id: &str) -> bool {
                 crate::share(&link);
             }
         }
-        "list:smart" => s.invoke_detail_smart(),
+        "list:shuffle" => s.invoke_pick_detail_shuffle(0.0, 0.0),
         "list:find" => s.set_find_wanted(true),
         "list:sort" => s.invoke_sort_menu(0.0, 0.0),
         "list:rename" => s.invoke_detail_rename(),

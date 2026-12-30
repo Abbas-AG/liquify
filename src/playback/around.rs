@@ -151,17 +151,23 @@ impl Player {
     }
 
     /// More of the Spotify list `context` came in while it plays from Liquify's own queue
-    /// (a long one loads page by page): its songs from `offset` on.
-    pub fn list_grew(&self, context: &str, offset: usize, tracks: &[Track]) {
-        {
+    /// (a long one loads page by page): its songs from `offset` on. Whether they joined.
+    pub fn list_grew(&self, context: &str, offset: usize, tracks: &[Track]) -> bool {
+        let next = {
             let mut g = self.inner.lock();
             match &mut g.own_context {
                 Some((c, rows)) if c == context && *rows == offset => *rows += tracks.len(),
-                _ => return,
+                _ => return false,
             }
+            let had = g.queue.peek_next().map(|t| t.target().to_string());
             g.queue.extend(tracks.iter().filter(|t| self.own(t)).cloned().collect());
+            g.queue.peek_next().cloned().filter(|t| had.as_deref() != Some(t.target()))
+        };
+        if next.is_some() {
+            self.set_next_own(next.as_ref());
         }
         self.notice(Notice::QueueChanged);
+        true
     }
 
     /// A list just opened (`rows`): its first songs, the ones on screen, are looked for on

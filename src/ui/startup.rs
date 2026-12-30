@@ -94,7 +94,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         hovered: None,
         home_youtube_shelves: vec![],
         home_youtube_at: None,
-        queue_picks: Default::default(),
+        queue_from: Default::default(),
         home_pending: 0,
         home_failures: vec![],
         covers: Default::default(),
@@ -103,6 +103,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         toast_link: None,
         toast_link_shown: None,
         saved_size: None,
+        free_size: None,
         #[cfg(not(target_os = "android"))]
         saved_pos: None,
         my_playlists: vec![],

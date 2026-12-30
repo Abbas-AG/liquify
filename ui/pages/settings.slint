@@ -154,8 +154,8 @@ export component SettingsPage inherits Rectangle {
                     SettingRow {
                         title: "Crossfade";
                         detail: State.s-crossfade
-                            ? "Each song blends into the next over " + State.s-crossfade-secs + " s, as a DJ mixes them. Songs Liquify plays itself (YouTube Music, local files)."
-                            : "Songs follow each other without a gap.";
+                            ? "Each song blends into the next over " + State.s-crossfade-secs + " s, as a DJ mixes them. Songs Liquify plays itself (YouTube Music, local files).\nAdded with help from ro7."
+                            : "Songs follow each other without a gap.\nAdded with help from ro7.";
                         last: !State.s-crossfade;
                         GlassSwitch { label: "Crossfade"; checked: State.s-crossfade; toggled(v) => { State.set-toggle("crossfade", v); } }
                     }
@@ -163,9 +163,14 @@ export component SettingsPage inherits Rectangle {
                         title: "Crossfade length";
                         Stepper { value: State.s-crossfade-secs; step: 1; min: 1; max: 12; unit: "s"; set(v) => { State.set-number("crossfade", v); } }
                     }
+                    SettingRow {
+                        title: "Keep playing after a list";
+                        detail: "When a list is over, YouTube Music's radio goes on with songs like its last one. Off: the music stops there. Shuffle never brings these songs into your list.";
+                        GlassSwitch { label: "Keep playing after a list"; checked: State.s-keep-playing; toggled(v) => { State.set-toggle("keep-playing", v); } }
+                    }
                     if !State.phone: SettingRow {
                         title: "Show what you're playing on Discord";
-                        detail: "\"Listening to\" with the song, its cover and how far along it is, while Discord is open.";
+                        detail: "\"Listening to\" with the song, its cover and how far along it is, while Discord is open.\nAdded with help from ro7.";
                         GlassSwitch { label: "Show what you're playing on Discord"; checked: State.s-discord; toggled(v) => { State.set-toggle("discord", v); } }
                     }
                     if !State.phone && !State.windows: SettingRow {

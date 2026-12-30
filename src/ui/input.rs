@@ -67,6 +67,9 @@ pub(super) fn install_input_hook(ui: &AppWindow) {
                 if s.get_maximized() != maximized {
                     s.set_maximized(maximized);
                 }
+                if !maximized && !s.get_mini_mode() && w > 0.0 && window.with_winit_window(|w| w.fullscreen().is_none()) == Some(true) {
+                    on(move |c| c.free_size = Some(slint::LogicalSize::new(w, h)));
+                }
                 #[cfg(target_os = "linux")]
                 window.with_winit_window(|w| frame(w, s.get_mini_mode(), s.get_translucent()));
             }

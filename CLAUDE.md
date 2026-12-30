@@ -52,7 +52,7 @@ what was asked until the engine confirms · `covers.rs` the cover strip · `phon
 ## How a song gets played
 
 1. A click calls a `State` callback; `src/ui/actions/play.rs` turns it into `Player::play_index`
-   (a row) or `detail_start` (a page's Play and Shuffle).
+   (a row) or `play_list_as` (a page's Play and Shuffle).
 2. `start.rs`: `play_list` asks `Player::own`: local files, YouTube Music, SoundCloud, and all Spotify
    songs when `youtube_all` is on (the default) go into Liquify's own `Queue`; the rest goes to
    Spotify's player (`play_on_spotify`), which then owns the order.
@@ -67,6 +67,9 @@ what was asked until the engine confirms · `covers.rs` the cover strip · `phon
 - **Sign-ins**: `src/ui/actions/signin.rs` (all), Spotify `core/spotify_api.rs`, YouTube Music
   `playback/ytlogin.rs` + `core/ytaccount.rs`, phone by QR `actions/pairing.rs` + `core/pairing.rs`.
 - **Queue**: own songs `playback/queue.rs`; Spotify's lists `Inner::list` / `web_list`; panel `ui/panels.slint`.
+- **Shuffle**: `Queue` keeps the list, suggested songs and the radio apart (`Origin`); what's mixed in is a
+  `Mix`, kept in the settings (`shuffle_mix`): `Player::set_mix`, `suggested`, `mixes` in `playback/order.rs`,
+  the menu in `actions/play.rs`. The radio after a list: `radio_after` in `own.rs`, setting `keep_playing`.
 - **Jam**: `core/jam.rs` (protocol), `src/ui/jam.rs`, `ui/jam.slint`, `relay/worker.js`.
 - **Hearts**: `core/likes.rs`, `src/ui/hearts.rs`, `src/ui/liked.rs`, `ui/hearts.slint`.
 - **Phone shell** (`State.phone`): `ui/phone.slint`, `ui/phone-pages.slint`, `src/ui/phone.rs`,

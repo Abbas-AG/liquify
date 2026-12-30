@@ -85,7 +85,7 @@ pub(crate) fn streamed_source(c: &Ctx) -> bool {
     youtube_source(c) || soundcloud_source(c)
 }
 
-fn premium(c: &Ctx) -> bool {
+pub(crate) fn premium(c: &Ctx) -> bool {
     c.me.as_ref().is_some_and(|m| m.product == "premium")
 }
 

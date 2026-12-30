@@ -24,7 +24,6 @@ pub(crate) fn clear_detail(c: &mut Ctx, kind: &str, title: &str) {
     s.set_d_cards_title(ss(""));
     s.set_d_reco_title(ss(""));
     s.set_d_reco_loading(false);
-    s.set_d_can_smart(matches!(kind, "Local album" | "Local playlist"));
     s.set_d_can_download(matches!(kind, "Album" | "Playlist"));
     // (Until there's a cover: the colour that's everywhere.)
     s.set_d_tint(s.get_base());
@@ -219,7 +218,7 @@ pub(super) fn playlist(c: &mut Ctx, id: String) {
                 load_reco(c, false);
                 // 3. The rest of a long list, in order, from the same revision.
                 if !last {
-                    playlist_rest(c, id, v.revision, n, v.total);
+                    playlist_rest(c, id, v.revision, n, v.total, c.nav_gen);
                 }
             }
             Err(e) if shown.is_empty() => set_error(c, &e.to_string()),
@@ -237,8 +236,6 @@ pub(super) fn playlist_header(c: &mut Ctx, h: &catalog::Header, id: &str) {
         s.set_d_can_save(!h.own);
         s.set_d_editable(h.own);
         s.set_d_can_rename(h.own);
-        // Spotify offers Smart Shuffle on your own playlists (Premium).
-        s.set_d_can_smart(h.own && premium(c));
     }
     let art_changed = c.detail.uri != h.uri || c.detail.snapshot != h.snapshot;
     c.detail.uri = h.uri.clone();
@@ -250,31 +247,32 @@ pub(super) fn playlist_header(c: &mut Ctx, h: &catalog::Header, id: &str) {
     }
 }
 
-/// More rows of the open list: if it's playing from Liquify's own queue, they join it.
-pub(super) fn list_grew(c: &Ctx, offset: usize, tracks: &[Track]) {
-    if let Some((_, Some(context))) = c.rows("detail") {
-        c.svc.player.list_grew(context, offset, tracks);
-    }
-}
-
 /// Load rows `offset..total` of a playlist step by step (each step is three
-/// metadata batches in parallel), patching them into place.
-pub(super) fn playlist_rest(c: &mut Ctx, id: String, revision: String, offset: usize, total: usize) {
+/// metadata batches in parallel), patching them into place. They also join the queue when
+/// it's playing from there, and for that they go on coming once the page is closed: a long
+/// list shuffled from its first rows alone soon came to its end.
+pub(super) fn playlist_rest(c: &mut Ctx, id: String, revision: String, offset: usize, total: usize, page: u64) {
     let sp = c.svc.spotify.clone();
     let (id2, rev2) = (id.clone(), revision.clone());
-    c.spawn_page(async move { catalog::playlist_more(&sp, &id2, &rev2, offset).await }, move |c, r| match r {
+    c.spawn(async move { catalog::playlist_more(&sp, &id2, &rev2, offset).await }, move |c, r| match r {
         Ok(tracks) if !tracks.is_empty() => {
             let next = offset + tracks.len();
             let last = next >= total;
-            list_grew(c, offset, &tracks);
-            c.patch_rows("detail", offset, tracks, last);
-            if last {
+            let playing = c.svc.player.list_grew(&format!("spotify:playlist:{id}"), offset, &tracks);
+            let shown = c.nav_gen == page;
+            if !shown && !playing {
+                return;
+            }
+            if shown {
+                c.patch_rows("detail", offset, tracks, last);
+            }
+            if last && shown {
                 if let (Some(ui), Some((rows, _))) = (c.ui(), c.rows("detail")) {
                     let ms: u64 = rows.iter().map(|t| t.duration_ms).sum();
                     ui.global::<State>().set_d_meta(ss(format!("{} · {}", crate::core::model::songs(rows.len()), crate::core::model::fmt_total(ms))));
                 }
-            } else {
-                playlist_rest(c, id, revision, next, total);
+            } else if !last {
+                playlist_rest(c, id, revision, next, total, page);
             }
         }
         Ok(_) => {}
@@ -288,7 +286,6 @@ pub(crate) fn liked(c: &mut Ctx) {
     if let Some(ui) = c.ui() {
         let s = ui.global::<State>();
         s.set_d_subtitle(ss(c.me.as_ref().map(|m| m.name.clone()).unwrap_or_default()));
-        s.set_d_can_smart(premium(c));
     }
     let uri = c.me.as_ref().map(|m| format!("spotify:user:{}:collection", m.id)).unwrap_or_default();
     c.detail.uri = uri.clone();
@@ -311,15 +308,17 @@ pub(crate) fn liked(c: &mut Ctx) {
         }
     }
     load_reco(c, false);
-    liked_page(c, 0);
+    liked_page(c, uri, 0, c.nav_gen);
 }
 
-/// Liked Songs from Spotify, page by page, patched over what's shown.
-pub(super) fn liked_page(c: &mut Ctx, offset: usize) {
+/// Liked Songs (`uri`) from Spotify, page by page, patched over what's shown, and into the
+/// queue playing them (see [`playlist_rest`]).
+pub(super) fn liked_page(c: &mut Ctx, uri: String, offset: usize, page: u64) {
     let sp = c.svc.spotify.clone();
-    c.spawn_page(async move { catalog::liked_page(&sp, offset).await }, move |c, r| {
+    c.spawn(async move { catalog::liked_page(&sp, offset).await }, move |c, r| {
         let Some(ui) = c.ui() else { return };
         let s = ui.global::<State>();
+        let shown = c.nav_gen == page;
         match r {
             Ok((tracks, total, more)) => {
                 for t in &tracks {
@@ -327,16 +326,22 @@ pub(super) fn liked_page(c: &mut Ctx, offset: usize) {
                 }
                 let n = tracks.len();
                 let last = !(more && offset + n < 5000 && n > 0);
-                list_grew(c, offset, &tracks);
-                c.patch_rows("detail", offset, tracks, last);
-                s.set_d_meta(ss(crate::core::model::songs(total)));
-                load_reco(c, false);
-                if last {
+                let playing = c.svc.player.list_grew(&uri, offset, &tracks);
+                if !shown && !playing {
+                    return;
+                }
+                if shown {
+                    c.patch_rows("detail", offset, tracks, last);
+                    s.set_d_meta(ss(crate::core::model::songs(total)));
+                    load_reco(c, false);
+                }
+                if !last {
+                    liked_page(c, uri, offset + n, page);
+                } else if shown {
                     s.set_loading(false);
-                } else {
-                    liked_page(c, offset + n);
                 }
             }
+            Err(_) if !shown => {}
             Err(e) => {
                 s.set_loading(false);
                 if c.rows("detail").is_none_or(|(r, _)| r.is_empty()) {
@@ -440,8 +445,6 @@ pub(super) fn local_playlist(c: &mut Ctx, id: i64) {
             c.detail.editable = true;
             let total: u64 = rows.iter().map(|t| t.duration_ms).sum();
             s.set_d_meta(ss(if rows.is_empty() { "No songs yet: add them with their + button".into() } else { format!("{} · {}", crate::core::model::songs(rows.len()), model::fmt_total(total)) }));
-            // (Smart Shuffle's songs come from the music here: into a list of it.)
-            s.set_d_can_smart(!rows.is_empty() && rows.iter().all(|t| t.is_local()));
             s.set_d_can_shuffle(!rows.is_empty());
             s.set_d_can_download(rows.iter().any(youtube::can_download));
             let art = rows.first().map(|t| t.art.clone()).unwrap_or_default();

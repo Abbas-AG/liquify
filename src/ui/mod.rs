@@ -232,8 +232,8 @@ pub(crate) struct Ctx {
     /// YouTube Music's Home as last read, and when.
     pub home_youtube_shelves: Vec<crate::core::youtube::Shelf>,
     pub home_youtube_at: Option<std::time::Instant>,
-    /// Songs in the queue that Smart Shuffle added (marked there).
-    pub queue_picks: std::collections::HashSet<String>,
+    /// Songs in the queue that aren't the list's own, and where they come from (said there).
+    pub queue_from: HashMap<String, &'static str>,
     pub home_pending: usize,
     pub home_failures: Vec<String>,
     /// The covers of the song playing and the ones either side.
@@ -246,6 +246,8 @@ pub(crate) struct Ctx {
     pub toast_link: Option<String>,
     pub toast_link_shown: Option<String>,
     pub saved_size: Option<slint::LogicalSize>,
+    /// Its last size before it was maximized.
+    pub free_size: Option<slint::LogicalSize>,
     /// Where the window was before the mini player (Windows, X11).
     #[cfg(not(target_os = "android"))]
     pub saved_pos: Option<winit::dpi::PhysicalPosition<i32>>,
