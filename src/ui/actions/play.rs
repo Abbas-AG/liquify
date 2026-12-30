@@ -367,10 +367,12 @@ pub(super) fn detail_save(c: &mut Ctx) {
     let saved = !ui.global::<State>().get_d_saved();
     ui.global::<State>().set_d_saved(saved);
     let sp = c.svc.spotify.clone();
+    let page = uri.clone();
     c.spawn(async move { catalog::library_set(&sp, &uri, saved).await }, move |c, r| match r {
         Ok(()) => c.toast(if saved { "Saved to your Spotify library" } else { "Removed from your Spotify library" }, false),
         Err(e) => {
-            if let Some(ui) = c.ui() {
+            // (Another page by now has its own heart.)
+            if let Some(ui) = c.ui().filter(|_| c.detail.uri == page) {
                 ui.global::<State>().set_d_saved(!saved);
             }
             c.error(e);
