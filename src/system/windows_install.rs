@@ -11,10 +11,11 @@
 //! All of it for this user only (no administrator).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile};
-use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW};
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegQueryValueExW, RegSetValueExW};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KNOWN_FOLDER_FLAG, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW};
@@ -86,14 +87,23 @@ fn set(path: &str, name: &str, value: &str) -> bool {
     put(path, name, REG_SZ.0, bytes)
 }
 
+/// Something in the registry wasn't as [`setup`] wants it.
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
 fn put(path: &str, name: &str, kind: u32, bytes: &[u8]) -> bool {
     let mut key = HKEY::default();
     unsafe {
-        if RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None) != ERROR_SUCCESS {
+        if RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, None, REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, None, &mut key, None) != ERROR_SUCCESS {
             return false;
         }
         let name = HSTRING::from(name);
-        let ok = RegSetValueExW(key, if name.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) }, None, windows::Win32::System::Registry::REG_VALUE_TYPE(kind), Some(bytes)) == ERROR_SUCCESS;
+        let name = if name.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) };
+        let (mut has, mut len, mut is) = (vec![0u8; bytes.len() + 2], bytes.len() as u32 + 2, REG_VALUE_TYPE(0));
+        let same = RegQueryValueExW(key, name, None, Some(&mut is), Some(has.as_mut_ptr()), Some(&mut len)) == ERROR_SUCCESS && is.0 == kind && has[..len as usize] == *bytes;
+        let ok = same || RegSetValueExW(key, name, None, REG_VALUE_TYPE(kind), Some(bytes)) == ERROR_SUCCESS;
+        if !same {
+            CHANGED.store(true, Relaxed);
+        }
         let _ = RegCloseKey(key);
         ok
     }
@@ -202,12 +212,16 @@ pub fn setup() {
     }
     let kb = exe.metadata().map(|m| (m.len() / 1024) as u32).unwrap_or(0);
     put(UNINSTALL, "EstimatedSize", REG_DWORD.0, &kb.to_le_bytes());
-    // The Start menu's shortcut always; the desktop's once (one deleted stays deleted).
+    // The Start menu's shortcut always; the desktop's once (one deleted stays deleted). As they
+    // are when nothing is new: told of a change, Explorer reads every icon again.
+    let mut changed = CHANGED.load(Relaxed);
     let marker = crate::core::config::data_dir().join("desktop-shortcut");
     for (place, always) in [(folder(&FOLDERID_Programs), true), (folder(&FOLDERID_Desktop), false)] {
         let Some(place) = place else { continue };
         let lnk = place.join("Liquify.lnk");
-        if always || !marker.exists() || lnk.exists() {
+        let write = if lnk.exists() { changed } else { always || !marker.exists() };
+        if write {
+            changed = true;
             if let Err(e) = unsafe { shortcut(&lnk, &exe) } {
                 log::warn!("shortcut {}: {e}", lnk.display());
             } else if !always {
@@ -215,8 +229,10 @@ pub fn setup() {
             }
         }
     }
-    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    log::info!("Windows: Liquify is set up from {exe_s}");
+    if changed {
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+        log::info!("Windows: Liquify is set up from {exe_s}");
+    }
 }
 
 /// `liquify.exe --uninstall` (Settings → Apps → Uninstall): everything [`setup`] made goes;

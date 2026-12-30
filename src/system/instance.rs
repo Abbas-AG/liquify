@@ -32,14 +32,29 @@ fn connect() -> Option<std::os::unix::net::UnixStream> {
 /// word that goes first (other programs can reach the port, not the file).
 #[cfg(windows)]
 fn connect() -> Option<std::net::TcpStream> {
-    // Several starts at once (several files opened from Explorer: one each): the first
-    // takes this name, the others wait for its port instead of opening windows of their own.
-    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_TIMEOUT};
-    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
-    // (Held by the main thread for as long as Liquify runs; 0: this one is the first.)
-    static OTHERS: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
-    let name = *OTHERS.get_or_init(|| unsafe {
-        match CreateMutexW(None, true, windows::core::w!("Local\\LiquifyFrozen")) {
+    // (None runs: a file left by one that crashed may name a port another program has now.)
+    let other = other()?;
+    for _ in 0..60 {
+        if let Some(s) = connect_now() {
+            return Some(s);
+        }
+        // The one that had the name has ended (closed a moment ago, and opened again).
+        if ended(other, 100) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Several starts at once (several files opened from Explorer: one each): the first takes
+/// this name for as long as it runs, the others wait for its port instead of opening windows
+/// of their own. None: this is the first; else the name, to wait for.
+#[cfg(windows)]
+fn other() -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
+    static OTHER: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    let name = *OTHER.get_or_init(|| unsafe {
+        match windows::Win32::System::Threading::CreateMutexW(None, true, windows::core::w!("Local\\LiquifyFrozen")) {
             Ok(h) if GetLastError() == ERROR_ALREADY_EXISTS => h.0 as isize,
             Ok(_) => 0,
             // (Run as administrator, it has a name this one can't touch: -1, this program
@@ -47,21 +62,16 @@ fn connect() -> Option<std::net::TcpStream> {
             Err(_) => -1,
         }
     });
-    // (None runs: a file left by one that crashed may name a port another program has now.)
-    if name == 0 {
-        return None;
-    }
-    for _ in 0..60 {
-        if let Some(s) = connect_now() {
-            return Some(s);
-        }
-        // The one that had the name has ended (closed a moment ago, and opened again).
-        if unsafe { WaitForSingleObject(HANDLE(name as _), 100) } != WAIT_TIMEOUT {
-            return None;
-        }
-    }
-    None
+    (name != 0).then_some(HANDLE(name as _))
 }
+
+/// The other Liquify has ended, within `ms`; its name is this one's now. (Up to 0.9.0 it only
+/// had the name, and didn't hold it: true at once.)
+#[cfg(windows)]
+fn ended(other: windows::Win32::Foundation::HANDLE, ms: u32) -> bool {
+    unsafe { windows::Win32::System::Threading::WaitForSingleObject(other, ms) != windows::Win32::Foundation::WAIT_TIMEOUT }
+}
+
 #[cfg(windows)]
 fn connect_now() -> Option<std::net::TcpStream> {
     let file = std::fs::read_to_string(socket_path()).ok()?;
@@ -155,6 +165,10 @@ pub(super) fn gone() -> bool {
         #[cfg(windows)]
         let there = connect_now().is_some();
         if !there {
+            #[cfg(windows)]
+            if let Some(o) = other() {
+                ended(o, 1000);
+            }
             return true;
         }
     }

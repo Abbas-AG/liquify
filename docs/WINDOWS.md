@@ -55,6 +55,9 @@ Discord's named pipe). Since 0.5 its window has Liquify's own round corners (36 
 Linux): a transparent window, with Windows' rounding, border and shadow off (Windows' shadow
 follows the window's rectangle, not a curve of the window's own).
 
+Windows' own proxy setting is followed, also when it changes while Liquify runs
+(`http_client_builder` in lib.rs). Spotify Premium's direct connection (librespot) doesn't use it.
+
 ## The window's frame
 
 winit gives this undecorated window a normal window's styles, since snapping, Windows' animations
@@ -67,6 +70,8 @@ program's own area. `src/system/windows_frame.rs` filters that window's messages
   egui #2770, wgpu #8321). On those drivers, told by `GL_VENDOR` and the build in `GL_VERSION`, the
   window goes without title bar and border styles, and gets the border back while it's moved,
   resized or the Windows key is down. `LIQUIFY_PLAIN_FRAME=1` (or `0`) decides it by hand.
+- **A new scale** (a screen plugged in, remote desktop) leaves a maximized window maximized: its
+  pixels stay the same, so Slint has to be told its size again, or it asks for the old one back.
 - **A taskbar that hides itself** keeps a line of its edge free when Liquify is maximized.
 - **A new window** fits its screen: 1280 x 820 is more than 1080p has at 150 %.
 
@@ -88,10 +93,17 @@ LLVM_MINGW=/path/to/llvm-mingw packaging/build-windows.sh liquify.exe
 
 ## Checked
 
-Under Wine 11 (Dec 2026): window, title bar, mini player, glass, fonts, search, Home, playback,
-storage, the setup and its uninstall, and signing in to Spotify through the default browser.
-On a real Windows PC (0.3.0): it starts and plays. Not seen on a real Windows yet: the media
-controls, the tray icon, sleep, the acrylic behind the mini player, YouTube Music's sign-in in Edge.
+On Windows 10 22H2 in a virtual machine (Dec 2026; no graphics card, so Mesa's software OpenGL
+beside the test exe): the window maximized, restored, snapped by dragging and by keys, resized, at
+100 to 175 % and across a change of scale, with the taskbar on each side, shown and hidden, over
+remote desktop with one and two screens, in high contrast; the setup, an update in place, opening
+an older and a newer exe, the uninstall, all of it also as a user with a name in other letters and
+a `&`; the media controls, notifications, the tray icon; sleep; a sound device pulled out, and none
+at all; the network cut off; a proxy; songs at paths of more than 260 letters; a folder Liquify
+can't write to; no OpenGL. The fault of Intel's old drivers was imitated by a stand-in
+`opengl32.dll` that places the picture as they do; on such a card itself it's unproven.
+
+Not seen on a real Windows yet: signing in to YouTube Music and SoundCloud through Edge.
 
 **Log file.** Since 0.4.3 the log also goes to `%APPDATA%\liquify\liquify.log` (the run
 before stays beside it as `liquify.log.1`); *Settings → About → Save log* still works.
