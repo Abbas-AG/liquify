@@ -106,7 +106,7 @@ async fn catalogue_and_audio() {
     let _ = std::fs::remove_file(audio_path(&id2));
     let (url, len) = yt.audio_url_now(&id2).await.unwrap();
     let spoiled = url.replace("expire=", "expire=1");
-    yt.0.urls.lock().insert(id2.clone(), (Instant::now(), spoiled, len, vec![]));
+    yt.0.urls.lock().insert(id2.clone(), (Instant::now(), spoiled, len));
     let t = Instant::now();
     let p = yt.audio_file(&id2).await.unwrap();
     println!("refused address, asked again: {:?}, {} KB", t.elapsed(), p.metadata().unwrap().len() / 1024);

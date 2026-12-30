@@ -162,13 +162,6 @@ const AWAY_FOR: Duration = Duration::from_secs(3 * 60);
 static WITHOUT: std::sync::LazyLock<Mutex<std::collections::HashSet<String>>> = std::sync::LazyLock::new(Default::default);
 /// The songs being looked for.
 static LOOKING: std::sync::LazyLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = std::sync::LazyLock::new(Default::default);
-
-/// The lock of what's looked up for `key` (a song's URI: its match, a video ID: its audio).
-fn looking(key: &str) -> Arc<tokio::sync::Mutex<()>> {
-    let mut g = LOOKING.lock();
-    g.retain(|_, l| Arc::strong_count(l) > 1);
-    g.entry(key.to_string()).or_default().clone()
-}
 /// When it last refused a search.
 static REFUSED_AT: Mutex<Option<std::time::Instant>> = Mutex::new(None);
 
@@ -204,9 +197,8 @@ struct Inner {
     /// Pages seen in the last minutes (going back to one is instant), as read (a page's
     /// JSON takes ~14× its size in memory: never kept): URI → (when, page).
     pages: Mutex<HashMap<String, (std::time::Instant, Page)>>,
-    /// Audio addresses looked up ahead (see [`YouTube::warm`]): video ID → (when, URL, length,
-    /// what it starts with).
-    urls: Mutex<HashMap<String, (std::time::Instant, String, u64, Vec<u8>)>>,
+    /// Audio addresses looked up ahead (see [`YouTube::warm`]): video ID → (when, URL, length).
+    urls: Mutex<HashMap<String, (std::time::Instant, String, u64)>>,
     /// Songs about to be fetched from their middle on, by their file's name.
     places: Mutex<HashMap<String, Place>>,
     /// Searches answered in the last minutes (going back to Search is instant).

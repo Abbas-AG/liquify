@@ -198,7 +198,7 @@ impl YouTube {
             let i = audio.starts.partition_point(|s| *s <= ms).saturating_sub(1);
             (audio.starts[i], Place::Cloud(audio, i))
         } else {
-            let known = self.0.urls.lock().get(id).filter(|(at, ..)| at.elapsed() < URL_FRESH).map(|(_, url, len, _)| (url.clone(), *len));
+            let known = self.0.urls.lock().get(id).filter(|(at, _, _)| at.elapsed() < URL_FRESH).map(|(_, url, len)| (url.clone(), *len));
             let (mut url, mut len) = match known {
                 Some(k) => k,
                 None => self.audio_url_now(id).await?,
@@ -349,20 +349,12 @@ impl YouTube {
             }
             None => {}
         }
-        // (Clicked while its row's look-up is still at it: that one is nearly done.)
-        let looking = looking(video_id);
-        let one = looking.lock().await;
-        let ahead = self.0.urls.lock().remove(video_id).filter(|(at, ..)| at.elapsed() < URL_FRESH);
-        drop(one);
-        let (url, len, head) = match ahead {
-            Some((_, url, len, head)) => (url, len, head),
-            None => {
-                let (url, len) = self.audio_url_now(video_id).await?;
-                (url, len, vec![])
-            }
+        let ahead = self.0.urls.lock().remove(video_id).filter(|(at, _, _)| at.elapsed() < URL_FRESH);
+        let (url, len) = match ahead {
+            Some((_, url, len)) => (url, len),
+            None => self.audio_url_now(video_id).await?,
         };
-        let from = head.len() as u64;
-        let r = match self.fetch_audio(video_id, &url, len, head, from).await {
+        let r = match self.fetch_audio(video_id, &url, len, vec![], 0).await {
             // An address belongs to the network it was found on (googlevideo ties it to the
             // address asking), and lasts some hours: on another network (Wi-Fi to mobile, a
             // VPN), or too late, it's refused, and a new one is asked for.
@@ -676,53 +668,28 @@ impl YouTube {
         }
     }
 
-    /// The song most likely played next (the first of a search, of an album opened, the row
-    /// pointed at): its audio address is looked up now and what it starts with fetched, so a
-    /// click on it plays at once.
+    /// The song most likely played next (the first of a search, of an album opened): its
+    /// audio address is looked up now, so a click on it starts ~0.5 s sooner.
     pub fn warm(&self, video_id: &str) {
-        let (me, id) = (self.clone(), video_id.to_string());
-        let known = move |me: &Self, id: &str| audio_path(id).exists() || me.0.urls.lock().get(id).is_some_and(|(at, ..)| at.elapsed() < URL_FRESH);
-        if known(&me, &id) {
+        let id = video_id.to_string();
+        if audio_path(&id).exists() || self.0.urls.lock().get(&id).is_some_and(|(at, _, _)| at.elapsed() < URL_FRESH) {
             return;
         }
+        let me = self.clone();
         if soundcloud::number(&id).is_some() {
-            tokio::spawn(async move {
-                // (Its header only for the connection: that stays open for the click.)
-                if let Ok(a) = soundcloud::audio_kept(&me.0.http, &id).await
-                    && let Ok(r) = soundcloud::piece(&me.0.http, &a.init).await
-                {
-                    let _ = r.bytes().await;
-                }
-            });
+            tokio::spawn(async move { soundcloud::audio_kept(&me.0.http, &id).await });
             return;
         }
         tokio::spawn(async move {
-            let looking = looking(&id);
-            let _one = looking.lock().await;
-            if known(&me, &id) {
-                return;
-            }
             match me.audio_url_now(&id).await {
                 Ok((url, len)) => {
-                    let head = me.head(&url, len).await.unwrap_or_default();
                     let mut urls = me.0.urls.lock();
-                    urls.retain(|_, (at, ..)| at.elapsed() < URL_FRESH);
-                    urls.insert(id, (std::time::Instant::now(), url, len, head));
+                    urls.retain(|_, (at, _, _)| at.elapsed() < URL_FRESH);
+                    urls.insert(id, (std::time::Instant::now(), url, len));
                 }
                 Err(e) => log::debug!("YouTube Music: no audio address ahead for {id} ({e:#})"),
             }
         });
-    }
-
-    /// The first bytes of `url`'s audio (`len` in all): as many as a song starts with. None
-    /// while a song someone waits for comes in.
-    async fn head(&self, url: &str, len: u64) -> Option<Vec<u8>> {
-        if FIRST.lock().is_some() {
-            return None;
-        }
-        let r = self.0.http.get(url).header("user-agent", VISIONOS.ua).header("range", format!("bytes=0-{}", START_BYTES.min(len) - 1)).timeout(Duration::from_secs(2));
-        let r = r.send().await.ok().filter(|r| r.status().as_u16() == 206)?;
-        Some(r.bytes().await.ok()?.to_vec())
     }
 
     /// Forgets the anonymous session: the next request starts a new one.
