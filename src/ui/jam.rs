@@ -5,7 +5,7 @@ use super::slint_ui::{Jam as UiJam, JamPerson, State};
 use super::{Ctx, on, pages, ss, to_image};
 use crate::core::jam::{self, Answer, Ask, Clock, Follower, Own, Person, Playing, Step};
 use crate::core::model::{Art, Track};
-use crate::core::{catalog, likes, youtube};
+use crate::core::{catalog, likes, scaccount, youtube};
 use crate::playback::queue::Repeat;
 use crate::playback::{Player, Source, dsp, output};
 use crate::system::SysCmd;
@@ -214,7 +214,8 @@ pub(crate) fn guest() -> bool {
 /// first that has one.
 fn myself(c: &Ctx, host: bool) -> (String, String) {
     let spotify = c.me.as_ref().map(|m| (m.name.clone(), if let Art::Url(u) = &m.avatar { u.clone() } else { String::new() }));
-    let all: Vec<(String, String)> = spotify.into_iter().chain(c.svc.player.youtube.account()).collect();
+    let cloud = scaccount::current().map(|a| (a.name, String::new()));
+    let all: Vec<(String, String)> = spotify.into_iter().chain(c.svc.player.youtube.account()).chain(cloud).collect();
     let name = all.iter().map(|(n, _)| n.trim()).find(|n| !n.is_empty()).unwrap_or(if host { "Host" } else { "Guest" });
     let pic = all.iter().find_map(|(_, p)| jam::picture(p)).unwrap_or("");
     (name.chars().take(40).collect(), pic.into())

@@ -45,7 +45,7 @@ export class Room extends DurableObject {
     const id = (q.get("id") ?? "").slice(0, 40);
     const name = (q.get("name") ?? "").trim().slice(0, 40) || "Someone";
     const key = q.get("key") ?? "";
-    const pic = /^https:\/\/(i\.scdn\.co|[a-z0-9-]+\.(googleusercontent|ggpht|sndcdn)\.com)\/[\w\-./=]{1,250}$/.test(q.get("pic") ?? "") ? q.get("pic") : "";
+    const pic = /^https:\/\/(i\.scdn\.co|[a-z0-9-]+\.(googleusercontent|ggpht)\.com)\/[\w\-./=]{1,250}$/.test(q.get("pic") ?? "") ? q.get("pic") : "";
     let hostKey = await this.ctx.storage.get("key");
     if (!hostKey) {
       // Only a host opens a room: a wrong code finds nothing.
