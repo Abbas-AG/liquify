@@ -161,9 +161,12 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                         Some(("state", "puzzle")) => ui.global::<slint_ui::Games>().invoke_puzzle_start(3),
                         Some(("state", "first-notes")) => ui.global::<slint_ui::Games>().invoke_tune_start(),
                         Some(("state", "sort")) => s.invoke_sort_menu(700.0, 330.0),
-                        Some(("state", "yt-signing-in")) => s.set_yt_signing_in(true),
+                        Some(("state", "yt-signing-in")) => {
+                            s.set_signin_browser(ss("Brave"));
+                            s.set_yt_stage(ss("browser"));
+                        }
                         Some(("state", "yt-signed-in")) => {
-                            s.set_yt_signing_in(false);
+                            s.set_yt_stage(ss(""));
                             s.set_yt_signed_in(true);
                             s.set_yt_name(ss("AG"));
                         }

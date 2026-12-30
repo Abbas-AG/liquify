@@ -84,5 +84,10 @@
             android:name=".PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- Awake while the browser is in front for a sign-in: it answers to Liquify -->
+        <service
+            android:name=".SignInService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
     </application>
 </manifest>

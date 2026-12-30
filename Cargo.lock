@@ -3464,6 +3464,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 name = "liquify"
 version = "0.8.0-beta"
 dependencies = [
+ "aes",
  "anyhow",
  "base64 0.22.1",
  "dirs",
@@ -3488,6 +3489,7 @@ dependencies = [
  "mpris-server",
  "opus-pure",
  "parking_lot",
+ "pbkdf2",
  "protobuf",
  "qrcode",
  "rand 0.9.5",

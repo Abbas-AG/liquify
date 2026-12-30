@@ -136,7 +136,7 @@ export global State {
     // What every Sign in button says, following the sign-in.
     out property <string> login-label: !logging-in ? "Sign in with Spotify"
         : login-stage == "window" ? (phone ? "Continue on Spotify's page" : "Continue in the Spotify window")
-        : login-stage == "browser" ? "Continue in your browser"
+        : login-stage == "browser" ? "Open the page again"
         : login-stage == "opening" ? "Opening Spotify…"
         : login-stage == "silent" ? "Sign in with Spotify"
         : "Signing in…";
@@ -151,12 +151,29 @@ export global State {
     in property <string> engine-state;      // short human status
     in property <bool> webplayer-running;
 
-    // The listener's own YouTube Music account (core/ytaccount.rs).
+    // The page a sign-in in the browser waits on.
+    in property <string> login-link;
+    callback stop-login();
+
+    // The listener's own YouTube Music and SoundCloud accounts (core/ytaccount.rs,
+    // core/scaccount.rs). `ended`: signed in, but the service doesn't take it anymore.
+    // `stage`, of a sign-in: "" | looking | choose (which of the browser's profiles) |
+    // browser (the page waits there) | window.
     in property <bool> yt-signed-in;
-    in property <bool> yt-signing-in;
+    in property <bool> yt-ended;
+    in property <string> yt-stage;
     in property <string> yt-name;
-    callback yt-login();
-    callback yt-logout();
+    in property <bool> sc-signed-in;
+    in property <bool> sc-ended;
+    in property <string> sc-stage;
+    in property <string> sc-name;
+    // The browser their sign-in is taken from ("": it can't be read, a window opens).
+    in property <string> signin-browser;
+    // Each with "youtube" or "soundcloud".
+    callback account-login(string);
+    callback account-logout(string);
+    callback account-stop(string);
+    callback account-window(string);
 
     // ------------------------------------------------------------ home
     in property <string> greeting;

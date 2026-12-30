@@ -482,7 +482,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_s_youtube_fallback(st.youtube_fallback);
     s.set_s_youtube_all(st.youtube_all);
     s.set_s_youtube_adblock(st.youtube_adblock);
-    show_youtube_account(c);
+    show_accounts(c);
     // YouTube Music until Spotify is signed in, unless one was chosen.
     let source = match st.music_source.as_str() {
         "" if !c.svc.spotify.has_refresh_token() => "youtube",

@@ -14,8 +14,10 @@ Liquify plays everything on its own engine:
   setting off. For the others, and Spotify Free, the setting is always on
   (`Player::youtube_all`, `webplayer::AVAILABLE`).
 
-Signing in to Spotify happens in the default browser; signing in to YouTube Music in a window
-of Edge or Chrome with a profile of its own, removed afterwards (`playback/ytlogin.rs`).
+Signing in to Spotify happens in the default browser; YouTube Music and SoundCloud take
+the session of Firefox when it has one (`core/browsers.rs`), else a window of Edge or Chrome with a
+profile of its own, removed afterwards (`playback/signin.rs`). Chrome's and Edge's own cookies are
+encrypted for them alone, and Liquify doesn't work around that.
 
 ## Set up like an installed program
 

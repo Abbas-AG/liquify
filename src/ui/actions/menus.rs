@@ -320,6 +320,9 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
     if crate::ui::phone::pick(c, id) {
         return;
     }
+    if let Some(answer) = id.strip_prefix("signin:") {
+        return which(answer);
+    }
     if let Some(m) = id.strip_prefix("sleep:").and_then(|m| m.parse().ok()) {
         return set_sleep(c, m);
     }

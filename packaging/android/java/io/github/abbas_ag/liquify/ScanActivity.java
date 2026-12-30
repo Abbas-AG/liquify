@@ -46,7 +46,7 @@ import java.util.regex.Pattern;
 @SuppressWarnings("deprecation")
 public final class ScanActivity extends Activity implements TextureView.SurfaceTextureListener, Camera.PreviewCallback {
     /** What the code holds (src/core/pairing.rs): the page's address, then the session. */
-    private static final Pattern CODE = Pattern.compile("https://abbas-ag\\.github\\.io/liquify/pair/#([A-Za-z0-9_-]{20,2000})");
+    private static final Pattern CODE = Pattern.compile("https://abbas-ag\\.github\\.io/liquify/pair/#([A-Za-z0-9_-]{20,2900})");
 
     private TextureView view;
     private TextView hint;

@@ -388,6 +388,11 @@ impl YouTube {
         Err(last)
     }
 
+    /// The connections SoundCloud's side shares (core/scaccount.rs).
+    pub fn http(&self) -> &reqwest::Client {
+        &self.0.http
+    }
+
     /// The account signed in: (name, picture).
     pub fn account(&self) -> Option<(String, String)> {
         self.0.account.lock().as_ref().map(|a| (a.name.clone(), a.photo.clone()))
@@ -407,6 +412,11 @@ impl YouTube {
     fn forget_pages(&self) {
         self.0.pages.lock().clear();
         let _ = std::fs::remove_file(dir().join("home.json"));
+    }
+
+    /// The account's session, for the person's phone (core/pairing.rs).
+    pub fn session(&self) -> Option<String> {
+        self.0.account.lock().as_ref().map(|a| a.session())
     }
 
     /// Signs in with the session of Google's sign-in page (a `Cookie:` line): its name.

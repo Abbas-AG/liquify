@@ -2,6 +2,8 @@
 //! Nothing in here knows about the UI toolkit.
 
 pub mod art;
+#[cfg(not(target_os = "android"))]
+pub mod browsers;
 pub mod catalog;
 pub mod config;
 pub mod devices;
@@ -20,6 +22,7 @@ pub mod net;
 pub mod pairing;
 pub mod puzzle;
 pub mod recommend;
+pub mod scaccount;
 pub mod sorting;
 pub mod soundcloud;
 pub mod spotify_api;

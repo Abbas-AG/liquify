@@ -1,6 +1,7 @@
 //! The heart: what a press does, what it says before and after, its card, and the likes on
 //! their way to an account. Which song is where is `core/likes.rs`; Spotify's own queue is
-//! `core/writes.rs`, YouTube Music's is here (kept in the library, table `like_queue`).
+//! `core/writes.rs`, YouTube Music's and SoundCloud's is here (kept in the library, table
+//! `like_queue`).
 
 use super::slint_ui::{HeartPlace, Hearts as UiHearts, State};
 use super::{Ctx, interaction, on, ss};
@@ -8,7 +9,7 @@ use crate::core::catalog;
 use crate::core::likes::{self, Change, Place, Places, Rule};
 use crate::core::model::Track;
 use crate::core::writes::{self, Edit};
-use crate::core::youtube;
+use crate::core::{scaccount, soundcloud, youtube};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -52,9 +53,11 @@ pub(crate) struct Hearts {
     said: Option<Said>,
     presses: u64,
     card: Option<Card>,
-    /// Likes on their way to YouTube Music, and the one being sent.
-    youtube: Vec<(Track, bool)>,
+    /// Likes on their way to YouTube Music and SoundCloud, and the one being sent.
+    queue: Vec<(Track, bool)>,
     sending: Option<String>,
+    /// Accounts whose session ended: theirs wait for the next sign-in.
+    pub held: Vec<Place>,
     attempt: u32,
 }
 
@@ -65,6 +68,7 @@ pub(crate) fn signed(c: &Ctx) -> Places {
         let s = ui.global::<State>();
         p.set(Place::Spotify, s.get_logged_in());
         p.set(Place::YouTube, s.get_yt_signed_in());
+        p.set(Place::SoundCloud, s.get_sc_signed_in());
     }
     p
 }
@@ -139,7 +143,11 @@ pub(crate) fn playing(c: &Ctx) -> Option<Track> {
             duration_ms: np.duration_ms,
             playable: true,
             art: np.art.clone(),
-            quality: if account == Some(Place::YouTube) { "YouTube Music".into() } else { String::new() },
+            quality: match account {
+                Some(Place::YouTube) => "YouTube Music".into(),
+                Some(Place::SoundCloud) => "SoundCloud".into(),
+                _ => String::new(),
+            },
             ..Default::default()
         }
     }))
@@ -190,8 +198,8 @@ fn change(c: &mut Ctx, song: Track, changes: Vec<Change>, kept: Vec<Kept>) {
                     Ok(())
                 }));
             }
-            Place::YouTube => {
-                let queued = queue(&mut c.hearts.youtube, t.clone(), on, c.hearts.sending.as_deref() == Some(key.as_str()));
+            Place::YouTube | Place::SoundCloud => {
+                let queued = queue(&mut c.hearts.queue, t.clone(), on, c.hearts.sending.as_deref() == Some(key.as_str()));
                 work.push(Box::new(move |_| lib.lock().queue_like(&t, queued)));
             }
             Place::Device => {
@@ -210,8 +218,7 @@ fn change(c: &mut Ctx, song: Track, changes: Vec<Change>, kept: Vec<Kept>) {
             }
         }
     }
-    let waiting: Vec<_> = c.hearts.youtube.iter().map(|(t, on)| (t.uri.clone(), *on)).collect();
-    c.likes.set_waiting(Place::YouTube, waiting);
+    show_waiting(c);
     c.hearts.presses += 1;
     let no = c.hearts.presses;
     c.hearts.said = Some(Said { no, song, changes, kept: vec![] });
@@ -234,7 +241,7 @@ fn change(c: &mut Ctx, song: Track, changes: Vec<Change>, kept: Vec<Kept>) {
     }));
 }
 
-/// A YouTube Music like (or unlike) into its queue. Taking back one that hasn't left yet
+/// A like (or unlike) into the queue. Taking back one that hasn't left yet
 /// leaves nothing to send. Returns what the library's copy of the queue keeps for it.
 fn queue(q: &mut Vec<(Track, bool)>, t: Track, on: bool, on_its_way: bool) -> Option<bool> {
     let was = q.iter().position(|(x, _)| x.uri == t.uri).map(|i| q.remove(i).1);
@@ -263,7 +270,7 @@ fn kept_now(c: &mut Ctx, no: u64, r: anyhow::Result<()>, taken: Vec<Kept>, spoti
         s.kept = taken;
     }
     c.refresh_rows();
-    send_youtube(c);
+    send_next(c);
     say(c, no, false);
     slint::Timer::single_shot(PATIENCE, move || on(move |c| say(c, no, true)));
 }
@@ -323,19 +330,26 @@ pub(crate) fn refused(c: &mut Ctx, uri: &str, asked: bool) {
     c.refresh_rows();
 }
 
-/// Sends the oldest like waiting for YouTube Music, then the next.
-pub(crate) fn send_youtube(c: &mut Ctx) {
+/// Whether `place`'s account is there to be asked.
+fn reachable(yt: &youtube::YouTube, place: Place) -> bool {
+    if place == Place::SoundCloud { scaccount::current().is_some_and(|a| !a.ended) } else { yt.account().is_some() }
+}
+
+/// Sends the oldest like waiting for YouTube Music or SoundCloud, then the next.
+pub(crate) fn send_next(c: &mut Ctx) {
     let yt = c.svc.player.youtube.clone();
-    if c.hearts.sending.is_some() || yt.account().is_none() {
+    if c.hearts.sending.is_some() {
         return;
     }
-    let Some((t, on_)) = c.hearts.youtube.first().cloned() else { return };
+    let next = c.hearts.queue.iter().find(|(t, _)| Place::account_of(&t.uri).is_some_and(|p| reachable(&yt, p) && !c.hearts.held.contains(&p))).cloned();
+    let Some((t, on_)) = next else { return };
+    let place = Place::account_of(&t.uri).unwrap_or(Place::YouTube);
     let id = youtube::video_id(&t.uri).unwrap_or("").to_string();
     c.hearts.sending = Some(t.uri.clone());
     let lib = c.svc.library.clone();
     c.spawn(
         async move {
-            let r = yt.like(&id, on_).await;
+            let r = if place == Place::SoundCloud { soundcloud::like(yt.http(), &id, on_).await } else { yt.like(&id, on_).await };
             if r.is_ok() || r.as_ref().is_err_and(refusal) {
                 let (t, ok) = (t.clone(), r.is_ok());
                 let _ = tokio::task::spawn_blocking(move || {
@@ -352,36 +366,39 @@ pub(crate) fn send_youtube(c: &mut Ctx) {
         move |c, (r, t)| {
             c.hearts.sending = None;
             // (Signed out meanwhile, the queue is gone.)
-            let Some(i) = c.hearts.youtube.iter().position(|(x, _)| x.uri == t.uri) else { return };
+            let Some(i) = c.hearts.queue.iter().position(|(x, _)| x.uri == t.uri) else { return };
             match r {
                 Ok(()) => {
                     c.hearts.attempt = 0;
-                    if c.hearts.youtube[i].1 == on_ {
-                        c.hearts.youtube.remove(i);
+                    if c.hearts.queue[i].1 == on_ {
+                        c.hearts.queue.remove(i);
                     } else {
                         // Pressed again while it was on its way: that goes next.
                         let lib = c.svc.library.clone();
                         c.svc.rt.spawn_blocking(move || lib.lock().queue_like(&t, Some(!on_)));
                     }
-                    youtube_answered(c);
-                    send_youtube(c);
+                    answered(c);
+                    send_next(c);
                 }
                 Err(e) if refusal(&e) => {
-                    c.hearts.youtube.remove(i);
-                    youtube_waiting(c);
-                    log::warn!("YouTube Music refused a like: {e:#}");
+                    c.hearts.queue.remove(i);
+                    show_waiting(c);
+                    let of = if place == Place::SoundCloud { "SoundCloud" } else { "YouTube Music" };
+                    log::warn!("{of} refused a like: {e:#}");
                     refused(c, &t.uri, on_);
-                    c.toast(format!("YouTube Music didn't take that change ({e:#}). “{}” is as it was", t.title), true);
-                    send_youtube(c);
+                    c.toast(format!("{of} didn't take that change ({e:#}). “{}” is as it was", t.title), true);
+                    send_next(c);
                 }
                 Err(e) => {
-                    log::info!("a like waits for YouTube Music: {e:#}");
-                    c.hearts.attempt += 1;
-                    if e.to_string() == youtube::SESSION_ENDED {
-                        return; // kept until the next sign-in
+                    log::info!("a like waits: {e:#}");
+                    if super::actions::session_ended(c, &e.to_string()) {
+                        // Kept until the next sign-in; the other account's go on.
+                        c.hearts.held.push(place);
+                        return send_next(c);
                     }
+                    c.hearts.attempt += 1;
                     let wait = writes::backoff(c.hearts.attempt - 1);
-                    slint::Timer::single_shot(wait, || on(send_youtube));
+                    slint::Timer::single_shot(wait, || on(send_next));
                 }
             }
         },
@@ -391,16 +408,18 @@ pub(crate) fn send_youtube(c: &mut Ctx) {
 /// A definite no (not a busy server, a lost connection or an ended session): waiting won't help.
 fn refusal(e: &anyhow::Error) -> bool {
     let s = format!("{e:#}");
-    !youtube::offline(e) && s != youtube::SESSION_ENDED && !s.contains("answered 5") && !s.contains("answered 429") && !s.contains("no answer")
+    !youtube::offline(e) && ![youtube::SESSION_ENDED, scaccount::SESSION_ENDED].contains(&s.as_str()) && !s.contains("answered 5") && !s.contains("answered 429") && !s.contains("no answer")
 }
 
-fn youtube_waiting(c: &mut Ctx) {
-    let waiting: Vec<_> = c.hearts.youtube.iter().map(|(t, on)| (t.uri.clone(), *on)).collect();
-    c.likes.set_waiting(Place::YouTube, waiting);
+fn show_waiting(c: &mut Ctx) {
+    for p in [Place::YouTube, Place::SoundCloud] {
+        let waiting: Vec<_> = c.hearts.queue.iter().filter(|(t, _)| Place::account_of(&t.uri) == Some(p)).map(|(t, on)| (t.uri.clone(), *on)).collect();
+        c.likes.set_waiting(p, waiting);
+    }
 }
 
-fn youtube_answered(c: &mut Ctx) {
-    youtube_waiting(c);
+fn answered(c: &mut Ctx) {
+    show_waiting(c);
     c.refresh_rows();
     if let Some(no) = c.hearts.said.as_ref().map(|s| s.no) {
         say(c, no, false);
@@ -421,14 +440,13 @@ pub(crate) fn load(c: &mut Ctx) {
         for (a, b) in lib.like_twins().unwrap_or_default() {
             c.likes.pair(&a, &b);
         }
-        if c.svc.player.youtube.account().is_some() {
-            for k in lib.account_like_keys().unwrap_or_default() {
-                c.likes.heard(&k, true);
-            }
-            c.hearts.youtube = lib.like_queue().unwrap_or_default();
+        // (An account that isn't signed in has none: they went with it.)
+        for k in lib.account_like_keys().unwrap_or_default() {
+            c.likes.heard(&k, true);
         }
+        c.hearts.queue = lib.like_queue().unwrap_or_default();
     }
-    youtube_waiting(c);
+    show_waiting(c);
     if c.svc.spotify.has_refresh_token() {
         // (Off the UI thread: the stored list is a few thousand songs' JSON.)
         let sp = c.svc.spotify.clone();
@@ -446,36 +464,39 @@ pub(crate) fn load(c: &mut Ctx) {
         );
     }
     super::liked::link(c);
-    load_account(c);
-    send_youtube(c);
+    load_account(c, Place::YouTube);
+    load_account(c, Place::SoundCloud);
+    send_next(c);
 }
 
-/// The YouTube Music account's likes, when one is signed in, read again.
-pub(crate) fn load_account(c: &mut Ctx) {
+/// The likes of `place`'s account (YouTube Music's or SoundCloud's), when one is signed in,
+/// read again.
+pub(crate) fn load_account(c: &mut Ctx, place: Place) {
     let yt = c.svc.player.youtube.clone();
-    if yt.account().is_none() {
+    if !reachable(&yt, place) {
         return;
     }
     let lib = c.svc.library.clone();
     let presses = c.hearts.presses;
     c.spawn(
         async move {
-            let tracks = yt.liked().await?;
-            let keys: Vec<String> = tracks.iter().map(|t| t.uri.clone()).collect();
-            tokio::task::spawn_blocking(move || lib.lock().put_account_likes(&tracks)).await??;
+            let tracks = if place == Place::SoundCloud { soundcloud::liked(yt.http()).await? } else { yt.liked().await?.into_iter().map(|t| (t, 0)).collect() };
+            let keys: Vec<String> = tracks.iter().map(|(t, _)| t.uri.clone()).collect();
+            tokio::task::spawn_blocking(move || lib.lock().put_account_likes(place.prefix(), &tracks)).await??;
             anyhow::Ok(keys)
         },
         move |c, r| match r {
             // (A heart pressed while it was read may be missing in it: read again.)
-            Ok(_) if c.hearts.presses != presses => load_account(c),
+            Ok(_) if c.hearts.presses != presses => load_account(c, place),
             Ok(keys) => {
-                c.likes.account_read(Place::YouTube, &keys);
+                c.likes.account_read(place, &keys);
                 c.refresh_rows();
-                super::liked::account_read(c);
+                super::liked::account_read(c, place);
             }
             Err(e) => {
-                log::info!("YouTube Music likes: {e:#}");
-                super::liked::account_failed(c, &format!("{e:#}"));
+                log::info!("{}: {e:#}", place.name());
+                super::actions::session_ended(c, &e.to_string());
+                super::liked::account_failed(c, place, &format!("{e:#}"));
             }
         },
     );
@@ -485,11 +506,11 @@ pub(crate) fn load_account(c: &mut Ctx) {
 /// many changes that were.
 pub(crate) fn signed_out(c: &mut Ctx, place: Place) -> usize {
     let lost = c.likes.waiting_for(place);
-    if place == Place::YouTube {
-        c.hearts.youtube.clear();
+    if place != Place::Spotify {
+        c.hearts.queue.retain(|(t, _)| Place::account_of(&t.uri) != Some(place));
         c.hearts.attempt = 0;
         let lib = c.svc.library.clone();
-        c.svc.rt.spawn_blocking(move || lib.lock().forget_account_likes());
+        c.svc.rt.spawn_blocking(move || lib.lock().forget_account_likes(place.prefix()));
     }
     c.likes.forget_account(place);
     c.refresh_rows();
@@ -587,6 +608,7 @@ fn choose(c: &mut Ctx, song: Track, others: Vec<String>, at: Option<(f32, f32)>)
         return;
     }
     let h = ui.global::<UiHearts>();
+    h.set_card_count(card_places(signed(c), &song).count() as i32);
     h.set_card_title(ss(&song.title));
     h.set_card_artist(ss(song.artist_names()));
     c.hearts.card = Some(Card { song, others, looking: None, missing: vec![] });
@@ -601,6 +623,12 @@ fn choose(c: &mut Ctx, song: Track, others: Vec<String>, at: Option<(f32, f32)>)
     show_card(c);
 }
 
+/// The places a song's card lists: SoundCloud only for who uses it.
+fn card_places(signed: Places, song: &Track) -> impl Iterator<Item = Place> {
+    let sc = signed.has(Place::SoundCloud) || Place::account_of(song.target()) == Some(Place::SoundCloud);
+    Place::ALL.into_iter().filter(move |p| *p != Place::SoundCloud || sc)
+}
+
 /// The open card's places as they are now.
 pub(crate) fn show_card(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
@@ -608,8 +636,7 @@ pub(crate) fn show_card(c: &mut Ctx) {
     let signed = signed(c);
     let keys = c.likes.keys(card.song.target(), &card.others);
     let copies = c.likes.copies(card.song.target(), &card.others);
-    let places: Vec<HeartPlace> = Place::ALL
-        .into_iter()
+    let places: Vec<HeartPlace> = card_places(signed, &card.song)
         .map(|p| {
             let on = copies.iter().any(|(q, _)| *q == p);
             let there = keys.iter().find(|k| Place::account_of(k) == Some(p));
@@ -670,6 +697,10 @@ fn card_toggle(c: &mut Ctx, bit: i32) {
             if place == Place::YouTube {
                 return Ok(yt.find_song(&want).await?.filter(|f| likes::same_song(&want, f)));
             }
+            if place == Place::SoundCloud {
+                let q = format!("{} {}", want.artists.first().map_or("", |a| a.0.as_str()), want.title);
+                return Ok(soundcloud::search(yt.http(), &q).await?.tracks.into_iter().find(|f| likes::same_song(&want, f)));
+            }
             let q = format!("{} {}", want.title, want.artists.first().map_or("", |a| a.0.as_str()));
             anyhow::Ok(catalog::search(&sp, &q).await?.tracks.into_iter().find(|f| likes::same_song(&want, f)))
         },
@@ -692,7 +723,7 @@ fn card_toggle(c: &mut Ctx, bit: i32) {
                 }
                 Ok(None) => {
                     if !wanted {
-                        c.toast(format!("“{}” isn't in {}'s catalogue", song.title, if place == Place::Spotify { "Spotify" } else { "YouTube Music" }), true);
+                        c.toast(format!("“{}” isn't in {}'s catalogue", song.title, match place { Place::Spotify => "Spotify", Place::SoundCloud => "SoundCloud", _ => "YouTube Music" }), true);
                     }
                 }
                 Err(e) => c.error(e),
@@ -726,7 +757,7 @@ mod tests {
     fn only_a_definite_no_drops_a_like() {
         let e = |s: &str| anyhow::anyhow!(s.to_string());
         assert!(refusal(&e("YouTube Music answered 400 Bad Request")));
-        for s in ["YouTube Music answered 503 Service Unavailable", "YouTube Music answered 429 Too Many Requests", "Couldn't reach YouTube Music (timed out)", youtube::SESSION_ENDED] {
+        for s in ["YouTube Music answered 503 Service Unavailable", "YouTube Music answered 429 Too Many Requests", "Couldn't reach YouTube Music (timed out)", youtube::SESSION_ENDED, scaccount::SESSION_ENDED, "SoundCloud answered 503 Service Unavailable"] {
             assert!(!refusal(&e(s)), "{s}");
         }
     }

@@ -94,9 +94,9 @@ public final class WebPlayerHost {
         MAIN.post(() -> {
             try {
                 JSONObject c = new JSONObject(config);
-                boolean yt = "ytmusic".equals(c.optString("mode")) || c.optString("url").startsWith(GOOGLE);
+                boolean yt = "ytmusic".equals(c.optString("mode")) || c.optString("url").startsWith(GOOGLE) || c.optString("url").startsWith(SOUNDCLOUD);
                 // The one of the same kind goes (Spotify's player and its sign-in share a profile).
-                for (WebPlayerHost h : new ArrayList<>(HOSTS.values())) if ((h.ytmusic || h.google) == yt) h.close();
+                for (WebPlayerHost h : new ArrayList<>(HOSTS.values())) if ((h.ytmusic || h.google || h.soundcloud) == yt) h.close();
                 HOSTS.put(gen, new WebPlayerHost(activity, gen, bridge, c));
             } catch (Throwable t) {
                 HOSTS.remove(gen);
@@ -222,6 +222,12 @@ public final class WebPlayerHost {
      */
     private final boolean google;
     private static final String GOOGLE = "https://accounts.google.com/";
+    /**
+     * ... or SoundCloud's own page: it ends on an address of SoundCloud's with the answer to
+     * Liquify's question, which goes with the event; the address itself is never opened.
+     */
+    private final boolean soundcloud;
+    private static final String SOUNDCLOUD = "https://secure.soundcloud.com/web-auth?";
     private final String signinUrl;
     private final boolean noImages;
     private volatile boolean adblock;
@@ -267,7 +273,8 @@ public final class WebPlayerHost {
         this.ytmusic = "ytmusic".equals(c.optString("mode"));
         String url = c.optString("url", "");
         this.google = signin && url.startsWith(GOOGLE);
-        this.signinUrl = url.startsWith("https://accounts.spotify.com/") || google ? url : "";
+        this.soundcloud = signin && url.startsWith(SOUNDCLOUD);
+        this.signinUrl = url.startsWith("https://accounts.spotify.com/") || google || soundcloud ? url : "";
         this.hiddenOnly = signin && c.optBoolean("hidden");
         this.noImages = !signin && c.optBoolean("no_images");
         // The ad blocker: Spotify's requests here (shouldInterceptRequest); YouTube Music's
@@ -282,7 +289,7 @@ public final class WebPlayerHost {
         lp = new WindowManager.LayoutParams();
         lp.format = PixelFormat.TRANSLUCENT;
         lp.gravity = Gravity.TOP | Gravity.START;
-        lp.setTitle(google ? "Liquify · YouTube Music sign-in" : signin ? "Liquify · Spotify sign-in" : ytmusic ? "Liquify · YouTube Music" : "Liquify · Spotify player");
+        lp.setTitle(google ? "Liquify · YouTube Music sign-in" : soundcloud ? "Liquify · SoundCloud sign-in" : signin ? "Liquify · Spotify sign-in" : ytmusic ? "Liquify · YouTube Music" : "Liquify · Spotify player");
         // Liquify's own window's child: it comes and goes with Liquify and never decides the
         // system bars. Before Liquify's window is up (no token yet), a window of the app's.
         IBinder token = activity.getWindow().getDecorView().getWindowToken();
@@ -366,13 +373,13 @@ public final class WebPlayerHost {
         s.setBlockNetworkImage(noImages);
         // Chromium on Linux, as the desktop's player is: Spotify serves its desktop web
         // player (which the bridge knows), and the sign-in's browser is the player's.
-        // (Google's sign-in gets the phone's own, and its page for phones.)
-        if (google) {
+        // (Google's and SoundCloud's sign-in get the phone's own, and their page for phones.)
+        if (google || soundcloud) {
             s.setUseWideViewPort(true);
         } else {
             s.setUserAgentString(desktopAgent(s.getUserAgentString()));
         }
-        if (!google && WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+        if (!google && !soundcloud && WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
             UserAgentMetadata m = WebSettingsCompat.getUserAgentMetadata(s);
             List<UserAgentMetadata.BrandVersion> brands = new ArrayList<>();
             for (UserAgentMetadata.BrandVersion b : m.getBrandVersionList())
@@ -462,7 +469,7 @@ public final class WebPlayerHost {
         LinearLayout words = new LinearLayout(activity);
         words.setOrientation(LinearLayout.VERTICAL);
         TextView title = new TextView(activity);
-        title.setText(google ? "Sign in to YouTube Music" : "Sign in to Spotify");
+        title.setText(google ? "Sign in to YouTube Music" : soundcloud ? "Sign in to SoundCloud" : "Sign in to Spotify");
         title.setTextColor(0xFFFFFFFF);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         title.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
@@ -470,7 +477,7 @@ public final class WebPlayerHost {
         // Google refuses its sign-in inside apps (an anti-phishing rule); Spotify's email
         // sign-in (a code by email, or a password) works for every account, Google's too.
         TextView hint = new TextView(activity);
-        hint.setText(google ? "On Google's own page. Liquify keeps only the sign-in, not your password." : "Use your email: Google's sign-in doesn't work inside apps.");
+        hint.setText(google ? "On Google's own page. Liquify keeps only the sign-in, not your password." : soundcloud ? "Use your email there: Google's sign-in doesn't work inside apps." : "Use your email: Google's sign-in doesn't work inside apps.");
         hint.setTextColor(0xFFB3B3B3);
         hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         words.addView(hint);
@@ -612,7 +619,25 @@ public final class WebPlayerHost {
         MAIN.removeCallbacks(stalled);
         settling = false;
         setSigninVisible(false, true);
+        if (soundcloud) {
+            emit(obj("type", "sc_answer", "answer", to.getEncodedQuery()));
+            // One holder of the sign-in: Liquify.
+            for (String at : new String[] {"https://soundcloud.com", "https://secure.soundcloud.com", "https://api-auth.soundcloud.com"}) forgetCookies(at, ".soundcloud.com");
+            CookieManager.getInstance().flush();
+        }
         emit(obj("type", "signin", "state", "redirect", "answer", to == null ? null : to.getEncodedQuery()));
+    }
+
+    /** Every cookie a page at {@code at} gets, off {@code domain} and off its own host. */
+    private static void forgetCookies(String at, String domain) {
+        CookieManager cm = CookieManager.getInstance();
+        String line = cm.getCookie(at);
+        if (line == null) return;
+        for (String c : line.split(";")) {
+            String name = c.trim().split("=", 2)[0];
+            for (String where : new String[] {"; Domain=" + domain, ""})
+                cm.setCookie(at, name + "=; Max-Age=0; Path=/; Secure" + where);
+        }
     }
 
     /** Google's sign-in is through (YouTube Music's page is up, with the account's cookies). */
@@ -626,11 +651,7 @@ public final class WebPlayerHost {
         emit(obj("type", "yt_session", "cookie", line));
         // One holder of the session: Liquify. (YouTube Music's web player here, for songs its
         // catalogue doesn't hand out, stays signed out.)
-        for (String c : line.split(";")) {
-            String name = c.trim().split("=", 2)[0];
-            for (String where : new String[] {"; Domain=.youtube.com", ""})
-                cm.setCookie("https://music.youtube.com", name + "=; Max-Age=0; Path=/; Secure" + where);
-        }
+        forgetCookies("https://music.youtube.com", ".youtube.com");
         cm.flush();
     }
 
@@ -640,12 +661,14 @@ public final class WebPlayerHost {
         close();
     }
 
-    private static boolean isLoopbackRedirect(Uri u) {
+    /** Where a sign-in ends (never opened, see onSigninRedirect). */
+    private boolean isAnswer(Uri u) {
+        if (soundcloud) return "https".equals(u.getScheme()) && u.getHost() != null && u.getHost().matches("(m\\.)?soundcloud\\.com") && "/signin/callback".equals(u.getPath());
         return "http".equals(u.getScheme()) && "127.0.0.1".equals(u.getHost()) && u.getPort() == 8898 && "/login".equals(u.getPath());
     }
 
     private static final Pattern KEEP_INSIDE = Pattern.compile(
-            "^(.+\\.)?(spotify\\.com|scdn\\.co|spotifycdn\\.com|spotify\\.link|youtube\\.com|gstatic\\.com|googleusercontent\\.com|facebook\\.com|fbcdn\\.net|apple\\.com|icloud\\.com)$|^(.+\\.)?google\\.[a-z.]+$");
+            "^(.+\\.)?(spotify\\.com|scdn\\.co|spotifycdn\\.com|spotify\\.link|youtube\\.com|gstatic\\.com|googleusercontent\\.com|facebook\\.com|fbcdn\\.net|apple\\.com|icloud\\.com|soundcloud\\.com|sndcdn\\.com)$|^(.+\\.)?google\\.[a-z.]+$");
 
     // ------------------------------------------------------------------ commands
 
@@ -913,7 +936,7 @@ public final class WebPlayerHost {
         public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
             if (!r.isForMainFrame()) return false;
             Uri u = r.getUrl();
-            if (signin && isLoopbackRedirect(u)) {
+            if (signin && isAnswer(u)) {
                 onSigninRedirect(u);
                 return true;
             }
@@ -935,7 +958,7 @@ public final class WebPlayerHost {
             mainFrameFailed = false;
             if (!signin) return;
             if (retry != null) retry.setVisibility(View.GONE);
-            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
+            if (isAnswer(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             MAIN.removeCallbacks(settle);
             settling = false;
         }
@@ -944,7 +967,7 @@ public final class WebPlayerHost {
         public void onPageFinished(WebView v, String url) {
             emit(obj("type", "load", "ok", !mainFrameFailed));
             if (!signin) return;
-            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
+            if (isAnswer(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             handOver(url);
             if (mainFrameFailed) {   // an error page: the person should see it, and can retry
                 if (retry != null) retry.setVisibility(View.VISIBLE);
@@ -959,13 +982,13 @@ public final class WebPlayerHost {
         @Override
         public void doUpdateVisitedHistory(WebView v, String url, boolean isReload) {
             if (!signin) return;
-            if (isLoopbackRedirect(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
+            if (isAnswer(Uri.parse(url))) { onSigninRedirect(Uri.parse(url)); return; }
             if (settling) { MAIN.removeCallbacks(settle); MAIN.postDelayed(settle, 1200); }
         }
 
         @Override
         public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
-            if (r.isForMainFrame() && !(signin && isLoopbackRedirect(r.getUrl()))) mainFrameFailed = true;
+            if (r.isForMainFrame() && !(signin && isAnswer(r.getUrl()))) mainFrameFailed = true;
         }
 
         @Override

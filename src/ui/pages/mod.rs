@@ -12,7 +12,7 @@ use super::{Ctx, Page, ss, with};
 use crate::core::catalog;
 use crate::core::library::LocalTrack;
 use crate::core::model::{self, Art, Card, CardKind, Track};
-use crate::core::youtube;
+use crate::core::{scaccount, youtube};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 pub(crate) use detail::*;
 use home::*;
@@ -61,6 +61,7 @@ pub(crate) fn load(c: &mut Ctx, page: Page) {
         Page::Settings => {
             s.set_loading(false);
             super::actions::load_settings_into_ui_ctx(c);
+            super::actions::know_browser(c);
         }
         Page::Album(id) => album(c, id),
         Page::Playlist(id) => playlist(c, id),
@@ -214,6 +215,7 @@ pub(crate) fn set_error(c: &mut Ctx, msg: &str) {
     if !msg.is_empty() && error_kind(msg) == "offline" {
         super::net::lost(c);
     }
+    super::actions::session_ended(c, msg);
 }
 
 #[cfg(test)]

@@ -84,7 +84,7 @@ fn list_head(s: &State) -> Head {
 pub(super) fn me(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let (s, ic) = (ui.global::<State>(), icons(&ui));
-    let name = [s.get_user_name(), s.get_yt_name()].into_iter().find(|n| !n.is_empty());
+    let name = [s.get_user_name(), s.get_yt_name(), s.get_sc_name()].into_iter().find(|n| !n.is_empty());
     let nobody = name.is_none();
     let head = Head { title: name.map_or("Liquify".into(), |n| n.into()), sub: String::new(), image: s.get_has_user_avatar().then(|| s.get_user_avatar()) };
     let mut e = vec![
@@ -102,13 +102,7 @@ pub(super) fn me(c: &mut Ctx) {
 pub(super) fn source(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let (now, icon) = (ui.global::<State>().get_music_source(), icons(&ui).get_note());
-    // (A library is an account's: SoundCloud has none here, its songs are Spotify's Library's.)
-    let accounts = c.page == Page::Library;
-    let e = SOURCES
-        .iter()
-        .filter(|(id, _)| !accounts || *id != "soundcloud")
-        .map(|(id, name)| menu_choice(&format!("src:{id}"), name, icon.clone(), now == *id || (accounts && *id == "spotify" && now == "soundcloud")))
-        .collect();
+    let e = SOURCES.iter().map(|(id, name)| menu_choice(&format!("src:{id}"), name, icon.clone(), now == *id)).collect();
     show_menu(c, "Show music from".into(), e, 0.0, 0.0);
 }
 

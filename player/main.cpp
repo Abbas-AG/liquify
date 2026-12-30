@@ -192,7 +192,7 @@ static QString signinUrl() {
   static const QString u = [] {
     const QString v = qEnvironmentVariable("LIQUIFY_WEB_SIGNIN_URL");
     if (v.isEmpty()) return QString();
-    if (v.startsWith("https://accounts.spotify.com/") || v.startsWith("https://accounts.google.com/")) return v;
+    if (v.startsWith("https://accounts.spotify.com/") || v.startsWith("https://accounts.google.com/") || v.startsWith("https://secure.soundcloud.com/web-auth?")) return v;
     // Tests: a local stand-in for Spotify's accounts page.
     if (qEnvironmentVariableIsSet("LIQUIFY_WEB_TEST_URL") && v.startsWith("http://127.0.0.1:")) return v;
     fprintf(stderr, "refusing sign-in URL\n");
@@ -201,9 +201,15 @@ static QString signinUrl() {
   return u;
 }
 static bool signinMode() { return qEnvironmentVariableIsSet("LIQUIFY_WEB_SIGNIN_URL"); }
-// The sign-in is Google's, for YouTube Music (src/playback/ytlogin.rs): once it's through,
+// The sign-in is Google's, for YouTube Music (src/playback/signin.rs): once it's through,
 // the session's cookies go to Liquify, and nothing of it stays here.
 static bool googleSignin() { return signinUrl().startsWith("https://accounts.google.com/"); }
+// ... or SoundCloud's: its page ends on an address of SoundCloud's with the answer to Liquify's
+// question, which is taken from there; the address itself is never opened.
+static bool soundcloudSignin() { return signinUrl().startsWith("https://secure.soundcloud.com/"); }
+static bool isSoundcloudAnswer(const QUrl &u) {
+  return u.scheme() == "https" && (u.host() == "soundcloud.com" || u.host() == "m.soundcloud.com") && u.path() == "/signin/callback";
+}
 // LIQUIFY_WEB_YTMUSIC: YouTube Music's web player (player/ytm.js), for songs Spotify keeps
 // from the listener's country. Its own profile; nothing of it is blocked (its ads play).
 static bool ytMode() { return qEnvironmentVariableIsSet("LIQUIFY_WEB_YTMUSIC"); }
@@ -233,7 +239,7 @@ static QString startUrl() {
 // form posts (how sign-in flows move between these sites) are never blocked.
 static bool keepInside(const QUrl &url) {
   static const QRegularExpression re(
-      R"(^(.+\.)?(spotify\.com|scdn\.co|spotifycdn\.com|spotify\.link|youtube\.com|gstatic\.com|googleusercontent\.com|facebook\.com|fbcdn\.net|apple\.com|icloud\.com)$|^(.+\.)?google\.[a-z.]+$)");
+      R"(^(.+\.)?(spotify\.com|scdn\.co|spotifycdn\.com|spotify\.link|youtube\.com|gstatic\.com|googleusercontent\.com|facebook\.com|fbcdn\.net|apple\.com|icloud\.com|soundcloud\.com|sndcdn\.com)$|^(.+\.)?google\.[a-z.]+$)");
   return re.match(url.host()).hasMatch();
 }
 
@@ -264,6 +270,11 @@ protected:
     if (signinMode() && isLoopbackRedirect(url)) {
       if (g_onSigninRedirect) g_onSigninRedirect();
       return true;
+    }
+    if (soundcloudSignin() && isSoundcloudAnswer(url)) {
+      emitLine({{"type", "sc_answer"}, {"answer", url.query(QUrl::FullyEncoded)}});
+      if (g_onSigninRedirect) g_onSigninRedirect();
+      return false;
     }
     if (qEnvironmentVariableIsSet("LIQUIFY_WEB_TEST_URL") && url.host() == "127.0.0.1") return true;
     const QString scheme = url.scheme();
@@ -343,9 +354,10 @@ int main(int argc, char **argv) {
   // Persistent, Liquify-only profile: the web player's own login cookies live here.
   // (Named before Riffle became Liquify; the name is internal, and keeping it
   // keeps the profile's Spotify sign-in exactly as it was.)
-  // (Google's sign-in: a profile in memory only.)
-  auto *profile = googleSignin() ? new QWebEngineProfile(&app) : new QWebEngineProfile(ytMode() ? "liquify-ytmusic" : "riffle-spotify", &app);
-  if (!googleSignin()) {
+  // (Google's and SoundCloud's sign-in: a profile in memory only.)
+  const bool passing = googleSignin() || soundcloudSignin();
+  auto *profile = passing ? new QWebEngineProfile(&app) : new QWebEngineProfile(ytMode() ? "liquify-ytmusic" : "riffle-spotify", &app);
+  if (!passing) {
     profile->setPersistentStoragePath(dataDir);
     profile->setCachePath(cacheDir);
     profile->setPersistentCookiesPolicy(QWebEngineProfile::ForcePersistentCookies);
@@ -367,6 +379,38 @@ int main(int argc, char **argv) {
     profile->clientHints()->setAllClientHintsEnabled(false);
   }
   profile->setSpellCheckEnabled(false);
+
+  // LIQUIFY_WEB_IMPORT: Spotify's sign-in as the person's own browser has it (a line of JSON
+  // on stdin: name, value, domain, http_only, expires in seconds) into the player's profile, so
+  // one sign-in does for both. That's all such a run does.
+  if (qEnvironmentVariableIsSet("LIQUIFY_WEB_IMPORT")) {
+    QFile in;
+    if (!in.open(stdin, QIODevice::ReadOnly)) return 2;
+    int left = 0;
+    QObject::connect(profile->cookieStore(), &QWebEngineCookieStore::cookieAdded, &app, [&left](const QNetworkCookie &) {
+      if (--left == 0) QTimer::singleShot(300, qApp, &QCoreApplication::quit);
+    });
+    auto *blank = new QWebEnginePage(profile, profile);   // (the store works once a page is there)
+    blank->load(QUrl("about:blank"));
+    for (const QJsonValue &v : QJsonDocument::fromJson(in.readLine()).array()) {
+      const QJsonObject o = v.toObject();
+      const QString domain = o.value("domain").toString();
+      if (domain != ".spotify.com") continue;
+      QNetworkCookie c(o.value("name").toString().toUtf8(), o.value("value").toString().toUtf8());
+      c.setDomain(domain);
+      c.setPath("/");
+      c.setSecure(true);
+      c.setHttpOnly(o.value("http_only").toBool());
+      if (const qint64 t = o.value("expires").toInteger()) c.setExpirationDate(QDateTime::fromSecsSinceEpoch(t));
+      left++;
+      profile->cookieStore()->setCookie(c, QUrl("https://open.spotify.com/"));
+    }
+    const bool any = left > 0;
+    QTimer::singleShot(any ? 8000 : 0, &app, &QCoreApplication::quit);
+    app.exec();
+    delete profile;   // (written to disk with it)
+    return any && left <= 0 ? 0 : 1;
+  }
 
   g_adblock = new AdBlock();
   g_adblock->on = qEnvironmentVariable("LIQUIFY_ADBLOCK") == "1" && !signinMode() && !ytMode();
@@ -396,7 +440,7 @@ int main(int argc, char **argv) {
 
   Window win;
   g_mainWindow = &win;
-  win.setWindowTitle(googleSignin() ? "Sign in to YouTube Music · Liquify" : signinMode() ? "Sign in to Spotify · Liquify" : ytMode() ? "Liquify · YouTube Music" : "Liquify · Spotify");
+  win.setWindowTitle(googleSignin() ? "Sign in to YouTube Music · Liquify" : soundcloudSignin() ? "Sign in to SoundCloud · Liquify" : signinMode() ? "Sign in to Spotify · Liquify" : ytMode() ? "Liquify · YouTube Music" : "Liquify · Spotify");
   win.setWindowIcon(QIcon::fromTheme(appId));
   if (signinMode()) win.resize(500, 840); else win.resize(1000, 760);
   auto *view = new QWebEngineView(&win);

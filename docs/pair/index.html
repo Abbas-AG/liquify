@@ -37,7 +37,7 @@
   <div class="flake">❄️</div>
   <h1>Liquify Frozen</h1>
   <div id="ready" hidden>
-    <p>Sign Liquify on this phone in with your computer's Spotify account. No password.</p>
+    <p>Sign Liquify on this phone in with the accounts on your computer. No password.</p>
     <a class="go" id="go" href="#">Open Liquify</a>
     <p class="small">Nothing on this page is saved or sent anywhere: the sign-in goes straight to Liquify on this phone.</p>
   </div>
@@ -51,7 +51,7 @@
     var s = location.hash.slice(1);
     // The sign-in is not left in the address bar or the history.
     try { history.replaceState(null, "", location.pathname); } catch (e) {}
-    if (/^[A-Za-z0-9_-]{20,2000}$/.test(s)) {
+    if (/^[A-Za-z0-9_-]{20,2900}$/.test(s)) {
       var fallback = encodeURIComponent("https://github.com/Abbas-AG/liquify/releases");
       document.getElementById("go").href = "intent://pair?s=" + s +
         "#Intent;scheme=liquify;package=io.github.abbas_ag.liquify;S.browser_fallback_url=" + fallback + ";end";

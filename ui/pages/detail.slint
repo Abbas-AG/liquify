@@ -181,10 +181,10 @@ export component DetailPage inherits Rectangle {
             if i == 1 && root.tabs > 0: GlassTabs {
                 x: Page.side;
                 y: 6px;
-                width: min(parent.width - 2 * Page.side, 470px);
+                width: min(parent.width - 2 * Page.side, 580px);
                 item-min: 60px;
-                labels: ["All", "Spotify", State.width-class == 0 ? "YouTube" : "YouTube Music", State.width-class == 0 ? "Device" : "This device"];
-                values: ["all", "spotify", "youtube", "device"];
+                labels: ["All", "Spotify", State.width-class == 0 ? "YouTube" : "YouTube Music", "SoundCloud", State.width-class == 0 ? "Device" : "This device"];
+                values: ["all", "spotify", "youtube", "soundcloud", "device"];
                 current: State.d-liked;
                 picked(v) => { State.set-liked-tab(v); }
             }

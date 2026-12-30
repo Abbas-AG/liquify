@@ -34,12 +34,12 @@ process · `ytmusic.rs` YouTube Music's web player · `elsewhere.rs` other place
 video is this song, `audio.rs` addresses and downloads, `stream.rs` files still downloading and who gets
 the network first, `kept.rs` downloads the user keeps, `parse.rs` JSON) · `soundcloud.rs` · `native.rs`
 Spotify browsing over its client protocol · `spotify_api.rs` login and Web API · `catalog.rs` typed
-Spotify pages · `library.rs` local music, history (SQLite) · `config.rs` settings · `model.rs` `Track`,
+Spotify pages · `browsers.rs`, `ytaccount.rs`, `scaccount.rs` accounts · `library.rs` local music, history (SQLite) · `config.rs` settings · `model.rs` `Track`,
 `Card`, `Art` · `art.rs` covers · `likes.rs`, `writes.rs` · `jam.rs` · `recommend.rs` · `wrapped.rs`.
 
 **src/ui/** `mod.rs` `Ctx` (all interface state) and helpers · `startup.rs` builds the window · `lists.rs` song
 and card models · `artwork.rs` covers in lists · `navigate.rs` · `pages/` one file per page · `actions/`
-the callbacks: `play.rs`, `menus.rs`, `settings.rs`, `signin.rs`, `pairing.rs`, `window.rs`, `sleep.rs` ·
+the callbacks: `play.rs`, `menus.rs`, `settings.rs`, `signin.rs`, `accounts.rs`, `pairing.rs`, `window.rs`, `sleep.rs` ·
 `nowplaying.rs` keeps the interface in step with `NowPlaying` · `interaction.rs` intents: a button shows
 what was asked until the engine confirms · `covers.rs` the cover strip · `phone.rs` · `jam.rs` · `hearts.rs`,
 `liked.rs` · `themes.rs` · `jobs.rs` downloads · `test_hooks.rs` · `ui_tests.rs`.
@@ -64,8 +64,11 @@ what was asked until the engine confirms · `covers.rs` the cover strip · `phon
 
 ## Other subjects
 
-- **Sign-ins**: `src/ui/actions/signin.rs` (all), Spotify `core/spotify_api.rs`, YouTube Music
-  `playback/ytlogin.rs` + `core/ytaccount.rs`, phone by QR `actions/pairing.rs` + `core/pairing.rs`.
+- **Sign-ins**: Spotify `actions/signin.rs` + `core/spotify_api.rs`. YouTube Music and SoundCloud
+  `actions/accounts.rs` (steps, words) → `playback/signin.rs` (browser's session or a window) →
+  `core/browsers.rs` (reads ONE service's cookies from the default browser), kept by `core/ytaccount.rs`
+  and `core/scaccount.rs`. Rows `ui/pages/accounts.slint`. Phone by QR `actions/pairing.rs` + `core/pairing.rs`.
+  Never rotate Google's cookies or use the browser's SoundCloud refresh token: that signs the person out there.
 - **Queue**: own songs `playback/queue.rs`; Spotify's lists `Inner::list` / `web_list`; panel `ui/panels.slint`.
 - **Shuffle**: `Queue` keeps the list, suggested songs and the radio apart (`Origin`); what's mixed in is a
   `Mix`, kept in the settings (`shuffle_mix`): `Player::set_mix`, `suggested`, `mixes` in `playback/order.rs`,

@@ -75,8 +75,11 @@ Chrome's DevTools. Never publish one.
   class) holds the media notification in the foreground, so Android keeps Liquify playing in
   the background; a partial wake lock is held while it plays.
 
-- **Signing in**: on Spotify's page in a window of Liquify's (`WebPlayerHost`, mode
-  `signin`), or with the code a signed-in Liquify shows on a computer (`core/pairing.rs`).
+- **Signing in**: Spotify on its page in the phone's browser. Android freezes an app behind
+  another one, and the answer comes to a port of Liquify's, so `SignInService` (a short foreground
+  service, 3 minutes) keeps it awake until then. YouTube Music and SoundCloud sign in in a window
+  of Liquify's (`WebPlayerHost`). Or all three with the code a signed-in Liquify shows on a
+  computer (`core/pairing.rs`).
   `ScanActivity` reads it with the camera (ZXing, fetched by `android/fetch-zxing.sh`) and
   hands it to `PairActivity`, where a link from the phone's own camera app arrives too.
 - **Spotify's player** is its web player in an Android WebView (Widevine), driven by the same

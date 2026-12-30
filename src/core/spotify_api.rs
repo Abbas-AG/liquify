@@ -179,10 +179,10 @@ const UNREACHABLE: &str = "Can't reach Spotify";
 /// long after they expire.
 const MAX_STALE: Duration = Duration::from_secs(30 * 24 * 3600);
 
-/// Development/testing override of a Spotify endpoint (e.g. a local mock
+/// Development/testing override of a service's address (e.g. a local mock
 /// server). Only loopback addresses are accepted, so it can never send a
 /// token anywhere off this machine.
-fn loopback_override(var: &str) -> Option<String> {
+pub(super) fn loopback_override(var: &str) -> Option<String> {
     let v = std::env::var(var).ok()?;
     let u = url::Url::parse(&v).ok()?;
     if !matches!(u.host_str(), Some("127.0.0.1") | Some("localhost") | Some("[::1]")) {

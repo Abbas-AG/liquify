@@ -7,6 +7,7 @@ import { Icon, Artwork, ActionButton, RoundIcon, Shimmer, SkeletonRows, EmptySta
 import { Hearts } from "hearts.slint";
 import { Jam, JamChip } from "jam.slint";
 import { ChristmasLights, ConnectButton, PhoneSignIn, MonthBars } from "pages.slint";
+import { AccountEmpty } from "pages/accounts.slint";
 
 // ================================================================== A phone's pages
 // Three places (Home, Search, Library) and the lists they open. Everything lies flat on the
@@ -593,7 +594,7 @@ export component PhoneHome inherits Rectangle {
                 Text {
                     text: State.login-stage == "browser" ? "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done."
                         : State.login-stage == "window" ? "Sign in on Spotify's page with your email there: Google's sign-in doesn't work inside apps."
-                        : "Your playlists and likes, here. Sign in with your Spotify email, or scan the code Liquify shows on your computer (Settings, Account, Set up your phone): no password needed.";
+                        : "Your playlists and likes, here. Spotify's page opens in your browser: signed in there already, it takes one tap. Or scan the code Liquify shows on your computer (Settings, Account, Set up your phone).";
                     font-size: 14.5px;
                     color: Theme.text-2;
                     wrap: word-wrap;
@@ -842,8 +843,9 @@ component FindLine inherits Rectangle {
 // Playlists, albums and artists of the account that's on, the downloads and the files on this
 // phone: one place, five lists.
 export component PhoneLibrary inherits Rectangle {
-    property <bool> youtube: State.music-source == "youtube";
-    property <bool> signed-in: root.youtube ? State.yt-signed-in : State.logged-in;
+    // (YouTube Music's or SoundCloud's.)
+    property <bool> other: State.music-source != "spotify";
+    property <bool> signed-in: State.music-source == "youtube" ? State.yt-signed-in : root.other ? State.sc-signed-in : State.logged-in;
     property <string> tab: State.page == "local" ? "local" : State.page == "downloads" ? "downloads" : State.library-tab;
     // (It keeps its place while another page is over it.)
     property <string> shown;
@@ -871,7 +873,7 @@ export component PhoneLibrary inherits Rectangle {
     }
     Chips {
         y: State.safe-top + 62px;
-        lead: root.own ? (root.youtube ? "YouTube Music" : "Spotify") : "";
+        lead: root.own ? (State.music-source == "youtube" ? "YouTube Music" : root.other ? "SoundCloud" : "Spotify") : "";
         lead-picked => { State.source-menu(); }
         labels: ["Playlists", "Albums", "Artists", "Downloads", "On this phone"];
         values: ["playlists", "albums", "artists", "downloads", "local"];
@@ -895,22 +897,15 @@ export component PhoneLibrary inherits Rectangle {
         y: State.safe-top + (root.shown == "local" ? 154px : 108px);
         height: parent.height - self.y;
         clip: true;
-        if root.own && root.youtube && !State.yt-signed-in && !State.loading && State.grid-cards.length == 0: EmptyState {
-            height: parent.height - State.dock;
-            icon: Icons.library;
-            title: "Your YouTube Music library";
-            text: "Sign in with Google to see your playlists, albums and artists.";
-            action: State.yt-signing-in ? "Continue on Google's page" : "Sign in with Google";
-            act => { State.yt-login(); }
-        }
-        if root.own && !root.youtube && !State.logged-in && State.grid-cards.length == 0: EmptyState {
+        if root.own && root.other && !root.signed-in && !State.loading && State.grid-cards.length == 0: AccountEmpty { height: parent.height - State.dock; id: State.music-source; }
+        if root.own && !root.other && !State.logged-in && State.grid-cards.length == 0: EmptyState {
             height: parent.height - State.dock;
             icon: Icons.library;
             title: "Your Spotify library";
             text: "Sign in to see your playlists, albums and artists.";
             PhoneSignIn { padding-top: 8px; }
         }
-        if root.own && !State.loading && State.grid-cards.length == 0 && State.error-kind != "" && (root.signed-in || root.youtube): PhProblem { height: parent.height - State.dock; }
+        if root.own && !State.loading && State.grid-cards.length == 0 && State.error-kind != "" && root.signed-in: PhProblem { height: parent.height - State.dock; }
         if root.own && root.signed-in && !State.loading && State.grid-cards.length == 0 && State.error-kind == "" && State.grid-empty != "": EmptyState { height: parent.height - State.dock; icon: Icons.library; title: "Nothing here yet"; text: State.grid-empty; }
         if root.shown == "local" && State.grid-empty != "" && State.grid-cards.length == 0 && State.grid-rows.length == 0: EmptyState {
             height: parent.height - State.dock;
@@ -955,9 +950,15 @@ export component PhoneLibrary inherits Rectangle {
                 padding-left: Phone.side;
                 padding-right: Phone.side;
                 spacing: 14px;
-                if root.guest: Text { text: root.youtube ? "Sign in with Google and your YouTube Music playlists, albums and artists are here too." : "Sign in to Spotify and your playlists, albums and artists are here too."; font-size: 14.5px; color: Theme.text-2; wrap: word-wrap; }
-                if root.guest && root.youtube: HorizontalLayout { alignment: start; ActionButton { height: 42px; text: State.yt-signing-in ? "Continue on Google's page" : "Sign in with Google"; primary: true; enabled: !State.yt-signing-in; clicked => { State.yt-login(); } } }
-                if root.guest && !root.youtube: PhoneSignIn { }
+                if root.guest: Text { text: root.other ? "Sign in to " + (State.music-source == "youtube" ? "YouTube Music" : "SoundCloud") + " and your playlists, albums and artists are here too. The code from Liquify on your computer brings every account signed in there." : "Sign in to Spotify and your playlists, albums and artists are here too."; font-size: 14.5px; color: Theme.text-2; wrap: word-wrap; }
+                if root.guest && root.other: HorizontalLayout {
+                    alignment: start;
+                    spacing: 10px;
+                    property <string> stage: State.music-source == "youtube" ? State.yt-stage : State.sc-stage;
+                    ActionButton { height: 42px; text: parent.stage == "" ? "Sign in" : "Signing in…"; primary: true; enabled: parent.stage == ""; clicked => { State.account-login(State.music-source); } }
+                    ActionButton { height: 42px; text: "Scan code"; clicked => { State.scan-code(); } }
+                }
+                if root.guest && !root.other: PhoneSignIn { }
             }
         }
         HeadShade { solid: 0px; scrolled: -fl.content-y; }
@@ -1088,8 +1089,8 @@ export component PhoneDetail inherits Rectangle {
             if State.d-liked != "": VerticalLayout {
                 padding-bottom: 10px;
                 Chips {
-                    labels: ["All", "Spotify", "YouTube Music", "This phone"];
-                    values: ["all", "spotify", "youtube", "device"];
+                    labels: ["All", "Spotify", "YouTube Music", "SoundCloud", "This phone"];
+                    values: ["all", "spotify", "youtube", "soundcloud", "device"];
                     current: State.d-liked;
                     picked(v) => { State.set-liked-tab(v); }
                 }

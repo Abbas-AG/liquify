@@ -45,9 +45,9 @@ pub(super) fn pair_set(c: &Ctx, stage: &str, error: &str) {
     }
 }
 
-/// Settings → Account → Set up your phone: this computer's Spotify session (its
-/// player's sign-in) in a QR code the phone's camera opens (see core/pairing.rs). Shown
-/// for a short while only: the code is the sign-in.
+/// Settings → Account → Set up your phone: this computer's sign-ins in a QR code the
+/// phone's camera opens (see core/pairing.rs). Shown for a short while only: the code is
+/// the sign-in.
 pub(super) fn pair_phone(c: &mut Ctx) {
     pair_close(c);
     if let Some(ui) = c.ui() {
@@ -56,11 +56,23 @@ pub(super) fn pair_phone(c: &mut Ctx) {
         s.set_pair_seconds(crate::core::pairing::SHOWN_FOR.as_secs() as i32);
     }
     pair_set(c, "making", "");
-    let engine = c.svc.player.engine.clone();
+    let (engine, yt, spotify) = (c.svc.player.engine.clone(), c.svc.player.youtube.clone(), c.svc.spotify.has_refresh_token());
     c.spawn(
         async move {
-            let cookies = engine.export_session().await?;
-            crate::core::pairing::code_text(&cookies)
+            // One that can't be handed over doesn't keep the others back.
+            let spotify = if spotify { engine.export_session().await } else { Ok(Default::default()) };
+            let soundcloud = crate::core::scaccount::for_phone(yt.http()).await;
+            let missed = spotify.as_ref().err().or(soundcloud.as_ref().err()).map(|e| format!("{e:#}"));
+            let accounts = crate::core::pairing::Accounts { spotify: spotify.unwrap_or_default(), youtube: yt.session(), soundcloud: soundcloud.unwrap_or_default() };
+            match (crate::core::pairing::code_text(&accounts), missed) {
+                (Err(_), Some(why)) => anyhow::bail!(why),
+                (text, why) => {
+                    if let Some(why) = why {
+                        log::warn!("set up your phone: not every account is in the code: {why}");
+                    }
+                    text
+                }
+            }
         },
         |c, r: anyhow::Result<String>| {
             let still_open = c.ui().is_some_and(|ui| ui.global::<State>().get_pair_open());
@@ -115,12 +127,12 @@ pub(super) fn pair_close(c: &mut Ctx) {
     }
 }
 
-/// The phone side: Liquify was opened by the computer's code (`liquify://pair?s=…`). The
-/// session it carries goes to Spotify's player here, and Liquify signs in with it the
-/// quiet way (no window, no password).
+/// The phone side: Liquify was opened by the computer's code (`liquify://pair?s=…`), and
+/// signs in to the accounts it carries. Spotify's goes to its player here, and Liquify signs
+/// in with it the quiet way (no window, no password).
 #[cfg(target_os = "android")]
 pub(crate) fn pair_from_link(c: &mut Ctx, link: String) {
-    let cookies = match crate::core::pairing::decode_link(&link) {
+    let carried = match crate::core::pairing::decode_link(&link) {
         Ok(v) => v,
         Err(e) => {
             log::warn!("sign in with your computer: {e:#}");
@@ -128,9 +140,13 @@ pub(crate) fn pair_from_link(c: &mut Ctx, link: String) {
             return;
         }
     };
+    accounts_from_code(c, carried.youtube, carried.soundcloud);
+    if carried.spotify.is_null() {
+        return;
+    }
     c.toast("Signing in with your computer. If Spotify asks, tap Continue.", false);
     c.spawn(
-        async move { tokio::task::spawn_blocking(move || crate::android_web::import_session(&cookies)).await? },
+        async move { tokio::task::spawn_blocking(move || crate::android_web::import_session(&carried.spotify)).await? },
         |c, r: anyhow::Result<()>| match r {
             Ok(()) => {
                 // Spotify's player is signed in now. Liquify's own authorisation follows on

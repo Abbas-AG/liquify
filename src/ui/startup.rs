@@ -163,6 +163,10 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         }
         c.navigate(Page::Home, false);
         pages::refresh_me(c);
+        #[cfg(target_os = "android")]
+        if crate::android_web::was_signing_in() && !c.svc.spotify.has_refresh_token() {
+            c.toast_link("Android closed Liquify while you were signing in. Your browser knows you now, so it takes one more tap.", "Sign in", crate::ui::SPOTIFY_SIGNIN.to_string());
+        }
         // Signed out by Spotify (not by the person: their sign-out clears
         // the saved session), e.g. while Liquify was closed: sign in again
         // quietly. Never in tests, which run on their own profiles.

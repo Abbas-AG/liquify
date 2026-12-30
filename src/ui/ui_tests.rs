@@ -609,9 +609,9 @@ fn the_youtube_music_button_fits_what_it_says_after_signing_in() {
         // (Spotify's own Sign out is above it.)
         let button = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).filter(visible).map(|e| rect(&e)).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap_or_else(|| panic!("no {label} button"));
         button("Sign in");
-        s.set_yt_signing_in(true);
+        s.set_yt_stage("window".into());
         settle();
-        s.set_yt_signing_in(false);
+        s.set_yt_stage("".into());
         s.set_yt_signed_in(true);
         s.set_yt_name("AG".into());
         settle();

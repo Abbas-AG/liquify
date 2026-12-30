@@ -37,7 +37,11 @@ pub(crate) fn library(c: &mut Ctx) {
     let signed_out = not_logged_in(c);
     let sp = c.svc.spotify.clone();
     let t2 = tab.clone();
-    let from_youtube = youtube_source(c);
+    // (YouTube Music's or SoundCloud's, else Spotify's.)
+    let (other, from_soundcloud) = (streamed_source(c), soundcloud_source(c));
+    if other {
+        crate::ui::actions::know_browser(c);
+    }
     let ytm = c.svc.player.youtube.clone();
     // (A phone's Library is all there is; the desktop has them under Local Music.)
     let here = (tab == "playlists" && s.get_phone()).then(|| c.svc.library.clone());
@@ -50,7 +54,13 @@ pub(crate) fn library(c: &mut Ctx) {
                 mine.iter_mut().for_each(|p| p.subtitle.push_str(" · on this phone"));
                 yt.extend(mine);
             }
-            if from_youtube {
+            if from_soundcloud {
+                if scaccount::current().is_some() {
+                    yt.extend(crate::core::soundcloud::library(ytm.http(), &t2).await?);
+                }
+                return Ok((yt, vec![]));
+            }
+            if other {
                 if ytm.account().is_some() {
                     // (Its Liked Music is a tab of Liked Songs.)
                     yt.extend(ytm.library(&t2).await?.into_iter().filter(|c| c.uri != youtube::LIKED_MUSIC));
@@ -75,7 +85,7 @@ pub(crate) fn library(c: &mut Ctx) {
             let s = ui.global::<State>();
             // Another tab was picked meanwhile: its own answer fills the page.
             if s.get_library_tab().as_str() != tab {
-                if tab == "playlists" && !from_youtube && let Ok((_, pl)) = r {
+                if tab == "playlists" && !other && let Ok((_, pl)) = r {
                     c.my_playlists = pl;
                 }
                 return;
@@ -83,7 +93,7 @@ pub(crate) fn library(c: &mut Ctx) {
             s.set_loading(false);
             match r {
                 Ok((cards, pl)) => {
-                    if tab == "playlists" && !from_youtube {
+                    if tab == "playlists" && !other {
                         c.my_playlists = pl;
                     }
                     set_error(c, "");

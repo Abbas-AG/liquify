@@ -8,6 +8,7 @@ import { Skin, Part, Face } from "../looks.slint";
 import { ToolbarButton, GlassTabs, GlassSwitch, GlassScrollEdges, GlassSlider } from "../glass.slint";
 import { ActionButton, PhoneBar } from "../components.slint";
 import { Page, PageHeader } from "common.slint";
+import { SpotifyRow, AccountRow } from "accounts.slint";
 import { SettingRow, Group, Stepper, Picker, EqCurve, ThemePicker, SettingsSection, SectionLink } from "settings-parts.slint";
 
 export component SettingsPage inherits Rectangle {
@@ -17,6 +18,8 @@ export component SettingsPage inherits Rectangle {
     property <string> section: root.listing ? "" : State.settings-section;
     property <string> fixed: Skin.now.name + (Skin.now.appearance == 1 ? " is always dark. " : " is always light. ") + "Your choice is back with a theme that has both.";
     property <bool> portable: State.windows && !State.update-can-install;
+    // There's an account to hand to a phone.
+    property <bool> pairs: !State.phone && ((State.logged-in && !State.windows) || State.yt-signed-in || State.sc-signed-in);
     pure function section-title(v: string) -> string {
         if v == "account" { return "Account"; }
         if v == "playback" { return "Playback"; }
@@ -41,7 +44,7 @@ export component SettingsPage inherits Rectangle {
             alignment: start;
             if !State.phone: PageHeader { title: "Settings"; }
             if root.listing: Group {
-                SectionLink { icon: Icons.artist; title: "Account"; value: "account"; detail: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in to Spotify") : "Not signed in"; }
+                SectionLink { icon: Icons.artist; title: "Account"; value: "account"; detail: State.logged-in || State.yt-signed-in || State.sc-signed-in ? (State.logged-in ? "Spotify" : "") + (State.logged-in && State.yt-signed-in ? ", " : "") + (State.yt-signed-in ? "YouTube Music" : "") + ((State.logged-in || State.yt-signed-in) && State.sc-signed-in ? ", " : "") + (State.sc-signed-in ? "SoundCloud" : "") : "Not signed in"; }
                 SectionLink { icon: Icons.play; title: "Playback"; value: "playback"; detail: State.s-youtube-all ? "Everything from YouTube Music" : "YouTube Music for everything, quality, loudness"; }
                 SectionLink { icon: Icons.volume; title: "Sound"; value: "sound"; detail: State.fx-enabled ? "Effects on · " + State.fx-preset-label : "Bass boost, equaliser, stereo width"; }
                 SectionLink { icon: Icons.library; title: "Library"; value: "library"; detail: "Music folders, importing"; }
@@ -62,80 +65,52 @@ export component SettingsPage inherits Rectangle {
 
             if root.section == "account": SettingsSection {
                 Group {
-                    SettingRow {
-                        title: State.logged-in ? (State.user-name != "" ? State.user-name : "Signed in") : "Spotify";
-                        picture: State.user-avatar;
-                        has-picture: State.logged-in && State.has-user-avatar;
-                        detail: State.logged-in
-                            ? (State.phone && State.player-needs-login
-                                ? (State.plan != "" ? "Spotify " + State.plan + " · " : "") + "Sign in once more on Spotify's page, so Spotify's player can play your music here."
-                                : State.plan != "" ? "Spotify " + State.plan + " · " + State.engine-state : State.engine-state)
-                            : State.phone
-                            ? "Sign in here with your Spotify email (Google's sign-in doesn't work inside apps), or scan the code from Liquify on your computer: Settings → Account → Set up your phone."
-                            : State.windows
-                            ? "Sign in on Spotify's page in your browser: Liquify carries on by itself when you're done. No developer account or setup."
-                            : "One sign-in with your Spotify account, on Spotify's page in Liquify's window: that's all Liquify and its player need. No developer account or setup.";
-                        if State.logged-in && !State.phone: ActionButton { text: "Re-check plan"; clicked => { State.recheck-plan(); } }
-                        // A phone signs in once, on Spotify's page inside Liquify: that also
-                        // signs in Spotify's player, the one step still missing here.
-                        if State.logged-in && State.phone && State.player-needs-login: ActionButton {
-                            text: State.logging-in ? State.login-label : "Sign in";
-                            primary: true;
-                            clicked => { State.login-player(); }
-                        }
-                        ActionButton {
-                            text: State.logged-in ? "Sign out" : State.logging-in ? State.login-label : "Sign in";
-                            primary: !State.logged-in;
-                            danger: State.logged-in;
-                            has-icon: State.logged-in;
-                            icon: Icons.logout;
-                            clicked => { if State.logged-in { State.logout(); } else { State.login(); } }
-                        }
-                        if State.phone && !State.logged-in: ActionButton {
-                            text: "Scan code";
-                            enabled: !State.logging-in || State.login-stage == "silent";
-                            clicked => { State.scan-code(); }
-                        }
+                    SpotifyRow { }
+                    AccountRow {
+                        id: "youtube";
+                        of: "YouTube Music";
+                        brings: "Your playlists, albums, artists, likes and Home." + (State.yt-signed-in ? " What you play isn't added to your YouTube history." : "");
+                        signed-in: State.yt-signed-in;
+                        ended: State.yt-ended;
+                        who: State.yt-name;
+                        stage: State.yt-stage;
                     }
-                    SettingRow {
-                        title: State.yt-signed-in ? "YouTube Music · " + (State.yt-name != "" ? State.yt-name : "signed in") : "YouTube Music";
-                        detail: State.yt-signed-in
-                            ? "Your playlists, albums and artists are in Library, Home is yours, and hearts go to your Liked Music. What you play isn't added to your YouTube history."
-                            : "Sign in with Google to have your YouTube Music playlists, albums, artists, likes and Home here. Optional: everything plays without it.";
-                        last: State.windows || (!(State.logged-in && !State.phone) && !State.free-plan);
-                        // (Two buttons, not one that changes its words: on the phone it kept the
-                        // width of "Sign in" and cut "Sign out" off.)
-                        if State.yt-signed-in: ActionButton {
-                            text: "Sign out";
-                            danger: true;
-                            has-icon: true;
-                            icon: Icons.logout;
-                            clicked => { State.yt-logout(); }
-                        }
-                        if !State.yt-signed-in: ActionButton {
-                            text: State.yt-signing-in ? "Continue on Google's page" : "Sign in";
-                            primary: true;
-                            enabled: !State.yt-signing-in;
-                            clicked => { State.yt-login(); }
-                        }
+                    AccountRow {
+                        id: "soundcloud";
+                        of: "SoundCloud";
+                        brings: "Your likes, playlists, albums and the artists you follow." + (State.sc-signed-in ? " Hearts on SoundCloud's songs go to your likes there." : "");
+                        signed-in: State.sc-signed-in;
+                        ended: State.sc-ended;
+                        who: State.sc-name;
+                        stage: State.sc-stage;
+                        last: !root.pairs && !State.phone;
                     }
-                    if State.logged-in && !State.phone && !State.windows: SettingRow {
+                    if root.pairs: SettingRow {
                         title: "Set up your phone";
-                        detail: "Liquify on your phone signs in with this account: tap Scan the code on your computer there. No password, no Wi-Fi setup, and Google accounts work too.";
-                        ActionButton { text: "Show code"; has-icon: true; icon: Icons.sparkle; clicked => { State.pair-phone(); } }
+                        detail: "Liquify on your phone signs in with the accounts above: tap Scan the code there. No passwords, no Wi-Fi setup.";
+                        last: true;
+                        ActionButton { text: "Show code"; has-icon: true; icon: Icons.phone; clicked => { State.pair-phone(); } }
                     }
-                    if State.free-plan && !State.windows && !State.phone && (State.plan != "Premium" || State.player-needs-login): SettingRow {
+                    if State.phone: SettingRow {
+                        title: "Sign in with your computer";
+                        detail: "Liquify there shows a code: Settings → Account → Set up your phone. It brings the accounts signed in there, without a password.";
+                        last: true;
+                        ActionButton { text: "Scan code"; enabled: !State.logging-in || State.login-stage == "silent"; clicked => { State.scan-code(); } }
+                    }
+                }
+                if State.free-plan && !State.windows: Group {
+                    if !State.phone && (State.plan != "Premium" || State.player-needs-login): SettingRow {
                         title: State.plan == "Premium" ? "Spotify's player" : "Spotify Free playback";
                         detail: State.plan == "Premium" ? "Spotify's own player, hidden inside Liquify, plays your Spotify music and needs you to sign in once more." : "Built in: Spotify's own player runs hidden inside Liquify while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle.";
                         ActionButton { text: State.logging-in ? State.login-label : "Sign in to the player"; clicked => { State.login-player(); } }
                     }
                     // Ads only reach a Free account.
-                    if State.free-plan && !State.windows && State.plan != "Premium": SettingRow {
+                    if State.plan != "Premium": SettingRow {
                         title: "Block ads";
                         detail: "Blocks ad requests in Spotify's player; an ad that still gets through is muted and skipped. Song plays are still reported to Spotify, so artists are paid. Against Spotify's terms of use.";
                         GlassSwitch { label: "Block ads"; checked: State.s-block-ads; toggled(v) => { State.set-toggle("block-ads", v); } }
                     }
-                    if State.free-plan && !State.windows: SettingRow {
+                    SettingRow {
                         title: "Stop Spotify's player when idle";
                         detail: "Gives its memory (about 500 MB) back after this long without playback. Play then picks up where you were in a few seconds (0 = never).";
                         last: true;
@@ -383,9 +358,9 @@ export component SettingsPage inherits Rectangle {
                 Group {
                     SettingRow {
                         title: "New hearts go to";
-                        detail: Hearts.rule == "device" ? "Every like stays on this device. Your Spotify and YouTube Music accounts don't change."
-                            : Hearts.rule == "both" ? "Spotify songs go to Spotify Liked Songs, YouTube Music songs to YouTube Music likes, and a copy of each stays on this device."
-                            : "Spotify songs go to Spotify Liked Songs, YouTube Music songs to YouTube Music likes, your own files to this device. Signed out, this device keeps them.";
+                        detail: Hearts.rule == "device" ? "Every like stays on this device. Your accounts don't change."
+                            : Hearts.rule == "both" ? "Each song's like goes to the account it comes from (Spotify, YouTube Music, SoundCloud), and a copy of it stays on this device."
+                            : "Each song's like goes to the account it comes from (Spotify, YouTube Music, SoundCloud), your own files' to this device. Signed out, this device keeps them.";
                         last: true;
                         GlassTabs {
                             width: State.phone ? min(330px, root.width - 2 * Page.side - 36px) : 330px;

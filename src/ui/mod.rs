@@ -385,7 +385,9 @@ impl Ctx {
         // In the log too: a toast is gone in seconds, and Save log is how a
         // problem reaches someone.
         log::warn!("{e}");
-        self.toast(e.to_string(), true);
+        if !actions::session_ended(self, &e.to_string()) {
+            self.toast(e.to_string(), true);
+        }
     }
 
     /// The window went to the tray (a phone: Liquify isn't in front anymore): covers kept for pages not on screen

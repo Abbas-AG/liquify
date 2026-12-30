@@ -528,6 +528,30 @@ impl Engine {
         Ok(rx)
     }
 
+    /// Someone just signed in to Spotify in their browser: Spotify's own player gets that
+    /// sign-in from there too, as soon as the browser has written it. Whether it's signed in.
+    #[cfg(not(target_os = "android"))]
+    pub async fn share_browser(self) -> bool {
+        if web_profile_has_session() {
+            return true;
+        }
+        if !super::webplayer::AVAILABLE {
+            return false;
+        }
+        let Some(cookies) = super::signin::spotify_session().await else { return false };
+        let _profile = self.profile.clone().lock_owned().await;
+        match super::webplayer::import(&config::data_dir().join("webplayer"), &config::cache_dir().join("webplayer"), &cookies).await {
+            Ok(()) => {
+                log::info!("Spotify's player is signed in as the browser is");
+                true
+            }
+            Err(e) => {
+                log::warn!("Spotify's player didn't get the browser's sign-in: {e:#}");
+                false
+            }
+        }
+    }
+
     /// Bring the sign-in window forward (a second click on Sign in).
     pub fn show_signin(&self) -> bool {
         let w = self.inner.lock().signin.clone();
