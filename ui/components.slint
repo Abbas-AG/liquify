@@ -818,7 +818,7 @@ export component TrackRow inherits Rectangle {
             // Add to a playlist: the song's playlist picker, right under the button. (Rows
             // that already offer "Add" to the list on screen don't need a second one.)
             if !root.add-button && root.show-album: ToolbarButton {
-                label: "Add " + root.data.title + " to a playlist";
+                label: "Add " + root.data.title + (State.in-jam ? " to the Jam" : " to a playlist");
                 y: (parent.height - self.height) / 2;
                 size: Motion.touch ? 40px : 32px;
                 icon-size: Motion.touch ? 18px : 16px;

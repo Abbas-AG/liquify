@@ -9,6 +9,7 @@ impl Player {
     }
 
     pub async fn play(&self) -> Result<()> {
+        self.inner.lock().paused_at = None;
         match self.source() {
             Source::Local if self.inner.lock().np.restored || self.gone() => {
                 // The song shown since the start: it goes on where it stopped.

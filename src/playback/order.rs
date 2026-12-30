@@ -270,6 +270,23 @@ impl Player {
         Ok(())
     }
 
+    /// Someone paused it: nothing was started or played since.
+    pub fn held(&self) -> bool {
+        let g = self.inner.lock();
+        g.paused_at.is_some_and(|p| g.last_load.max(g.started_at).is_none_or(|s| s < p))
+    }
+
+    /// For a Jam's guest: `next` comes after the song playing, whatever did before.
+    pub fn follow_with(&self, next: Vec<Track>) {
+        let first = {
+            let mut g = self.inner.lock();
+            g.queue.follow_with(next);
+            g.queue.peek_next().cloned()
+        };
+        self.set_next_own(first.as_ref());
+        self.notice(Notice::QueueChanged);
+    }
+
     /// Whether "Play next" can be offered: Liquify's own queue plays, and can play `t`.
     pub fn can_play_next(&self, t: &Track) -> bool {
         self.now().queue_source() == Source::Local && (self.own(t) || youtube::is_downloaded(&t.uri))

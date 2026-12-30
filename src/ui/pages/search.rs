@@ -237,7 +237,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
 
 /// What Spotify finds. When it's busy, away or just slow: whoever answers first, it or YouTube
 /// Music (asked only then).
-pub(super) async fn first_found<T>(spotify: impl Future<Output = anyhow::Result<T>>, tube: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
+pub(crate) async fn first_found<T>(spotify: impl Future<Output = anyhow::Result<T>>, tube: impl Future<Output = anyhow::Result<T>>) -> anyhow::Result<T> {
     use futures_util::future::{Either, select};
     const PATIENCE: std::time::Duration = std::time::Duration::from_millis(900);
     let (mut spotify, tube) = (std::pin::pin!(spotify), std::pin::pin!(tube));

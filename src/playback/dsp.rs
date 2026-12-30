@@ -357,10 +357,10 @@ pub fn speed() -> f32 {
 
 static PACE: AtomicU32 = AtomicU32::new(0x3f80_0000); // 1.0
 
-/// A Jam's guest catching up: songs Liquify decodes itself go this much faster or slower
-/// (within 1 %: heard as nothing). 1 is off.
+/// A Jam's guest beside the host: songs Liquify decodes itself go this much faster or slower
+/// (within 1 % to catch up: heard as nothing; more when the host's are slowed). 1 is off.
 pub fn set_pace(p: f32) {
-    PACE.store(p.clamp(0.99, 1.01).to_bits(), Ordering::Relaxed);
+    PACE.store(p.clamp(0.4, 2.5).to_bits(), Ordering::Relaxed);
 }
 
 pub fn effects() -> EffectsSettings {

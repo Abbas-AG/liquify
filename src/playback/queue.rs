@@ -288,6 +288,13 @@ impl Queue {
         self.order.extend(from..self.items.len());
     }
 
+    /// Only `next` comes after the song playing.
+    pub fn follow_with(&mut self, next: Vec<Track>) {
+        let Some(t) = self.current().cloned() else { return };
+        self.up_next.clear();
+        self.set(std::iter::once(t).chain(next).collect(), 0);
+    }
+
     pub fn add_next(&mut self, t: Track) {
         self.up_next.push(t);
     }
@@ -550,6 +557,17 @@ mod tests {
     }
     fn title(t: Option<&Track>) -> String {
         t.map(|t| t.title.clone()).unwrap_or_else(|| "-".into())
+    }
+
+    #[test]
+    fn a_jams_guest_goes_on_to_the_hosts_songs_only() {
+        let extra = |s: &str| Track { title: s.into(), ..Default::default() };
+        let mut q = Queue::default();
+        q.set(tracks(4), 2);
+        q.add_next(extra("mine"));
+        q.follow_with(vec![extra("a"), extra("b")]);
+        assert_eq!(title(q.current()), "t2");
+        assert_eq!(q.upcoming(9).iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["a", "b"]);
     }
 
     #[test]

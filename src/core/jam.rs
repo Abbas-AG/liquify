@@ -33,18 +33,48 @@ pub struct Playing {
     pub at: i64,
     pub playing: bool,
     pub next: Vec<Track>,
-    /// Guests may add songs; guests may pause and skip.
+    /// Guests may add songs (since 0.9 always); guests may pause and skip.
     pub can_add: bool,
     pub can_control: bool,
     /// Who added `track`, then each of `next` (empty: the host's own list).
     pub by: Vec<String>,
+    /// Only the host's device plays; the others add songs to it. (From here on since 0.9: an
+    /// older Liquify neither sends nor reads these.)
+    pub speaker: bool,
+    /// How fast the host's player goes (slowed + reverb). 0: as the song is.
+    pub rate: f32,
+    /// What became of the songs guests asked for lately.
+    pub answers: Vec<Answer>,
+}
+
+/// The host's answer to a guest's song.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Answer {
+    /// The guest's id.
+    pub to: String,
+    /// The song's [`name`].
+    pub song: String,
+    /// Why it couldn't be added. Empty: it was.
+    pub why: String,
 }
 
 impl Playing {
     /// Where the song is at `now` (the relay's clock).
     pub fn pos_at(&self, now: i64) -> u64 {
-        let p = if self.playing { self.pos + (now - self.at).max(0) as u64 } else { self.pos };
+        let p = if self.playing { self.pos + ((now - self.at).max(0) as f64 * self.speed()) as u64 } else { self.pos };
         self.track.as_ref().filter(|t| t.duration_ms > 0).map_or(p, |t| p.min(t.duration_ms))
+    }
+    pub fn speed(&self) -> f64 {
+        if (0.4..=2.5).contains(&self.rate) { self.rate as f64 } else { 1.0 }
+    }
+    /// The state `s` says nothing new: the same but for the place in the song, which slipped
+    /// by at most a few ms, or a little more so soon after the last word (`since`, ms). A
+    /// player that tells its place roughly had the relay take the host for a flood.
+    pub fn says(&self, s: &Playing, since: u64) -> bool {
+        let same = Playing { pos: s.pos, at: s.at, ..self.clone() } == *s;
+        let slip = (s.pos_at(s.at) as i64 - self.pos_at(s.at) as i64).abs();
+        same && since < 15_000 && (slip < 15 || (slip < 250 && since < 2000))
     }
 }
 
@@ -68,6 +98,21 @@ pub struct Person {
     pub listening: bool,
     /// Their account's picture (an address), if it has one.
     pub pic: String,
+}
+
+/// What each is called here: the second of the same name is "Sam 2" for everyone (their ids
+/// say which is the second).
+pub fn names(people: &[Person]) -> Vec<String> {
+    let before = |p: &Person| people.iter().filter(|o| o.name == p.name && o.id < p.id).count();
+    people.iter().map(|p| match before(p) { 0 => p.name.clone(), n => format!("{} {}", p.name, n + 1) }).collect()
+}
+
+/// This soon after the song changed, a skip was meant for the one before.
+pub const SAME_SKIP: std::time::Duration = std::time::Duration::from_millis(1500);
+/// `from` skips `since` the song changed by `by` (nobody: it ended, or the host did it): two
+/// who press Next together skip one song, one who presses it twice skips two.
+pub fn same_skip(since: std::time::Duration, by: &str, from: &str) -> bool {
+    since < SAME_SKIP && by != from
 }
 
 /// A picture's address, if it's one of Spotify's, Google's or SoundCloud's: an address of someone's own
@@ -120,8 +165,6 @@ pub enum Step {
     Seek(u64),
     Play,
     Pause,
-    /// The guest plays something else of their own: they step out.
-    Astray,
 }
 
 // How far apart (ms) two rooms may be. A jump is heard, and a player going up to 1 % faster
@@ -140,11 +183,21 @@ const LANDS: (i64, i64) = (700, 1500);
 const SETTLE: i64 = 6000;
 /// What's apart is made up for over this long (never faster than 1 %: a sixth of a semitone).
 const GLIDE: f64 = 4000.0;
+/// So many starts of one song, then it's one that can't play here.
+const STARTS: u32 = 2;
+/// The next song may be on this early here: the longest crossfade, and some.
+const EARLY: u64 = 15_000;
 
 /// Keeps one guest beside the host.
 #[derive(Debug, Default)]
 pub struct Follower {
     loaded: Option<String>,
+    /// What this player calls that song, when its service has another name for it, and what
+    /// played before it.
+    alias: Option<String>,
+    before: String,
+    /// How often it was started. Past [`STARTS`]: it can't play here, the next one may.
+    starts: u32,
     jumped: i64,
     /// How late this player starts after a jump: the next one aims that much ahead.
     lead: i64,
@@ -167,7 +220,10 @@ pub struct Own {
     pub song: String,
     /// What's heard (ms).
     pub pos: i64,
+    pub duration: u64,
     pub playing: bool,
+    /// Someone paused it (it didn't stop by itself).
+    pub held: bool,
     pub buffering: bool,
     pub can_seek: bool,
     /// The speed can be changed a little.
@@ -203,16 +259,26 @@ impl Follower {
             }
             // (This player went on to it by itself: no need to start it again.)
             let there = ours && own.playing && own.song == k;
-            self.loaded = Some(k);
+            (self.loaded, self.alias, self.before, self.starts) = (Some(k), None, own.song.clone(), 1);
             self.waiting = false;
-            self.started(now);
+            self.begins(now);
             return if there { Step::Nothing } else { Step::Load };
         }
-        if own.playing && !own.buffering && own.song != k && now - self.jumped > SETTLE {
-            // Over here a moment sooner, or something the guest picked.
-            return if host.next.first().is_some_and(|n| name_of(n) == own.song) || t.duration_ms.saturating_sub(host.pos_at(now)) < 5000 { Step::Nothing } else { Step::Astray };
+        if self.cant() {
+            return if own.playing { Step::Pause } else { Step::Nothing };
         }
-        if own.buffering || (!own.playing && now - self.jumped < SETTLE) {
+        let since = now - self.jumped;
+        let left = t.duration_ms.saturating_sub(host.pos_at(now));
+        let next = host.next.first().is_some_and(|n| name_of(n) == own.song);
+        // What came on after a start here is that song, under the name it has here.
+        if own.playing && !next && since < SETTLE && own.song != k && own.song != self.before && own.duration.abs_diff(t.duration_ms) < 5000 {
+            self.alias = Some(own.song.clone());
+        }
+        if own.playing && !own.buffering && since > SETTLE && !self.on(host, own) {
+            // Over here a moment sooner, or this player went on without the host.
+            return if left < if next { EARLY } else { 5000 } { Step::Nothing } else { self.again(now) };
+        }
+        if own.buffering || (!own.playing && since < SETTLE) {
             return Step::Nothing;
         }
         if !host.playing {
@@ -224,17 +290,22 @@ impl Follower {
             return Step::Nothing;
         }
         if !own.playing {
-            if !std::mem::take(&mut self.waiting) {
+            if std::mem::take(&mut self.waiting) {
+                self.begins(now);
+                return Step::Play;
+            }
+            if own.held {
                 self.paused = true;
                 return Step::Nothing;
             }
-            self.started(now);
-            return Step::Play;
+            return self.again(now); // it stopped by itself
         }
         self.waiting = false;
+        if since > 20_000 {
+            self.starts = 1; // (it plays)
+        }
         let late = want as i64 - own.pos;
         let of = |(glides, jumps): (i64, i64)| if own.can_glide { glides } else { jumps };
-        let since = now - self.jumped;
         if since < of(LANDS) {
             return Step::Nothing;
         }
@@ -262,8 +333,38 @@ impl Follower {
         Step::Nothing
     }
 
+    /// This player has the host's song.
+    pub fn on(&self, host: &Playing, own: &Own) -> bool {
+        host.track.as_ref().is_some_and(|t| name_of(t) == own.song) || self.alias.as_ref() == Some(&own.song)
+    }
+
+    /// It started something here.
+    pub fn started(&self) -> bool {
+        self.loaded.is_some()
+    }
+
+    /// The guest paused here: the Jam goes on without them until they press play.
+    pub fn paused(&self) -> bool {
+        self.paused
+    }
+
+    /// The host's song can't play here; the next one may.
+    pub fn cant(&self) -> bool {
+        self.starts > STARTS
+    }
+    pub fn give_up(&mut self) {
+        self.starts = STARTS + 1;
+    }
+
+    /// Once more, or this one is given up.
+    fn again(&mut self, now: i64) -> Step {
+        self.starts += 1;
+        self.begins(now);
+        if self.cant() { Step::Pause } else { Step::Load }
+    }
+
     /// Something starts here now: it may jump again to land beside the host.
-    fn started(&mut self, now: i64) {
+    fn begins(&mut self, now: i64) {
         (self.jumped, self.tries, self.late) = (now, 0, None);
     }
 }
@@ -334,8 +435,8 @@ mod tests {
         assert_eq!(f.step(&host(47_000, 26_000, true), &own(47_000, false), 26_000), Step::Play);
         let n = Playing { track: Some(Track { title: "B".into(), ..song("spotify:track:b") }), ..host(0, 30_000, true) };
         assert_eq!(f.step(&n, &own(50_000, true), 30_100), Step::Load);
-        // B again and again here is fine; A, picked by the guest, is stepping out.
-        assert_eq!(f.step(&n, &own(9000, true), 39_000), Step::Astray);
+        // Another song came on here by itself: back to the host's.
+        assert_eq!(f.step(&n, &own(9000, true), 39_000), Step::Load);
     }
 
     /// A player as real ones are: 180 ms from mixed to heard, 90 ms late after a jump, a
@@ -378,11 +479,12 @@ mod tests {
     #[test]
     fn a_guests_own_pause_stays() {
         let mut f = Follower::default();
-        let on = |pos, playing| Own { song: name("A", ""), pos, playing, can_seek: true, ..Default::default() };
+        let on = |pos, playing| Own { song: name("A", ""), pos, playing, held: !playing, can_seek: true, ..Default::default() };
         let h = host(0, 0, true);
         assert_eq!(f.step(&h, &Own::default(), 0), Step::Load);
         assert_eq!(f.step(&h, &on(10_000, true), 10_000), Step::Nothing);
         assert_eq!(f.step(&h, &on(10_000, false), 11_000), Step::Nothing);
+        assert!(f.paused());
         let b = Playing { track: Some(Track { title: "B".into(), ..song("spotify:track:b") }), ..host(0, 20_000, true) };
         assert_eq!(f.step(&b, &on(10_000, false), 21_000), Step::Nothing);
         assert_eq!(f.step(&b, &on(10_000, true), 22_000), Step::Load);
@@ -405,5 +507,101 @@ mod tests {
         assert_eq!(f.step(&host(5000, 0, false), &Own::default(), 10), Step::Nothing);
         // What the guest plays of their own before the first song goes on.
         assert_eq!(f.step(&Playing::default(), &Own { playing: true, ..Own::default() }, 10), Step::Nothing);
+    }
+
+    /// A song that stops here, or never starts, is tried once more, then left out; the next
+    /// one brings the guest back in. (Once, one such song ended the Jam for them.)
+    #[test]
+    fn a_song_that_cant_play_here_costs_one_song() {
+        let mut f = Follower::default();
+        let h = host(0, 0, true);
+        let none = Own { song: name("A", ""), can_seek: true, ..Default::default() };
+        assert_eq!(f.step(&h, &Own::default(), 0), Step::Load);
+        assert_eq!(f.step(&h, &none, 3000), Step::Nothing);
+        assert_eq!(f.step(&h, &none, 7000), Step::Load);
+        assert_eq!(f.step(&h, &none, 14_000), Step::Pause);
+        assert!(f.cant() && !f.paused());
+        assert_eq!(f.step(&h, &none, 40_000), Step::Nothing);
+        // (Its own player went on to another song meanwhile: silence, not that one.)
+        assert_eq!(f.step(&h, &Own { song: name("C", ""), playing: true, ..none.clone() }, 41_000), Step::Pause);
+        let b = Playing { track: Some(Track { title: "B".into(), ..song("spotify:track:b") }), ..host(0, 50_000, true) };
+        assert_eq!(f.step(&b, &none, 50_100), Step::Load);
+        assert!(!f.cant());
+    }
+
+    /// The host plays the same song again; this player went on to the next.
+    #[test]
+    fn a_repeated_song_is_played_again_here() {
+        let mut f = Follower::default();
+        let b = Track { title: "B".into(), ..song("spotify:track:b") };
+        let h = Playing { next: vec![b], ..host(0, 0, true) };
+        assert_eq!(f.step(&h, &Own::default(), 0), Step::Load);
+        let on_b = Own { song: name("B", ""), pos: 300, duration: 200_000, playing: true, can_seek: true, ..Default::default() };
+        assert_eq!(f.step(&h, &on_b, 190_000), Step::Nothing); // a crossfade
+        for round in 1..4i64 {
+            let again = Playing { at: round * 200_000, ..h.clone() };
+            assert_eq!(f.step(&again, &on_b, round * 200_000 + 100), Step::Load, "round {round}");
+            let on_a = Own { song: name("A", ""), pos: 30_000, ..on_b.clone() };
+            assert_eq!(f.step(&again, &on_a, round * 200_000 + 30_000), Step::Nothing);
+        }
+    }
+
+    /// Spotify names artists in the account's language.
+    #[test]
+    fn the_same_song_under_another_name_is_followed() {
+        let mut f = Follower::default();
+        let h = host(0, 0, true);
+        let own = |song: &str, pos| Own { song: song.into(), pos, duration: 200_400, playing: true, can_seek: true, ..Default::default() };
+        assert_eq!(f.step(&h, &own("before", 90_000), 0), Step::Load);
+        assert_eq!(f.step(&h, &own("before", 91_000), 1000), Step::Nothing);
+        assert_eq!(f.step(&h, &own("the same, elsewhere", 2000), 2000), Step::Nothing);
+        assert_eq!(f.step(&h, &own("the same, elsewhere", 60_000), 60_000), Step::Nothing);
+        assert!(f.on(&h, &own("the same, elsewhere", 0)));
+        assert_eq!(f.step(&h, &own("before", 1000), 70_000), Step::Load);
+    }
+
+    #[test]
+    fn a_state_is_said_when_theres_something_new() {
+        let a = Playing { rate: 1.0, ..host(10_000, 0, true) };
+        let later = |pos, at| Playing { pos, at, ..a.clone() };
+        assert!(a.says(&later(15_000, 5000), 5000));
+        assert!(a.says(&later(15_100, 5000), 1000), "a rough place, a second after the last word");
+        assert!(!a.says(&later(15_100, 5000), 2500));
+        assert!(!a.says(&later(25_000, 5000), 500), "a jump");
+        assert!(!a.says(&later(25_000, 15_000), 15_000), "now and then all the same");
+        assert!(!a.says(&Playing { playing: false, ..later(15_000, 5000) }, 100));
+        // Slowed down, 5 s are 4 s of the song.
+        let slow = Playing { rate: 0.8, ..a.clone() };
+        assert!(slow.says(&Playing { pos: 14_000, at: 5000, ..slow.clone() }, 5000));
+    }
+
+    #[test]
+    fn two_who_skip_together_skip_one_song() {
+        let ms = std::time::Duration::from_millis;
+        assert!(same_skip(ms(300), "a", "b") && same_skip(ms(300), "", "b"));
+        assert!(!same_skip(ms(300), "a", "a") && !same_skip(ms(3000), "a", "b"));
+    }
+
+    #[test]
+    fn two_of_the_same_name_are_told_apart_alike_for_everyone() {
+        let p = |id: &str, name: &str| Person { id: id.into(), name: name.into(), ..Default::default() };
+        assert_eq!(names(&[p("b", "Sam"), p("c", "Ali"), p("a", "Sam")]), ["Sam 2", "Ali", "Sam"]);
+        assert_eq!(names(&[p("a", "Sam"), p("b", "Sam"), p("c", "Ali")]), ["Sam", "Sam 2", "Ali"]);
+    }
+
+    /// What 0.8 sends and reads: an older Liquify in the same Jam goes on working.
+    #[test]
+    fn an_older_liquify_understands_and_is_understood() {
+        let old = r#"{"track":{"uri":"spotify:track:a","title":"A"},"pos":5,"at":7,"playing":true,"next":[],"can_add":false,"can_control":true,"by":["Sam"]}"#;
+        let p: Playing = serde_json::from_str(old).unwrap();
+        assert!(!p.can_add && p.can_control && !p.speaker && p.answers.is_empty() && p.speed() == 1.0);
+        assert_eq!(p.pos_at(1007), 1005);
+        let v = serde_json::to_value(Playing { can_add: true, ..p }).unwrap();
+        for k in ["track", "pos", "at", "playing", "next", "can_add", "can_control", "by"] {
+            assert!(!v[k].is_null(), "{k}");
+        }
+        assert_eq!(serde_json::to_value(Ask::Next).unwrap(), "next");
+        assert_eq!(serde_json::to_value(Ask::Seek(5)).unwrap(), serde_json::json!({"seek": 5}));
+        assert!(serde_json::to_value(Ask::Add(Box::new(song("")))).unwrap()["add"]["title"] == "A");
     }
 }

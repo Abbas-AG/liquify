@@ -15,6 +15,13 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **All your accounts on your phone with one code**: Settings → Account → Set up your phone hands over Spotify, YouTube Music and SoundCloud.
 - **Signing in to Spotify on a phone** opens the phone's own browser, and Android no longer puts Liquify to sleep while you're there. "Copy link" opens the page in any other browser.
 - **Settings shows the three accounts in one place**: who is signed in, Sign in and Sign out.
+- **Jam, made simple.** One screen shows who's here, what plays and what's next, with **Add songs** always at the bottom: it searches right there. Anywhere else in Liquify, the + beside a song or "Add to Jam" in its menu does the same, and every song shows who added it.
+- **Adding a song always answers.** It says when the song is in, or why it can't be. It used to do nothing if you were on Search already, the song's menu opened beneath the Jam's panel, and a song the host's player couldn't take was dropped without a word to you. Songs now join across services: one from Spotify, YouTube Music, SoundCloud or your own files is found where the host listens.
+- **People's pictures are there**, from Spotify or YouTube Music, also after the window was hidden and for someone who opened Liquify with the invitation. Without one you're your first letter in a colour of your own. Two people with the same name are told apart.
+- **The host has two switches**: whether everyone hears the music on their own device or only the host's plays, and whether guests may pause and skip. Anyone may add songs.
+- **Listening alone again is one button: Leave.** As a guest, pausing pauses only you, unless the host lets guests control the music; playing a list of your own says that you're in a Jam, with a button to leave.
+- **A Jam holds together better.** One song that can't play on your side no longer drops you out for good, two people who press Next together skip one song, a lost connection is tried again for as long as the Jam waits (5 minutes), and media keys and headsets ask the Jam like the buttons do. When the host closes Liquify the Jam ends for everyone, and says so.
+- **A host with slowed songs** has guests who hear them just as slow.
 
 ## Frozen 0.8.0 (beta) — The phone, made anew
 

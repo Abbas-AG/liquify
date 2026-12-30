@@ -8,7 +8,11 @@ pub(super) fn wire_menus(s: &State) {
     s.on_add_row_to_playlist(|list, i, x, y| {
         on(move |c| {
             let i = i.max(0) as usize;
-            let account = c.rows(&list).and_then(|(r, _)| r.get(i)).is_some_and(|t| in_account(c, t));
+            let song = c.rows(&list).and_then(|(r, _)| r.get(i)).cloned();
+            if song.as_ref().is_some_and(|t| crate::ui::jam::add(c, t)) {
+                return;
+            }
+            let account = song.is_some_and(|t| in_account(c, &t));
             add_to_playlist_picker(c, &list, i, account, x, y);
         })
     });
@@ -124,13 +128,15 @@ pub(crate) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
     if list == "np-current" {
         // It's playing already.
     } else if list != "queue" {
-        if !phone {
+        // (In someone else's Jam a song is added, not played.)
+        let guest = crate::ui::jam::guest();
+        if !phone && !guest {
             e.push(menu_entry("play", "Play", ic.get_play(), false));
         }
-        if c.svc.player.can_play_next(&t) {
+        if !guest && c.svc.player.can_play_next(&t) {
             e.push(menu_entry("next", "Play next", ic.get_next(), false));
         }
-        e.push(menu_entry("queue", "Add to queue", ic.get_queue(), false));
+        e.push(menu_entry("queue", if crate::ui::jam::on_now() { "Add to Jam" } else { "Add to queue" }, ic.get_queue(), false));
     } else if c.np.own_queue {
         if idx > 0 {
             e.push(menu_entry("next", "Play next", ic.get_next(), false));
@@ -615,6 +621,9 @@ pub(super) fn playlists_imported(c: &mut Ctx, r: anyhow::Result<Vec<crate::core:
 
 /// Local files to play now (opened with Liquify), as one list.
 pub(super) fn open_files(c: &mut Ctx, files: Vec<String>) {
+    if crate::ui::jam::taken(c) {
+        return;
+    }
     let (lib, p) = (c.svc.library.clone(), c.svc.player.clone());
     c.spawn(
         async move {

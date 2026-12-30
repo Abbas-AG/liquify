@@ -73,7 +73,12 @@ what was asked until the engine confirms · `covers.rs` the cover strip · `phon
 - **Shuffle**: `Queue` keeps the list, suggested songs and the radio apart (`Origin`); what's mixed in is a
   `Mix`, kept in the settings (`shuffle_mix`): `Player::set_mix`, `suggested`, `mixes` in `playback/order.rs`,
   the menu in `actions/play.rs`. The radio after a list: `radio_after` in `own.rs`, setting `keep_playing`.
-- **Jam**: `core/jam.rs` (protocol), `src/ui/jam.rs`, `ui/jam.slint`, `relay/worker.js`.
+- **Jam**: `core/jam.rs` (what's sent, `Follower` keeps a guest beside the host), `src/ui/jam.rs`,
+  `ui/jam.slint`, `relay/worker.js`. The host's Liquify decides everything; the relay passes `state` on
+  whole, so a new field in `Playing` needs no relay change (older versions ignore it, and must keep
+  working: test with a released build). A guest's own play, skip or list goes through `jam::control` /
+  `jam::taken`; every way to add a song through `jam::add`, answered in `Playing::answers`.
+  `LIQUIFY_JAM_RELAY` points at a local relay (`npx wrangler dev`, then `relay/test.mjs`).
 - **Hearts**: `core/likes.rs`, `src/ui/hearts.rs`, `src/ui/liked.rs`, `ui/hearts.slint`.
 - **Phone shell** (`State.phone`): `ui/phone.slint`, `ui/phone-pages.slint`, `src/ui/phone.rs`,
   `src/android.rs`; Java in `packaging/android/java`. Tablets use the desktop shell.
