@@ -42,12 +42,12 @@ assert.equal((await g.want("pong")).c, c);
 h.say({ t: "state", state: { pos: 7 } });
 assert.equal((await g.want("state")).state.pos, 7);
 // Pictures only from the accounts' own places; and the host can show someone out.
-const pic = "https://i.scdn.co/image/ab6775700000ee85";
-const q = await join({ id: "q", name: "Q", pic }), z = await join({ id: "z", name: "Z", pic: "https://evil.example/a.png" });
-const seen = (await h.want("people", (m) => m.people.length === 4)).people;
-assert.equal(seen.find((p) => p.id === "q").pic, pic); assert.equal(seen.find((p) => p.id === "z").pic, "");
+const pic = "https://i.scdn.co/image/ab6775700000ee85", cloud = "https://i1.sndcdn.com/avatars-000012345678-abcdef-t500x500.jpg";
+const q = await join({ id: "q", name: "Q", pic }), z = await join({ id: "z", name: "Z", pic: "https://evil.example/a.png" }), y = await join({ id: "y", name: "Y", pic: cloud });
+const seen = (await h.want("people", (m) => m.people.length === 5)).people;
+assert.equal(seen.find((p) => p.id === "q").pic, pic); assert.equal(seen.find((p) => p.id === "z").pic, ""); assert.equal(seen.find((p) => p.id === "y").pic, cloud);
 q.say({ t: "remove", id: "z" }); h.say({ t: "remove", id: "h" });
-h.say({ t: "remove", id: "q" }); await q.want("removed"); z.close();
+h.say({ t: "remove", id: "q" }); await q.want("removed"); z.close(); y.close();
 await h.want("people", (m) => m.people.length === 2);
 // The host drops and is back: the Jam goes on.
 h.close(); await g.want("people", (m) => m.people.length === 1);
