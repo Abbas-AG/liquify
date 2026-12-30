@@ -69,7 +69,7 @@ export component Sidebar inherits Rectangle {
     // item tops, measured from the layout below
     property <length> top: 66px;
     // (Lower in a short window, or Settings lies under the account chip: 212px is all that isn't a row.)
-    property <length> item-h: clamp((root.height - 198px - root.places - (root.expander ? 42px : 0px)) / 9, 26px, 40px);
+    property <length> item-h: clamp((root.height - 198px - root.places - (root.expander ? 42px : 0px)) / 9, 21px, 40px);
     property <bool> expander: root.collapsed && State.sidebar-pinned-compact && State.width-class == 2;
     property <length> gap: 2px;
     property <length> section: 34px;
