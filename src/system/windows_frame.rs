@@ -193,6 +193,24 @@ unsafe extern "system" fn filter(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM, _
             restyle(hwnd);
             r
         }
+        // Another scale (a screen plugged in, a move to another one). A maximized window has the
+        // same pixels after it, so nobody told Slint that they're another size in its own units:
+        // it asked for the old one back, and the window wasn't maximized any more.
+        WM_DPICHANGED if unsafe { IsZoomed(hwnd) }.as_bool() => {
+            let r = pass();
+            let mut has = RECT::default();
+            let _ = unsafe { GetClientRect(hwnd, &mut has) };
+            unsafe { SendMessageW(hwnd, WM_SIZE, Some(WPARAM(SIZE_MAXIMIZED as usize)), Some(LPARAM((has.bottom << 16 | has.right & 0xffff) as isize))) };
+            r
+        }
+        // The taskbar changed. (Windows fits maximized windows to it, but not every time one
+        // without a title bar.)
+        WM_SETTINGCHANGE if by_style && wp.0 as u32 == SPI_SETWORKAREA.0 && unsafe { IsZoomed(hwnd) }.as_bool() => {
+            let r = pass();
+            let a = work_area(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) });
+            let _ = unsafe { SetWindowPos(hwnd, None, a.left, a.top, a.right - a.left, a.bottom - a.top, SWP_NOZORDER | SWP_NOACTIVATE) };
+            r
+        }
         WM_SIZE if wp.0 as u32 == SIZE_MAXIMIZED => {
             static ONCE: std::sync::Once = std::sync::Once::new();
             let r = pass();

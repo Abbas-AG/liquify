@@ -34,23 +34,31 @@ fn connect() -> Option<std::os::unix::net::UnixStream> {
 fn connect() -> Option<std::net::TcpStream> {
     // Several starts at once (several files opened from Explorer: one each): the first
     // takes this name, the others wait for its port instead of opening windows of their own.
-    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
-    use windows::Win32::System::Threading::CreateMutexW;
-    static FIRST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    let first = *FIRST.get_or_init(|| unsafe {
-        // (Kept for as long as Liquify runs.)
-        let made = CreateMutexW(None, false, windows::core::w!("Local\\LiquifyFrozen"));
-        made.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_TIMEOUT};
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    // (Held by the main thread for as long as Liquify runs; 0: this one is the first.)
+    static OTHERS: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+    let name = *OTHERS.get_or_init(|| unsafe {
+        match CreateMutexW(None, true, windows::core::w!("Local\\LiquifyFrozen")) {
+            Ok(h) if GetLastError() == ERROR_ALREADY_EXISTS => h.0 as isize,
+            Ok(_) => 0,
+            // (Run as administrator, it has a name this one can't touch: -1, this program
+            // itself, which never ends while it waits.)
+            Err(_) => -1,
+        }
     });
     // (None runs: a file left by one that crashed may name a port another program has now.)
-    if first {
+    if name == 0 {
         return None;
     }
     for _ in 0..60 {
         if let Some(s) = connect_now() {
             return Some(s);
         }
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // The one that had the name has ended (closed a moment ago, and opened again).
+        if unsafe { WaitForSingleObject(HANDLE(name as _), 100) } != WAIT_TIMEOUT {
+            return None;
+        }
     }
     None
 }

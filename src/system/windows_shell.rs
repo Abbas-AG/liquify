@@ -8,13 +8,12 @@ use crate::core::model::Art;
 use crate::playback::NowPlaying;
 use parking_lot::Mutex;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
 use windows::Media::{
     MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls, SystemMediaTransportControlsButton as Button,
     SystemMediaTransportControlsButtonPressedEventArgs, SystemMediaTransportControlsTimelineProperties,
 };
-use windows::Storage::Streams::RandomAccessStreamReference;
+use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx};
@@ -32,12 +31,28 @@ static WINDOW: OnceLock<isize> = OnceLock::new();
 /// What the icon's tip and menu say: the song, and whether it plays.
 static SHOWN: Mutex<(String, bool)> = Mutex::new((String::new(), false));
 
-/// Liquify was the window in front when the pointer came to its icon. (The click itself puts
-/// the taskbar in front, so by then none of Liquify's has the focus, and a click never hid it.)
-static IN_FRONT: AtomicBool = AtomicBool::new(false);
-
-pub fn was_in_front() -> bool {
-    IN_FRONT.load(Relaxed)
+/// Liquify's window is the one in front, the taskbar aside. (A click on its icon puts the
+/// taskbar in front first: none of Liquify's windows had the focus by then, and a click never
+/// hid it.)
+pub fn in_front() -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    unsafe {
+        let mut next = GetTopWindow(None);
+        while let Ok(h) = next {
+            let (mut pid, mut cloaked) = (0, 0u32);
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+            let ours = pid == std::process::id();
+            let style = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+            // (Others kept in front, the taskbar's among them, don't count; Liquify may be, itself.)
+            let helper = style.contains(WS_EX_TOOLWINDOW) || style.contains(WS_EX_NOACTIVATE) || (style.contains(WS_EX_TOPMOST) && !ours);
+            if IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && cloaked == 0 && !helper {
+                return ours;
+            }
+            next = GetWindow(h, GW_HWNDNEXT);
+        }
+        false
+    }
 }
 
 const TRAY: u32 = WM_APP + 1;
@@ -103,7 +118,7 @@ pub fn say_why(e: &anyhow::Error) {
     } else {
         format!("Liquify couldn't start.\n\n{why}\n\nMore about it is in {}.", crate::core::config::data_dir().join("liquify.log").display())
     };
-    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Liquify"), MB_OK | MB_ICONERROR) };
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Liquify"), MB_OK | MB_ICONERROR | MB_SETFOREGROUND) };
 }
 
 /// The memory Liquify uses (bytes).
@@ -212,11 +227,6 @@ extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
     let explorer = *EXPLORER.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     match msg {
         TRAY => match lp.0 as u32 {
-            WM_MOUSEMOVE => {
-                let mut pid = 0;
-                unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
-                IN_FRONT.store(pid == std::process::id(), Relaxed);
-            }
             WM_LBUTTONUP => send(SysCmd::ShowHide),
             WM_RBUTTONUP | WM_CONTEXTMENU => unsafe { menu(hwnd) },
             _ => {}
@@ -291,6 +301,15 @@ fn media_controls(hwnd: HWND) -> windows::core::Result<SystemMediaTransportContr
 }
 
 /// What plays, on the media controls: only what changed since `last`.
+/// The cover of a song file, as Windows takes one.
+fn cover(song: &str) -> Option<RandomAccessStreamReference> {
+    let bytes = crate::core::library::artwork_for_path(std::path::Path::new(song))?;
+    let stream = InMemoryRandomAccessStream::new().ok()?;
+    let to = DataWriter::CreateDataWriter(&stream).ok()?;
+    to.WriteBytes(&bytes).and_then(|_| to.StoreAsync()).and_then(|o| o.join()).and_then(|_| to.DetachStream()).ok()?;
+    RandomAccessStreamReference::CreateFromStream(&stream).ok()
+}
+
 fn show(c: &SystemMediaTransportControls, last: &NowPlaying, now: &NowPlaying) -> windows::core::Result<()> {
     if now.playing != last.playing || now.active() != last.active() {
         c.SetPlaybackStatus(if !now.active() { MediaPlaybackStatus::Closed } else if now.playing { MediaPlaybackStatus::Playing } else { MediaPlaybackStatus::Paused })?;
@@ -302,13 +321,12 @@ fn show(c: &SystemMediaTransportControls, last: &NowPlaying, now: &NowPlaying) -
         m.SetTitle(&HSTRING::from(&now.title))?;
         m.SetArtist(&HSTRING::from(&now.artist))?;
         m.SetAlbumTitle(&HSTRING::from(&now.album))?;
-        if let Art::Url(u) = &now.art
-            && let Ok(uri) = Uri::CreateUri(&HSTRING::from(u))
-        {
-            d.SetThumbnail(&RandomAccessStreamReference::CreateFromUri(&uri)?)?;
-        } else {
-            d.SetThumbnail(None::<&RandomAccessStreamReference>)?; // not the last song's
-        }
+        let art = match &now.art {
+            Art::Url(u) => Uri::CreateUri(&HSTRING::from(u)).and_then(|u| RandomAccessStreamReference::CreateFromUri(&u)).ok(),
+            Art::File(f) => cover(f),
+            Art::None => None,
+        };
+        d.SetThumbnail(art.as_ref())?; // (None: not the last song's)
         d.Update()?;
     }
     // (Windows moves the bar itself while it plays: told at a jump, a pause, a new song.)

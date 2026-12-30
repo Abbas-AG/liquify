@@ -17,7 +17,7 @@ use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED
 use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KNOWN_FOLDER_FLAG, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW};
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantClear};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::SHStrDupW;
@@ -235,11 +235,13 @@ pub fn uninstall() {
         let _ = std::fs::remove_file(place.join("Liquify.lnk"));
     }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    // What's kept for speed only (covers, answers already given).
+    // What's kept for speed only (covers, answers already given), and the note that the desktop
+    // had its shortcut.
+    let _ = std::fs::remove_file(crate::core::config::data_dir().join("desktop-shortcut"));
     let _ = std::fs::remove_dir_all(crate::core::config::cache_dir());
     let kept = crate::core::config::data_dir();
     let text = HSTRING::from(format!("Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too).", kept.display()));
-    unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION) };
+    unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
     // The program itself last: a running one can't be deleted, so Windows' own command line
     // does it when this one has ended (at once, or in the next half minute).
     let dir = programs();

@@ -478,7 +478,7 @@ pub(crate) fn window_focused(ui: &AppWindow) -> bool {
 pub(crate) fn show_hide(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     #[cfg(windows)]
-    let in_front = crate::system::windows_shell::was_in_front() && !ui.window().is_minimized();
+    let in_front = crate::system::windows_shell::in_front();
     #[cfg(not(windows))]
     let in_front = window_focused(&ui);
     if ui.window().is_visible() && in_front {
