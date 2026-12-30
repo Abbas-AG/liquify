@@ -279,7 +279,8 @@ pub async fn home(http: &reqwest::Client, seed: Option<Track>) -> Result<Vec<She
     if let Some((title, songs)) = radio.filter(|(_, s)| !s.is_empty()) {
         out.push((title, "rows".into(), vec![], songs.into_iter().take(super::catalog::SHELF_SONGS).collect()));
     }
-    let shelves: Vec<Shelf> = v?["collection"]
+    let v = v.or_else(|e| if out.is_empty() { Err(e) } else { Ok(Value::Null) })?;
+    let shelves: Vec<Shelf> = v["collection"]
         .as_array()
         .into_iter()
         .flatten()
@@ -398,7 +399,9 @@ async fn whole(http: &reqwest::Client, what: &str) -> Result<Vec<Value>> {
 
 /// The account's liked songs, newest first, each with when.
 pub async fn liked(http: &reqwest::Client) -> Result<Vec<(Track, i64)>> {
-    Ok(whole(http, "track_likes").await?.iter().flat_map(songs_in).collect())
+    // (One liked while the pages come in moves another onto the next page too.)
+    let mut seen = HashSet::new();
+    Ok(whole(http, "track_likes").await?.iter().flat_map(songs_in).filter(|(t, _)| seen.insert(t.uri.clone())).collect())
 }
 
 /// Likes a song on the account, or takes the like back.
