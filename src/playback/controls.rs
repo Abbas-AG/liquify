@@ -269,11 +269,14 @@ impl Player {
     }
 
     pub async fn seek(&self, ms: u64) -> Result<()> {
-        {
+        let ms = {
             let mut g = self.inner.lock();
-            g.np.position_ms = ms.min(g.np.duration_ms.max(ms));
+            // (A media key or another program can ask for a place past the end.)
+            let ms = if g.np.duration_ms > 0 { ms.min(g.np.duration_ms) } else { ms };
+            g.np.position_ms = ms;
             g.np.position_at = Instant::now();
-        }
+            ms
+        };
         self.publish();
         self.save_position(); // (killed right after it, Liquify went back to before the jump)
         match self.source() {
