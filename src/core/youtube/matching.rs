@@ -99,7 +99,11 @@ impl YouTube {
             return Ok(known);
         }
         if let Some(id) = preview {
-            return self.match_another(t, &[id]).await;
+            // (One question answers it mostly, the other way asks two.)
+            let Some(found) = self.find_song(t).await?.filter(|c| same_recording(t, c)) else { return self.match_another(t, &[id]).await };
+            let id = video_id(&found.uri).map(str::to_string);
+            id.iter().for_each(|id| remember_match(&t.uri, id));
+            return Ok(id);
         }
         let found = match self.find_song(t).await? {
             Some(c) => Some(c),

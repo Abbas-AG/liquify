@@ -477,6 +477,18 @@ mod tests {
         assert_eq!(part("soundcloud:playlist:soundcloud:system-playlists:x:y"), "soundcloud:system-playlists:x:y");
     }
 
+    #[tokio::test]
+    async fn a_preview_stays_known_as_one() {
+        let song = |id: u64, policy: &str| track(&json!({"id": id, "title": "x", "policy": policy, "media": {"transcodings": []}})).unwrap().id;
+        let (whole, cut) = (song(900_001, "ALLOW"), song(900_002, "SNIP"));
+        assert!(is_preview(&cut) && !is_preview(&whole) && !is_preview("sc.900003"));
+        // (Refused without a word to SoundCloud, each time.)
+        for _ in 0..2 {
+            assert!(audio(&reqwest::Client::new(), &cut).await.unwrap_err().to_string().contains("only a preview"));
+        }
+        assert!(is_preview(&cut));
+    }
+
     #[test]
     fn a_playlist_is_its_header_and_pieces() {
         let m = "#EXTM3U\n#EXT-X-MAP:URI=\"init.mp4?a=1\"\n#EXTINF:10.0,\nhttps://c.example/1\n#EXTINF:3.0,\n2.m4s\n";
