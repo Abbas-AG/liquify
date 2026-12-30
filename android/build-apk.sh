@@ -22,6 +22,8 @@ manifest="$(realpath "$2")"
 out="$(realpath -m "$3")"
 profile="${4:-release}"
 mkdir -p "$(dirname "$out")"
+fonts="$(dirname "$manifest")/assets/fonts"
+[[ ! -d $fonts || -f $fonts/Inter.ttc ]] || { echo "run android/fetch-fonts.sh first" >&2; exit 1; }
 
 bt="$LIQUIFY_BUILD_TOOLS"
 key="${LIQUIFY_ANDROID_KEY:-$HOME/Android/keys/liquify-dev.jks}"
