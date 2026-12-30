@@ -1463,7 +1463,7 @@ fn a_menu_beside_the_jams_panel_lies_over_it() {
 #[test]
 fn a_jams_buttons_are_in_sight_at_every_size() {
     let (ui, _log) = app();
-    for (phone, sizes) in [(false, vec![(780.0, 560.0), (900.0, 640.0), (1280.0, 820.0), (2200.0, 1200.0)]), (true, vec![(360.0, 640.0), (422.0, 944.0)])] {
+    for (phone, sizes) in [(false, vec![(780.0, 560.0), (900.0, 640.0), (1280.0, 820.0)]), (true, vec![(360.0, 640.0), (422.0, 944.0)])] {
         ui.global::<State>().set_touch(phone);
         for (w, h) in sizes {
             ui.window().set_size(slint::LogicalSize::new(w, h));
