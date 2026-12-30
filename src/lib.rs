@@ -83,7 +83,7 @@ pub fn share(link: &str) {
 /// set-up goes through rustls-platform-verifier, which there needs JNI set-up and its Java
 /// classes in the app.
 pub fn http_client_builder() -> reqwest::ClientBuilder {
-    let b = reqwest::Client::builder();
+    let b = reqwest::Client::builder().dns_resolver(core::net::Twice);
     #[cfg(target_os = "android")]
     let b = match android::tls_config() {
         Some(c) => b.tls_backend_preconfigured(c),
