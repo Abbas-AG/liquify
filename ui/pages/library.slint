@@ -52,10 +52,10 @@ export component LibraryPage inherits Rectangle {
             act => { State.login(); }
         }
         if root.signed-in && State.loading && State.grid-cards.length == 0: SkeletonGrid { }
-        if !root.other && State.logged-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": SpotifyUnavailable {
+        if !root.other && State.logged-in && !State.loading && State.error-kind != "": SpotifyUnavailable {
             section: State.library-tab;
         }
-        if root.other && root.signed-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": EmptyState {
+        if root.other && root.signed-in && !State.loading && State.error-kind != "": EmptyState {
             icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
             title: State.error-kind == "offline" ? "You're offline" : State.music-source == "soundcloud" ? "SoundCloud didn't answer" : "YouTube Music didn't answer";
             text: State.error;
