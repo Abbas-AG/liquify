@@ -179,6 +179,12 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                                 "open" => j.invoke_show(),
                                 "people" | "invite" | "main" | "add-view" => j.set_view(ss(match what { "main" => "", "add-view" => "add", w => w })),
                                 "allow" => j.invoke_set_control(true),
+                                "hide" => c.hidden_to_tray(),
+                                // (Signed in from now on as someone with the picture at LIQUIFY_TEST_PIC.)
+                                w if w.starts_with("me:") => {
+                                    let avatar = var("LIQUIFY_TEST_PIC").map_or(Default::default(), crate::core::model::Art::Url);
+                                    c.me = Some(crate::core::catalog::Me { id: String::new(), name: w[3..].into(), product: String::new(), avatar });
+                                }
                                 w if w.starts_with("search:") => j.invoke_search(ss(&w[7..])),
                                 w if w.starts_with("pick:") => j.invoke_add(w[5..].parse().unwrap_or(0)),
                                 "add" => {

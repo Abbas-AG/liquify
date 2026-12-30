@@ -481,7 +481,7 @@ export component JamSheet inherits Rectangle {
                     GlassField {
                         icon: Icons.search;
                         placeholder: "A song or an artist";
-                        init => { Jam.search(""); self.focus-input(); }
+                        init => { self.focus-input(); }
                         edited(t) => { Jam.search(t); }
                         accepted(t) => { self.let-go(); }
                         cleared => { Jam.search(""); }
@@ -582,7 +582,7 @@ export component JamSheet inherits Rectangle {
                         primary: true;
                         height: 46px;
                         enabled: Jam.stage == "on" && (Jam.host || Jam.can-add);
-                        clicked => { State.haptic(0); Jam.view = "add"; }
+                        clicked => { State.haptic(0); Jam.search(""); Jam.view = "add"; }
                     }
                     ActionButton {
                         property <bool> sure;

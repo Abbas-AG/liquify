@@ -21,11 +21,12 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
-/// The relay (relay/worker.js). LIQUIFY_JAM_RELAY: another one, for tests or one's own.
+/// The relay (relay/worker.js). LIQUIFY_JAM_RELAY: another one, for tests or one's own. (Set
+/// while building, it's that build's: an Android app is started without variables.)
 const RELAY: &str = "https://jam.liquify-app.workers.dev";
 
 fn relay() -> String {
-    std::env::var("LIQUIFY_JAM_RELAY").unwrap_or_else(|_| RELAY.into())
+    std::env::var("LIQUIFY_JAM_RELAY").unwrap_or_else(|_| option_env!("LIQUIFY_JAM_RELAY").unwrap_or(RELAY).into())
 }
 
 struct Room {
@@ -925,7 +926,9 @@ pub(crate) const LEAVE: &str = "jam:leave";
 
 // ------------------------------------------------------------------ who's here
 
-fn people(c: &mut Ctx, all: Vec<Person>) {
+fn people(c: &mut Ctx, mut all: Vec<Person>) {
+    // (The host first; the others stay where they are when the connection is made again.)
+    all.sort_by(|a, b| (!a.host, &a.id).cmp(&(!b.host, &b.id)));
     let Some(new) = room(|r| {
         let names = jam::names(&all);
         let first = r.met.is_empty();
@@ -1009,7 +1012,13 @@ fn show_people(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let Some((rows, by, missing)) = room(|r| {
         let names = jam::names(&r.people);
-        let rows: Vec<JamPerson> = r.people.iter().zip(&names).map(|(p, n)| face(r, p, n)).collect();
+        let mut rows: Vec<JamPerson> = r.people.iter().zip(&names).map(|(p, n)| face(r, p, n)).collect();
+        // (Two in the same colour looked like one person: up to six have one each.)
+        for i in 1..rows.len().min(6) {
+            while rows[..i].iter().any(|p| p.tint == rows[i].tint) {
+                rows[i].tint = (rows[i].tint + 1) % 6;
+            }
+        }
         let mut missing: Vec<String> = r.people.iter().filter_map(|p| jam::picture(&p.pic)).filter(|u| !r.pics.contains_key(*u)).map(str::to_string).collect();
         missing.sort();
         missing.dedup();
