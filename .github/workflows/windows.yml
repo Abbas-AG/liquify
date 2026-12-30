@@ -1,0 +1,53 @@
+# liquify.exe from the public sources on GitHub's own machine, as SignPath asks of a signed
+# program (docs/CODE_SIGNING.md). Signs once the repository has SIGNPATH_ORGANIZATION
+# (a variable) and SIGNPATH_API_TOKEN (a secret); without them it only builds.
+name: Windows
+on:
+  workflow_dispatch:
+  push:
+    tags: ["frozen-v*"]
+permissions:
+  contents: read
+  actions: read
+env:
+  LLVM: llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64
+  LLVM_SHA256: 7f4e94c4c3a22644d55d161c15c3c0cb4aae2373a83af87e460bb8c0af7058be
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tools
+        run: |
+          curl -fsSLo llvm.tar.xz "https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/$LLVM.tar.xz"
+          echo "$LLVM_SHA256  llvm.tar.xz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/llvm" && tar -xJf llvm.tar.xz -C "$RUNNER_TEMP/llvm" --strip-components=1 && rm llvm.tar.xz
+          rustup toolchain install 1.100.1 --profile minimal -t x86_64-pc-windows-gnullvm
+          rustup default 1.100.1
+          pip install --break-system-packages fonttools
+          android/fetch-fonts.sh
+      - name: Build
+        run: LLVM_MINGW="$RUNNER_TEMP/llvm" packaging/build-windows.sh out/liquify.exe
+      - id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: liquify-windows-unsigned
+          path: out/liquify.exe
+      - name: Sign
+        if: vars.SIGNPATH_ORGANIZATION != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION }}
+          project-slug: liquify
+          signing-policy-slug: release-signing
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          output-artifact-directory: signed
+          # Someone has to approve each one by hand.
+          wait-for-completion-timeout-in-seconds: 3600
+      - if: vars.SIGNPATH_ORGANIZATION != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: liquify-windows
+          path: signed/liquify.exe

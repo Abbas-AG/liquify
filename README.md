@@ -34,7 +34,7 @@ It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have 
 
 **Android** 8 or newer (64-bit ARM): download **[liquify.apk](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.apk)** and open it. Android asks once to allow apps from your browser.
 
-**Windows** 10 or 11 (64-bit), an early build: download **[liquify.exe](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.exe)** and run it. It sets itself up the first time: a Start menu entry, a desktop shortcut, *Play with Liquify* when you right-click music, and *Uninstall* in Settings → Apps. It isn't signed, so Windows asks once (*More info → Run anyway*). It has only been tested under Wine so far: [what works and what to expect](docs/WINDOWS.md).
+**Windows** 10 or 11 (64-bit), an early build: download **[liquify.exe](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.exe)** and run it. It sets itself up the first time: a Start menu entry, a desktop shortcut, *Play with Liquify* when you right-click music, and *Uninstall* in Settings → Apps. It isn't signed yet, so Windows asks once (*More info → Run anyway*): [code signing policy](docs/CODE_SIGNING.md). [What works and what to expect](docs/WINDOWS.md).
 
 <details>
 <summary><b>Rather click than type on Linux?</b></summary>
@@ -227,6 +227,9 @@ Spotify doesn't have them in your country. Liquify plays another release of the 
 
 **Is my login safe?**<br>
 You sign in on Spotify's, Google's or SoundCloud's own page, and Liquify doesn't read your password. On a computer it can take a sign-in from your browser: only when you press Sign in, only that service's, from a copy it deletes at once. It keeps the sign-ins themselves (tokens of Spotify and SoundCloud, session cookies of YouTube Music) in your home folder (on Android: its private storage), readable only by you. *Sign out* deletes them.
+
+**What does it send, and to whom?**<br>
+Nothing to us. Which services it talks to, and what each one gets: [Privacy](docs/PRIVACY.md).
 
 **Where is my music?**<br>
 Liquify reads `~/Music` by default (on Android: Music and Download). Add other folders in Settings → Library on a computer.
