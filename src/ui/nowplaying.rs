@@ -534,9 +534,16 @@ fn show_covers(c: &mut Ctx) {
         let cache = c.svc.art.clone();
         c.spawn(async move { cache.now_playing(&art, size, small).await }, move |c, got| match got {
             Ok(p) => came(c, w.id, &w.art, p, true),
-            Err(_) => ask_again(w.id),
+            Err(e) if may_come(&w.art, &e) => ask_again(w.id),
+            Err(_) => {}
         });
     }
+}
+
+/// A picture that failed may come later: not a file's without one, nor one its server hasn't.
+/// (A song without a cover had its file read every 5 s for as long as it played.)
+fn may_come(art: &Art, e: &anyhow::Error) -> bool {
+    matches!(art, Art::Url(_)) && !e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()).is_some_and(|s| s.is_client_error())
 }
 
 /// (The network was away: asked again while the song plays.)
@@ -585,7 +592,8 @@ fn make_ready(c: &mut Ctx, art: Art) {
                 }
             }),
             Ok(p) => ids.into_iter().for_each(|id| came(c, id, &art, p.clone(), true)),
-            Err(_) => ids.into_iter().for_each(ask_again),
+            Err(e) if may_come(&art, &e) => ids.into_iter().for_each(ask_again),
+            Err(_) => {}
         }
     });
 }
@@ -964,6 +972,13 @@ mod tests {
         let ms = |step| ticker_interval(240_000, 480.0, step).as_millis();
         assert_eq!((ms(0.25), ms(1.0)), (125, 500));
         assert_eq!(ticker_interval(1_000, 480.0, 0.25).as_millis(), 33, "never faster than 30 a second");
+    }
+
+    #[test]
+    fn a_cover_that_isnt_there_is_not_asked_for_again() {
+        let e = anyhow::anyhow!("file has no artwork");
+        assert!(!may_come(&Art::File("/m/x.flac".into()), &e) && !may_come(&Art::None, &e));
+        assert!(may_come(&Art::Url("https://i.scdn.co/x".into()), &e), "the network was away");
     }
 
     #[test]
