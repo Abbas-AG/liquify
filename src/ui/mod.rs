@@ -52,6 +52,8 @@ use std::sync::Arc;
 pub(crate) use artwork::*;
 pub(crate) use clock::*;
 use input::*;
+#[cfg(target_os = "android")]
+pub(crate) use input::release_text_focus;
 pub(crate) use lists::*;
 pub use startup::*;
 use test_hooks::*;
