@@ -367,11 +367,12 @@ impl YouTube {
             Err(e) if format!("{e:#}").contains("403") => {
                 log::info!("YouTube Music: the audio address was refused; asking again");
                 let (url, len) = self.audio_url_now(video_id).await?;
+                let used = self.visitor().await.0;
                 match self.fetch_audio(video_id, &url, len, vec![], 0).await {
                     // Refused again: the anonymous session is what's stale, once more with a
                     // new one. (Else the song goes to the web player, ~600 MB.)
                     Err(e) if format!("{e:#}").contains("403") => {
-                        self.new_session().await;
+                        self.new_session(&used).await;
                         let (url, len) = self.audio_url_now(video_id).await?;
                         self.fetch_audio(video_id, &url, len, vec![], 0).await
                     }
@@ -698,11 +699,16 @@ impl YouTube {
         });
     }
 
-    /// Forgets the anonymous session: the next request starts a new one.
-    pub(super) async fn new_session(&self) {
+    /// Forgets the anonymous session that was refused: the next request starts a new one.
+    pub(super) async fn new_session(&self, refused: &str) {
+        let mut g = self.0.visitor.lock().await;
+        // (Several songs were refused with it at once: the first has got another already.)
+        if g.as_ref().is_some_and(|(v, _)| v != refused) {
+            return;
+        }
         log::info!("YouTube Music: a new anonymous session");
         let _ = std::fs::remove_file(dir().join("visitor"));
-        *self.0.visitor.lock().await = None;
+        *g = None;
     }
 
     /// The direct URL of the song's AAC audio and its length.
@@ -711,22 +717,27 @@ impl YouTube {
         if std::env::var_os("LIQUIFY_TEST_NO_YT_AUDIO").is_some() {
             bail!("no direct audio (test)");
         }
-        let ask = || self.call(&VISIONOS, "player", json!({"videoId": video_id, "contentCheckOk": true, "racyCheckOk": true}));
-        let mut v = match ask().await {
-            // (What a stale anonymous session gets too: once more with a new one.)
-            Err(e) if !offline(&e) => {
-                log::info!("YouTube Music: {e:#}");
-                self.new_session().await;
-                ask().await?
+        // About 3 in 10 new anonymous sessions are refused for good ("Precondition check
+        // failed", 2026-12-30), and a stale one is too: once more with another. It's the same for
+        // "Sign in to confirm you're not a bot" and "the page needs to be reloaded".
+        let mut tries = 0;
+        let v = loop {
+            let used = self.visitor().await.0;
+            let r = self.call(&VISIONOS, "player", json!({"videoId": video_id, "contentCheckOk": true, "racyCheckOk": true})).await;
+            tries += 1;
+            let again = match &r {
+                Err(e) if e.to_string().contains(" 400") => tries < 4,
+                Err(e) => !offline(e) && tries < 2,
+                Ok(v) => tries < 3 && v["playabilityStatus"]["status"] == "UNPLAYABLE" && v["playabilityStatus"]["reason"].as_str().is_some_and(|r| r.contains("bot") || r.contains("reload")),
+            };
+            if !again {
+                break r?;
             }
-            v => v?,
+            if let Err(e) = &r {
+                log::info!("YouTube Music: {e:#}");
+            }
+            self.new_session(&used).await;
         };
-        // "Sign in to confirm you're not a bot" (checked: what a missing or stale anonymous
-        // session gets) or "the page needs to be reloaded": a new session, once.
-        if v["playabilityStatus"]["status"] == "UNPLAYABLE" && v["playabilityStatus"]["reason"].as_str().is_some_and(|r| r.contains("bot") || r.contains("reload")) {
-            self.new_session().await;
-            v = ask().await?;
-        }
         let st = &v["playabilityStatus"];
         if st["status"] != "OK" {
             bail!("YouTube Music won't play this here ({})", st["reason"].as_str().unwrap_or(st["status"].as_str().unwrap_or("no answer")));
