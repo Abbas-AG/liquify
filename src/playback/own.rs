@@ -108,7 +108,7 @@ impl Player {
             loop {
                 let r = me.youtube.song_audio(&t, Some(from)).await;
                 // Still the song wanted.
-                if !me.wanted(turn, &t) {
+                if !me.wanted(turn, &t) || me.passed_by() {
                     return;
                 }
                 let e = match r {
@@ -264,6 +264,18 @@ impl Player {
         g.at_end == Some(self.turn.load(std::sync::atomic::Ordering::Relaxed))
     }
 
+    /// Next was pressed on the list's last song before it was in: it doesn't start anymore, here
+    /// or in another player. Play asks for it again.
+    fn passed_by(&self) -> bool {
+        let mut g = self.inner.lock();
+        let over = self.at_its_end(&g);
+        if over {
+            g.loading = false;
+            g.np.restored = true;
+        }
+        over
+    }
+
     pub(super) async fn go_on_after(&self, last: &Track) {
         let ends = |g: &Inner| g.np.source == Source::Local && g.stand_in.is_none() && g.queue.ending().is_some_and(|t| t.uri == last.uri);
         // (Asked again for a while when the network is away.)
@@ -279,6 +291,8 @@ impl Player {
                 Some(id) => Ok(Some(id)),
                 None => self.youtube.match_song(last).await,
             };
+            // (YouTube Music doesn't have that one: from the list's last song that it has.)
+            let seed = seed.map(|id| id.or_else(|| self.inner.lock().queue.list().iter().rev().find_map(youtube::id_of)));
             let radio = match seed {
                 Ok(Some(id)) => self.youtube.radio(&id).await,
                 Ok(None) => return,
@@ -463,7 +477,6 @@ impl Player {
             }
         }
         if started {
-            self.save_queue();
             let np = self.now();
             let resumed = std::mem::take(&mut self.inner.lock().resuming);
             let source = if soundcloud::is_soundcloud(&np.target) { "soundcloud" } else if youtube::is_youtube(&np.target) { "youtube" } else if np.target.starts_with("spotify:") { "spotify" } else { "local" };

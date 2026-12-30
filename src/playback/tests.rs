@@ -670,3 +670,22 @@ async fn the_ring_shows_while_the_radio_is_awaited() {
     p.no_radio();
     assert!(!p.now().buffering && !p.now().playing);
 }
+
+/// Next on a list's last song while it's still looked for: when YouTube Music turns out not to
+/// have it, no other player is tried for it, and Play asks for it again.
+#[tokio::test]
+async fn a_last_song_skipped_before_it_came_does_not_start_anymore() {
+    let (p, _np, mut notices) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+    p.youtube_all.store(true, std::sync::atomic::Ordering::Relaxed);
+    let t = Track { uri: "spotify:track:liquifytst8".into(), title: "last".into(), playable: true, ..Default::default() };
+    youtube::pretend_not_there(&t.uri);
+    p.play_list(vec![t], 0, None).await.unwrap();
+    p.next().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    while let Ok(n) = notices.try_recv() {
+        assert!(!matches!(n, Notice::Error(_) | Notice::Info(_)), "nothing's said of a song that was skipped");
+    }
+    assert!(!p.now().playing && !p.now().buffering);
+    p.play().await.unwrap();
+    assert!(p.now().playing, "and Play still plays it");
+}

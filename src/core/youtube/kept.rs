@@ -58,6 +58,12 @@ pub fn pretend_matched(json: &[u8]) {
     *MATCHES.lock() = serde_json::from_slice(json).unwrap();
 }
 
+/// `uri` looked for, and not found, in this run only.
+#[cfg(test)]
+pub fn pretend_not_there(uri: &str) {
+    MATCHES.lock().insert(uri.to_string(), (String::new(), unix_now()));
+}
+
 /// The file `path`, all there, read as one still downloading (`on` false: as itself again).
 #[cfg(test)]
 pub fn pretend_growing(path: &std::path::Path, on: bool) {
