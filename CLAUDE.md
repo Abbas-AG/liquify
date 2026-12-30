@@ -128,5 +128,7 @@ publish when the user says so.
 - Late answers: `c.spawn_page` drops results once the page changed, `c.spawn` doesn't.
 - Two background threads run everything async: never block one (`spawn_blocking` for disk and CPU work).
 - Cargo forgets `strip` for a package with its own profile section (hence twice in `Cargo.toml`).
+- Tecno, Infinix and itel freeze an app 5 s after another one covers it, foreground service and wake lock or not, unless it
+  plays: `SignInService` plays silence. Check with `cat /sys/fs/cgroup/uid_<uid>/cgroup.freeze`.
 - Compiling the interface takes 4 to 5 GB: `cargo test` without `--lib` does it twice at once.
 - The Flatpak ID stays `io.github.Abbas_AG.Riffle` (Liquify's old name).

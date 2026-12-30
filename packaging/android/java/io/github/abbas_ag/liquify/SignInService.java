@@ -8,6 +8,9 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
 import android.os.Build;
 import android.os.IBinder;
 
@@ -16,6 +19,10 @@ import android.os.IBinder;
  * the answer to Liquify at an address on the phone; behind the browser, Android froze Liquify
  * after a few seconds and nobody answered there. (Android allows this for three minutes. After
  * that the answer waits until Liquify is opened again.)
+ *
+ * Phones by Tecno, Infinix and itel freeze an app behind another one after 5 s whatever its
+ * service says, wake lock or not, unless it plays (measured on a Tecno KM4, Dec 2026; reported from
+ * an Infinix, issue 1). So it plays silence meanwhile, without asking for the sound: other music goes on.
  */
 public final class SignInService extends Service {
     private static final int NOTIFICATION_ID = 7;
@@ -51,7 +58,34 @@ public final class SignInService extends Service {
         if (open != null) b.setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE));
         if (Build.VERSION.SDK_INT >= 34) startForeground(NOTIFICATION_ID, b.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE);
         else startForeground(NOTIFICATION_ID, b.build());
+        if (silence == null) silence = silence();
         return START_NOT_STICKY;
+    }
+
+    private AudioTrack silence;
+
+    /** A second of nothing, over and over; null where the phone won't (the sign-in works without). */
+    private static AudioTrack silence() {
+        try {
+            byte[] none = new byte[2 * 8000];
+            AudioTrack t = new AudioTrack.Builder()
+                    .setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(new AudioFormat.Builder().setSampleRate(8000).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+                    .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(none.length).build();
+            t.write(none, 0, none.length);
+            t.setLoopPoints(0, none.length / 2, -1);
+            t.play();
+            return t;
+        } catch (RuntimeException e) {
+            android.util.Log.w("Liquify", "sign-in service, silence: " + e);
+            return null;
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (silence != null) silence.release();
+        super.onDestroy();
     }
 
     @Override

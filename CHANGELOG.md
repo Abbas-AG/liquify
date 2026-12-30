@@ -24,7 +24,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **Sign in once, in the browser you already use.** On a computer, Spotify's page opens in your default browser, and YouTube Music and SoundCloud take one click if you're signed in there: Liquify reads that one service's sign-in from Brave, Chrome, Firefox and their relatives, after you press Sign in, and nothing else. Your browser stays signed in. On Windows that works with Firefox; Chrome and Edge keep theirs to themselves, so there a window opens as before.
 - **Your SoundCloud account**: likes, playlists, albums and the artists you follow are in Library, and what you played lately and what's new from people you follow is on Home. Hearts on SoundCloud's songs go to your likes there.
 - **All your accounts on your phone with one code**: Settings → Account → Set up your phone hands over Spotify, YouTube Music and SoundCloud.
-- **Signing in to Spotify on a phone** opens the phone's own browser, and Android no longer puts Liquify to sleep while you're there. "Copy link" opens the page in any other browser.
+- **Signing in to Spotify on a phone** opens the phone's own browser, and Android no longer puts Liquify to sleep while you're there. Phones by Tecno, Infinix and itel froze it after 5 seconds behind the browser, so Spotify's answer reached nobody. "Copy link" opens the page in any other browser.
 - **Settings shows the three accounts in one place**: who is signed in, Sign in and Sign out.
 
 ## Frozen 0.8.0 (beta) — The phone, made anew
