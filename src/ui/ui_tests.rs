@@ -1415,6 +1415,7 @@ fn an_artists_albums_come_after_five_songs() {
         let songs = || (0..40).filter(|i| there(&format!("Song {i}"))).count();
         assert_eq!(songs(), 5, "phone {phone}");
         let (x, more, width, height) = at("Show more").unwrap();
+        assert!(x >= 0.0 && x + width <= w, "phone {phone}: {x} + {width}");
         let (_, album, ..) = at("An album").unwrap_or_else(|| panic!("phone {phone}: no album in sight"));
         assert!(more < album, "phone {phone}: {more}, {album}");
         click(&ui, x + width / 2.0, more + height / 2.0, 60);

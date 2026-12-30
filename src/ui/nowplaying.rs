@@ -817,8 +817,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
                         Origin::List => return None,
                         Origin::Radio => "Radio",
                         Origin::Suggested if t.is_local() => "From your music",
-                        Origin::Suggested if t.uri.starts_with("spotify:") => "Suggested by Spotify",
-                        Origin::Suggested => "Suggested by YouTube Music",
+                        Origin::Suggested => "Suggested",
                     };
                     Some((t.target().to_string(), from))
                 })
