@@ -131,6 +131,7 @@ pub(super) fn pick(c: &mut Ctx, id: &str) -> bool {
             c.navigate(Page::Settings, true);
         }
         "list:play" => s.invoke_detail_play(),
+        "list:next" | "list:queue" if crate::ui::jam::guest() => c.toast("Songs join a Jam one by one: press + beside a song.", false),
         "list:next" | "list:queue" => {
             let songs = c.rows("detail").map(|(r, _)| r.to_vec()).unwrap_or_default();
             let next = id == "list:next";

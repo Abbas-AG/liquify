@@ -174,12 +174,13 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                             match what {
                                 "start" => j.invoke_start(),
                                 "join" => j.invoke_join(ss(std::env::var("LIQUIFY_TEST_JAM_CODE").ok().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default())),
-                                "listen:on" => j.invoke_listen(true),
-                                "listen:off" => j.invoke_listen(false),
+                                "speaker:on" | "speaker:off" => j.invoke_set_speaker(what == "speaker:on"),
                                 "leave" => j.invoke_leave(),
                                 "open" => j.invoke_show(),
-                                "people" | "invite" | "main" => j.set_view(ss(if what == "main" { "" } else { what })),
-                                "allow" => j.invoke_allow(true, true),
+                                "people" | "invite" | "main" | "add-view" => j.set_view(ss(match what { "main" => "", "add-view" => "add", w => w })),
+                                "allow" => j.invoke_set_control(true),
+                                w if w.starts_with("search:") => j.invoke_search(ss(&w[7..])),
+                                w if w.starts_with("pick:") => j.invoke_add(w[5..].parse().unwrap_or(0)),
                                 "add" => {
                                     if let Some(t) = c.rows("search:tracks").and_then(|(r, _)| r.first().cloned()) {
                                         log::info!("jam add: {} “{}”", jam::add(c, &t), t.title);

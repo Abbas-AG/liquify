@@ -1391,3 +1391,109 @@ fn every_theme_is_readable() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// A Jam that's on, its panel open: who's here, one song playing and `next` after it.
+fn in_a_jam(ui: &AppWindow, host: bool, next: i32) -> crate::ui::slint_ui::Jam<'_> {
+    use crate::ui::slint_ui::JamPerson;
+    let j = ui.global::<crate::ui::slint_ui::Jam>();
+    let who = |name: &str, host, me| JamPerson { id: name.into(), name: name.into(), letter: name[..1].into(), host, me, listening: true, ..Default::default() };
+    j.set_people(ModelRc::new(VecModel::from(vec![who("Sam", true, host), who("Alexandria the Second", false, !host)])));
+    j.set_rows(ModelRc::new(VecModel::from((0..=next).map(|i| row("jam", i, &format!("Song {i}"))).collect::<Vec<_>>())));
+    j.set_by(ModelRc::new(VecModel::from((0..=next).map(|i| if i % 2 == 0 { who("Sam", true, host) } else { JamPerson::default() }).collect::<Vec<_>>())));
+    (j.set_host(host), j.set_stage("on".into()), j.set_name("Sam's Jam".into()), j.set_status("In time with Sam".into()));
+    ui.global::<State>().set_in_jam(true);
+    j.invoke_show();
+    j
+}
+
+#[test]
+fn add_songs_searches_in_the_jams_panel_whatever_page_is_open() {
+    // It only went to Search: on that page already, a press did nothing (seen 2026-12-29).
+    let (ui, log) = app();
+    let j = in_a_jam(&ui, false, 3);
+    let said: Log = Rc::default();
+    let (a, b) = (said.clone(), said.clone());
+    j.on_search(move |q| a.borrow_mut().push(format!("search {q}")));
+    j.on_add(move |i| b.borrow_mut().push(format!("add {i}")));
+    for page in ["home", "search"] {
+        ui.global::<State>().set_page(page.into());
+        j.set_view("".into());
+        settle();
+        let (x, y) = center(&find(&ui, "Add songs"));
+        click(&ui, x, y, 60);
+        settle();
+        assert_eq!(j.get_view(), "add", "on {page}");
+        // What's typed goes there at once.
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: "a".into() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text: "a".into() });
+        assert_eq!(taken(&said), ["search ", "search a"], "on {page}");
+    }
+    j.set_found(ModelRc::new(VecModel::from(vec![row("jam:found", 0, "One"), row("jam:found", 1, "Two")])));
+    let marks = Rc::new(VecModel::from(vec![0, 0]));
+    j.set_marks(marks.clone().into());
+    settle();
+    let (x, y) = center(&find(&ui, "Add Two to the Jam"));
+    click(&ui, x, y, 60);
+    assert_eq!(taken(&said), ["add 1"]);
+    // In already: another press doesn't add it twice.
+    slint::Model::set_row_data(&*marks, 1, 2);
+    settle();
+    let (x, y) = center(&find(&ui, "Two, added"));
+    click(&ui, x, y, 60);
+    assert!(taken(&said).is_empty());
+    assert!(taken(&log).is_empty(), "and the page stays as it is");
+}
+
+#[test]
+fn a_menu_beside_the_jams_panel_lies_over_it() {
+    // A row's menu opened beneath the panel: "Add to queue" couldn't be pressed (seen 2026-12-29).
+    let (ui, log) = app();
+    in_a_jam(&ui, false, 3);
+    let s = ui.global::<State>();
+    s.set_menu_entries(ModelRc::new(VecModel::from(vec![entry("queue", "Add to Jam")])));
+    s.set_menu_x(950.0);
+    s.set_menu_y(300.0);
+    s.set_menu_open(true);
+    settle();
+    let (x, y) = center(&find(&ui, "Add to Jam"));
+    click(&ui, x, y, 60);
+    assert_eq!(taken(&log), ["menu-pick queue"]);
+}
+
+#[test]
+fn a_jams_buttons_are_in_sight_at_every_size() {
+    let (ui, _log) = app();
+    for (phone, sizes) in [(false, vec![(780.0, 560.0), (900.0, 640.0), (1280.0, 820.0), (2200.0, 1200.0)]), (true, vec![(360.0, 640.0), (422.0, 944.0)])] {
+        ui.global::<State>().set_touch(phone);
+        for (w, h) in sizes {
+            ui.window().set_size(slint::LogicalSize::new(w, h));
+            for host in [true, false] {
+                let j = in_a_jam(&ui, host, 20);
+                settle();
+                for label in ["Add songs", if host { "End" } else { "Leave" }, "Invite friends", "Close"] {
+                    let e = ElementHandle::find_by_accessible_label(&ui, label).filter(visible).last().unwrap_or_else(|| panic!("{w}x{h}: no {label}"));
+                    let (x, y, bw, bh) = rect(&e);
+                    assert!(x >= 0.0 && x + bw <= w && y >= 0.0 && y + bh <= h, "{w}x{h}, host {host}: {label} is at {x} {y}, {bw} x {bh}");
+                }
+                j.set_open(false);
+            }
+        }
+    }
+}
+
+#[test]
+fn ending_a_jam_with_others_in_it_is_asked_once_more() {
+    let (ui, _log) = app();
+    let j = in_a_jam(&ui, true, 1);
+    let left = Rc::new(std::cell::Cell::new(0));
+    let n = left.clone();
+    j.on_leave(move || n.set(n.get() + 1));
+    settle();
+    let (x, y) = center(&find(&ui, "End"));
+    click(&ui, x, y, 60);
+    assert_eq!(left.get(), 0);
+    mock_elapsed_time(Duration::from_millis(500));
+    let (x, y) = center(&find(&ui, "End for everyone"));
+    click(&ui, x, y, 60);
+    assert_eq!(left.get(), 1);
+}

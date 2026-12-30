@@ -68,6 +68,15 @@ pub(crate) fn play_row(c: &mut Ctx, list: &str, idx: usize) {
     if let Some(ui) = c.ui() {
         ui.invoke_focus_root();
     }
+    // (A guest's click adds the song: there's one music in a Jam.)
+    if crate::ui::jam::guest() {
+        if list == "queue" {
+            crate::ui::jam::taken(c);
+        } else if let Some(t) = c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() {
+            crate::ui::jam::add(c, &t);
+        }
+        return;
+    }
     c.np_dir = (0, Some(Instant::now()));
     if list.starts_with("search:") {
         remember_current_search(c);
@@ -121,6 +130,9 @@ pub(super) fn detail_smart(c: &mut Ctx) {
 }
 
 pub(super) fn detail_start(c: &mut Ctx, shuffle: bool, smart: bool) {
+    if crate::ui::jam::taken(c) {
+        return;
+    }
     let kind = if smart { "smart" } else if shuffle { "shuffle" } else { "play" };
     let key = detail_key(c);
     if let Some((k, what, at)) = &c.starting
@@ -218,7 +230,7 @@ pub(super) fn detail_jobs(c: &mut Ctx, job: crate::ui::jobs::Job) {
 /// anywhere but the song playing).
 pub(super) fn downloads_play(c: &mut Ctx, shuffle: bool) {
     let rows = crate::core::youtube::downloads();
-    if rows.is_empty() {
+    if rows.is_empty() || crate::ui::jam::taken(c) {
         return;
     }
     let playing = if c.np.active() { c.np.target.clone() } else { String::new() };
@@ -461,6 +473,10 @@ pub(crate) fn set_panel(c: &mut Ctx, p: &str) {
         // (The position ticks follow lyrics only while they're shown.)
         nowplaying::retick(c);
         return;
+    }
+    // (What's next for a guest is the Jam's.)
+    if p == "queue" && crate::ui::jam::guest() {
+        return ui.global::<crate::ui::slint_ui::Jam>().invoke_show();
     }
     s.set_np_panel(ss(p));
     s.set_np_expanded(true);

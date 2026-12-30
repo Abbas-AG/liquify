@@ -306,6 +306,9 @@ pub(crate) fn wire(ui: &AppWindow) {
                     super::hearts::undo(c);
                     return; // (Its own message follows.)
                 }
+                if link == crate::ui::jam::LEAVE {
+                    return crate::ui::jam::leave_now(c);
+                }
                 #[cfg(target_os = "android")]
                 if link == super::ME {
                     if let Some(ui) = c.ui() {
@@ -350,6 +353,7 @@ fn open_link(c: &mut Ctx, uri: String) {
     }
     match crate::core::model::split_uri(&uri) {
         Some((kind @ ("album" | "playlist" | "artist"), id)) => super::pages::open_card(c, kind, id),
+        _ if crate::ui::jam::taken(c) => {}
         _ => {
             let p = c.svc.player.clone();
             run(c, async move { p.play_uri(&uri).await });
@@ -359,6 +363,9 @@ fn open_link(c: &mut Ctx, uri: String) {
 
 /// Commands from MPRIS, the tray, logind and second launches.
 pub(crate) fn sys(c: &mut Ctx, cmd: SysCmd) {
+    if crate::ui::jam::sys(c, &cmd) {
+        return;
+    }
     let p = c.svc.player.clone();
     match cmd {
         SysCmd::Toggle => run(c, async move { p.toggle().await }),

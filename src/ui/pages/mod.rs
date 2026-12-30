@@ -246,6 +246,9 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
 
 /// Play a card directly (hover play button).
 pub(crate) fn play_card(c: &mut Ctx, card: Card) {
+    if crate::ui::jam::taken(c) {
+        return;
+    }
     if youtube::is_streamed(&card.uri) {
         let (yt, p, uri) = (c.svc.player.youtube.clone(), c.svc.player.clone(), card.uri.clone());
         c.spawn(

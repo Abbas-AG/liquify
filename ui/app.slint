@@ -257,14 +257,16 @@ component DesktopShell inherits Rectangle {
         property <bool> show: State.toast-visible;
         property <bool> liquid: !State.reduce-transparency && Skin.glass;
         part: Part.note;
-        property <length> full-w: min(parent.width - 60px, tl.preferred-width + 16px);
+        // (Beside the Jam's panel, not beneath it.)
+        property <length> room: parent.width - (Jam.open && parent.width >= 720px ? 404px : 0px);
+        property <length> full-w: min(self.room - 60px, tl.preferred-width + 16px);
         property <length> full-h: 46px;
         // Inside the bar, well clear of its edges (it is part of the bar there).
         property <length> in-w: min(self.full-w, player-bar.width - 64px);
         property <length> in-h: max(12px, min(self.full-h, player-bar.height - 44px));
         width: show || !liquid ? self.full-w : self.in-w;
         height: show || !liquid ? self.full-h : self.in-h;
-        x: (parent.width - self.width) / 2;
+        x: (self.room - self.width) / 2;
         y: show ? player-bar.y - self.full-h - 14px
             : liquid ? player-bar.y + (player-bar.height - self.in-h) / 2
             : parent.height + 10px;
@@ -491,13 +493,15 @@ export component AppWindow inherits Window {
                 }
             }
 
+            // (Beneath the menus: those of rows beside it reach over it.)
+            if Jam.open: JamSheet { }
+
             // ----- context menu (no overlay: see ContextMenu)
             if State.menu-open && !root.phone: ContextMenu { }
             if !root.phone: HeartTip { win-w: parent.width; }
             if Hearts.card-open && root.phone: TouchArea { clicked => { Hearts.card-open = false; } Rectangle { background: Theme.scrim; } }
             if Hearts.card-open: HeartCard { }
             if Games.keys-open: KeysSheet { }
-            if Jam.open: JamSheet { }
 
             // ----- "Set up your phone": the code the phone's camera opens
             if State.pair-open: Rectangle {

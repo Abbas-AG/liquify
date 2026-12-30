@@ -35,7 +35,7 @@ impl Player {
     /// Whether `t` plays on Liquify's own engine and queue: local files, YouTube Music's
     /// songs (their audio is downloaded first, see core/youtube/), and Spotify's when
     /// everything plays from YouTube Music.
-    pub(super) fn own(&self, t: &Track) -> bool {
+    pub(crate) fn own(&self, t: &Track) -> bool {
         t.is_local() || youtube::is_streamed(&t.uri) || (self.youtube_all() && is_spotify_song(&t.uri))
     }
 

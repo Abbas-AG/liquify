@@ -58,8 +58,10 @@ pub(crate) fn quit() {
                 });
             }
         }
+        // (A Jam's end gets a moment to go out.)
+        let wait = if crate::ui::jam::closing(c) { 300 } else { 0 };
+        slint::Timer::single_shot(std::time::Duration::from_millis(wait), || drop(slint::quit_event_loop()));
     });
-    let _ = slint::quit_event_loop();
 }
 
 /// Closes what lies over the page, the topmost first (Escape, Android's Back); false: there
@@ -77,6 +79,8 @@ pub(super) fn close_top(ui: &AppWindow) -> bool {
         s.invoke_prompt_cancel();
     } else if s.get_pair_open() {
         s.invoke_pair_close();
+    } else if ui.global::<Jam>().get_open() && ui.global::<Jam>().get_view() != "" {
+        ui.global::<Jam>().set_view(ss(""));
     } else if ui.global::<Jam>().get_open() {
         ui.global::<Jam>().set_open(false);
     } else if s.get_np_panel() != "" && s.get_np_expanded() {
@@ -153,10 +157,16 @@ pub(super) fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -
             true
         }
         (x, true, false, false) if x == k(Key::RightArrow) => {
+            if crate::ui::jam::control(c, Ask::Next) {
+                return true;
+            }
             c.np_dir = (1, Some(Instant::now()));
             go!(p.next())
         }
         (x, true, false, false) if x == k(Key::LeftArrow) => {
+            if crate::ui::jam::control(c, Ask::Prev) {
+                return true;
+            }
             c.np_dir = (-1, Some(Instant::now()));
             go!(p.prev())
         }
