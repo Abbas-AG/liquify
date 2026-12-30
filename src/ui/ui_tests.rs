@@ -1527,7 +1527,7 @@ fn a_menu_beside_the_jams_panel_lies_over_it() {
 #[test]
 fn a_jams_buttons_are_in_sight_at_every_size() {
     let (ui, _log) = app();
-    for (phone, sizes) in [(false, vec![(780.0, 560.0), (900.0, 640.0), (1280.0, 820.0)]), (true, vec![(360.0, 640.0), (422.0, 944.0)])] {
+    for (phone, sizes) in [(false, vec![(780.0, 560.0), (900.0, 640.0), (1280.0, 820.0), (2200.0, 1200.0)]), (true, vec![(360.0, 640.0), (422.0, 944.0)])] {
         ui.global::<State>().set_touch(phone);
         for (w, h) in sizes {
             ui.window().set_size(slint::LogicalSize::new(w, h));
@@ -1535,7 +1535,7 @@ fn a_jams_buttons_are_in_sight_at_every_size() {
                 let j = in_a_jam(&ui, host, 20);
                 settle();
                 for label in ["Add songs", if host { "End" } else { "Leave" }, "Invite friends", "Close"] {
-                    let e = ElementHandle::find_by_accessible_label(&ui, label).filter(visible).last().unwrap_or_else(|| panic!("{w}x{h}: no {label}"));
+                    let e = ElementHandle::find_by_accessible_label(&ui, label).filter(|e| e.computed_opacity() > 0.01 && rect(e).3 > 0.0).last().unwrap_or_else(|| panic!("{w}x{h}: no {label}")); // (`visible` knows a window of 820 only.)
                     let (x, y, bw, bh) = rect(&e);
                     assert!(x >= 0.0 && x + bw <= w && y >= 0.0 && y + bh <= h, "{w}x{h}, host {host}: {label} is at {x} {y}, {bw} x {bh}");
                 }

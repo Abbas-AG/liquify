@@ -645,7 +645,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_preview_stays_known_as_one() {
-        let song = |id: u64, policy: &str| track(&json!({"id": id, "title": "x", "policy": policy, "media": {"transcodings": []}})).unwrap().id;
+        let song = |id: u64, policy: &str| track(&json!({"id": id, "title": "x", "policy": policy, "track_authorization": "t", "media": {"transcodings": []}})).unwrap().id;
         let (whole, cut) = (song(900_001, "ALLOW"), song(900_002, "SNIP"));
         assert!(is_preview(&cut) && !is_preview(&whole) && !is_preview("sc.900003"));
         // (Refused without a word to SoundCloud, each time.)
