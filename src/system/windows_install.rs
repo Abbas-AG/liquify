@@ -129,15 +129,20 @@ unsafe fn shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
 }
 
 /// The program Liquify runs as from now on: the copy in Programs, made or brought up to
-/// date from this one (a running copy can't be replaced: the next start does it).
-fn install_copy() -> PathBuf {
-    let Ok(me) = std::env::current_exe() else { return PathBuf::new() };
+/// date from this one (a running copy can't be replaced: the next start does it). None: the
+/// one there is newer (it updated itself, and this is the file once downloaded, opened again).
+fn install_copy() -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
     let dir = programs();
     let target = dir.join("liquify.exe");
     // The one an update moved aside (see put_update), no longer running.
     let _ = std::fs::remove_file(dir.join("liquify.exe.old"));
     if me == target {
-        return target;
+        return Some(target);
+    }
+    if target.exists() && installed_version().is_some_and(|v| super::update::newer(&v, env!("CARGO_PKG_VERSION"))) {
+        log::info!("the installed Liquify is newer: it stays as it is");
+        return None;
     }
     let same = |a: &Path, b: &Path| a.metadata().ok().map(|m| m.len()) == b.metadata().ok().map(|m| m.len()) && std::fs::read(a).ok() == std::fs::read(b).ok();
     if !(target.exists() && same(&me, &target)) {
@@ -148,15 +153,12 @@ fn install_copy() -> PathBuf {
             log::info!("Liquify's copy in Programs stays as it is ({e})");
         }
     }
-    if target.exists() { target } else { me }
+    Some(if target.exists() { target } else { me })
 }
 
 /// Everything at the top of this file. On a thread of its own, at start.
 pub fn setup() {
-    let exe = install_copy();
-    if exe.as_os_str().is_empty() {
-        return;
-    }
+    let Some(exe) = install_copy() else { return };
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
@@ -190,7 +192,7 @@ pub fn setup() {
     let dir = exe.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     set(UNINSTALL, "DisplayName", "Liquify Frozen");
     set(UNINSTALL, "DisplayVersion", env!("CARGO_PKG_VERSION"));
-    set(UNINSTALL, "Publisher", "Abbas-AG");
+    set(UNINSTALL, "Publisher", "Liquify contributors");
     set(UNINSTALL, "DisplayIcon", &icon);
     set(UNINSTALL, "InstallLocation", &dir);
     set(UNINSTALL, "UninstallString", &format!("\"{exe_s}\" --uninstall"));
@@ -220,8 +222,9 @@ pub fn setup() {
 /// `liquify.exe --uninstall` (Settings → Apps → Uninstall): everything [`setup`] made goes;
 /// the music library, settings and sign-ins stay (for a reinstall), in the folders named.
 pub fn uninstall() {
-    super::instance::control("quit");
-    std::thread::sleep(std::time::Duration::from_millis(800));
+    if super::instance::control("quit") {
+        super::instance::gone();
+    }
     for ext in TYPES {
         remove(&VERB.replace("{ext}", ext));
     }
@@ -232,17 +235,22 @@ pub fn uninstall() {
         let _ = std::fs::remove_file(place.join("Liquify.lnk"));
     }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    // The program itself goes once this one has ended (a running program can't be deleted).
-    let dir = programs();
-    if dir.exists() {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/c", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "rmdir", "/s", "/q"])
-            .arg(&dir)
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .spawn();
-    }
+    // What's kept for speed only (covers, answers already given).
+    let _ = std::fs::remove_dir_all(crate::core::config::cache_dir());
     let kept = crate::core::config::data_dir();
     let text = HSTRING::from(format!("Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too).", kept.display()));
     unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION) };
+    // The program itself last: a running one can't be deleted, so Windows' own command line
+    // does it when this one has ended (at once, or in the next half minute).
+    let dir = programs();
+    if dir.exists() {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("cmd").raw_arg(remove_folder(&dir)).current_dir(std::env::temp_dir()).creation_flags(0x0800_0000 /* CREATE_NO_WINDOW */).spawn();
+    }
+}
+
+/// cmd's arguments to remove `dir` as soon as nothing uses it.
+fn remove_folder(dir: &Path) -> String {
+    let d = dir.display();
+    format!("/c \"for /l %i in (1,1,30) do @(rmdir /s /q \"{d}\" 2>nul & if not exist \"{d}\" (exit) else (ping -n 2 127.0.0.1 >nul))\"")
 }

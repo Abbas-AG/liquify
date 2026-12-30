@@ -8,6 +8,7 @@ use crate::core::model::Art;
 use crate::playback::NowPlaying;
 use parking_lot::Mutex;
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::Foundation::{TimeSpan, TypedEventHandler, Uri};
 use windows::Media::{
     MediaPlaybackStatus, MediaPlaybackType, PlaybackPositionChangeRequestedEventArgs, SystemMediaTransportControls, SystemMediaTransportControlsButton as Button,
@@ -30,6 +31,14 @@ static TX: OnceLock<SysTx> = OnceLock::new();
 static WINDOW: OnceLock<isize> = OnceLock::new();
 /// What the icon's tip and menu say: the song, and whether it plays.
 static SHOWN: Mutex<(String, bool)> = Mutex::new((String::new(), false));
+
+/// Liquify was the window in front when the pointer came to its icon. (The click itself puts
+/// the taskbar in front, so by then none of Liquify's has the focus, and a click never hid it.)
+static IN_FRONT: AtomicBool = AtomicBool::new(false);
+
+pub fn was_in_front() -> bool {
+    IN_FRONT.load(Relaxed)
+}
 
 const TRAY: u32 = WM_APP + 1;
 const REFRESH: u32 = WM_APP + 2;
@@ -82,6 +91,19 @@ pub fn default_browser() -> Option<String> {
     let key = w!("Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice");
     unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("ProgId"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut size)) }.ok().ok()?;
     Some(String::from_utf16_lossy(&b).trim_end_matches('\0').to_string())
+}
+
+/// Liquify couldn't start: why, in a message (there's no window of its own to say it in).
+pub fn say_why(e: &anyhow::Error) {
+    let why = format!("{e:#}");
+    let text = if ["opengl", "gl context", "pixel format", "glutin", "wgl"].iter().any(|w| why.to_lowercase().contains(w)) {
+        format!(
+            "Liquify draws with OpenGL, and Windows has no graphics driver here that offers it.\n\nInstall the newest driver from the maker of your graphics card (Intel, AMD or NVIDIA), or \"OpenCL, OpenGL and Vulkan Compatibility Pack\" from the Microsoft Store. Then start Liquify again.\n\n({why})"
+        )
+    } else {
+        format!("Liquify couldn't start.\n\n{why}\n\nMore about it is in {}.", crate::core::config::data_dir().join("liquify.log").display())
+    };
+    unsafe { MessageBoxW(None, &HSTRING::from(text), w!("Liquify"), MB_OK | MB_ICONERROR) };
 }
 
 /// The memory Liquify uses (bytes).
@@ -190,6 +212,11 @@ extern "system" fn on_message(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> L
     let explorer = *EXPLORER.get_or_init(|| unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     match msg {
         TRAY => match lp.0 as u32 {
+            WM_MOUSEMOVE => {
+                let mut pid = 0;
+                unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+                IN_FRONT.store(pid == std::process::id(), Relaxed);
+            }
             WM_LBUTTONUP => send(SysCmd::ShowHide),
             WM_RBUTTONUP | WM_CONTEXTMENU => unsafe { menu(hwnd) },
             _ => {}

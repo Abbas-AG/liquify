@@ -303,23 +303,8 @@ pub fn set(window: &winit::window::Window, shape: Option<Shape>) -> bool {
     let hwnd = HWND(h.hwnd.get() as _);
     let on = shape.is_some();
     // With the frame extended over the whole window (the glass, below), Windows draws its own
-    // minimize, maximize and close over it, as a title bar's: the mini player has its own, so
-    // the window menu goes while it's there (and its buttons with it), and comes back after.
-    // winit writes the whole style again on any change of its own (staying in front, right
-    // after this, is one), so a filter on the window keeps them out until the mini player goes.
-    unsafe {
-        use windows::Win32::UI::Shell::SetWindowSubclass;
-        use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos};
-        NO_CAPTION_BUTTONS.store(on, std::sync::atomic::Ordering::Relaxed);
-        let _ = SetWindowSubclass(hwnd, Some(caption_buttons_filter), 1, 0);
-        let menu = CAPTION_BUTTONS as isize;
-        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-        let want = if on { style & !menu } else { style | menu };
-        if want != style {
-            SetWindowLongPtrW(hwnd, GWL_STYLE, want);
-            let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
-    }
+    // minimize, maximize and close over it, as a title bar's: the mini player has its own.
+    super::windows_frame::mini(hwnd, on);
     let build: u32 = super::windows_shell::version().rsplit("build ").next().and_then(|b| b.trim_end_matches(')').parse().ok()).unwrap_or(0);
     unsafe {
         let m = if on { -1 } else { 0 };
@@ -350,37 +335,6 @@ pub fn no_border(window: &winit::window::Window) {
     unsafe {
         let _ = DwmSetWindowAttribute(HWND(h.hwnd.get() as _), DWMWA_BORDER_COLOR, (&raw const none).cast(), 4);
     }
-}
-
-/// Windows' window menu and its buttons, which the mini player goes without.
-#[cfg(windows)]
-const CAPTION_BUTTONS: u32 = {
-    use windows::Win32::UI::WindowsAndMessaging::{WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU};
-    WS_SYSMENU.0 | WS_MINIMIZEBOX.0 | WS_MAXIMIZEBOX.0
-};
-/// While the mini player is up.
-#[cfg(windows)]
-static NO_CAPTION_BUTTONS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Takes Windows' buttons out of any new style the window gets while the mini player is up.
-#[cfg(windows)]
-unsafe extern "system" fn caption_buttons_filter(
-    hwnd: windows::Win32::Foundation::HWND,
-    msg: u32,
-    wparam: windows::Win32::Foundation::WPARAM,
-    lparam: windows::Win32::Foundation::LPARAM,
-    _id: usize,
-    _data: usize,
-) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{GWL_STYLE, STYLESTRUCT, WM_STYLECHANGING};
-    if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 && NO_CAPTION_BUTTONS.load(std::sync::atomic::Ordering::Relaxed) {
-        let change = unsafe { &mut *(lparam.0 as *mut STYLESTRUCT) };
-        if change.styleNew & CAPTION_BUTTONS != 0 {
-            log::debug!("kept Windows' buttons off the mini player");
-            change.styleNew &= !CAPTION_BUTTONS;
-        }
-    }
-    unsafe { windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, wparam, lparam) }
 }
 
 #[cfg(windows)]

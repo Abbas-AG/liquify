@@ -42,7 +42,11 @@ fn connect() -> Option<std::net::TcpStream> {
         let made = CreateMutexW(None, false, windows::core::w!("Local\\LiquifyFrozen"));
         made.is_ok() && GetLastError() != ERROR_ALREADY_EXISTS
     });
-    for _ in 0..if first { 1 } else { 60 } {
+    // (None runs: a file left by one that crashed may name a port another program has now.)
+    if first {
+        return None;
+    }
+    for _ in 0..60 {
         if let Some(s) = connect_now() {
             return Some(s);
         }
@@ -135,7 +139,7 @@ pub fn signal_existing(files: &[String], uri: Option<&str>) -> bool {
 }
 
 /// Waits (up to 10 s) for the running Liquify to have quit; false if it's still there.
-fn gone() -> bool {
+pub(super) fn gone() -> bool {
     for _ in 0..70 {
         std::thread::sleep(std::time::Duration::from_millis(150));
         #[cfg(unix)]

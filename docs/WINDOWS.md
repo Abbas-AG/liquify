@@ -26,8 +26,9 @@ the user only, no administrator. It copies liquify.exe to `%LOCALAPPDATA%\Progra
 points everything there: *Play with Liquify* on music files (right-click), *Open with*, a Start
 menu shortcut, a desktop shortcut the first time (a deleted one stays deleted), and an entry in
 *Settings → Apps*. Its *Uninstall* runs `liquify.exe --uninstall`, which removes all of that and
-keeps the library, settings and sign-ins in `%APPDATA%\liquify`. Each start brings it up to date
-(a newer liquify.exe replaces the copy).
+the caches, and keeps the library, settings and sign-ins in `%APPDATA%\liquify`. Each start brings
+it up to date: a newer liquify.exe replaces the copy, an older one (the file once downloaded,
+opened again after an update) leaves it alone.
 
 **Portable:** with a file named `liquify.portable` beside liquify.exe (or `LIQUIFY_NO_INSTALL=1`),
 none of that happens: no copy, shortcuts, registry entries or updates of its own. The release's
@@ -53,6 +54,27 @@ gets the crossfade, the grab bar, the merging glass and Discord's "Listening to"
 Discord's named pipe). Since 0.5 its window has Liquify's own round corners (36 px, as on
 Linux): a transparent window, with Windows' rounding, border and shadow off (Windows' shadow
 follows the window's rectangle, not a curve of the window's own).
+
+## The window's frame
+
+winit gives this undecorated window a normal window's styles, since snapping, Windows' animations
+and resizing at the edges come from them, and says in `WM_NCCALCSIZE` that all of it is the
+program's own area. `src/system/windows_frame.rs` filters that window's messages:
+
+- **Intel's old OpenGL drivers** (HD Graphics 4000 to 5200; builds 9.x, 10.18 and 20.19) put the
+  picture where the *style* says a title bar leaves it, whatever `WM_NCCALCSIZE` answered. The
+  picture sat a title bar too low and clicks landed below the pointer (issue 3; the same fault:
+  egui #2770, wgpu #8321). On those drivers, told by `GL_VENDOR` and the build in `GL_VERSION`, the
+  window goes without title bar and border styles, and gets the border back while it's moved,
+  resized or the Windows key is down. `LIQUIFY_PLAIN_FRAME=1` (or `0`) decides it by hand.
+- **A taskbar that hides itself** keeps a line of its edge free when Liquify is maximized.
+- **A new window** fits its screen: 1280 x 820 is more than 1080p has at 150 %.
+
+The log has the OpenGL driver, the scale and the window's rectangles, once at the start and once
+when maximized.
+
+Without a working OpenGL driver Liquify says so in a message (it used to vanish); so it does for
+anything else that keeps it from starting, and the log has it.
 
 ## Building it on Linux
 

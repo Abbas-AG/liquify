@@ -88,7 +88,9 @@ wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 # ---- Windows: its media controls, tray, dialogs and settings (src/system/windows_*.rs)
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Media", "Storage_Streams", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+# Windows' proxy setting (lib.rs, http_client_builder); already in the tree (reqwest's).
+hyper-util = { version = "0.1", default-features = false, features = ["client-proxy-system"] }
+windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "Media", "Storage_Streams", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_Storage_EnhancedStorage", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_UI_Shell_PropertiesSystem", "Win32_System_Variant", "Win32_System_LibraryLoader", "Win32_System_ProcessStatus", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_WinRT", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
 # ---- Android (branch `android`, docs/ANDROID.md): Slint's Android backend, vendored to draw
 # with femtovg and the Liquid Glass pass; Android's system CA store for TLS.
