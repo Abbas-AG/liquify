@@ -567,7 +567,9 @@ impl Player {
             // First the cheap way (well under a second): play, when the song is the one
             // loaded (starting it again would load it twice: a jump back to 0:00), else the
             // same start once more.
-            if !retried {
+            // (A Play on a running player is through in a moment, and its page pressed twice.)
+            let resumes = cmd["command"] == "play" && cmd["uri"].is_null();
+            if !retried && (cold || !resumes) {
                 let loaded = same_title(&me.inner.lock().reported_title, &title);
                 log::info!("Spotify's player hasn't started “{title}” yet; {}", if loaded { "pressing play" } else { "asking again" });
                 let again = if loaded { json!({"command": "play"}) } else { cmd.clone() };
@@ -630,7 +632,7 @@ impl Player {
             }
             // Then afresh: Spotify's player starts again (~5 s) and gets the start.
             log::warn!("Spotify's player didn't start “{title}”; starting it afresh and trying again");
-            me.engine.stop_webplayer();
+            if resumes { me.engine.stop_webplayer_to_resume() } else { me.engine.stop_webplayer() }
             tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             {
                 let mut g = me.inner.lock();

@@ -558,21 +558,25 @@
   // (Spotify loses a press while the one before is still on its way: they're counted, and the
   // rest is made in one go.)
   let steps = 0, stepping = false;
+  // (Its queue follows up to 2 s after the song: a skip before that goes on from the list that
+  // played before.)
+  const inQueue = () => { const s = apiState(), c = playerApi.getQueue().current; return !!c && !!s && !!s.item && c.uri === s.item.uri; };
   const walk = async () => {
     stepping = true;
-    R.hushed = true;   // (songs only passed on the way aren't heard)
-    R.media.forEach(hush);
-    // (Its queue follows a moment after the song.)
-    const moved = (was) => { const s = apiState(), c = s && s.playbackId !== was && playerApi.getQueue().current; return !!c && !!s.item && c.uri === s.item.uri; };
+    const moved = (was) => { const s = apiState(); return !!s && !!s.item && s.playbackId !== was; };
     const start = asked, mine = () => !asked || asked === start;   // (a song picked meanwhile ends it)
-    for (let lost = 0; steps && lost < 3 && mine();) {
+    for (let lost = 0; steps && lost < 2 && mine();) {
+      R.hushed = true;   // (songs only passed on the way aren't heard)
+      R.media.forEach(hush);
+      await waitFor(inQueue, 4000);
+      if (!steps || !mine()) break;
       const n = steps > 0 ? steps : -1, was = (apiState() || {}).playbackId;
       try {
         const q = n > 1 ? playerApi.getQueue() : null, to = q && q.queued.concat(q.nextUp)[n - 1];
         await (n < 0 ? playerApi._harmony.previousTrack(null) : playerApi.skipToNext(to ? { uri: to.uri, uid: to.uid } : undefined));
-        if (await waitFor(() => moved(was), 1500)) { steps -= to ? n : Math.sign(n); lost = 0; } else lost++;
+        if (await waitFor(() => moved(was), 2500)) { steps -= to ? n : Math.sign(n); lost = 0; if (!steps && mine()) heard(); } else lost++;
       } catch (e) {
-        lost = 3;
+        lost = 2;
         send({ type: "step_failed", on: n > 0, why: String((e && e.message) || e) });
       }
     }
@@ -582,7 +586,7 @@
   };
   const step = (on) => {
     const s = apiState(), can = s && s.item && s.restrictions;
-    if (can && playerApi._harmony && (stepping || (on ? can.canSkipNext : can.canSkipPrevious) !== false)) {
+    if (can && playerApi._harmony && (stepping || !inQueue() || (on ? can.canSkipNext : can.canSkipPrevious) !== false)) {
       steps += on ? 1 : -1;
       if (!stepping) walk();
       return true;
@@ -713,7 +717,7 @@
   // picks the songs in between were heard, on a slow phone for seconds. So the newest pick waits
   // until the one before is in, and from a pick on nothing is heard until its song is.
   let asked = null, sent = null, startTimer = 0;
-  const coming = () => !!asked && !asked.landed;
+  const coming = () => !!asked && (!asked.landed || asked.then.length > 0);
   const heard = () => {
     R.hushed = false;
     for (const el of R.media) if (el.__liquifyHush) { el.__liquifyHush = false; el.muted = false; }
@@ -728,7 +732,8 @@
   const sendStart = (s) => {
     const a = findPlayerApi(), h = a._harmony || {}, { playURI, playPages } = h, st = apiState();
     sent = s;
-    Object.assign(s, { at: Date.now(), before: st && st.playbackId, fresh: !(st && st.item), answer: undefined, landed: 0, offAt: 0 });
+    const old = st && st.item && st.item.uri;
+    Object.assign(s, { at: Date.now(), before: st && st.playbackId, old, fresh: !old || performance.now() < 30000, answer: undefined, landed: 0, offAt: 0 });
     const opts = s.skip ? { skipTo: s.skip } : {};
     if (s.seek > 0) opts.seekTo = Math.round(s.seek * 1000);
     const shuffle = s.shuffle || ("shuffle" in want ? (want.shuffle === "smart" ? "smart" : want.shuffle ? "on" : "off") : null);
@@ -776,16 +781,21 @@
       }
       s.landed = t;
       s.offAt = 0;
+      s.hearAt = t;
       send({ type: "started", index: s.index, fast: true, ms: t - s.first });
-      // What was pressed meanwhile (pause, next, a seek), now that it means this song.
-      s.hearAt = s.then.length ? t + 400 : t;
-      for (const [action, extra] of s.then) R.act(action, extra);
+    }
+    // What was pressed meanwhile (pause, next, a seek), once it can only mean this song.
+    if (s.then.length && ((inQueue() && (isIt || !s.fresh)) || t - s.landed > 4000)) {
+      const then = s.then;
+      s.then = [];
+      s.hearAt = t + 400;
+      for (const [action, extra] of then) R.act(action, extra);
     }
     // (Paused meanwhile: Spotify can still play a moment of it first.)
-    if (R.hushed && t >= s.hearAt && !(R.userPaused && t - s.landed < 12000)) heard();
+    if (R.hushed && !s.then.length && !stepping && t >= s.hearAt && !(R.userPaused && t - s.landed < 12000)) heard();
     // A page that has just loaded can put its last song back over it. (For a moment it always
     // does, on its way.)
-    s.offAt = s.fresh && !isIt && !s.again ? s.offAt || t : 0;
+    s.offAt = s.fresh && !isIt && !s.again && (!s.old || (item && item.uri === s.old)) ? s.offAt || t : 0;
     if (s.offAt && t - s.offAt > 500) {
       s.again = true;
       send({ type: "put_back" });
@@ -842,6 +852,7 @@
     R.fastLast = { key: s.key, t: Date.now() };
     if (sent && !sent.landed) return;
     watchStart(now());
+    R.verify.uris = s.uris;
     sendStart(s);
   };
 
@@ -1137,6 +1148,9 @@
       }
       return;
     }
+    // (Its last song, put back over the start: that isn't to be played.)
+    const st = apiState();
+    if (v.uris && v.uris.length && st && st.item && !v.uris.includes(st.item.uri) && !v.uris.includes((st.item.metadata || {}).requested_uri)) return;
     if (pb !== "paused" || v.retried || n.title !== v.started || (n.pos != null && n.pos >= 3)) return;
     v.retried = true;
     if (R.handlers.play) { try { R.handlers.play({ action: "play" }); } catch (e) {} }
@@ -1373,7 +1387,7 @@
           let there = false, why = null;
           if (go < 4) try { there = await setThere(what, w); } catch (e) { there = true; why = String((e && e.message) || e); }
           if (!there) await press1(what, w);
-          const ok = !!(await waitFor(() => want[what] !== w || c.done(c.read(), w), why ? 300 : 2500));
+          const ok = !!(await waitFor(() => want[what] !== w || c.done(c.read(), w), there && !why ? 2500 : 300));   // (a press has been waited for)
           send({ type: "control", what, from, want: w, now: c.read(), go, why });
           // Smart Shuffle isn't there for every list: plain shuffle then.
           if (!ok && w === "smart" && go > 0 && c.read() === "on") {

@@ -71,7 +71,9 @@ impl Player {
                 self.publish();
                 self.start_cmd(json!({"command": "play"})).await
             }
-            Source::Spotify => self.engine_cmd(json!({"command": "play"})).await,
+            Source::Spotify if self.now().playing => self.engine_cmd(json!({"command": "play"})).await,
+            // (Watched: its page can sit there deaf to Play, seen after a phone froze Liquify.)
+            Source::Spotify => self.start_cmd(json!({"command": "play"})).await,
             Source::YouTube if self.ytm.is_running() => {
                 self.ytm.act("play", None);
                 Ok(())

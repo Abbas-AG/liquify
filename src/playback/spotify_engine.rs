@@ -589,6 +589,13 @@ impl Engine {
         self.emit(json!({"type": "playback_changed", "status": "idle"}));
     }
 
+    /// The same, for a new one that plays on from there.
+    pub fn stop_webplayer_to_resume(&self) {
+        let resume = self.inner.lock().web.as_ref().and_then(|w| w.resume_point());
+        self.stop_webplayer();
+        self.inner.lock().web_resume = resume;
+    }
+
     pub fn status(&self) -> EngineStatus {
         self.inner.lock().status.clone()
     }
