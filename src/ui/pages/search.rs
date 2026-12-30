@@ -47,19 +47,6 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
     let yt = streamed_source(c);
     let sc = soundcloud_source(c) || crate::core::soundcloud::is_link(&q);
     let yt = yt || sc;
-    // At once, from disk: matches in your library (no network, no waiting).
-    let saved = if yt { Default::default() } else { catalog::search_saved(&c.svc.spotify, &q) };
-    for t in &saved.library.tracks {
-        c.likes.heard(&t.uri, true);
-    }
-    let m = c.set_rows("search:library-tracks", saved.library.tracks.clone(), None);
-    s.set_search_library_tracks(m);
-    let m = c.set_cards("search:library-albums", saved.library.albums.clone());
-    s.set_search_library_albums(m);
-    let m = c.set_cards("search:library-artists", saved.library.artists.clone());
-    s.set_search_library_artists(m);
-    let m = c.set_rows("search:browsed", vec![], None);
-    s.set_search_browsed(m);
     s.set_search_busy(true);
     let sp = c.svc.spotify.clone();
     let lib = c.svc.library.clone();
@@ -76,18 +63,37 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
     let player = c.svc.player.clone();
     let ytm = c.svc.player.youtube.clone();
     let current = c.search_gen.clone();
-    let browsed = saved.browsed;
-    let hidden = saved.hidden;
     c.spawn(
         async move {
-            let q2 = q.clone();
-            let local = tokio::task::spawn_blocking(move || lib.lock().tracks(Some(&q2)).unwrap_or_default()).await.unwrap_or_default();
+            // At once, from disk: matches in your library (no network, no waiting).
+            let (q2, sp2) = (q.clone(), sp.clone());
+            let (saved, local) = tokio::task::spawn_blocking(move || {
+                let saved = if yt { Default::default() } else { catalog::search_saved(&sp2, &q2) };
+                let files = lib.lock().tracks(Some(&q2)).unwrap_or_default();
+                let mut albums = local_albums(&files);
+                albums.truncate(12);
+                (saved, (files.iter().take(10).map(local_track).collect::<Vec<Track>>(), albums))
+            })
+            .await
+            .unwrap_or_default();
+            let library = saved.library;
+            let _ = slint::invoke_from_event_loop(move || crate::ui::on(move |c| show_saved(c, g, library)));
+            let saved = (saved.browsed, saved.hidden);
+            if !remote_ok {
+                return Some((q, local, saved, None, None));
+            }
             // The page answers in ~1 s, so it is asked sooner than the API was.
             // (YouTube Music's own search has no shared quota to spare: sooner still.)
             tokio::time::sleep(std::time::Duration::from_millis(if yt { 220 } else if web { 280 } else { 450 })).await;
             if current.load(Ordering::SeqCst) != g {
                 return None; // superseded: nothing sent to Spotify
             }
+            // (Songs on this device don't wait for a slow answer.)
+            let files = local.clone();
+            let late = tokio::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+                let _ = slint::invoke_from_event_loop(move || crate::ui::on(move |c| show_files(c, g, files)));
+            });
             let mut more = None;
             let mut remote = None;
             if web {
@@ -124,22 +130,18 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                 let spotify = catalog::search(&sp, &q);
                 remote = Some(if all_youtube { first_found(spotify, ytm.search(&q)).await } else { spotify.await });
             }
-            Some((q, local, remote, more))
+            late.abort();
+            Some((q, local, saved, remote, more))
         },
         move |c, r| {
-            let Some((q, local, remote, more)) = r else { return };
+            let Some((q, local, (browsed, hidden), remote, more)) = r else { return };
             if c.search_gen.load(Ordering::SeqCst) != g || c.page != Page::Search {
                 return;
             }
             let Some(ui) = c.ui() else { return };
             let s = ui.global::<State>();
             s.set_search_busy(false);
-            let albums = local_albums(&local);
-            let tracks: Vec<Track> = local.iter().take(10).map(local_track).collect();
-            let m = c.set_rows("search:local-tracks", tracks, None);
-            s.set_search_local_tracks(m);
-            let m = c.set_cards("search:local", albums.into_iter().take(12).collect());
-            s.set_search_local(m);
+            show_files(c, g, local);
             match remote {
                 Some(Ok(r)) => {
                     set_error(c, "");
@@ -233,6 +235,27 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
             }
         },
     );
+}
+
+/// What search `g` found in the Spotify library kept here.
+fn show_saved(c: &mut Ctx, g: u64, found: catalog::SearchResults) {
+    let Some(ui) = c.ui().filter(|_| c.search_gen.load(std::sync::atomic::Ordering::SeqCst) == g) else { return };
+    let s = ui.global::<State>();
+    for t in &found.tracks {
+        c.likes.heard(&t.uri, true);
+    }
+    s.set_search_library_tracks(c.set_rows("search:library-tracks", found.tracks, None));
+    s.set_search_library_albums(c.set_cards("search:library-albums", found.albums));
+    s.set_search_library_artists(c.set_cards("search:library-artists", found.artists));
+    s.set_search_browsed(c.set_rows("search:browsed", vec![], None));
+}
+
+/// ... and among the files on this device: songs and albums.
+fn show_files(c: &mut Ctx, g: u64, (songs, albums): (Vec<Track>, Vec<Card>)) {
+    let Some(ui) = c.ui().filter(|_| c.search_gen.load(std::sync::atomic::Ordering::SeqCst) == g) else { return };
+    let s = ui.global::<State>();
+    s.set_search_local_tracks(c.set_rows("search:local-tracks", songs, None));
+    s.set_search_local(c.set_cards("search:local", albums));
 }
 
 /// What Spotify finds. When it's busy, away or just slow: whoever answers first, it or YouTube
