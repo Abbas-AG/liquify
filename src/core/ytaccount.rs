@@ -1,5 +1,5 @@
 //! The listener's own YouTube Music account: the session cookies of Google's sign-in (made in
-//! a window of Google's own page, see playback/ytlogin.rs), kept in a private file beside
+//! a window of Google's own page, see playback/signin.rs), kept in a private file beside
 //! Liquify's other secrets, and what they sign. Only what is the listener's own is asked
 //! for with them (their library, their Home, their likes: see `YouTube::call_as`); songs
 //! are searched for and streamed without, so nothing of that lands in their history.
@@ -50,6 +50,13 @@ impl Account {
 
     fn sapisid(&self) -> Option<&str> {
         ["SAPISID", "__Secure-3PAPISID"].iter().find_map(|n| self.cookies.get(*n)).map(String::as_str)
+    }
+
+    /// The cookies that sign in, alone: all a sign-in elsewhere needs.
+    pub fn session(&self) -> String {
+        let main = |n: &str| n.starts_with("__Secure-3P") && n != "__Secure-3PSIDCC";
+        let kept: Vec<_> = self.cookies.iter().filter(|(n, _)| main(n)).map(|(n, v)| format!("{n}={v}")).collect();
+        if kept.is_empty() { self.cookie_header() } else { kept.join("; ") }
     }
 
     pub fn cookie_header(&self) -> String {

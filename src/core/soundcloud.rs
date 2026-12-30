@@ -1,6 +1,8 @@
 //! SoundCloud, as its own web app reads it: search, home, artists, sets, the radio after a
-//! song, and the songs' audio. No account and no key of Liquify's: the web app's public
-//! client ID stands in soundcloud.com's own page.
+//! song, and the songs' audio. No key of Liquify's: the web app's public client ID stands in
+//! soundcloud.com's own page. An account is optional (core/scaccount.rs): with one, its
+//! library, likes and Home are asked for as the listener ([`get_own`]); searches and the
+//! songs' audio aren't.
 //!
 //! The audio comes as HLS (a header and ~10 s pieces of one fragmented MP4), written one
 //! after the other into the song's file, which plays while it grows like YouTube Music's (see
@@ -10,6 +12,7 @@
 
 use super::catalog::{Header, SearchResults};
 use super::model::{Art, Card, CardKind, Track};
+use super::scaccount;
 use super::youtube::Shelf;
 use anyhow::{Result, anyhow, bail};
 use parking_lot::Mutex;
@@ -18,9 +21,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-const API: &str = "https://api-v2.soundcloud.com";
 const PREFIX: &str = "soundcloud:";
-const UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+pub(super) const UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
 /// An audio address looked up ahead is good for this long.
 const FRESH: Duration = Duration::from_secs(10 * 60);
 
@@ -63,13 +65,21 @@ const SEEN_MAX: usize = 3000;
 static AHEAD: LazyLock<Mutex<HashMap<String, (Instant, Audio)>>> = LazyLock::new(Default::default);
 static CLIENT: tokio::sync::Mutex<Option<String>> = tokio::sync::Mutex::const_new(None);
 
-fn away(e: reqwest::Error) -> anyhow::Error {
+pub(super) fn away(e: reqwest::Error) -> anyhow::Error {
     // (Worded as core/youtube `offline` knows it.)
     anyhow!("Couldn't reach SoundCloud ({})", e.without_url())
 }
 
 async fn fetch(http: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
-    let ask = || super::net::send(http.get(url).header("user-agent", UA).timeout(Duration::from_secs(10)));
+    fetch_as(http, url, None).await
+}
+
+/// ... with the listener's token, when there's one.
+async fn fetch_as(http: &reqwest::Client, url: &str, token: Option<&str>) -> Result<reqwest::Response> {
+    let ask = || {
+        let r = http.get(url).header("user-agent", UA).timeout(Duration::from_secs(10));
+        super::net::send(if let Some(t) = token { r.header("authorization", format!("OAuth {t}")) } else { r })
+    };
     match ask().await {
         Ok(r) if !r.status().is_server_error() => Ok(r),
         // (Once more: a connection kept too long, a server that stumbled.)
@@ -78,7 +88,7 @@ async fn fetch(http: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
 }
 
 /// The web app's client ID, from its page (kept on disk; `anew`: SoundCloud refused it).
-async fn client_id(http: &reqwest::Client, anew: Option<&str>) -> Result<String> {
+pub(super) async fn client_id(http: &reqwest::Client, anew: Option<&str>) -> Result<String> {
     let file = super::config::cache_dir().join("soundcloud-id");
     let mut g = CLIENT.lock().await;
     let known = g.clone().or_else(|| std::fs::read_to_string(&file).ok().filter(|s| s.len() == 32));
@@ -86,7 +96,7 @@ async fn client_id(http: &reqwest::Client, anew: Option<&str>) -> Result<String>
         *g = Some(id.clone());
         return Ok(id);
     }
-    let page = fetch(http, "https://soundcloud.com/").await?.text().await.map_err(away)?;
+    let page = fetch(http, &format!("{}/", scaccount::base("www"))).await?.text().await.map_err(away)?;
     let id = client_in(&page).ok_or_else(|| anyhow!("SoundCloud's page has changed: Liquify can't read it"))?;
     let _ = std::fs::write(&file, &id);
     *g = Some(id.clone());
@@ -100,20 +110,68 @@ fn client_in(page: &str) -> Option<String> {
 }
 
 async fn get(http: &reqwest::Client, path: &str, query: &[(&str, &str)]) -> Result<Value> {
+    ask(http, path, query, None).await
+}
+
+/// `path` as the listener: what is theirs, and what others only show to them.
+async fn get_mine(http: &reqwest::Client, path: &str, query: &[(&str, &str)]) -> Result<Value> {
+    let mut token = scaccount::token(http, None).await?.ok_or_else(|| anyhow!("Not signed in to SoundCloud"))?;
+    for again in [false, true] {
+        match ask(http, path, query, Some(&token)).await {
+            Err(e) if e.to_string() == REFUSED && !again => token = scaccount::token(http, Some(&token)).await?.unwrap_or_default(),
+            Ok(mut v) => {
+                forget_keys(&mut v);
+                return Ok(v);
+            }
+            Err(e) if e.to_string() == REFUSED => bail!(scaccount::SESSION_ENDED),
+            Err(e) => return Err(e),
+        }
+    }
+    unreachable!()
+}
+
+/// [`get_mine`] when someone is signed in, else (and when that fails) as anyone sees it.
+async fn get_own(http: &reqwest::Client, path: &str, query: &[(&str, &str)]) -> Result<Value> {
+    if scaccount::current().is_some_and(|a| !a.ended) {
+        match get_mine(http, path, query).await {
+            Err(e) if !super::youtube::offline(&e) => log::info!("SoundCloud, as the listener: {e:#}"),
+            r => return r,
+        }
+    }
+    get(http, path, query).await
+}
+
+/// What a song's audio is asked for with belongs to who asked for the song, and audio is
+/// asked for signed out: looked up anew then (see [`audio`]).
+fn forget_keys(v: &mut Value) {
+    match v {
+        Value::Array(a) => a.iter_mut().for_each(forget_keys),
+        Value::Object(o) => {
+            o.remove("track_authorization");
+            o.values_mut().for_each(forget_keys);
+        }
+        _ => {}
+    }
+}
+
+const REFUSED: &str = "SoundCloud refused Liquify";
+
+async fn ask(http: &reqwest::Client, path: &str, query: &[(&str, &str)], token: Option<&str>) -> Result<Value> {
     let mut id = client_id(http, None).await?;
-    let base = if path.starts_with("https://") { path.to_string() } else { format!("{API}{path}") };
+    let base = if path.starts_with('/') { format!("{}{path}", scaccount::base("api-v2")) } else { path.to_string() };
     for again in [false, true] {
         let mut u = url::Url::parse(&base)?;
         u.query_pairs_mut().extend_pairs(query).append_pair("client_id", &id);
-        let r = fetch(http, u.as_str()).await?;
+        let r = fetch_as(http, u.as_str(), token).await?;
         match r.status().as_u16() {
             200 => return r.json().await.map_err(away),
+            401 if token.is_some() => bail!(REFUSED),
             401 | 403 if !again => id = client_id(http, Some(&id)).await?,
             404 => bail!("SoundCloud won't play this here (it's gone)"),
             n => bail!("SoundCloud answered {n}"),
         }
     }
-    bail!("SoundCloud refused Liquify")
+    bail!(REFUSED)
 }
 
 // ------------------------------------------------------------ reading its answers
@@ -128,7 +186,7 @@ fn track(v: &Value) -> Option<Track> {
     let title = v["title"].as_str().filter(|t| !t.is_empty())?;
     let who = v["publisher_metadata"]["artist"].as_str().filter(|a| !a.is_empty()).or(v["user"]["username"].as_str()).unwrap_or("");
     let page = v["user"]["id"].as_u64().map(|u| format!("{PREFIX}artist:{u}")).unwrap_or_default();
-    if v["media"].is_object() {
+    if v["media"].is_object() && v["track_authorization"].is_string() {
         let mut seen = SEEN.lock();
         if seen.len() >= SEEN_MAX {
             seen.clear();
@@ -207,12 +265,22 @@ pub async fn home(http: &reqwest::Client, seed: Option<Track>) -> Result<Vec<She
         let id = t.uri.strip_prefix("soundcloud:track:")?;
         Some((format!("More like {}", t.title), radio(http, id).await.ok()?))
     };
-    let (radio, v) = tokio::join!(radio, get(http, "/mixed-selections", &[("limit", "12")]));
-    let mut out: Vec<Shelf> = vec![];
+    // Signed in: what they played last there, and what's new from the people they follow.
+    let mine = async {
+        if scaccount::current().is_none_or(|a| a.ended) {
+            return vec![];
+        }
+        let of = |path: &'static str| async move { get_mine(http, path, &[("limit", "24")]).await.map(|v| songs_in(&v)).unwrap_or_default() };
+        let (played, new) = tokio::join!(of("/me/play-history/tracks"), of("/stream"));
+        [("Played lately on SoundCloud", played), ("New from people you follow", new)].into_iter().filter(|(_, s)| !s.is_empty()).map(|(t, s)| (t.to_string(), "rows".to_string(), vec![], s.into_iter().take(super::catalog::SHELF_SONGS).map(|(t, _)| t).collect())).collect::<Vec<Shelf>>()
+    };
+    let (radio, v, mine) = tokio::join!(radio, get_own(http, "/mixed-selections", &[("limit", "12")]), mine);
+    let mut out: Vec<Shelf> = mine;
     if let Some((title, songs)) = radio.filter(|(_, s)| !s.is_empty()) {
         out.push((title, "rows".into(), vec![], songs.into_iter().take(super::catalog::SHELF_SONGS).collect()));
     }
-    let shelves: Vec<Shelf> = v?["collection"]
+    let v = v.or_else(|e| if out.is_empty() { Err(e) } else { Ok(Value::Null) })?;
+    let shelves: Vec<Shelf> = v["collection"]
         .as_array()
         .into_iter()
         .flatten()
@@ -233,13 +301,13 @@ pub async fn home(http: &reqwest::Client, seed: Option<Track>) -> Result<Vec<She
 /// A set (a playlist, an album, one of SoundCloud's own), every song of it.
 pub async fn playlist(http: &reqwest::Client, uri: &str) -> Result<(Header, Vec<Track>)> {
     let id = part(uri);
-    let v = get(http, &if id.starts_with(PREFIX) { format!("/system-playlists/{id}") } else { format!("/playlists/{id}") }, &[]).await?;
+    let v = get_own(http, &if id.starts_with(PREFIX) { format!("/system-playlists/{id}") } else { format!("/playlists/{id}") }, &[]).await?;
     // Past the first few it only names the songs: asked for 50 at a time, a few at once.
     let all = v["tracks"].as_array().cloned().unwrap_or_default();
     let missing: Vec<String> = all.iter().filter(|t| t["title"].is_null()).filter_map(|t| t["id"].as_u64()).map(|n| n.to_string()).collect();
     use futures_util::StreamExt;
     let asked: Vec<String> = missing.chunks(50).map(|c| c.join(",")).collect();
-    let got: Vec<Result<Value>> = futures_util::stream::iter(asked.into_iter().map(|ids| async move { get(http, "/tracks", &[("ids", &ids)]).await })).buffered(4).collect().await;
+    let got: Vec<Result<Value>> = futures_util::stream::iter(asked.into_iter().map(|ids| async move { get_own(http, "/tracks", &[("ids", &ids)]).await })).buffered(4).collect().await;
     let mut rest: HashMap<u64, Value> = HashMap::new();
     for v in got {
         for t in v?.as_array().into_iter().flatten() {
@@ -283,6 +351,92 @@ pub async fn artist(http: &reqwest::Client, uri: &str) -> Result<(Header, Vec<Tr
         ..Default::default()
     };
     Ok((h, songs, sets.map(|v| cards(&v)).unwrap_or_default()))
+}
+
+// ------------------------------------------------------------ the listener's own
+
+/// Who is signed in with `token`.
+pub(super) async fn me(http: &reqwest::Client, token: &str) -> Result<Value> {
+    ask(http, "/me", &[], Some(token)).await
+}
+
+/// The songs of a list that says something of each (when it was liked, played, posted), each
+/// once, with that time (0: not said).
+fn songs_in(v: &Value) -> Vec<(Track, i64)> {
+    let mut seen = HashSet::new();
+    let songs = v["collection"].as_array().into_iter().flatten().filter_map(|i| Some((track(&i["track"])?, i["created_at"].as_str().and_then(time).unwrap_or(0))));
+    songs.filter(|(t, _)| seen.insert(t.uri.clone())).collect()
+}
+
+/// `2021-11-08T20:09:16Z` in seconds since 1970.
+fn time(s: &str) -> Option<i64> {
+    let mut n = s.split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<i64>().ok());
+    let mut next = || n.next().flatten();
+    let (y, m, d, h, min, sec) = (next()?, next()?, next()?, next()?, next()?, next()?);
+    // (Days by the calendar that starts in March: February's end is the year's.)
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    let days = y * 365 + y / 4 - y / 100 + y / 400 + (m * 153 + 2) / 5 + d - 719_469;
+    Some(days * 86400 + h * 3600 + min * 60 + sec)
+}
+
+/// Every page of one of the account's lists. (An error in the middle is an error: a list cut
+/// short would read as what's missing being gone.)
+async fn whole(http: &reqwest::Client, what: &str) -> Result<Vec<Value>> {
+    let me = scaccount::current().ok_or_else(|| anyhow!("Not signed in to SoundCloud"))?.id;
+    let mut v = get_mine(http, &format!("/users/{me}/{what}"), &[("limit", "200")]).await?;
+    let mut pages = vec![];
+    for _ in 0..60 {
+        // (The token goes with it: to SoundCloud alone.)
+        let next = v["next_href"].as_str().filter(|u| u.starts_with(&format!("{}/", scaccount::base("api-v2")))).map(str::to_string);
+        pages.push(v);
+        let Some(next) = next else { return Ok(pages) };
+        let size: &[_] = if next.contains("limit=") { &[] } else { &[("limit", "200")] };
+        v = get_mine(http, &next, size).await?;
+    }
+    // shortcut: 12,000 at most, more when someone has more.
+    Ok(pages)
+}
+
+/// The account's liked songs, newest first, each with when.
+pub async fn liked(http: &reqwest::Client) -> Result<Vec<(Track, i64)>> {
+    // (One liked while the pages come in moves another onto the next page too.)
+    let mut seen = HashSet::new();
+    Ok(whole(http, "track_likes").await?.iter().flat_map(songs_in).filter(|(t, _)| seen.insert(t.uri.clone())).collect())
+}
+
+/// Likes a song on the account, or takes the like back.
+pub async fn like(http: &reqwest::Client, id: &str, on: bool) -> Result<()> {
+    let n = number(id).ok_or_else(|| anyhow!("Not a SoundCloud song"))?;
+    let mut refused: Option<String> = None;
+    loop {
+        let token = scaccount::token(http, refused.as_deref()).await?.ok_or_else(|| anyhow!(scaccount::SESSION_ENDED))?;
+        let me = scaccount::current().map_or(0, |a| a.id);
+        let url = format!("{}/users/{me}/track_likes/{n}?client_id={}", scaccount::base("api-v2"), client_id(http, None).await?);
+        let r = if on { http.put(url) } else { http.delete(url) };
+        let r = r.header("user-agent", UA).header("authorization", format!("OAuth {token}")).header("origin", "https://soundcloud.com").timeout(Duration::from_secs(12));
+        let status = r.send().await.map_err(away)?.status();
+        match status.as_u16() {
+            401 if refused.is_none() => refused = Some(token),
+            401 => bail!(scaccount::SESSION_ENDED),
+            // (Not liked anymore already.)
+            404 if !on => return Ok(()),
+            _ if status.is_success() => return Ok(()),
+            _ => bail!("SoundCloud answered {status}"),
+        }
+    }
+}
+
+/// The account's library: "playlists" (their own, then the liked ones), "albums" or "artists".
+pub async fn library(http: &reqwest::Client, tab: &str) -> Result<Vec<Card>> {
+    if tab == "artists" {
+        return Ok(whole(http, "followings").await?.iter().flat_map(cards).collect());
+    }
+    let (own, liked) = tokio::try_join!(whole(http, "playlists"), whole(http, "playlist_likes"))?;
+    let own = own.iter().flat_map(cards);
+    let liked = liked.iter().flat_map(|v| v["collection"].as_array().into_iter().flatten().filter_map(|i| card(&i["playlist"])));
+    let kind = if tab == "albums" { CardKind::Album } else { CardKind::Playlist };
+    let mut seen = HashSet::new();
+    Ok(own.chain(liked).filter(|c| c.kind == kind && seen.insert(c.uri.clone())).collect())
 }
 
 /// The songs SoundCloud plays after `id`, the song itself first.
@@ -337,12 +491,24 @@ pub async fn audio(http: &reqwest::Client, id: &str) -> Result<Audio> {
         }
     }
     let n = number(id).ok_or_else(|| anyhow!("Not a SoundCloud song"))?;
-    let v = get(http, &format!("/tracks/{n}"), &[]).await?;
-    audio_in(http, id, &v).await
+    match get(http, &format!("/tracks/{n}"), &[]).await {
+        Ok(v) => audio_in(http, id, &v).await,
+        // A private song: the listener's own, or one shown to them.
+        Err(e) if super::youtube::refused(&e) && scaccount::current().is_some_and(|a| !a.ended) => {
+            let Some(token) = scaccount::token(http, None).await? else { return Err(e) };
+            let v = ask(http, &format!("/tracks/{n}"), &[], Some(&token)).await.map_err(|_| e)?;
+            audio_as(http, id, &v, Some(&token)).await
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// The audio of the song `v` describes.
 async fn audio_in(http: &reqwest::Client, id: &str, v: &Value) -> Result<Audio> {
+    audio_as(http, id, v, None).await
+}
+
+async fn audio_as(http: &reqwest::Client, id: &str, v: &Value, token: Option<&str>) -> Result<Audio> {
     if v["policy"] == "SNIP" || v["policy"] == "BLOCK" {
         bail!("SoundCloud won't play this here (only a preview without SoundCloud Go)");
     }
@@ -350,7 +516,7 @@ async fn audio_in(http: &reqwest::Client, id: &str, v: &Value) -> Result<Audio> 
         PROTECTED.lock().insert(id.to_string());
         bail!("SoundCloud won't play this here (only in its own player)");
     };
-    let v2 = get(http, at, &[("track_authorization", v["track_authorization"].as_str().unwrap_or(""))]).await?;
+    let v2 = ask(http, at, &[("track_authorization", v["track_authorization"].as_str().unwrap_or(""))], token).await?;
     let list = v2["url"].as_str().ok_or_else(|| anyhow!("SoundCloud sent no audio address"))?;
     let r = fetch(http, list).await?;
     if !r.status().is_success() {

@@ -173,7 +173,7 @@ export component NowPlaying inherits Rectangle {
                     property <length> big: 68px;
                     property <length> mid: 52px;
                     property <length> small: 40px;
-                    ToolbarButton { y: (parent.big - self.height) / 2; label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: parent.small; icon-size: 20px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
+                    ToolbarButton { y: (parent.big - self.height) / 2; label: State.smart-shuffle ? "Shuffle (on, with suggested songs)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: parent.small; icon-size: 20px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.haptic(0); State.pick-shuffle(self.absolute-position.x, self.absolute-position.y); } }
                     ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.prev; size: parent.mid; icon-size: 27px; enabled: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
                     PlayButton { size: parent.big; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } }
                     ToolbarButton { y: (parent.big - self.height) / 2; icon: Icons.next; size: parent.mid; icon-size: 27px; enabled: State.np-can-next; clicked => { State.haptic(0); State.next(); } }

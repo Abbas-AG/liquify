@@ -92,6 +92,12 @@ impl Elsewhere {
         crate::core::catalog::tracks_of(&self.sp, uri).await
     }
 
+    /// Songs Spotify suggests for a list (see [`crate::core::catalog::recommended`]).
+    pub async fn recommended(&self, context: &str, seeds: &[String], skip: &[String], n: usize) -> anyhow::Result<Vec<Track>> {
+        let context = if context.starts_with("spotify:playlist:") { context } else { "" };
+        crate::core::catalog::recommended(&self.sp, context, seeds, skip, n).await
+    }
+
     fn remember(&self, uri: &str, kind: &str, value: &str, full: bool) {
         let data = {
             let mut k = self.known.lock();

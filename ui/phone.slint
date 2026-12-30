@@ -369,7 +369,7 @@ component Player inherits Rectangle {
         width: parent.width - 2 * self.x;
         height: 78px;
         alignment: space-between;
-        Mode { label: State.smart-shuffle ? "Smart Shuffle (on)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; on: State.shuffle; active: State.np-active; clicked => { State.haptic(0); State.toggle-shuffle(); } }
+        Mode { label: State.smart-shuffle ? "Shuffle (on, with suggested songs)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; on: State.shuffle; active: State.np-active; clicked => { State.haptic(0); State.pick-shuffle(0px, 0px); } }
         StepKey { width: 64px; size: 32px; accessible-label: "Previous"; icon: Icons.prev; active: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
         VerticalLayout { alignment: center; PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
         StepKey { width: 64px; size: 32px; accessible-label: "Next"; icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }

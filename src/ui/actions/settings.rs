@@ -120,6 +120,7 @@ pub(super) fn wire_settings(s: &State) {
                 "slow" => s.effects.slow.on = v,
                 "crossfade" => s.crossfade_on = v,
                 "discord" => s.discord_status = v,
+                "keep-playing" => s.keep_playing = v,
                 "update-checks" => s.update_checks = v,
                 _ => {}
             });
@@ -142,6 +143,10 @@ pub(super) fn wire_settings(s: &State) {
                     apply_fx(c, true);
                 }
                 "crossfade" => c.svc.player.set_crossfade(config::load_settings().crossfade()),
+                "keep-playing" => {
+                    let _rt = c.svc.rt.enter();
+                    c.svc.player.set_keep_playing(v);
+                }
                 #[cfg(not(target_os = "android"))]
                 "discord" => crate::system::discord::set_enabled(v),
                 _ => {}
@@ -468,6 +473,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_s_crossfade(st.crossfade_on);
     s.set_s_crossfade_secs(st.crossfade_seconds.clamp(1, 12) as i32);
     s.set_s_discord(st.discord_status);
+    s.set_s_keep_playing(st.keep_playing);
     s.set_s_pause_on_sleep(st.pause_on_sleep);
     s.set_reduce_transparency(st.reduce_transparency);
     s.set_lite_glass(st.lite_glass == Some(true));
@@ -476,7 +482,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     s.set_s_youtube_fallback(st.youtube_fallback);
     s.set_s_youtube_all(st.youtube_all);
     s.set_s_youtube_adblock(st.youtube_adblock);
-    show_youtube_account(c);
+    show_accounts(c);
     // YouTube Music until Spotify is signed in, unless one was chosen.
     let source = match st.music_source.as_str() {
         "" if !c.svc.spotify.has_refresh_token() => "youtube",

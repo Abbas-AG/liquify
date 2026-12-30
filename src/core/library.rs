@@ -591,8 +591,9 @@ impl Library {
         Ok(st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The YouTube Music account's likes as last read, in its order. When each was liked isn't
-    /// said: a song new since the last read has that time, the first read's have none (0).
+    /// The YouTube Music and SoundCloud accounts' likes as last read, in their order. YouTube
+    /// Music doesn't say when each was liked: a song new since the last read has that time,
+    /// the first read's have none (0).
     pub fn account_likes(&self) -> Result<Vec<(Track, i64)>> {
         let mut st = self.conn.prepare("SELECT json, added_at FROM account_likes ORDER BY pos")?;
         let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))?;
@@ -601,24 +602,26 @@ impl Library {
     pub fn account_like_keys(&self) -> Result<Vec<String>> {
         self.strings("SELECT uri FROM account_likes")
     }
-    /// The account's likes as just read (newest first); empty at its sign-out.
-    pub fn put_account_likes(&self, likes: &[Track]) -> Result<()> {
-        let new = likes.iter().map(serde_json::to_string).collect::<Result<Vec<_>, _>>()?;
+    /// The likes of the account whose songs begin with `prefix`, as just read (newest first):
+    /// each with when it was liked, 0 if it isn't said.
+    pub fn put_account_likes(&self, prefix: &str, likes: &[(Track, i64)]) -> Result<()> {
+        let new = likes.iter().map(|(t, _)| serde_json::to_string(t)).collect::<Result<Vec<_>, _>>()?;
         // (The same as before, at most visits: nothing to write.)
-        if self.strings("SELECT json FROM account_likes ORDER BY pos")? == new {
+        let mut st = self.conn.prepare("SELECT json FROM account_likes WHERE uri GLOB ?1 || '*' ORDER BY pos")?;
+        if st.query_map([prefix], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()? == new {
             return Ok(());
         }
         let tx = self.conn.unchecked_transaction()?;
         let old: std::collections::HashMap<String, i64> = {
-            let mut st = tx.prepare("SELECT uri, added_at FROM account_likes")?;
-            st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
+            let mut st = tx.prepare("SELECT uri, added_at FROM account_likes WHERE uri GLOB ?1 || '*'")?;
+            st.query_map([prefix], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?
         };
         let now = std::time::SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-        tx.execute("DELETE FROM account_likes", [])?;
+        tx.execute("DELETE FROM account_likes WHERE uri GLOB ?1 || '*'", [prefix])?;
         {
             let mut st = tx.prepare("INSERT OR IGNORE INTO account_likes(uri, json, added_at, pos) VALUES(?1, ?2, ?3, ?4)")?;
-            for (i, t) in likes.iter().enumerate() {
-                let at = old.get(&t.uri).copied().unwrap_or(if old.is_empty() { 0 } else { now });
+            for (i, (t, at)) in likes.iter().enumerate() {
+                let at = if *at > 0 { *at } else { old.get(&t.uri).copied().unwrap_or(if old.is_empty() { 0 } else { now }) };
                 st.execute(params![t.uri, new[i], at, i as i64])?;
             }
         }
@@ -636,7 +639,7 @@ impl Library {
         Ok(())
     }
 
-    /// Likes on their way to the YouTube Music account, oldest first (Spotify's are in
+    /// Likes on their way to the YouTube Music or SoundCloud account, oldest first (Spotify's are in
     /// `core/writes.rs`).
     pub fn like_queue(&self) -> Result<Vec<(Track, bool)>> {
         let mut st = self.conn.prepare("SELECT json, liked FROM like_queue ORDER BY rowid")?;
@@ -651,9 +654,12 @@ impl Library {
         };
         Ok(())
     }
-    /// The YouTube Music account signed out: its likes and what was on its way there go.
-    pub fn forget_account_likes(&self) -> Result<()> {
-        Ok(self.conn.execute_batch("DELETE FROM account_likes; DELETE FROM like_queue;")?)
+    /// The account whose songs begin with `prefix` signed out: its likes and what was on its
+    /// way there go.
+    pub fn forget_account_likes(&self, prefix: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM account_likes WHERE uri GLOB ?1 || '*'", [prefix])?;
+        self.conn.execute("DELETE FROM like_queue WHERE uri GLOB ?1 || '*'", [prefix])?;
+        Ok(())
     }
 
     /// Songs liked in the other service too, from their card: (Spotify's, YouTube Music's).
@@ -994,11 +1000,12 @@ mod tests {
     fn the_accounts_likes_keep_their_order_and_new_ones_get_a_date() {
         let l = Library::open_in_memory().unwrap();
         let y = |id: &str| Track { uri: format!("ytmusic:track:{id}"), title: id.into(), ..Default::default() };
-        l.put_account_likes(&[y("a"), y("b")]).unwrap();
+        let put = |v: &[Track]| l.put_account_likes("ytmusic:", &v.iter().map(|t| (t.clone(), 0)).collect::<Vec<_>>()).unwrap();
+        put(&[y("a"), y("b")]);
         assert!(l.account_likes().unwrap().iter().all(|(_, at)| *at == 0), "when isn't known");
-        l.put_account_likes(&[y("new"), y("a"), y("b")]).unwrap();
+        put(&[y("new"), y("a"), y("b")]);
         let written = l.changes();
-        l.put_account_likes(&[y("new"), y("a"), y("b")]).unwrap();
+        put(&[y("new"), y("a"), y("b")]);
         assert_eq!(l.changes(), written, "the same likes read again: nothing written");
         l.account_like(&y("here"), true).unwrap();
         l.account_like(&y("b"), false).unwrap();
@@ -1009,8 +1016,12 @@ mod tests {
         l.queue_like(&y("q"), Some(true)).unwrap();
         l.queue_like(&y("q"), Some(false)).unwrap();
         assert_eq!(l.like_queue().unwrap(), [(y("q"), false)]);
-        l.forget_account_likes().unwrap();
-        assert!(l.like_queue().unwrap().is_empty() && l.account_likes().unwrap().is_empty());
+        // Another account's are its own: neither read nor forgotten with these.
+        let s = Track { uri: "soundcloud:track:sc.1".into(), title: "s".into(), ..Default::default() };
+        l.put_account_likes("soundcloud:", &[(s.clone(), 77)]).unwrap();
+        l.queue_like(&s, Some(true)).unwrap();
+        l.forget_account_likes("ytmusic:").unwrap();
+        assert_eq!((l.like_queue().unwrap(), l.account_likes().unwrap()), (vec![(s.clone(), true)], vec![(s, 77)]));
     }
 
     #[cfg(unix)]

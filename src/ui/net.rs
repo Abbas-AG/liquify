@@ -134,7 +134,7 @@ fn ask(c: &mut Ctx) {
 
 /// Reachable again: what waited goes on.
 fn back(c: &mut Ctx) {
-    super::hearts::send_youtube(c); // (its likes waited for the network too)
+    super::hearts::send_next(c); // (its likes waited for the network too)
     if c.me.is_none() {
         super::pages::refresh_me(c);
     }

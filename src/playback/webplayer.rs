@@ -510,6 +510,34 @@ fn launch(widevine: Option<&std::path::Path>, data: PathBuf, cache: PathBuf, mod
     Ok((Proc::Child(child), Box::new(stdin), Box::new(stdout), pid))
 }
 
+/// Spotify's sign-in (cookies: name, value, domain, http_only, expires in seconds) into the
+/// player's profile, by a run of the component that does nothing else.
+#[cfg(not(target_os = "android"))]
+pub async fn import(data: &std::path::Path, cache: &std::path::Path, cookies: &Value) -> Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let bin = player_binary().ok_or_else(|| anyhow!("Liquify's web-player component is missing"))?;
+    std::fs::create_dir_all(data)?;
+    std::fs::create_dir_all(cache)?;
+    #[cfg(unix)]
+    std::fs::set_permissions(data, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+    let mut child = tokio::process::Command::new(bin)
+        .envs([("LIQUIFY_WEB_IMPORT", "1"), ("QT_QPA_PLATFORM", "offscreen"), ("QT_QPA_OFFSCREEN_NO_GLX", "1"), ("QT_QUICK_BACKEND", "software")])
+        .env("LIQUIFY_WEB_DATA", data)
+        .env("LIQUIFY_WEB_CACHE", cache)
+        .env("QTWEBENGINE_CHROMIUM_FLAGS", chromium_flags(None))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()?;
+    child.stdin.take().unwrap().write_all(format!("{cookies}\n").as_bytes()).await?;
+    let ended = tokio::time::timeout(std::time::Duration::from_secs(20), child.wait()).await??;
+    if !ended.success() {
+        bail!("the component didn't take it ({ended})");
+    }
+    Ok(())
+}
+
 /// Android: Spotify's web player in a WebView of Liquify's (src/android_web.rs). Widevine
 /// is the system's (MediaDrm); the WebView keeps its own profile (cookies, cache), and
 /// its audio is Liquify's.

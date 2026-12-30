@@ -25,11 +25,12 @@ impl Shelf {
             Shelf::All => "all",
             Shelf::Only(Place::Spotify) => "spotify",
             Shelf::Only(Place::YouTube) => "youtube",
+            Shelf::Only(Place::SoundCloud) => "soundcloud",
             Shelf::Only(Place::Device) => "device",
         }
     }
     pub fn parse(s: &str) -> Shelf {
-        [Place::Spotify, Place::YouTube, Place::Device].into_iter().map(Shelf::Only).find(|x| x.name() == s).unwrap_or(Shelf::All)
+        Place::ALL.into_iter().map(Shelf::Only).find(|x| x.name() == s).unwrap_or(Shelf::All)
     }
 }
 
@@ -37,6 +38,7 @@ impl Shelf {
 struct Lists {
     spotify: Vec<(Track, i64)>,
     youtube: Vec<(Track, i64)>,
+    soundcloud: Vec<(Track, i64)>,
     device: Vec<(Track, i64)>,
     /// Songs in Spotify's list whose names haven't been read yet.
     unread: usize,
@@ -70,7 +72,7 @@ fn made(c: &Ctx, shelf: Shelf) -> Option<Made> {
 
 /// Reads them from disk (off the UI thread), with the changes not sent yet.
 fn read(sp: &Spotify, lib: &Mutex<Library>, likes: &Likes) -> Lists {
-    let (device, mut youtube, queue) = {
+    let (device, mut account, queue) = {
         let l = lib.lock();
         (l.device_likes().unwrap_or_default(), l.account_likes().unwrap_or_default(), l.like_queue().unwrap_or_default())
     };
@@ -83,9 +85,10 @@ fn read(sp: &Spotify, lib: &Mutex<Library>, likes: &Likes) -> Lists {
     let uris: Vec<String> = dated.iter().map(|(u, _)| u.clone()).collect();
     let mut known = sp.meta.tracks(&uris);
     let spotify: Vec<_> = dated.iter().filter_map(|(u, at)| Some((known.remove(u)?, *at))).collect();
-    youtube.retain(|(t, _)| likes.in_account(&t.uri) && !queue.iter().any(|(q, _)| q.uri == t.uri));
-    youtube.splice(0..0, queue.into_iter().rev().filter(|(_, on)| *on).map(|(t, _)| (t, now)));
-    Lists { unread: dated.len() - spotify.len(), spotify, youtube, device }
+    account.retain(|(t, _)| likes.in_account(&t.uri) && !queue.iter().any(|(q, _)| q.uri == t.uri));
+    account.splice(0..0, queue.into_iter().rev().filter(|(_, on)| *on).map(|(t, _)| (t, now)));
+    let (soundcloud, youtube) = account.into_iter().partition(|(t, _)| Place::account_of(&t.uri) == Some(Place::SoundCloud));
+    Lists { unread: dated.len() - spotify.len(), spotify, youtube, soundcloud, device }
 }
 
 /// The songs of `shelf`, as they play and show.
@@ -101,10 +104,11 @@ async fn songs(sp: Arc<Spotify>, lib: Arc<Mutex<Library>>, likes: Likes, web: Ve
         match shelf {
             Shelf::Only(Place::Spotify) => (one(l.spotify), String::new(), unread),
             Shelf::Only(Place::YouTube) => (one(l.youtube), String::new(), 0),
+            Shelf::Only(Place::SoundCloud) => (one(l.soundcloud), String::new(), 0),
             Shelf::Only(Place::Device) => (one(l.device), String::new(), 0),
             Shelf::All => {
-                let n = [l.spotify.len(), l.youtube.len(), l.device.len()];
-                let all = likes::merge([l.spotify, l.youtube, l.device], &likes);
+                let n = [l.spotify.len(), l.youtube.len(), l.soundcloud.len(), l.device.len()];
+                let all = likes::merge([l.spotify, l.youtube, l.soundcloud, l.device], &likes);
                 let counts = count_text(n, all.len());
                 (all, counts, unread)
             }
@@ -115,8 +119,8 @@ async fn songs(sp: Arc<Spotify>, lib: Arc<Mutex<Library>>, likes: Likes, web: Ve
 }
 
 /// "280 on Spotify · 40 on YouTube Music · 12 on this device · 9 in more than one place".
-fn count_text(n: [usize; 3], rows: usize) -> String {
-    let mut out: Vec<String> = n.iter().zip(["on Spotify", "on YouTube Music", "on this device"]).filter(|(n, _)| **n > 0).map(|(n, p)| format!("{n} {p}")).collect();
+fn count_text(n: [usize; 4], rows: usize) -> String {
+    let mut out: Vec<String> = n.iter().zip(["on Spotify", "on YouTube Music", "on SoundCloud", "on this device"]).filter(|(n, _)| **n > 0).map(|(n, p)| format!("{n} {p}")).collect();
     let twice = n.iter().sum::<usize>().saturating_sub(rows);
     if twice > 0 {
         out.push(format!("{twice} in more than one place"));
@@ -133,7 +137,7 @@ pub(crate) fn tracks(c: &Ctx) -> impl Future<Output = Vec<Track>> + Send + 'stat
 /// The same song liked in two places is one song in every list, not only in this one: its
 /// heart shows both wherever it is.
 pub(crate) fn link(c: &mut Ctx) {
-    if !c.likes.any_on_device() && !c.likes.any_of(Place::YouTube) {
+    if !c.likes.any_on_device() && !c.likes.any_of(Place::YouTube) && !c.likes.any_of(Place::SoundCloud) {
         return;
     }
     let all = songs(c.svc.spotify.clone(), c.svc.library.clone(), c.likes.clone(), c.hearts.spotify.clone(), Shelf::All);
@@ -156,7 +160,7 @@ pub(crate) fn card() -> Card {
 
 /// Nothing is liked anywhere but in Spotify.
 pub(crate) fn only_spotify(c: &Ctx) -> bool {
-    !c.likes.any_on_device() && !c.likes.any_of(Place::YouTube) && signed(c).has(Place::Spotify)
+    !c.likes.any_on_device() && !c.likes.any_of(Place::YouTube) && !c.likes.any_of(Place::SoundCloud) && signed(c).has(Place::Spotify)
 }
 
 /// The page, on `shelf`'s tab.
@@ -191,11 +195,14 @@ pub(crate) fn open(c: &mut Ctx, shelf: Shelf) {
         Shelf::All => "Everything you've liked, wherever it's kept".to_string(),
         Shelf::Only(Place::Spotify) => format!("In your Spotify account{}", account(s.get_user_name())),
         Shelf::Only(Place::YouTube) => format!("In your YouTube Music account{}", account(s.get_yt_name())),
+        Shelf::Only(Place::SoundCloud) => format!("In your SoundCloud account{}", account(s.get_sc_name())),
         Shelf::Only(Place::Device) => "Kept in Liquify on this device, no account needed".to_string(),
     }));
     // Read again, for what was liked elsewhere: what's shown now stays meanwhile.
-    if shelf != Shelf::Only(Place::Device) && shelf != Shelf::Only(Place::Spotify) {
-        super::hearts::load_account(c);
+    for p in [Place::YouTube, Place::SoundCloud] {
+        if shelf == Shelf::All || shelf == Shelf::Only(p) {
+            super::hearts::load_account(c, p);
+        }
     }
     if shelf == Shelf::All && signed.has(Place::Spotify) && !as_spotify {
         read_spotify(c, vec![]);
@@ -229,23 +236,23 @@ fn read_spotify(c: &mut Ctx, mut all: Vec<Track>) {
     });
 }
 
-/// The YouTube Music account's likes were read again.
-pub(crate) fn account_read(c: &mut Ctx) {
+/// The likes of `place`'s account were read again.
+pub(crate) fn account_read(c: &mut Ctx, place: Place) {
     match c.page {
         // (It links the songs, too.)
         Page::Liked(Shelf::All) if !only_spotify(c) => return show(c, Shelf::All, false),
-        Page::Liked(Shelf::Only(Place::YouTube)) => show(c, Shelf::Only(Place::YouTube), false),
+        Page::Liked(Shelf::Only(p)) if p == place => show(c, Shelf::Only(p), false),
         _ => {}
     }
     link(c);
 }
 
 /// ... or couldn't be: what was read before stays, and with nothing to show, that's said.
-pub(crate) fn account_failed(c: &mut Ctx, why: &str) {
+pub(crate) fn account_failed(c: &mut Ctx, place: Place, why: &str) {
     if c.page == Page::Liked(Shelf::All) && !signed(c).has(Place::Spotify) {
         return show(c, Shelf::All, false);
     }
-    if c.page == Page::Liked(Shelf::Only(Place::YouTube)) && c.rows("detail").is_none_or(|(r, _)| r.is_empty()) {
+    if c.page == Page::Liked(Shelf::Only(place)) && c.rows("detail").is_none_or(|(r, _)| r.is_empty()) {
         if let Some(ui) = c.ui() {
             ui.global::<State>().set_loading(false);
         }
@@ -266,7 +273,7 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
         let s = ui.global::<State>();
         let reads = match shelf {
             Shelf::All => signed.any(),
-            Shelf::Only(p) => p == Place::YouTube && signed.has(p),
+            Shelf::Only(p) => matches!(p, Place::YouTube | Place::SoundCloud) && signed.has(p),
         };
         let wait = first && reads && (rows.is_empty() || unread > 0);
         s.set_loading(wait && rows.is_empty());
@@ -275,7 +282,7 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
         pair(c, &rows);
         c.hearts.merged = rows.iter().filter(|r| !r.others.is_empty()).map(|r| (r.track.target().to_string(), r.others.clone())).collect();
         let ms: u64 = rows.iter().map(|r| r.track.duration_ms).sum();
-        let mut meta = if rows.is_empty() && !wait { empty_text(shelf, signed.has(Place::Spotify), signed.has(Place::YouTube)).to_string() } else { format!("{} · {}", model::songs(rows.len()), model::fmt_total(ms)) };
+        let mut meta = if rows.is_empty() && !wait { empty_text(shelf, signed).to_string() } else { format!("{} · {}", model::songs(rows.len()), model::fmt_total(ms)) };
         if !counts.is_empty() && !rows.is_empty() {
             // (A phone has room for the counts alone.)
             meta = if s.get_width_class() == 0 { counts.split(" · ").filter(|x| !x.contains("more than")).map(|x| x.replacen(" on ", " ", 1)).collect::<Vec<_>>().join(" · ") } else { format!("{} · {counts}", model::songs(rows.len())) };
@@ -296,10 +303,11 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
     });
 }
 
-fn empty_text(shelf: Shelf, spotify: bool, youtube: bool) -> &'static str {
+fn empty_text(shelf: Shelf, signed: Places) -> &'static str {
     match shelf {
-        Shelf::Only(Place::Spotify) if !spotify => "Sign in with Spotify to see its liked songs",
-        Shelf::Only(Place::YouTube) if !youtube => "Sign in to YouTube Music in Settings to see its liked songs",
+        Shelf::Only(Place::Spotify) if !signed.has(Place::Spotify) => "Sign in with Spotify to see its liked songs",
+        Shelf::Only(Place::YouTube) if !signed.has(Place::YouTube) => "Sign in to YouTube Music in Settings to see its liked songs",
+        Shelf::Only(Place::SoundCloud) if !signed.has(Place::SoundCloud) => "Sign in to SoundCloud in Settings to see its liked songs",
         Shelf::Only(Place::Device) => "Songs whose heart goes to this device are kept here",
         _ => "Press a song's heart to keep it here",
     }
@@ -326,27 +334,31 @@ mod tests {
         let mut likes = Likes::default();
         {
             let l = lib.lock();
-            l.put_account_likes(&[y("v", "Song a"), y("w", "Other"), y("gone", "Gone")]).unwrap();
+            l.put_account_likes("ytmusic:", &[(y("v", "Song a"), 0), (y("w", "Other"), 0), (y("gone", "Gone"), 0)]).unwrap();
+            let s = Track { uri: "soundcloud:track:sc.1".into(), title: "Mix".into(), artists: vec![("DJ".into(), String::new())], duration_ms: 9_000_000, ..Default::default() };
+            l.put_account_likes("soundcloud:", &[(s, 25)]).unwrap();
             l.queue_like(&y("q", "Queued"), Some(true)).unwrap();
             l.queue_like(&y("gone", "Gone"), Some(false)).unwrap();
             l.like_on_device(&y("w", "Other")).unwrap();
-            likes.account_read(Place::YouTube, &l.account_like_keys().unwrap());
+            let (sc, yt): (Vec<_>, Vec<_>) = l.account_like_keys().unwrap().into_iter().partition(|k| k.starts_with("soundcloud:"));
+            likes.account_read(Place::YouTube, &yt);
+            likes.account_read(Place::SoundCloud, &sc);
         }
         let l = read(&sp, &lib, &likes);
         assert_eq!(l.unread, 1, "said, not silently missing");
-        let n = [l.spotify.len(), l.youtube.len(), l.device.len()];
-        assert_eq!(n, [2, 3, 1]);
-        let all = likes::merge([l.spotify, l.youtube, l.device], &likes);
+        let n = [l.spotify.len(), l.youtube.len(), l.soundcloud.len(), l.device.len()];
+        assert_eq!(n, [2, 3, 1, 1]);
+        let all = likes::merge([l.spotify, l.youtube, l.soundcloud, l.device], &likes);
         let mut titles: Vec<&str> = all.iter().map(|m| m.track.title.as_str()).collect();
         titles.sort();
-        assert_eq!(titles, ["Other", "Queued", "Song a", "Song new"]);
-        assert_eq!(count_text(n, all.len()), "2 on Spotify · 3 on YouTube Music · 1 on this device · 2 in more than one place");
+        assert_eq!(titles, ["Mix", "Other", "Queued", "Song a", "Song new"]);
+        assert_eq!(count_text(n, all.len()), "2 on Spotify · 3 on YouTube Music · 1 on SoundCloud · 1 on this device · 2 in more than one place");
         assert_eq!(all.iter().find(|m| m.track.title == "Song a").unwrap().others, ["ytmusic:track:v"]);
     }
 
     #[test]
     fn a_tab_is_found_by_its_name() {
-        for s in [Shelf::All, Shelf::Only(Place::Spotify), Shelf::Only(Place::YouTube), Shelf::Only(Place::Device)] {
+        for s in Place::ALL.into_iter().map(Shelf::Only).chain([Shelf::All]) {
             assert_eq!(Shelf::parse(s.name()), s);
         }
     }

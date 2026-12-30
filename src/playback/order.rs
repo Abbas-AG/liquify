@@ -2,6 +2,29 @@
 
 use super::*;
 
+/// `n` songs of `list` that `fit`: the one playing, and others from all over it.
+fn some_of(list: &[Track], now: Option<&Track>, n: usize, fit: impl Fn(&Track) -> bool) -> Vec<Track> {
+    use rand::seq::SliceRandom;
+    let mut others: Vec<&Track> = list.iter().filter(|t| fit(t) && now.is_none_or(|n| n.target() != t.target())).collect();
+    others.shuffle(&mut rand::rng());
+    now.filter(|t| fit(t)).into_iter().chain(others).take(n).cloned().collect()
+}
+
+/// One of each in turn: the first of every list, then the second …
+fn taking_turns(lists: Vec<Vec<Track>>) -> Vec<Track> {
+    let mut all: Vec<(usize, Track)> = lists.into_iter().flat_map(|l| l.into_iter().enumerate()).collect();
+    all.sort_by_key(|(i, _)| *i);
+    all.into_iter().map(|(_, t)| t).collect()
+}
+
+/// The first `n` of `songs` that aren't in `list`, nor there under another ID (another
+/// release, or the other service's), each once.
+pub(super) fn new_songs(songs: Vec<Track>, list: &[Track], n: usize) -> Vec<Track> {
+    let name = |t: &Track| (crate::core::native::core_title(&t.title), t.artists.first().map(|(a, _)| a.to_lowercase()).unwrap_or_default());
+    let mut have: std::collections::HashSet<_> = list.iter().map(name).collect();
+    songs.into_iter().filter(|t| t.playable && have.insert(name(t))).take(n).collect()
+}
+
 impl Player {
     pub async fn set_shuffle(&self, on: bool) -> Result<()> {
         match self.now().queue_source() {
@@ -10,6 +33,7 @@ impl Player {
             _ => {
                 let next = {
                     let mut g = self.inner.lock();
+                    g.mix_turn += 1;
                     g.queue.set_shuffle(on);
                     g.np.shuffle = on;
                     g.np.smart = g.queue.smart;
@@ -24,40 +48,82 @@ impl Player {
         }
     }
 
-    /// Smart Shuffle on or off (off leaves plain shuffle on). Spotify: its
-    /// own Smart Shuffle, for the lists it allows it on (its player says
-    /// when one doesn't; shuffle stays on then). Local music: songs from
-    /// the library that suit the list, one after every three of its own.
-    pub async fn set_smart_shuffle(&self, on: bool) -> Result<()> {
+    /// What shuffle mixes in from here on, with shuffle on. Spotify's player has its own Smart
+    /// Shuffle, for the lists it allows it on (it says when one doesn't; shuffle stays on
+    /// then). On Liquify's own queue: one suggested song after every three of the list's.
+    pub async fn set_mix(&self, mix: Mix) -> Result<()> {
+        self.inner.lock().mix = mix;
         match self.now().queue_source() {
             Source::YouTube => Ok(()),
-            Source::Spotify => self.engine_cmd(json!({"command": "set_shuffle", "enabled": true, "smart": on})).await,
+            Source::Spotify => self.engine_cmd(json!({"command": "set_shuffle", "enabled": true, "smart": mix != Mix::List})).await,
             _ => {
-                let picks = if on { self.local_picks().await } else { vec![] };
-                if on && picks.is_empty() {
-                    self.apply_local_smart(false, vec![]);
-                    return Err(anyhow!("Smart Shuffle found no songs that suit this list"));
-                }
-                self.apply_local_smart(on, picks);
-                Ok(())
+                self.set_shuffle(true).await?;
+                let turn = self.inner.lock().mix_turn;
+                self.mix_in(mix, turn).await
             }
         }
     }
 
-    /// Songs to mix into the list playing on Liquify's own engine (Smart Shuffle): from the
-    /// library for local files, YouTube Music's radio for songs that play from there.
-    pub(super) async fn local_picks(&self) -> Vec<Track> {
-        let (list, now) = {
-            let g = self.inner.lock();
-            (g.queue.list().to_vec(), g.queue.current().cloned())
-        };
-        if let Some(t) = now.filter(|t| !t.is_local()) {
-            let Ok(Some(id)) = self.youtube.match_song(&t).await else { return vec![] };
-            let n = (list.len() / queue::SMART_EVERY).clamp(4, 40);
-            let have: std::collections::HashSet<String> = list.iter().filter_map(youtube::id_of).collect();
-            let radio = self.youtube.radio(&id).await.unwrap_or_default();
-            return radio.into_iter().filter(|t| youtube::id_of(t).is_none_or(|id| !have.contains(&id))).take(n).collect();
+    /// Suggested songs into the shuffled queue, unless another list or another choice came
+    /// meanwhile (`turn` is no longer the latest).
+    pub(super) async fn mix_in(&self, mix: Mix, turn: u64) -> Result<()> {
+        let picks = self.suggested(mix).await;
+        if self.inner.lock().mix_turn != turn {
+            return Ok(());
         }
+        let none = picks.is_empty();
+        self.apply_local_smart(!none, picks);
+        if none && mix != Mix::List { Err(anyhow!("No suggestions for this list right now: only its own songs are shuffled")) } else { Ok(()) }
+    }
+
+    /// Songs suggested for the list playing on Liquify's own queue, for `mix`: none it already
+    /// has, and none twice.
+    pub(super) async fn suggested(&self, mix: Mix) -> Vec<Track> {
+        let (list, now, context) = {
+            let g = self.inner.lock();
+            (g.queue.list().to_vec(), g.queue.current().cloned(), g.own_context.as_ref().map(|(c, _)| c.clone()).unwrap_or_default())
+        };
+        let n = (list.len() / queue::SMART_EVERY).clamp(4, 40);
+        let (spotify, youtube) = match mix {
+            Mix::List => return vec![],
+            Mix::Library => return self.library_picks(list, n).await,
+            Mix::Spotify => (n, 0),
+            Mix::YouTube => (0, n),
+            Mix::Both => (n.div_ceil(2), n.div_ceil(2)),
+        };
+        // (More than wanted: some are in the list already.)
+        let from_spotify = async {
+            let seeds: Vec<String> = some_of(&list, now.as_ref(), 50, |t| t.uri.starts_with("spotify:track:")).iter().map(|t| t.uri.clone()).collect();
+            match self.elsewhere.get().filter(|_| spotify > 0 && !seeds.is_empty()) {
+                Some(el) => el.recommended(&context, &seeds, &seeds, spotify + 10).await.unwrap_or_else(|e| {
+                    log::info!("Spotify's suggestions: {e:#}");
+                    vec![]
+                }),
+                None => vec![],
+            }
+        };
+        let from_youtube = async {
+            let mut out = vec![];
+            if youtube == 0 {
+                return vec![];
+            }
+            // The radios of three of its songs, one after another.
+            for t in some_of(&list, now.as_ref(), 3, |t| !t.is_local()) {
+                match self.youtube.match_song(&t).await {
+                    Ok(Some(id)) => out.push(self.youtube.radio(&id).await.unwrap_or_default()),
+                    Ok(None) => {}
+                    Err(e) => log::info!("YouTube Music's suggestions: {e:#}"),
+                }
+            }
+            taking_turns(out)
+        };
+        let (a, b) = tokio::join!(from_spotify, from_youtube);
+        let (a, b) = (new_songs(a, &list, spotify), new_songs(b, &list, youtube));
+        new_songs(taking_turns(vec![a, b]), &list, n)
+    }
+
+    /// Songs of the listener's own that suit `list`.
+    async fn library_picks(&self, list: Vec<Track>, n: usize) -> Vec<Track> {
         let lib = self.library.clone();
         tokio::task::spawn_blocking(move || {
             let (all, plays) = {
@@ -66,11 +132,55 @@ impl Player {
             };
             let paths: std::collections::HashSet<&str> = list.iter().map(|t| t.path.as_str()).collect();
             let seeds: Vec<_> = all.iter().filter(|t| paths.contains(t.path.as_str())).cloned().collect();
-            let n = (list.len() / queue::SMART_EVERY).clamp(4, 40);
             crate::core::recommend::local_picks(&all, &seeds, &Default::default(), &plays, n, rand::random()).iter().map(|t| t.to_track()).collect()
         })
         .await
         .unwrap_or_default()
+    }
+
+    /// What shuffle can play for `tracks`, the list alone first: only what works for them, with
+    /// the accounts signed in (`spotify`, and `premium`).
+    pub fn mixes(&self, tracks: &[Track], spotify: bool, premium: bool) -> Vec<Mix> {
+        let smart = |on: bool| if on { vec![Mix::List, Mix::Spotify] } else { vec![Mix::List] };
+        if tracks.is_empty() {
+            smart(false)
+        } else if tracks.iter().all(|t| t.is_local()) {
+            vec![Mix::List, Mix::Library]
+        } else if self.youtube_all() && spotify && tracks.iter().any(|t| t.uri.starts_with("spotify:track:")) {
+            vec![Mix::List, Mix::Spotify, Mix::YouTube, Mix::Both]
+        } else if tracks.iter().all(|t| self.own(t)) {
+            vec![Mix::List, Mix::YouTube]
+        } else {
+            smart(premium)
+        }
+    }
+
+    /// [`Player::mixes`] of what plays now.
+    pub fn mixes_now(&self, spotify: bool, premium: bool) -> Vec<Mix> {
+        let np = self.now();
+        match np.queue_source() {
+            Source::Local => self.mixes(self.inner.lock().queue.list(), spotify, premium),
+            // (Its player says when a list can't have it.)
+            Source::Spotify if np.smart_ok != Some(false) => vec![Mix::List, Mix::Spotify],
+            _ => vec![Mix::List],
+        }
+    }
+
+    /// Music goes on after a list with YouTube Music's radio, or ends with it.
+    pub fn set_keep_playing(&self, on: bool) {
+        let (next, last) = {
+            let mut g = self.inner.lock();
+            if !on {
+                g.queue.drop_radio();
+            }
+            (g.queue.peek_next().cloned(), g.queue.ending().cloned().filter(|_| on && g.np.source == Source::Local))
+        };
+        if let Some(last) = last {
+            self.radio_after(last, false);
+        } else if self.now().queue_source() == Source::Local {
+            self.set_next_own(next.as_ref());
+        }
+        self.notice(Notice::QueueChanged);
     }
 
     pub(super) fn apply_local_smart(&self, on: bool, picks: Vec<Track>) {
@@ -89,10 +199,11 @@ impl Player {
         self.publish();
     }
 
-    /// Up next (local music), each with whether Smart Shuffle added it.
-    pub fn local_upcoming_marked(&self, max: usize) -> Vec<(Track, bool)> {
+    /// Up next (Liquify's own queue), each with whether it's the list's own, suggested or the
+    /// radio's.
+    pub fn local_upcoming_marked(&self, max: usize) -> Vec<(Track, Origin)> {
         let g = self.inner.lock();
-        g.queue.upcoming(max).into_iter().map(|t| (t.clone(), g.queue.is_pick(t))).collect()
+        g.queue.upcoming_from(max).into_iter().map(|(t, o)| (t.clone(), o)).collect()
     }
 
     pub async fn cycle_repeat(&self) -> Result<()> {
@@ -111,6 +222,9 @@ impl Player {
                     let mut g = self.inner.lock();
                     g.queue.repeat = next;
                     g.np.repeat = next;
+                    if next == Repeat::All {
+                        g.queue.drop_radio();
+                    }
                     g.queue.peek_next().cloned()
                 };
                 self.set_next_own(n.as_ref());

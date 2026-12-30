@@ -75,6 +75,15 @@ pub fn version() -> String {
     format!("{name} {} (build {build})", read(w!("DisplayVersion")))
 }
 
+/// What web pages open in, by the name it gave Windows (`FirefoxURL-…`, `ChromeHTML`).
+pub fn default_browser() -> Option<String> {
+    let mut b = [0u16; 128];
+    let mut size = size_of_val(&b) as u32;
+    let key = w!("Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice");
+    unsafe { RegGetValueW(HKEY_CURRENT_USER, key, w!("ProgId"), RRF_RT_REG_SZ, None, Some(b.as_mut_ptr().cast()), Some(&mut size)) }.ok().ok()?;
+    Some(String::from_utf16_lossy(&b).trim_end_matches('\0').to_string())
+}
+
 /// The memory Liquify uses (bytes).
 pub fn memory() -> Option<usize> {
     let mut m = PROCESS_MEMORY_COUNTERS::default();

@@ -588,3 +588,85 @@ fn late_spotify_start_does_not_take_over_local_music() {
     assert_eq!(classify_spotify_start(Source::None, None), SpotifyStart::TakeOver);
     assert_eq!(classify_spotify_start(Source::Spotify, fresh), SpotifyStart::Follow);
 }
+
+/// Shuffle's choices are those that work for the list, plain shuffle first.
+#[tokio::test]
+async fn shuffle_offers_only_what_works_for_the_list() {
+    let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+    let at = |uri: &str| Track { uri: uri.into(), ..Default::default() };
+    let (spotify, youtube, file) = (at("spotify:track:a"), at("ytmusic:track:b"), Track { path: "/m/a.flac".into(), ..Default::default() });
+    p.youtube_all.store(true, std::sync::atomic::Ordering::Relaxed);
+    let all = [Mix::List, Mix::Spotify, Mix::YouTube, Mix::Both];
+    assert_eq!(p.mixes(&[spotify.clone(), youtube.clone()], true, false), all);
+    assert_eq!(p.mixes(&[spotify.clone()], false, false), [Mix::List, Mix::YouTube], "signed out of Spotify");
+    assert_eq!(p.mixes(&[youtube.clone()], true, true), [Mix::List, Mix::YouTube], "nothing of Spotify's to go by");
+    assert_eq!(p.mixes(&[file], true, true), [Mix::List, Mix::Library]);
+    assert_eq!(p.mixes(&[], true, true), [Mix::List]);
+    // Spotify's own player: its Smart Shuffle, with Premium.
+    p.youtube_all.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(p.mixes(&[spotify.clone()], true, true), [Mix::List, Mix::Spotify]);
+    assert_eq!(p.mixes(&[spotify], true, false), [Mix::List]);
+    for m in all {
+        assert_eq!(Mix::parse(m.id()), m);
+    }
+}
+
+#[test]
+fn suggested_songs_are_new_to_the_list() {
+    let song = |uri: &str, title: &str| Track { uri: uri.into(), title: title.into(), artists: vec![("A".into(), String::new())], playable: true, ..Default::default() };
+    let list = [song("spotify:track:1", "One"), song("spotify:track:2", "Two")];
+    let found = vec![song("ytmusic:track:x", "One (Remastered 2011)"), song("ytmusic:track:y", "Three"), song("spotify:track:3", "Three"), song("ytmusic:track:z", "Four"), song("ytmusic:track:w", "Five")];
+    let names: Vec<String> = order::new_songs(found, &list, 2).into_iter().map(|t| t.uri).collect();
+    assert_eq!(names, ["ytmusic:track:y", "ytmusic:track:z"], "none it has under another ID, none twice, no more than asked");
+}
+
+/// The radio after a list isn't part of it: not after a restart either.
+#[tokio::test]
+async fn the_radio_stays_apart_from_the_list_when_saved() {
+    let song = |id: &str| Track { uri: format!("ytmusic:track:{id}"), title: id.into(), ..Default::default() };
+    for (shuffle, steps) in [(false, 0), (false, 3), (true, 1), (true, 4)] {
+        let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+        let mut g = p.inner.lock();
+        g.np.source = Source::Local;
+        g.queue.shuffle = false;
+        g.queue.set(["a", "b", "c"].map(song).into(), 0);
+        g.queue.go_on_with(["r1", "r2"].map(song).into());
+        g.queue.set_shuffle(shuffle);
+        g.queue.add_next(song("mine"));
+        (0..steps).for_each(|_| drop(g.queue.next(false).cloned()));
+        let (now, up): (_, Vec<_>) = (g.queue.current().cloned(), g.queue.upcoming(9).into_iter().cloned().collect());
+        drop(g);
+        let q = p.queue_snapshot().unwrap();
+        let mut again = queue::Queue::default();
+        again.set(q.list.clone(), q.at);
+        again.set_radio(q.list.len() - q.own.unwrap());
+        again.set_shuffle(q.shuffle);
+        if let Some((order, pos)) = q.order {
+            again.set_shuffled(order, pos);
+        }
+        assert_eq!((again.current().cloned(), again.upcoming(9).into_iter().cloned().collect()), (now, up), "shuffle {shuffle}, {steps} on");
+        assert_eq!(again.radio().iter().filter(|t| t.title.starts_with('r')).count(), 2);
+        assert!(again.list().iter().all(|t| !t.title.starts_with('r')), "shuffle {shuffle}, {steps} on");
+    }
+}
+
+/// Next at the end of a list, before its radio is there: the busy ring, no play symbol. And
+/// when none comes (no network here), that ends.
+#[tokio::test]
+async fn the_ring_shows_while_the_radio_is_awaited() {
+    let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+    let t = Track { uri: "ytmusic:track:liquifytst9".into(), title: "last".into(), ..Default::default() };
+    {
+        let mut g = p.inner.lock();
+        g.queue.shuffle = false;
+        g.queue.set(vec![t.clone()], 0);
+        show_own(&mut g, &t, 200_000);
+        g.np.playing = true;
+    }
+    p.next().await.unwrap();
+    assert!(p.now().buffering);
+    p.on_local(LocalEvent::Playing(false));
+    assert!(p.now().buffering, "the song that stops doesn't end the wait");
+    p.no_radio();
+    assert!(!p.now().buffering && !p.now().playing);
+}

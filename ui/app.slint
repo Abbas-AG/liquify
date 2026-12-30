@@ -529,13 +529,14 @@ export component AppWindow inherits Window {
                         HorizontalLayout {
                             alignment: center;
                             Rectangle {
-                                width: 300px;
-                                height: 300px;
+                                // As large as the card: with three accounts the code is dense.
+                                width: min(392px, parent.width);
+                                height: self.width;
                                 border-radius: 24px;
                                 background: #ffffff;
                                 if State.pair-stage == "ready": Image {
-                                    width: 276px;
-                                    height: 276px;
+                                    width: parent.width - 16px;
+                                    height: self.width;
                                     source: State.pair-qr;
                                     image-rendering: pixelated;
                                 }
@@ -547,9 +548,9 @@ export component AppWindow inherits Window {
                             wrap: word-wrap;
                             color: Theme.text-2;
                             font-size: 14px;
-                            text: State.pair-stage == "making" ? "Getting your sign-in ready…"
+                            text: State.pair-stage == "making" ? "Getting your sign-ins ready…"
                                 : State.pair-stage == "error" ? State.pair-error
-                                : "On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code is your sign-in: anyone who scans it signs in as you, so only your phone. It hides itself in " + State.pair-seconds + " s.";
+                                : "On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code signs in to your accounts: anyone who scans it signs in as you, so only your phone. It hides itself in " + State.pair-seconds + " s.";
                         }
                         HorizontalLayout {
                             alignment: end;

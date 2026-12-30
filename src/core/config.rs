@@ -170,6 +170,10 @@ pub struct Settings {
     pub tune_best: u32,
     /// Appearance: 0 dark (the default), 1 light, 2 follow the system.
     pub appearance: u8,
+    /// What shuffle plays besides the list ([`crate::playback::Mix`]'s id; "": nothing).
+    pub shuffle_mix: String,
+    /// Music goes on after a list's last song, with YouTube Music's radio.
+    pub keep_playing: bool,
     /// Last window size (logical px).
     pub window_width: u32,
     pub window_height: u32,
@@ -272,6 +276,8 @@ impl Default for Settings {
             hearts_to: String::new(),
             tune_best: 0,
             appearance: 0,
+            shuffle_mix: String::new(),
+            keep_playing: true,
             window_width: 1280,
             window_height: 820,
             recent_searches: vec![],

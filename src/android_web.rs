@@ -141,6 +141,50 @@ pub fn import_session(cookies: &serde_json::Value) -> Result<()> {
     Ok(())
 }
 
+/// While it lives, Android doesn't put Liquify to sleep behind the browser it signs in with
+/// (`SignInService`): the browser hands the answer to Liquify itself.
+pub struct Awake;
+
+impl Awake {
+    pub fn new() -> Self {
+        // (Android ended Liquify meanwhile: the next start says so, see `was_signing_in`.)
+        let _ = std::fs::write(signing_in(), "");
+        awake(true);
+        Awake
+    }
+}
+
+impl Drop for Awake {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(signing_in());
+        awake(false);
+    }
+}
+
+fn signing_in() -> std::path::PathBuf {
+    crate::core::config::cache_dir().join("signing-in")
+}
+
+/// Whether the last run ended in the middle of a sign-in in the browser, in the last half hour.
+pub fn was_signing_in() -> bool {
+    let recent = std::fs::metadata(signing_in()).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|e| e.as_secs() < 1800));
+    let _ = std::fs::remove_file(signing_in());
+    recent
+}
+
+fn awake(on: bool) {
+    let r = with_env(|env, activity| {
+        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+        let name = env.new_string("io.github.abbas_ag.liquify.SignInService")?;
+        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
+        env.call_static_method(&JClass::from(class), "run", "(Landroid/app/Activity;Z)V", &[JValue::Object(activity), JValue::Bool(on as u8)])?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        log::warn!("staying awake for the sign-in: {e:#}");
+    }
+}
+
 /// The camera, to scan the computer's "Set up your phone" code (`ScanActivity`); what it
 /// reads comes back through [`take_pair_link`] when Liquify is in front again.
 pub fn scan_code() -> Result<()> {

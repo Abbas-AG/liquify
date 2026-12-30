@@ -1,14 +1,13 @@
-//! Signing in and out: Spotify (in Liquify's window or the browser) and YouTube Music.
+//! Signing in to Spotify, and out (YouTube Music and SoundCloud: accounts.rs).
 
 use super::*;
 
 pub(super) fn wire_signin(s: &State) {
     s.on_show_spotify_window(|| on(login));
     s.on_login(|| on(login));
-    s.on_yt_login(|| on(youtube_sign_in));
-    s.on_yt_logout(|| on(youtube_sign_out));
     s.on_login_player(|| on(|c| sign_in(c, SignInVia::Window)));
     s.on_logout(|| on(logout));
+    s.on_stop_login(|| SIGNIN_STOP.notify_waiters());
     // The plan as Spotify reports it for the account. (This used to forget
     // the plan and log in a playback session to find it again: for a Free
     // account that stopped Spotify's player mid-song and failed.)
@@ -35,69 +34,11 @@ pub(super) fn wire_signin(s: &State) {
     });
 }
 
-/// Signs in to the person's own YouTube Music, on Google's page (playback/ytlogin.rs).
-pub(super) fn youtube_sign_in(c: &mut Ctx) {
-    let Some(ui) = c.ui() else { return };
-    let s = ui.global::<State>();
-    if s.get_yt_signing_in() {
-        return;
-    }
-    s.set_yt_signing_in(true);
-    let yt = c.svc.player.youtube.clone();
-    c.spawn(
-        async move {
-            let session = crate::playback::ytlogin::sign_in().await?;
-            yt.sign_in(&session).await
-        },
-        |c, r| {
-            // (The account first: the button never goes back to "Sign in" in between.)
-            show_youtube_account(c);
-            let Some(ui) = c.ui() else { return };
-            ui.global::<State>().set_yt_signing_in(false);
-            match r {
-                Ok(name) => {
-                    c.toast(if name.is_empty() { "Signed in to YouTube Music".to_string() } else { format!("Signed in to YouTube Music as {name}") }, false);
-                    crate::ui::hearts::load_account(c);
-                    crate::ui::hearts::send_youtube(c);
-                    c.refresh_rows();
-                    // Its pages are the account's from here on.
-                    (c.home_youtube_at, c.home_youtube_shelves) = (None, vec![]);
-                    c.home_youtube.clear();
-                    if matches!(c.page, Page::Home | Page::Library) {
-                        c.reload();
-                    }
-                }
-                Err(e) if e.to_string() == crate::playback::ytlogin::CLOSED => {}
-                Err(e) => c.toast(format!("YouTube Music sign-in: {e:#}"), true),
-            }
-        },
-    );
-}
-
-pub(super) fn youtube_sign_out(c: &mut Ctx) {
-    c.svc.player.youtube.sign_out();
-    (c.home_youtube_at, c.home_youtube_shelves) = (None, vec![]);
-    c.home_youtube.clear();
-    show_youtube_account(c);
-    let lost = crate::ui::hearts::signed_out(c, Place::YouTube);
-    c.toast(crate::ui::hearts::signed_out_text("Signed out of YouTube Music", lost), false);
-}
-
-pub(super) fn show_youtube_account(c: &mut Ctx) {
-    let Some(ui) = c.ui() else { return };
-    let s = ui.global::<State>();
-    let account = c.svc.player.youtube.account();
-    s.set_yt_signed_in(account.is_some());
-    s.set_yt_name(ss(account.map(|a| a.0).unwrap_or_default()));
-}
-
 pub(super) fn login(c: &mut Ctx) {
-    // One sign-in, on Spotify's page in Liquify's window: it signs in Liquify and
-    // Spotify's player (the one music plays through) together. A browser sign-in signs
-    // in Liquify only, and the player then needs a second one, so the browser is only the
-    // fallback, offered when the window is closed without signing in (Spotify's check
-    // doesn't always let people through in an app's window).
-    sign_in(c, SignInVia::Window);
+    // One sign-in, where the person most likely is signed in already. Spotify's own player
+    // gets its part of it from the same browser (`Engine::share_browser`). Liquify's window,
+    // which signs in both as well, is the way out offered when that didn't work.
+    sign_in(c, SignInVia::Browser);
 }
 
 /// Where a Spotify sign-in happens.
@@ -146,6 +87,9 @@ pub(crate) fn player_signin_next(logged_in: bool) -> bool {
 /// Sign in button (a closed tab, a browser on another workspace).
 pub(super) static BROWSER_SIGNIN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
+/// Cancel was pressed while a sign-in waits in the browser.
+pub(super) static SIGNIN_STOP: std::sync::LazyLock<tokio::sync::Notify> = std::sync::LazyLock::new(tokio::sync::Notify::new);
+
 /// Opens `url` in the person's browser. False when nothing could open it
 /// (no xdg-open, or no browser set up for web links).
 /// Android: the person's browser, by an intent (see `crate::open_url`).
@@ -192,6 +136,7 @@ pub(super) fn set_login_stage(stage: &'static str) {
                 let s = ui.global::<State>();
                 if s.get_logging_in() {
                     s.set_login_stage(ss(stage));
+                    s.set_login_link(ss(BROWSER_SIGNIN.lock().unwrap().clone().unwrap_or_default()));
                 }
             }
         })
@@ -277,6 +222,8 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
     c.spawn(
         async move {
             let pending = sp.begin_login().await.map_err(SignInEnd::Failed)?;
+            #[cfg(target_os = "android")]
+            let _awake = (via == SignInVia::Browser).then(crate::android_web::Awake::new);
             let in_browser = via == SignInVia::Browser && open_in_browser(pending.url()).await;
             if !in_browser && !crate::playback::webplayer::AVAILABLE {
                 return Err(SignInEnd::Failed(anyhow::anyhow!("your browser didn't open. Choose a default browser in Windows' settings")));
@@ -307,7 +254,11 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
             let ended = {
                 let why = why.clone();
                 async move {
-                    let Some(mut rx) = window else { return std::future::pending().await };
+                    let Some(mut rx) = window else {
+                        SIGNIN_STOP.notified().await;
+                        *why.lock().unwrap() = Some(SignInEnd::Cancelled);
+                        return "Sign-in cancelled".to_string();
+                    };
                     let watch = async {
                         loop {
                             let st = rx.borrow_and_update().clone();
@@ -365,6 +316,8 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
             // Signed in is signed in: the rest (the account's plan, which picks the player, and
             // the player itself, ~10 s in all) goes on behind it. A player that doesn't start
             // now starts on the first play, and says why there.
+            #[cfg(not(target_os = "android"))]
+            let shared = in_browser.then(|| tokio::spawn(engine.clone().share_browser()));
             tokio::spawn(async move {
                 let me = tokio::time::timeout(std::time::Duration::from_secs(10), catalog::me(&sp)).await.ok().and_then(|r| r.ok());
                 log::info!("sign-in: account {}, starting playback", me.as_ref().map_or("unknown".into(), |m| m.product.clone()));
@@ -373,11 +326,17 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                     log::warn!("sign-in: the player didn't start yet: {e:#}");
                 }
                 // Spotify's web player: started now, already signed in, so the first song
-                // starts at once. (Not when everything plays from YouTube Music.) Signed in
-                // in the browser, the player has its own sign-in still to do: its window
-                // comes next.
+                // starts at once. (Not when everything plays from YouTube Music.) If it didn't
+                // get its part of a sign-in in the browser, its window comes next.
                 if engine.is_webplayer() && !all_youtube {
-                    if in_browser {
+                    #[cfg(not(target_os = "android"))]
+                    let done = match shared {
+                        Some(s) => s.await.unwrap_or(false),
+                        None => true,
+                    };
+                    #[cfg(target_os = "android")]
+                    let done = !in_browser;
+                    if !done {
                         arm_player_signin();
                     }
                     if let Err(err) = engine.use_webplayer().await {
@@ -415,9 +374,11 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                     c.reload();
                 }
                 Err(SignInEnd::Superseded) => {}
-                #[cfg(not(target_os = "android"))]
                 Err(SignInEnd::Cancelled) if via == SignInVia::Window => {
                     c.toast_link("Sign-in cancelled. Stuck on Spotify's check?", "Use your browser", crate::ui::SPOTIFY_BROWSER_SIGNIN.to_string());
+                }
+                Err(SignInEnd::Cancelled) if via == SignInVia::Browser && crate::playback::webplayer::AVAILABLE => {
+                    c.toast_link("Sign-in cancelled. Didn't work in your browser?", "Sign in inside Liquify", crate::ui::SPOTIFY_PLAYER_SIGNIN.to_string());
                 }
                 Err(SignInEnd::Cancelled) if !silent => c.toast("Sign-in cancelled", false),
                 Err(SignInEnd::NeedsUser) | Err(SignInEnd::Cancelled) => {
@@ -429,12 +390,12 @@ pub(crate) fn sign_in(c: &mut Ctx, via: SignInVia) {
                 }
                 Err(SignInEnd::Failed(e)) => {
                     log::warn!("sign-in failed: {e:#}");
-                    // Another way in, right from the message: the browser on a computer
-                    // (Spotify's check there knows the person), the same page again on a phone.
-                    #[cfg(not(target_os = "android"))]
-                    let (action, link) = if via == SignInVia::Window { ("Use your browser", crate::ui::SPOTIFY_BROWSER_SIGNIN) } else { ("Try again", crate::ui::SPOTIFY_SIGNIN) };
-                    #[cfg(target_os = "android")]
-                    let (action, link) = ("Try again", crate::ui::SPOTIFY_SIGNIN);
+                    // The other way in, right from the message.
+                    let (action, link) = match via {
+                        SignInVia::Window => ("Use your browser", crate::ui::SPOTIFY_BROWSER_SIGNIN),
+                        _ if crate::playback::webplayer::AVAILABLE => ("Sign in inside Liquify", crate::ui::SPOTIFY_PLAYER_SIGNIN),
+                        _ => ("Try again", crate::ui::SPOTIFY_SIGNIN),
+                    };
                     c.toast_link(format!("Sign-in didn't finish: {e:#}"), action, link.to_string());
                 }
             }

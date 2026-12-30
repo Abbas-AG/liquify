@@ -460,6 +460,8 @@ pub fn run_desktop() -> anyhow::Result<()> {
     let tray_cell = svc.tray.clone();
     log::debug!("startup: backend at {} ms", started.elapsed().as_millis());
     let window = ui::build(svc, np_rx.clone(), notices)?;
+    // (Asked for here too: the interface's own preferred size overrules the hook's.)
+    window.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
     log::debug!("startup: ui built at {} ms", started.elapsed().as_millis());
 
     // ---- desktop integration

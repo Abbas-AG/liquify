@@ -33,7 +33,6 @@ export struct Row {
     downloaded: bool,  // on this device: plays without a connection
     local: bool,
     youtube: bool,     // a YouTube Music song (saved in Liquify; no playlists)
-    pick: bool,        // Smart Shuffle added it (a recommendation)
 }
 
 // A song on the strip of covers (src/ui/covers.rs): the one playing (at State.cover-at), the
@@ -137,7 +136,7 @@ export global State {
     // What every Sign in button says, following the sign-in.
     out property <string> login-label: !logging-in ? "Sign in with Spotify"
         : login-stage == "window" ? (phone ? "Continue on Spotify's page" : "Continue in the Spotify window")
-        : login-stage == "browser" ? "Continue in your browser"
+        : login-stage == "browser" ? "Open the page again"
         : login-stage == "opening" ? "Opening Spotify…"
         : login-stage == "silent" ? "Sign in with Spotify"
         : "Signing in…";
@@ -152,12 +151,29 @@ export global State {
     in property <string> engine-state;      // short human status
     in property <bool> webplayer-running;
 
-    // The listener's own YouTube Music account (core/ytaccount.rs).
+    // The page a sign-in in the browser waits on.
+    in property <string> login-link;
+    callback stop-login();
+
+    // The listener's own YouTube Music and SoundCloud accounts (core/ytaccount.rs,
+    // core/scaccount.rs). `ended`: signed in, but the service doesn't take it anymore.
+    // `stage`, of a sign-in: "" | looking | choose (which of the browser's profiles) |
+    // browser (the page waits there) | window.
     in property <bool> yt-signed-in;
-    in property <bool> yt-signing-in;
+    in property <bool> yt-ended;
+    in property <string> yt-stage;
     in property <string> yt-name;
-    callback yt-login();
-    callback yt-logout();
+    in property <bool> sc-signed-in;
+    in property <bool> sc-ended;
+    in property <string> sc-stage;
+    in property <string> sc-name;
+    // The browser their sign-in is taken from ("": it can't be read, a window opens).
+    in property <string> signin-browser;
+    // Each with "youtube" or "soundcloud".
+    callback account-login(string);
+    callback account-logout(string);
+    callback account-stop(string);
+    callback account-window(string);
 
     // ------------------------------------------------------------ home
     in property <string> greeting;
@@ -245,7 +261,10 @@ export global State {
     in property <bool> d-reco-add;          // the open list takes songs (Add)
     in property <bool> d-reco-loading;
     // The open list can start in Smart Shuffle.
-    in property <bool> d-can-smart;
+    // Shuffle can mix in suggested songs here, and what it does now (chosen last).
+    in property <bool> d-mixes;
+    in property <string> d-mix-name: "Shuffle";
+    in property <string> d-mix-label;       // ... in the menu's words
     in property <color> d-tint: #3a3f6a;
     // Light from the page's artwork: a glow behind the cover.
     in property <color> d-glow: #5b64c8;
@@ -296,11 +315,8 @@ export global State {
     in property <string> np-service: "YouTube Music"; // which of the two
     in-out property <int> volume: 70;
     in property <bool> shuffle;
-    // Smart Shuffle (shuffle with recommended songs mixed in) is on.
+    // Shuffle with suggested songs mixed in is on.
     in property <bool> smart-shuffle;
-    // The playing list allows Smart Shuffle (the shuffle button goes
-    // off → shuffle → Smart Shuffle → off there).
-    in property <bool> can-smart-shuffle;
     in property <string> repeat: "off";     // off|all|one
 
     // ------------------------------------------------------------ dynamic backdrop
@@ -434,6 +450,7 @@ export global State {
     in property <bool> s-crossfade;
     in property <int> s-crossfade-secs: 6;
     in property <bool> s-discord: true;
+    in property <bool> s-keep-playing: true;
     in property <string> fx-status;
     // An equaliser band is held: the Settings page mustn't take the drag as a scroll.
     in-out property <bool> fx-dragging;
@@ -507,7 +524,8 @@ export global State {
     callback set-music-source(string);
     callback detail-play();
     callback detail-shuffle();
-    callback detail-smart();
+    callback pick-detail-shuffle(length, length);   // what it mixes in: a menu there
+    callback pick-shuffle(length, length);          // ... of what plays
     callback reco-add(int);
     callback reco-refresh();
     callback detail-save();

@@ -4,12 +4,14 @@ import { State } from "../state.slint";
 import { Theme, Icons } from "../theme.slint";
 import { GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassScrollEdges } from "../glass.slint";
 import { TrackRow, EmptyState } from "../components.slint";
+import { AccountEmpty } from "accounts.slint";
 import { Page, PageHeader, SourceSwitch, SpotifyUnavailable, CardGrid, SkeletonGrid, FindRow } from "common.slint";
 
 // ------------------------------------------------------------------ Library
 export component LibraryPage inherits Rectangle {
-    property <bool> youtube: State.music-source == "youtube";
-    property <bool> signed-in: root.youtube ? State.yt-signed-in : State.logged-in;
+    // (YouTube Music's or SoundCloud's.)
+    property <bool> other: State.music-source != "spotify";
+    property <bool> signed-in: State.music-source == "youtube" ? State.yt-signed-in : root.other ? State.sc-signed-in : State.logged-in;
     VerticalLayout {
         padding-top: 28px;
         spacing: 18px;
@@ -18,7 +20,7 @@ export component LibraryPage inherits Rectangle {
             padding-right: Page.side;
             PageHeader {
                 title: "Your Library";
-                if State.library-tab == "playlists" && State.logged-in && !root.youtube: VerticalLayout {
+                if State.library-tab == "playlists" && State.logged-in && !root.other: VerticalLayout {
                     alignment: center;
                     GlassButton { text: "New playlist"; icon: Icons.plus; has-icon: true; material: 2; height: 40px; clicked => { State.new-playlist(); } }
                 }
@@ -27,7 +29,7 @@ export component LibraryPage inherits Rectangle {
         VerticalLayout {
             padding-left: Page.side;
             padding-right: Page.side;
-            SourceSwitch { accounts: true; }
+            SourceSwitch { }
         }
         HorizontalLayout {
             padding-left: Page.side;
@@ -40,15 +42,9 @@ export component LibraryPage inherits Rectangle {
                 picked(v) => { State.set-library-tab(v); }
             }
         }
-        // (Signed out, saved YouTube Music songs still show.)
-        if root.youtube && !State.yt-signed-in && !State.loading && State.grid-cards.length == 0: EmptyState {
-            icon: Icons.library;
-            title: "Your YouTube Music library lives here";
-            text: "Sign in with Google to see your playlists, albums and artists.";
-            action: State.yt-signing-in ? "Continue on Google's page" : "Sign in with Google";
-            act => { State.yt-login(); }
-        }
-        if !root.youtube && !State.logged-in && State.grid-cards.length == 0: EmptyState {
+        // (Signed out, what's kept here still shows, and the sign-in under it.)
+        if root.other && !root.signed-in && !State.loading: AccountEmpty { id: State.music-source; }
+        if !root.other && !State.logged-in && !State.loading: EmptyState {
             icon: Icons.library;
             title: "Your Spotify library lives here";
             text: "Sign in with Spotify to see your playlists, albums and artists.";
@@ -56,12 +52,12 @@ export component LibraryPage inherits Rectangle {
             act => { State.login(); }
         }
         if root.signed-in && State.loading && State.grid-cards.length == 0: SkeletonGrid { }
-        if !root.youtube && State.logged-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": SpotifyUnavailable {
+        if !root.other && State.logged-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": SpotifyUnavailable {
             section: State.library-tab;
         }
-        if root.youtube && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": EmptyState {
+        if root.other && root.signed-in && !State.loading && State.grid-cards.length == 0 && State.error-kind != "": EmptyState {
             icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
-            title: State.error-kind == "offline" ? "You're offline" : "YouTube Music didn't answer";
+            title: State.error-kind == "offline" ? "You're offline" : State.music-source == "soundcloud" ? "SoundCloud didn't answer" : "YouTube Music didn't answer";
             text: State.error;
         }
         if root.signed-in && !State.loading && State.grid-cards.length == 0 && State.error-kind == "" && State.grid-empty != "": EmptyState {

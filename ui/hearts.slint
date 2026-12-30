@@ -1,7 +1,8 @@
 // The heart and what it says: where a song's like goes, where it is, and its card to
 // change that (core/likes.rs, src/ui/hearts.rs).
 //
-// Places are bits, as in Rust: 1 Spotify Liked Songs, 2 YouTube Music likes, 4 this device.
+// Places are bits, as in Rust: 1 Spotify Liked Songs, 2 YouTube Music likes, 4 this device,
+// 8 SoundCloud likes.
 
 import { State } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
@@ -9,7 +10,7 @@ import { Skin, Part } from "looks.slint";
 import { PlateView } from "skins.slint";
 import { GlassSurface, GlassSwitch, ToolbarButton, Tap, BusyRing } from "glass.slint";
 
-// One of the three places on a heart's card.
+// One of the places on a heart's card.
 export struct HeartPlace {
     place: int,
     name: string,
@@ -50,7 +51,8 @@ export global Hearts {
     in property <string> card-rule;
     out property <length> card-w: 312px;
     out property <length> card-row: 54px;
-    out property <length> card-h: 64px + 3 * card-row + 58px;
+    in property <int> card-count: 3;    // its places
+    out property <length> card-h: 64px + card-count * card-row + 58px;
     callback card-toggle(int);
     callback card-settings();
 
@@ -71,8 +73,8 @@ export component PlaceMark inherits Rectangle {
     border-radius: Skin.glass ? root.size / 2 : Skin.corner(Part.ctl, root.size);
     background: Theme.text;
     if root.place != 4: Text {
-        text: root.place == 1 ? "S" : "Y";
-        font-size: root.size * 0.74;
+        text: root.place == 1 ? "S" : root.place == 2 ? "Y" : "SC";
+        font-size: root.size * (root.place == 8 ? 0.56 : 0.74);
         font-weight: 800;
         color: Theme.paper;
         horizontal-alignment: center;
@@ -101,8 +103,8 @@ export component HeartButton inherits Rectangle {
     callback clicked();
     property <string> says: Hearts.describe(root.places, root.liked, root.waiting, root.only);
     // On one place's tab of Liked Songs, the hearts are that place's.
-    property <int> only: root.list != "detail" ? 0 : State.d-liked == "spotify" ? 1 : State.d-liked == "youtube" ? 2 : State.d-liked == "device" ? 4 : 0;
-    property <int> count: (Hearts.in(root.places, 1) ? 1 : 0) + (Hearts.in(root.places, 2) ? 1 : 0) + (Hearts.in(root.places, 4) ? 1 : 0);
+    property <int> only: root.list != "detail" ? 0 : State.d-liked == "spotify" ? 1 : State.d-liked == "youtube" ? 2 : State.d-liked == "device" ? 4 : State.d-liked == "soundcloud" ? 8 : 0;
+    property <int> count: (Hearts.in(root.places, 1) ? 1 : 0) + (Hearts.in(root.places, 2) ? 1 : 0) + (Hearts.in(root.places, 4) ? 1 : 0) + (Hearts.in(root.places, 8) ? 1 : 0);
     property <length> mark: root.icon-size < 18px ? 11px : 12px;
     property <bool> held;
     width: root.size;
@@ -180,14 +182,14 @@ export component HeartButton inherits Rectangle {
         opacity: root.liked || root.waiting || !root.quiet || root.hovered ? 1 : 0;
         animate opacity { duration: Motion.fade; }
         // (A phone, one account: there's one place to be, nothing to say.)
-        visible: self.opacity > 0 && (!State.phone || root.waiting || root.count > 1 || (State.logged-in && State.yt-signed-in));
+        visible: self.opacity > 0 && (!State.phone || root.waiting || root.count > 1 || (State.logged-in ? 1 : 0) + (State.yt-signed-in ? 1 : 0) + (State.sc-signed-in ? 1 : 0) > 1);
         if root.waiting: Rectangle {
             border-radius: Skin.glass ? self.height / 2 : Skin.corner(Part.ctl, self.height);
             background: Theme.text;
             Image { source: Icons.clock; width: parent.width - 1px; height: self.width; colorize: Theme.paper; }
         }
-        for p[i] in [1, 2, 4]: Rectangle {
-            property <int> before: (i > 0 && Hearts.in(root.places, 1) ? 1 : 0) + (i > 1 && Hearts.in(root.places, 2) ? 1 : 0);
+        for p[i] in [1, 2, 8, 4]: Rectangle {
+            property <int> before: (i > 0 && Hearts.in(root.places, 1) ? 1 : 0) + (i > 1 && Hearts.in(root.places, 2) ? 1 : 0) + (i > 2 && Hearts.in(root.places, 8) ? 1 : 0);
             x: self.before * (root.mark + 1px);
             width: root.mark;
             visible: !root.waiting && Hearts.in(root.places, p);

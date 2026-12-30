@@ -1,6 +1,6 @@
 //! Where a liked song is kept.
 //!
-//! A heart can put a song in three places: Spotify's Liked Songs, the YouTube Music account's
+//! A heart can put a song in: Spotify's Liked Songs, the YouTube Music or SoundCloud account's
 //! likes, and this device (Liquify's own library: no account, no network). [`Likes`] knows
 //! which songs are where, which changes haven't reached their account yet, and what one press
 //! of a heart will do, so the heart can say it before and after.
@@ -16,10 +16,11 @@ pub enum Place {
     Spotify,
     YouTube,
     Device,
+    SoundCloud,
 }
 
 impl Place {
-    pub const ALL: [Place; 3] = [Place::Spotify, Place::YouTube, Place::Device];
+    pub const ALL: [Place; 4] = [Place::Spotify, Place::YouTube, Place::SoundCloud, Place::Device];
 
     pub fn bit(self) -> u8 {
         1 << self as u8
@@ -32,8 +33,13 @@ impl Place {
         match self {
             Place::Spotify => "Spotify Liked Songs",
             Place::YouTube => "YouTube Music likes",
+            Place::SoundCloud => "SoundCloud likes",
             Place::Device => "this device",
         }
+    }
+    /// How the keys of its songs begin (the two whose likes the library keeps).
+    pub fn prefix(self) -> &'static str {
+        if self == Place::SoundCloud { "soundcloud:" } else { "ytmusic:" }
     }
     /// The account whose likes hold `key` (a file has none).
     pub fn account_of(key: &str) -> Option<Place> {
@@ -41,6 +47,8 @@ impl Place {
             Some(Place::Spotify)
         } else if youtube::is_youtube(key) {
             Some(Place::YouTube)
+        } else if super::soundcloud::is_soundcloud(key) {
+            Some(Place::SoundCloud)
         } else {
             None
         }
@@ -48,7 +56,7 @@ impl Place {
 }
 
 /// A set of places, as bits (the UI's too, ui/hearts.slint): 1 Spotify, 2 YouTube Music, 4
-/// this device.
+/// this device, 8 SoundCloud.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub struct Places(pub u8);
 
@@ -158,7 +166,7 @@ pub struct Heart {
 
 #[derive(Default, Clone)]
 pub struct Likes {
-    /// Spotify and YouTube Music songs: in their own account's likes?
+    /// The services' songs: in their own account's likes?
     account: HashMap<String, bool>,
     device: HashSet<String>,
     /// Changes their account hasn't confirmed, and what they'll make of it.
@@ -383,12 +391,12 @@ pub fn same_song(a: &Track, b: &Track) -> bool {
 /// Everything liked as one list, newest first: `lists` are (song, when it was liked, 0 =
 /// unknown), the copy to play first. A song liked in two places is one row; two songs of the
 /// same list never become one (a remaster beside the original stays both).
-pub fn merge(lists: [Vec<(Track, i64)>; 3], likes: &Likes) -> Vec<Merged> {
+pub fn merge(lists: [Vec<(Track, i64)>; 4], likes: &Likes) -> Vec<Merged> {
     struct Row {
         m: Merged,
         at: i64,
         /// The lists it came from.
-        from: [bool; 3],
+        from: [bool; 4],
     }
     let mut rows: Vec<Row> = vec![];
     let mut by_key: HashMap<String, usize> = HashMap::new();
@@ -410,7 +418,7 @@ pub fn merge(lists: [Vec<(Track, i64)>; 3], likes: &Likes) -> Vec<Merged> {
                     by_key.insert(key, i);
                 }
                 None => {
-                    let mut from = [false; 3];
+                    let mut from = [false; 4];
                     from[l] = true;
                     by_key.insert(key, rows.len());
                     by_title.entry(title).or_default().push(rows.len());
@@ -452,6 +460,9 @@ mod tests {
         assert_eq!((to(SP, Rule::Match, all), to(YT, Rule::Match, all), to(FILE, Rule::Match, all)), ("Spotify Liked Songs".into(), "YouTube Music likes".into(), "this device".into()));
         assert_eq!((to(SP, Rule::Both, all), to(YT, Rule::Both, all), to(FILE, Rule::Both, all)), ("Spotify Liked Songs and this device".into(), "YouTube Music likes and this device".into(), "this device".into()));
         assert_eq!((to(SP, Rule::Device, all), to(YT, Rule::Device, all)), ("this device".into(), "this device".into()));
+        // A SoundCloud song: this device, until that account is signed in too.
+        let sc = "soundcloud:track:sc.1";
+        assert_eq!((to(sc, Rule::Match, all), to(sc, Rule::Match, Places::of(&Place::ALL))), ("this device".into(), "SoundCloud likes".into()));
         // Never nowhere: signed out, this device has it.
         assert_eq!((to(SP, Rule::Match, Places::default()), to(YT, Rule::Both, Places::default())), ("this device".into(), "this device".into()));
     }
@@ -524,7 +535,7 @@ mod tests {
         let sp = vec![(track(SP, "Nights - 2016 Remaster", "Frank", 307), 50), (track("spotify:track:b", "Nights", "Frank", 307), 40), (track("spotify:track:c", "Intro", "The xx", 127), 10)];
         let yt = vec![(track(YT, "nights", "Frank", 308), 0), (track("ytmusic:track:live", "Nights", "Frank", 420), 0)];
         let here = vec![(track(FILE, "Intro", "The xx", 127), 90), (track(YT, "nights", "Frank", 308), 20)];
-        let m = merge([sp, yt, here], &l);
+        let m = merge([sp, yt, vec![], here], &l);
         let rows: Vec<(&str, Vec<&str>)> = m.iter().map(|r| (r.track.target(), r.others.iter().map(String::as_str).collect())).collect();
         assert_eq!(rows, [
             ("spotify:track:c", vec![FILE]),        // the file's date: the newest
@@ -551,5 +562,6 @@ mod tests {
         assert_eq!(not_yet(true, s, true), "Not in Spotify Liked Songs yet. Liquify adds it when you're back online");
         assert_eq!(Place::from_bit(2), Some(Place::YouTube));
         assert_eq!(Place::from_bit(3), None);
+        assert_eq!(Places(15).names(), "Spotify Liked Songs, YouTube Music likes, SoundCloud likes and this device");
     }
 }

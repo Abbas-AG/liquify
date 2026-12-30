@@ -9,7 +9,7 @@ use crate::core::catalog;
 use crate::core::lyrics;
 use crate::core::art::{Palette, Pixels};
 use crate::core::model::Art;
-use crate::playback::{Notice, NowPlaying, Repeat, Source};
+use crate::playback::{Notice, NowPlaying, Origin, Repeat, Source};
 use slint::{ComponentHandle, Model, Timer, TimerMode};
 use std::time::Duration;
 
@@ -207,7 +207,6 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_volume(c.intents.volume(np.volume, now) as i32);
     s.set_shuffle(c.intents.shuffle(np.shuffle, now));
     s.set_smart_shuffle(c.intents.smart(np.smart, now));
-    s.set_can_smart_shuffle(np.smart_ok != Some(false));
     s.set_repeat(ss(match c.intents.repeat(np.repeat, now) {
         Repeat::Off => "off",
         Repeat::All => "all",
@@ -809,7 +808,21 @@ pub(crate) fn load_queue(c: &mut Ctx) {
     match c.np.queue_source() {
         Source::Local | Source::None => {
             let marked = c.svc.player.local_upcoming_marked(200);
-            c.queue_picks = marked.iter().filter(|(_, p)| *p).map(|(t, _)| t.target().to_string()).collect();
+            let radio = |s: Origin| marked.iter().any(|(_, o)| *o == s);
+            let (smart, radio, own) = (radio(Origin::Suggested), radio(Origin::Radio), radio(Origin::List));
+            c.queue_from = marked
+                .iter()
+                .filter_map(|(t, o)| {
+                    let from = match o {
+                        Origin::List => return None,
+                        Origin::Radio => "Radio",
+                        Origin::Suggested if t.is_local() => "From your music",
+                        Origin::Suggested => "Suggested",
+                    };
+                    Some((t.target().to_string(), from))
+                })
+                .collect();
+            let goes_on = crate::core::config::load_settings().keep_playing;
             let mut up: Vec<_> = marked.into_iter().map(|(t, _)| t).collect();
             // A song from YouTube Music in place of a Spotify one: its list goes on after it.
             let spotify_after = up.is_empty() && {
@@ -820,12 +833,18 @@ pub(crate) fn load_queue(c: &mut Ctx) {
             let youtube = crate::core::youtube::is_streamed(&c.np.target) || c.np.target.starts_with("spotify:");
             s.set_queue_note(ss(if spotify_after {
                 "After this one, your list goes on with Spotify"
+            } else if up.is_empty() && youtube && !goes_on {
+                "The music stops after this song."
             } else if up.is_empty() && youtube {
                 if crate::core::soundcloud::is_soundcloud(&c.np.target) { "SoundCloud's radio goes on after this song." } else { "YouTube Music's radio goes on after this song." }
             } else if up.is_empty() {
                 "Nothing queued. Use “Add to queue” from a song's menu."
-            } else if c.svc.player.now().smart {
-                "Smart Shuffle: songs with a sparkle are recommended for this list"
+            } else if smart {
+                "Your list, with suggested songs mixed in. The Shuffle button changes that."
+            } else if radio && own {
+                "After your list, YouTube Music's radio goes on with songs like it."
+            } else if radio {
+                "Your list is over. YouTube Music's radio goes on with songs like it."
             } else {
                 ""
             }));

@@ -1,9 +1,14 @@
-//! Play queue for local files: the list being played (album, playlist,
+//! Play queue for Liquify's own engine: the list being played (album, playlist,
 //! search results …), an "up next" list of manually queued tracks, shuffle
-//! (a stable random order that keeps the current track first), Smart
-//! Shuffle (recommended songs mixed into the shuffled order) and repeat.
+//! (a stable, evenly mixed order that keeps the current track first), songs
+//! suggested for the list mixed into it if asked for ([`Mix`]), the radio that
+//! goes on after the list, and repeat.
+//!
+//! The list's own songs, the suggested ones and the radio's are kept apart: turning
+//! shuffle on shuffles the list, never what was added to it.
 
 use crate::core::model::Track;
+use rand::Rng;
 use rand::seq::SliceRandom;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,8 +29,42 @@ impl Repeat {
     }
 }
 
+/// What shuffle plays: the list alone, or songs suggested for it as well.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Mix {
+    #[default]
+    List,
+    /// Spotify's suggestions (its Smart Shuffle).
+    Spotify,
+    /// YouTube Music's.
+    YouTube,
+    Both,
+    /// The listener's own files that suit a list of files.
+    Library,
+}
+
+impl Mix {
+    const ALL: [(Mix, &'static str); 5] = [(Mix::List, "list"), (Mix::Spotify, "spotify"), (Mix::YouTube, "youtube"), (Mix::Both, "both"), (Mix::Library, "library")];
+    /// As kept in the settings.
+    pub fn id(self) -> &'static str {
+        Self::ALL.iter().find(|(m, _)| *m == self).map_or("list", |(_, id)| id)
+    }
+    pub fn parse(id: &str) -> Self {
+        Self::ALL.iter().find(|(_, i)| *i == id).map_or(Mix::List, |(m, _)| *m)
+    }
+}
+
+/// Where a song of the queue comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    List,
+    Suggested,
+    Radio,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Queue {
+    /// The list's own songs, then the suggested ones, then the radio's.
     items: Vec<Track>,
     /// Play order: indices into `items`.
     order: Vec<usize>,
@@ -36,10 +75,12 @@ pub struct Queue {
     /// Currently playing a manually queued track (not from `items`).
     playing_up_next: Option<Track>,
     pub shuffle: bool,
-    /// Smart Shuffle: the last `picks` entries of `items` are recommended
-    /// songs, one played after every three of the list's own.
+    /// Suggested songs are mixed in: `picks` of them, one played after every
+    /// three of the list's own.
     pub smart: bool,
     picks: usize,
+    /// Songs that go on after the list (the last `radio` entries of `items`).
+    radio: usize,
     pub repeat: Repeat,
 }
 
@@ -48,96 +89,131 @@ pub const SMART_EVERY: usize = 3;
 
 impl Queue {
     /// Replace the list and start at `start`.
-    /// (Smart Shuffle's picks go with the old list: [`Queue::set_smart`] adds new ones.)
+    /// (Suggested songs go with the old list: [`Queue::set_smart`] adds new ones.)
     pub fn set(&mut self, items: Vec<Track>, start: usize) {
         self.items = items;
-        self.picks = 0;
+        (self.picks, self.radio) = (0, 0);
         self.playing_up_next = None;
         self.rebuild_order(start.min(self.items.len().saturating_sub(1)));
     }
 
-    fn rebuild_order(&mut self, current_item: usize) {
-        let n = self.items.len();
-        let base = n - self.picks;
-        self.order = (0..base).collect();
-        if self.shuffle && n > 1 {
-            let mut rest: Vec<usize> = (0..base).filter(|&i| i != current_item).collect();
-            rest.shuffle(&mut rand::rng());
-            let mut picks: Vec<usize> = if self.smart { (base..n).filter(|&i| i != current_item).collect() } else { vec![] };
-            picks.shuffle(&mut rand::rng());
-            let mut order = Vec::with_capacity(n);
-            order.push(current_item);
-            let mut picks = picks.into_iter();
-            for (k, i) in rest.into_iter().enumerate() {
-                order.push(i);
-                if (k + 1) % SMART_EVERY == 0 && let Some(p) = picks.next() {
-                    order.push(p);
-                }
-            }
-            order.extend(picks);
-            self.order = order;
-            self.pos = 0;
-        } else if (base..n).contains(&current_item) {
-            // (One of Smart Shuffle's picks plays as it's turned off: it stays, then the list.)
-            self.order.insert(0, current_item);
-            self.pos = 0;
-        } else {
-            self.pos = current_item.min(base.saturating_sub(1));
+    /// How many songs are the list's own.
+    fn own(&self) -> usize {
+        self.items.len() - self.picks - self.radio
+    }
+
+    fn from_at(&self, item: usize) -> Origin {
+        match item {
+            i if i < self.own() => Origin::List,
+            i if i < self.items.len() - self.radio => Origin::Suggested,
+            _ => Origin::Radio,
         }
     }
 
-    /// Smart Shuffle on (with `picks`, the recommended songs to mix in;
-    /// shuffle comes on with it) or off (the picks leave the order). The
-    /// song playing stays, even a pick.
+    /// `own` songs of the list, evenly mixed, a suggested one (`picks`) after every three.
+    fn mixed(&self, own: Vec<usize>, mut picks: Vec<usize>) -> Vec<usize> {
+        picks.shuffle(&mut rand::rng());
+        let mut picks = picks.into_iter();
+        let mut order = Vec::with_capacity(own.len() + picks.len());
+        for (k, i) in evenly(&self.items, own).into_iter().enumerate() {
+            order.push(i);
+            if (k + 1) % SMART_EVERY == 0 && let Some(p) = picks.next() {
+                order.push(p);
+            }
+        }
+        order.extend(picks);
+        order
+    }
+
+    fn rebuild_order(&mut self, current: usize) {
+        let (own, radio) = (self.own(), self.items.len() - self.radio..self.items.len());
+        let from = self.from_at(current);
+        if self.shuffle {
+            // (The radio playing: the list lies behind it.)
+            let first = (from != Origin::Radio && !self.items.is_empty()).then_some(current);
+            let rest = |r: std::ops::Range<usize>| r.filter(|i| Some(*i) != first).collect::<Vec<_>>();
+            let picks = if self.smart { rest(own..radio.start) } else { vec![] };
+            self.order = first.into_iter().chain(self.mixed(rest(0..own), picks)).collect();
+        } else {
+            // (A suggested song plays as they're turned off: it stays, then the list.)
+            self.order = Some(current).filter(|_| from == Origin::Suggested).into_iter().chain(0..own).collect();
+        }
+        self.order.extend(radio);
+        self.pos = self.order.iter().position(|i| *i == current).unwrap_or(0);
+    }
+
+    /// Suggested songs in (`picks`, to be mixed in; shuffle comes on with them) or out. The
+    /// song playing stays, even a suggested one.
     pub fn set_smart(&mut self, on: bool, picks: Vec<Track>) {
         let cur = self.order.get(self.pos).copied();
-        let base = self.items.len() - self.picks;
-        let playing_pick = cur.filter(|&i| i >= base).map(|i| self.items[i].clone());
-        self.items.truncate(base);
-        let mut kept = 0;
-        if let Some(p) = playing_pick.clone() {
-            self.items.push(p);
-            kept = 1;
-        }
+        let playing = cur.map(|i| (self.from_at(i), i));
+        let radio_at = self.items.len() - self.radio;
+        let radio = self.items.split_off(radio_at);
+        let own = radio_at - self.picks;
+        let kept = playing.filter(|(f, _)| *f == Origin::Suggested).map(|(_, i)| self.items[i].clone());
+        self.items.truncate(own);
+        self.items.extend(kept.clone());
         if on {
-            let have: std::collections::HashSet<String> = self.items.iter().map(|t| t.target().to_string()).collect();
-            let mut fresh: Vec<Track> = picks.into_iter().filter(|t| !have.contains(t.target())).collect();
-            fresh.dedup_by(|a, b| a.target() == b.target());
-            self.items.extend(fresh);
-        }
-        self.picks = self.items.len() - base;
-        self.smart = on && self.picks > kept;
-        if on {
+            let mut have: std::collections::HashSet<String> = self.items.iter().chain(&radio).map(|t| t.target().to_string()).collect();
+            self.items.extend(picks.into_iter().filter(|t| have.insert(t.target().to_string())));
             self.shuffle = true;
         }
-        let cur_item = match (playing_pick, cur) {
-            (Some(_), _) => base,
-            (None, Some(i)) => i,
-            (None, None) => 0,
+        self.picks = self.items.len() - own;
+        self.smart = on && self.picks > kept.iter().len();
+        let cur = match playing {
+            Some((Origin::Suggested, _)) => own,
+            Some((Origin::Radio, i)) => i - radio_at + self.items.len(),
+            Some((_, i)) => i,
+            None => 0,
         };
+        self.items.extend(radio);
         if !self.items.is_empty() {
-            self.rebuild_order(cur_item.min(self.items.len() - 1));
+            self.rebuild_order(cur.min(self.items.len() - 1));
         }
     }
 
-    /// A recommended song Smart Shuffle added (not one of the list's).
-    pub fn is_pick(&self, t: &Track) -> bool {
-        self.items[self.items.len() - self.picks..].iter().any(|p| p.target() == t.target())
-    }
-
-    /// The list's own songs (without Smart Shuffle's picks).
+    /// The list's own songs (without suggested ones and the radio's).
     pub fn list(&self) -> &[Track] {
-        &self.items[..self.items.len() - self.picks]
+        &self.items[..self.own()]
     }
 
-    /// The queued songs (the one playing first), and where in the list they play.
+    /// The radio's songs, played ones too.
+    pub fn radio(&self) -> &[Track] {
+        &self.items[self.items.len() - self.radio..]
+    }
+
+    /// The last `n` songs of the list are the radio's (as saved: see [`Queue::queued`]).
+    pub fn set_radio(&mut self, n: usize) {
+        self.radio = n.min(self.items.len() - self.picks);
+    }
+
+    /// The radio's songs go, but for the one playing (the list is repeated, or is to end
+    /// where it ends).
+    pub fn drop_radio(&mut self) {
+        while let Some(p) = (0..self.order.len()).rev().find(|p| *p != self.pos && self.from_at(self.order[*p]) == Origin::Radio) {
+            self.take_out(p);
+            self.pos -= usize::from(p < self.pos);
+        }
+    }
+
+    /// What's saved for the next start: the list, and the radio's songs behind it.
+    pub fn list_and_radio(&self) -> Vec<Track> {
+        [self.list(), self.radio()].concat()
+    }
+
+    /// The queued songs (the one playing first), and where they play in [`Queue::list_and_radio`].
     pub fn queued(&self) -> (usize, Vec<Track>) {
-        let at = self.order.get(self.pos).map_or(0, |i| i + 1).min(self.list().len());
+        let own = self.own();
+        let at = self.order.get(self.pos).map_or(0, |&i| match self.from_at(i) {
+            Origin::List => i + 1,
+            Origin::Suggested => own,
+            Origin::Radio => i - self.picks + 1,
+        });
         (at, self.playing_up_next.iter().chain(&self.up_next).cloned().collect())
     }
 
     /// The shuffled order, and the place in it, for the next start, of the list with the queued
-    /// songs in it (where [`Queue::queued`] says); None with Smart Shuffle's picks (it's
+    /// songs in it (where [`Queue::queued`] says); None with suggested songs in it (it's
     /// shuffled anew then).
     pub fn shuffled(&self) -> Option<(Vec<usize>, usize)> {
         if !self.shuffle || self.picks > 0 {
@@ -184,26 +260,30 @@ impl Queue {
     }
 
     /// More of the list playing (a long one loads page by page): after its songs, or
-    /// anywhere in what's still to come when shuffled. (Not with Smart Shuffle's picks in.)
+    /// anywhere in what's still to come when shuffled. The radio stays behind it.
     pub fn extend(&mut self, more: Vec<Track>) {
-        if self.picks > 0 {
-            return;
-        }
-        let from = self.items.len();
-        self.items.extend(more);
-        self.order.extend(from..self.items.len());
-        if self.shuffle && self.pos + 1 < self.order.len() {
-            self.order[self.pos + 1..].shuffle(&mut rand::rng());
-        }
+        let (own, n) = (self.own(), more.len());
+        self.items.splice(own..own, more);
+        self.order.iter_mut().filter(|o| **o >= own).for_each(|o| *o += n);
+        let ahead = self.order.split_off((self.pos + 1).min(self.order.len()));
+        let (radio, ahead): (Vec<_>, Vec<_>) = ahead.into_iter().partition(|i| self.from_at(*i) == Origin::Radio);
+        let ahead: Vec<usize> = if self.shuffle {
+            // (The next one stays: it's being got ready.)
+            let next = ahead.first().copied();
+            let (picks, mut own_ahead): (Vec<_>, Vec<_>) = ahead.into_iter().skip(1).partition(|i| self.from_at(*i) == Origin::Suggested);
+            own_ahead.extend(own..own + n);
+            next.into_iter().chain(self.mixed(own_ahead, picks)).collect()
+        } else {
+            ahead.into_iter().chain(own..own + n).collect()
+        };
+        self.order.extend(ahead);
+        self.order.extend(radio);
     }
 
-    /// Songs to go on with after the list's last one, in their order.
+    /// The radio's songs, to go on with after everything else, in their order.
     pub fn go_on_with(&mut self, more: Vec<Track>) {
-        if self.picks > 0 {
-            // (Smart Shuffle's picks stay the list's tail: see `is_pick`.)
-            return self.up_next.extend(more);
-        }
         let from = self.items.len();
+        self.radio += more.len();
         self.items.extend(more);
         self.order.extend(from..self.items.len());
     }
@@ -293,9 +373,7 @@ impl Queue {
     /// repeat on there's no end).
     pub fn ending(&self) -> Option<&Track> {
         let rest = self.order.get(self.pos + 1..).unwrap_or_default();
-        // (After Smart Shuffle's picks more songs go before the list's own: see `go_on_with`.)
-        let left = usize::from(self.picks == 0);
-        if self.repeat != Repeat::Off || self.up_next.len() + rest.len() > left {
+        if self.repeat != Repeat::Off || self.up_next.len() + rest.len() > 1 {
             return None;
         }
         rest.last().and_then(|&i| self.items.get(i)).or(self.up_next.last()).or(self.current())
@@ -315,6 +393,9 @@ impl Queue {
             self.pos += 1;
         } else if self.repeat != Repeat::Off && !self.order.is_empty() {
             self.pos = 0;
+            if self.radio < self.items.len() {
+                self.drop_radio(); // (forget the radio: it's the list that's repeated)
+            }
         } else {
             return None; // (a queued song that ended last stays the current one)
         }
@@ -359,17 +440,20 @@ impl Queue {
         }
         let k = self.pos + 1 + (upcoming_index - self.up_next.len());
         if k < self.order.len() {
-            let item = self.order.remove(k);
-            if item >= self.items.len() - self.picks {
-                self.picks -= 1;
-            }
-            self.items.remove(item);
-            for o in &mut self.order {
-                if *o > item {
-                    *o -= 1;
-                }
-            }
+            self.take_out(k);
         }
+    }
+
+    /// The song at `place` in the order leaves the queue.
+    fn take_out(&mut self, place: usize) {
+        let item = self.order.remove(place);
+        match self.from_at(item) {
+            Origin::List => {}
+            Origin::Suggested => self.picks -= 1,
+            Origin::Radio => self.radio -= 1,
+        }
+        self.items.remove(item);
+        self.order.iter_mut().filter(|o| **o > item).for_each(|o| *o -= 1);
     }
 
     /// The `from`-th entry of [`Queue::upcoming`] goes to the `to`-th place in it.
@@ -386,16 +470,25 @@ impl Queue {
             let item = self.order.remove(at(from));
             return self.order.insert(at(to), item);
         }
+        let radio = from >= queued && self.from_at(self.order[self.pos + 1 + from - queued]) == Origin::Radio;
         self.remove_upcoming(from);
         let queued = self.up_next.len();
-        // (From the list to just behind the queued songs it stays in the list, and the other
+        // (Origin the list to just behind the queued songs it stays in the list, and the other
         // way round it stays queued: a queued song plays even when the list is changed.)
         if to < queued || (to == queued && from < queued + 1) {
             return self.up_next.insert(to, t);
         }
         let place = (self.pos + 1 + to - queued).min(self.order.len());
-        // (Before Smart Shuffle's picks, the list's tail.)
-        let item = if self.shuffle { self.items.len() - self.picks } else { place };
+        // Among the radio's songs it's one of them, anywhere else the list's.
+        let is_radio = |o: Option<&usize>| o.is_some_and(|i| self.from_at(*i) == Origin::Radio);
+        let next = self.order.get(place);
+        let among = (is_radio(next) || (next.is_none() && self.radio > 0)) && (radio || is_radio(self.order.get(place - 1)));
+        let item = match next {
+            _ if among => next.copied().unwrap_or(self.items.len()),
+            Some(&i) if !self.shuffle && self.from_at(i) == Origin::List => i,
+            _ => self.own(),
+        };
+        self.radio += usize::from(among);
         self.items.insert(item, t);
         for o in &mut self.order {
             if *o >= item {
@@ -409,10 +502,11 @@ impl Queue {
         self.up_next.clear();
         let mut gone = vec![false; self.items.len()];
         self.order.drain((self.pos + 1).min(self.order.len())..).for_each(|i| gone[i] = true);
-        let base = self.items.len() - self.picks;
-        self.picks -= gone[base..].iter().filter(|g| **g).count();
+        let left = |r: std::ops::Range<usize>| gone[r].iter().filter(|g| !**g).count();
+        let (own, radio) = (self.own(), self.items.len() - self.radio);
+        (self.picks, self.radio) = (left(own..radio), left(radio..self.items.len()));
         // Where each song that stays is, once the others are out.
-        let mut left = 0;
+        let mut left = 0usize;
         let place: Vec<usize> = gone.iter().map(|g| { left += !g as usize; left.saturating_sub(1) }).collect();
         self.order.iter_mut().for_each(|o| *o = place[*o]);
         let mut gone = gone.into_iter();
@@ -421,11 +515,37 @@ impl Queue {
 
     /// What plays after the current track, in order (up to `max`).
     pub fn upcoming(&self, max: usize) -> Vec<&Track> {
-        let mut out: Vec<&Track> = self.up_next.iter().collect();
-        out.extend(self.order.iter().skip(self.pos + 1).filter_map(|&i| self.items.get(i)));
-        out.truncate(max);
-        out
+        self.upcoming_from(max).into_iter().map(|(t, _)| t).collect()
     }
+
+    /// [`Queue::upcoming`], each song with where it comes from.
+    pub fn upcoming_from(&self, max: usize) -> Vec<(&Track, Origin)> {
+        let queued = self.up_next.iter().map(|t| (t, Origin::List));
+        let rest = self.order.iter().skip(self.pos + 1).filter_map(|&i| Some((self.items.get(i)?, self.from_at(i))));
+        queued.chain(rest).take(max).collect()
+    }
+}
+
+/// `songs` (of `items`) in a random order that keeps an artist's songs apart: each artist's lie
+/// evenly over the whole of it. (By chance alone, three in a row by one artist are common, and
+/// sound as if nothing was shuffled.)
+fn evenly(items: &[Track], mut songs: Vec<usize>) -> Vec<usize> {
+    let mut rng = rand::rng();
+    songs.shuffle(&mut rng);
+    let mut artists: std::collections::HashMap<String, Vec<usize>> = Default::default();
+    let mut placed: Vec<(f64, usize)> = Vec::with_capacity(songs.len());
+    for i in songs {
+        match items[i].artists.first().filter(|(name, _)| !name.is_empty()) {
+            Some((name, _)) => artists.entry(name.to_lowercase()).or_default().push(i),
+            None => placed.push((rng.random(), i)),
+        }
+    }
+    for theirs in artists.into_values() {
+        let (n, from) = (theirs.len() as f64, rng.random::<f64>());
+        placed.extend(theirs.into_iter().enumerate().map(|(k, i)| ((k as f64 + from + rng.random_range(-0.1..0.1)) / n, i)));
+    }
+    placed.sort_by(|a, b| a.0.total_cmp(&b.0));
+    placed.into_iter().map(|(_, i)| i).collect()
 }
 
 #[cfg(test)]
@@ -474,9 +594,9 @@ mod tests {
     #[test]
     fn a_song_is_moved_to_any_place_in_the_queue() {
         // Every move, unshuffled, shuffled and with recommended songs, against a plain list.
-        for (shuffle, picks, queued) in [(false, 0, 0), (false, 0, 2), (true, 0, 0), (true, 0, 2), (true, 2, 1)] {
-            for from in 0..8 {
-                for to in 0..8 {
+        for (shuffle, picks, queued, radio) in [(false, 0, 0, 0), (false, 0, 2, 0), (true, 0, 0, 0), (true, 0, 2, 0), (true, 2, 1, 0), (false, 0, 2, 2), (true, 2, 1, 2)] {
+            for from in 0..10 {
+                for to in 0..10 {
                     let mut q = Queue::default();
                     q.set(tracks(7), 2);
                     if shuffle {
@@ -490,16 +610,16 @@ mod tests {
                         q.add_next(Track { title: format!("q{i}"), path: format!("/q/{i}"), ..Default::default() });
                     }
                     let up = |q: &Queue| q.upcoming(99).iter().map(|t| t.title.clone()).collect::<Vec<_>>();
+                    q.go_on_with((0..radio).map(|i| Track { title: format!("r{i}"), path: format!("/r/{i}"), ..Default::default() }).collect());
                     let (mut want, now, listed) = (up(&q), title(q.current()), q.list().len());
                     q.move_upcoming(from, to);
                     if from < want.len() {
                         let t = want.remove(from);
                         want.insert(to.min(want.len()), t);
                     }
-                    assert_eq!(up(&q), want, "{from} to {to}, shuffle {shuffle}, {picks} picks, {queued} queued");
+                    assert_eq!(up(&q), want, "{from} to {to}, shuffle {shuffle}, {picks} picks, {queued} queued, {radio} radio");
                     assert_eq!(title(q.current()), now);
-                    assert_eq!(q.picks, q.items.iter().filter(|t| t.title.starts_with('p')).count(), "picks {from} {to}");
-                    assert!(q.items[q.items.len() - q.picks..].iter().all(|t| t.title.starts_with('p')));
+                    assert!(q.items.iter().enumerate().all(|(i, t)| (q.from_at(i) == Origin::Suggested) == t.title.starts_with('p')), "picks {from} {to}");
                     assert!(q.list().len().abs_diff(listed) <= 1);
                     for w in want {
                         assert_eq!(title(q.next(false)), w);
@@ -566,7 +686,7 @@ mod tests {
             }
             let (order, pos) = q.shuffled().unwrap();
             let (at, queued) = q.queued();
-            let mut list = q.list().to_vec();
+            let mut list = q.list_and_radio();
             list.splice(at..at, queued);
             let mut n = Queue::default();
             n.set(list, order[pos]);
@@ -603,6 +723,57 @@ mod tests {
         assert_eq!(q.prev().unwrap().uri, "r1", "Previous goes back through the radio");
     }
 
+    /// Plain shuffle is the list, whatever was added to it before (it used to shuffle in the
+    /// radio's songs once they had joined the queue).
+    #[test]
+    fn shuffle_plays_the_list_and_only_then_the_radio() {
+        let radio: Vec<Track> = (0..25).map(|i| Track { title: format!("r{i}"), path: format!("/r/{i}"), ..Default::default() }).collect();
+        for at in 0..30 {
+            let mut q = Queue::default();
+            q.set(tracks(5), 3);
+            q.go_on_with(radio.clone());
+            (0..at).for_each(|_| drop(q.next(false).cloned()));
+            let playing = title(q.current());
+            q.set_shuffle(true);
+            assert_eq!(title(q.current()), playing);
+            let up: Vec<String> = q.upcoming(99).iter().map(|t| t.title.clone()).collect();
+            let first_radio = up.iter().position(|t| t.starts_with('r')).unwrap_or(up.len());
+            assert!(up[first_radio..].iter().all(|t| t.starts_with('r')), "{up:?}");
+            if playing.starts_with('t') {
+                assert_eq!((first_radio, up.len()), (4, 29), "the list's other songs, each once, then the radio");
+            }
+            assert!(q.upcoming_from(99).iter().all(|(t, o)| (*o == Origin::Radio) == t.title.starts_with('r')));
+            q.set_smart(true, vec![Track { title: "p".into(), path: "/p".into(), ..Default::default() }]);
+            assert_eq!(title(q.current()), playing);
+            assert_eq!((q.list().len(), q.radio().len(), q.picks), (5, 25, 1));
+            q.repeat = Repeat::All;
+            q.drop_radio();
+            assert!(q.upcoming(99).iter().all(|t| !t.title.starts_with('r')), "a repeated list has no radio");
+        }
+    }
+
+    #[test]
+    fn shuffle_keeps_an_artists_songs_apart() {
+        // 10 artists, 12 songs each, as a list sorted by artist.
+        let list: Vec<Track> = (0..120).map(|i| Track { title: format!("t{i}"), path: format!("/{i}"), artists: vec![(format!("A{}", i / 12), String::new())], ..Default::default() }).collect();
+        let (mut twice, mut firsts) = (0, std::collections::HashSet::new());
+        for _ in 0..200 {
+            let order = evenly(&list, (0..120).collect());
+            let mut all = order.clone();
+            all.sort_unstable();
+            assert!(all.into_iter().eq(0..120), "each song once");
+            twice += order.windows(2).filter(|w| w[0] / 12 == w[1] / 12).count();
+            // Every artist in each third of it.
+            for third in order.chunks(40) {
+                assert_eq!(third.iter().map(|i| i / 12).collect::<std::collections::HashSet<_>>().len(), 10);
+            }
+            firsts.insert(order[0]);
+        }
+        // (By chance alone about 11 times an order.)
+        assert!(twice < 200 * 3, "{twice}");
+        assert!(firsts.len() > 40, "it starts anywhere: {}", firsts.len());
+    }
+
     #[test]
     fn a_list_still_loading_joins_what_is_to_come() {
         let mut q = Queue::default();
@@ -616,6 +787,13 @@ mod tests {
         let mut up: Vec<String> = q.upcoming(99).iter().map(|t| t.title.clone()).collect();
         up.sort();
         assert_eq!(up, ["t0", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]);
+        // The radio already there stays behind it, and suggested songs stay in.
+        q.go_on_with(vec![Track { title: "r".into(), ..Default::default() }]);
+        q.set_smart(true, vec![Track { title: "p".into(), path: "/p".into(), ..Default::default() }]);
+        q.extend(tracks(12).split_off(9));
+        let up: Vec<&str> = q.upcoming(99).iter().map(|t| t.title.as_str()).collect();
+        assert_eq!((up.len(), up.last(), q.list().len()), (13, Some(&"r"), 12));
+        assert!(up.contains(&"p") && up.contains(&"t11"));
     }
 
     #[test]
@@ -631,7 +809,7 @@ mod tests {
         // One pick after every three of the list's songs.
         let kinds: String = up.iter().map(|t| if t.starts_with('p') { 'p' } else { 't' }).collect();
         assert_eq!(kinds, "tttptttpttppp", "{up:?}");
-        assert!(q.is_pick(&picks[0]) && !q.is_pick(&tracks(1)[0]));
+        assert!(q.upcoming_from(100).iter().all(|(t, o)| (*o == Origin::Suggested) == t.title.starts_with('p')));
         assert_eq!(q.list().len(), 9);
         // On to a pick, then Smart Shuffle off: the pick keeps playing, the rest go.
         while !title(q.current()).starts_with('p') {
@@ -735,7 +913,7 @@ mod tests {
             for step in 0..120 {
                 let playing = title(q.current());
                 let up = q.upcoming(usize::MAX).len();
-                let op = r.random_range(0..17);
+                let op = r.random_range(0..18);
                 let stays = !matches!(op, 0..=4);
                 match op {
                     0 => { let k = r.random_range(1..12); q.set(new(k), r.random_range(0..12)) }
@@ -753,11 +931,12 @@ mod tests {
                     12 | 13 => q.move_upcoming(r.random_range(0..up + 2), r.random_range(0..up + 2)),
                     14 => if r.random_range(0..4) == 0 { q.clear_upcoming(); assert!(q.upcoming(9).is_empty()) },
                     15 => q.repeat = q.repeat.cycle(),
+                    17 => { q.drop_radio(); assert!(q.repeat != Repeat::Off || q.order[q.pos + 1..].iter().all(|i| q.from_at(*i) != Origin::Radio)) }
                     _ => {
                         // As saved and shown again at the next start.
                         let (at, queued) = q.queued();
                         if let Some((order, pos)) = q.shuffled() {
-                            let mut list = q.list().to_vec();
+                            let mut list = q.list_and_radio();
                             list.splice(at..at, queued);
                             let mut again = Queue { shuffle: true, ..Default::default() };
                             again.set(list, order.get(pos).copied().unwrap_or(0));
@@ -775,7 +954,7 @@ mod tests {
                 o.sort_unstable();
                 o.dedup();
                 assert_eq!(o.len(), q.order.len(), "a song twice in the order: seed {seed} step {step} op {op}");
-                assert!(o.last().is_none_or(|i| *i < q.items.len()) && q.picks <= q.items.len(), "seed {seed} step {step} op {op}");
+                assert!(o.last().is_none_or(|i| *i < q.items.len()) && q.picks + q.radio <= q.items.len(), "seed {seed} step {step} op {op}");
                 assert!(q.order.is_empty() || q.pos < q.order.len(), "seed {seed} step {step} op {op}");
                 assert_eq!(q.peek_next().map(|t| t.title.clone()), q.clone().next(true).map(|t| t.title.clone()), "what's prepared is what plays: seed {seed} step {step} op {op}");
                 q.albums();

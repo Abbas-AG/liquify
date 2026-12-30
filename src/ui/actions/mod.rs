@@ -1,5 +1,6 @@
 //! UI callbacks: navigation, playback, menus, settings, keyboard, window.
 
+mod accounts;
 mod menus;
 mod pairing;
 mod play;
@@ -13,7 +14,7 @@ use super::nowplaying;
 use super::pages;
 use super::{AppWindow, Ctx, Page, PromptFor, icons, interaction, menu_choice, menu_entry, on, ss, with};
 use crate::core::jam::Ask;
-use crate::playback::Repeat;
+use crate::playback::{Mix, Repeat};
 use std::time::Instant;
 use crate::core::catalog;
 use crate::core::config;
@@ -23,6 +24,7 @@ use crate::core::model::{Card, CardKind};
 use crate::playback::Source;
 use crate::system::SysCmd;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
+pub(crate) use accounts::*;
 pub(crate) use menus::*;
 pub(crate) use pairing::*;
 pub(crate) use play::*;
@@ -94,6 +96,7 @@ pub(crate) fn wire(ui: &AppWindow) {
     wire_menus(&s);
     wire_settings(&s);
     wire_signin(&s);
+    wire_accounts(&s);
     wire_pairing(&s);
     wire_window(ui, &s);
 
@@ -316,7 +319,8 @@ pub(crate) fn wire(ui: &AppWindow) {
                     }
                     return super::phone::me(c);
                 }
-                if link == super::SPOTIFY_SIGNIN {
+                if follow_sign_in(c, &link) {
+                } else if link == super::SPOTIFY_SIGNIN {
                     login(c);
                 } else if link == super::SPOTIFY_PLAYER_SIGNIN {
                     sign_in(c, SignInVia::Window);

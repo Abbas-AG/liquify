@@ -1,0 +1,114 @@
+// The three accounts: their rows in Settings → Account, and what an empty Library says
+// (src/ui/actions/signin.rs Spotify, accounts.rs the others).
+import { State } from "../state.slint";
+import { Icons } from "../theme.slint";
+import { ActionButton, EmptyState } from "../components.slint";
+import { SettingRow } from "settings-parts.slint";
+
+global Words {
+    // What signing in does here, and what Liquify reads for it.
+    public pure function how(of: string) -> string {
+        return State.phone ? "Sign in here, or scan the code from Liquify on your computer: it brings every account signed in there."
+            : State.signin-browser != "" ? "One click if you're signed in to it in " + State.signin-browser + ". Liquify takes your " + of + " sign-in from there and reads nothing else."
+            : "Its sign-in page opens in a window of its own. Liquify never sees your password.";
+    }
+    // Where a sign-in is ("" = nowhere).
+    public pure function where(stage: string, of: string) -> string {
+        return stage == "browser" ? "Sign in on the page that opened in " + State.signin-browser + ". Liquify goes on by itself, up to half a minute after you're done."
+            : stage == "choose" ? State.signin-browser + " is signed in to " + of + " in more than one of its profiles. Choose the one to use."
+            : stage == "window" ? "Sign in on the page that opened."
+            : stage != "" ? "Signing in…"
+            : "";
+    }
+}
+
+export component SpotifyRow inherits SettingRow {
+    property <bool> waiting: State.logging-in && State.login-stage == "browser";
+    property <bool> copied;
+    changed waiting => { root.copied = false; }
+    title: State.logged-in ? "Spotify · " + (State.user-name != "" ? State.user-name : "signed in") : "Spotify";
+    picture: State.user-avatar;
+    has-picture: State.logged-in && State.has-user-avatar;
+    detail: State.logged-in
+        ? (State.phone && State.player-needs-login
+            ? (State.plan != "" ? "Spotify " + State.plan + " · " : "") + "Sign in once more on Spotify's page, so Spotify's player can play your music here."
+            : State.plan != "" ? "Spotify " + State.plan + " · " + State.engine-state : State.engine-state)
+        : root.waiting
+        ? "Sign in on Spotify's page in your browser. Liquify goes on by itself when you're done. For another browser, copy the link and open it there, on this " + (State.phone ? "phone." : "computer.")
+        : "Your playlists, likes, albums and artists. Spotify's page opens in your browser: " + (State.phone ? "signed in there already, it takes one tap." : "signed in there already, it takes one click."
+            + (State.signin-browser != "" ? " Liquify also takes your Spotify sign-in from " + State.signin-browser + " for Spotify's own player, and reads nothing else there." : ""));
+    if State.logged-in && !State.phone: ActionButton { text: "Re-check plan"; clicked => { State.recheck-plan(); } }
+    // Spotify's own player here has yet to be signed in.
+    if State.logged-in && State.phone && State.player-needs-login: ActionButton {
+        text: State.logging-in ? State.login-label : "Sign in";
+        primary: true;
+        clicked => { State.login-player(); }
+    }
+    if root.waiting: ActionButton {
+        text: root.copied ? "Copied" : "Copy link";
+        clicked => {
+            link.select-all();
+            link.copy();
+            link.clear-selection();
+            root.copied = true;
+        }
+    }
+    if root.waiting: ActionButton { text: "Cancel"; clicked => { State.stop-login(); } }
+    ActionButton {
+        text: State.logged-in ? "Sign out" : root.waiting ? "Open again" : State.logging-in ? State.login-label : "Sign in";
+        primary: !State.logged-in;
+        danger: State.logged-in;
+        has-icon: State.logged-in;
+        icon: Icons.logout;
+        clicked => { if State.logged-in { State.logout(); } else { State.login(); } }
+    }
+    // (What the clipboard takes the link from.)
+    Rectangle { width: 0px; height: 0px; clip: true; link := TextInput { text: State.login-link; read-only: true; } }
+}
+
+export component AccountRow inherits SettingRow {
+    in property <string> id;            // "youtube" | "soundcloud"
+    in property <string> of;            // its name
+    in property <string> brings;
+    in property <bool> signed-in;
+    in property <bool> ended;           // the service doesn't take the sign-in anymore
+    in property <string> who;
+    in property <string> stage;
+    title: root.signed-in ? root.of + " · " + (root.who != "" ? root.who : "signed in") : root.of;
+    detail: root.stage != "" ? Words.where(root.stage, root.of)
+        : root.ended ? "This sign-in has ended. " + Words.how(root.of)
+        : root.signed-in ? root.brings
+        : root.brings + " " + Words.how(root.of);
+    if root.stage == "browser": ActionButton { text: "Use a window"; clicked => { State.account-window(root.id); } }
+    if root.stage == "browser" || root.stage == "choose": ActionButton { text: "Cancel"; clicked => { State.account-stop(root.id); } }
+    // (Two buttons, not one that changes its words: on the phone it kept the width of
+    // "Sign in" and cut "Sign out" off.)
+    if root.stage == "" && root.signed-in: ActionButton {
+        text: "Sign out";
+        danger: true;
+        has-icon: true;
+        icon: Icons.logout;
+        clicked => { State.account-logout(root.id); }
+    }
+    if root.stage != "browser" && (!root.signed-in || root.ended): ActionButton {
+        text: root.stage == "choose" ? "Choose" : root.stage != "" ? "Signing in…" : root.ended ? "Sign in again" : "Sign in";
+        primary: true;
+        enabled: root.stage == "" || root.stage == "choose";
+        clicked => { State.account-login(root.id); }
+    }
+}
+
+// An account's empty place in Library: nobody is signed in.
+export component AccountEmpty inherits EmptyState {
+    in property <string> id;
+    property <bool> sc: root.id == "soundcloud";
+    property <string> of: root.sc ? "SoundCloud" : "YouTube Music";
+    property <string> stage: root.sc ? State.sc-stage : State.yt-stage;
+    icon: Icons.library;
+    title: "Your " + root.of + " library";
+    text: root.stage != "" ? Words.where(root.stage, root.of) : (root.sc ? "Your playlists, likes, albums and the artists you follow. " : "Your playlists, likes, albums and artists. ") + Words.how(root.of);
+    action: root.stage == "" ? "Sign in to " + root.of : root.stage == "choose" ? "Choose" : root.stage == "browser" ? "Open the page again" : "Signing in…";
+    action2: root.stage == "browser" ? "Cancel" : root.stage == "" && State.phone ? "Scan code" : "";
+    act => { State.account-login(root.id); }
+    act2 => { if root.stage == "browser" { State.account-stop(root.id); } else { State.scan-code(); } }
+}

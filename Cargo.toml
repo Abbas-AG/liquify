@@ -75,6 +75,9 @@ winit = { version = "0.30", default-features = false, features = ["wayland", "x1
 mpris-server = { version = "0.11", features = ["tokio"] }
 ksni = { version = "0.3", default-features = false, features = ["tokio"] }
 zbus = { version = "5", default-features = false, features = ["tokio"] }
+# Chromium's cookies (core/browsers.rs); both come with librespot already.
+aes = "0.8"
+pbkdf2 = "0.12"
 librespot-playback = { git = "https://github.com/librespot-org/librespot", rev = "15e02e8", default-features = false, features = ["pulseaudio-backend"] }
 # KWin's blur in the mini player's own shape (system/window_glass.rs); the versions winit
 # already uses, on its connection.

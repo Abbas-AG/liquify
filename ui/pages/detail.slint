@@ -4,7 +4,7 @@ import { State } from "../state.slint";
 import { Theme, Icons, Motion } from "../theme.slint";
 import { Skin, Part } from "../looks.slint";
 import { GlassSurface, GlassButton, ToolbarButton, GlassToolbar, GlassTabs, GlassScrollEdges } from "../glass.slint";
-import { Icon, Artwork, PlayButton, TrackRow, CardTile, SectionTitle, SkeletonRows, Shimmer, StatusPill } from "../components.slint";
+import { ActionButton, Icon, Artwork, PlayButton, TrackRow, CardTile, SectionTitle, SkeletonRows, Shimmer, StatusPill } from "../components.slint";
 import { Page, SpotifyUnavailable, FindRow } from "common.slint";
 
 // ------------------------------------------------------------------ Detail (album / playlist / liked / artist / local)
@@ -40,7 +40,7 @@ component DetailHeader inherits Rectangle {
     }
     // The buttons with their words when they fit beside Play, else as icons (Download made
     // the row run out of a small window).
-    property <length> words-w: 126px + 8px + (State.d-can-shuffle ? 104px : 0px) + (State.d-can-smart ? 150px : 0px) + (State.d-can-save ? 40px : 0px)
+    property <length> words-w: 126px + 8px + (State.d-can-shuffle ? (State.d-mixes ? 170px : 104px) : 0px) + (State.d-can-save ? 40px : 0px)
         + (State.d-can-download ? 120px : 0px) + (State.d-can-rename ? 112px : 0px) + (State.d-can-export ? 40px : 0px) + (State.d-can-delete ? 104px : 0px);
     property <bool> words: col.width >= root.words-w;
     // Delete waits for its second press. (Its question takes the other buttons' room where
@@ -74,10 +74,10 @@ component DetailHeader inherits Rectangle {
             spacing: 12px;
             alignment: start;
             GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.lit-ink; elevated: true; spinning: State.d-starting == "play"; success: State.d-play-ok; clicked => { State.detail-play(); } }
-            if State.d-can-shuffle || State.d-can-smart || State.d-can-save || State.d-can-rename || State.d-can-delete || State.d-can-download: GlassToolbar {
+            if State.d-can-shuffle || State.d-can-save || State.d-can-rename || State.d-can-delete || State.d-can-download: GlassToolbar {
                 height: 44px;
-                if State.d-can-shuffle && root.others: ToolbarButton { text: root.words ? "Shuffle" : ""; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
-                if State.d-can-smart && root.others: ToolbarButton { text: root.words ? "Smart Shuffle" : ""; label: "Smart Shuffle: shuffle with recommended songs mixed in"; icon: Icons.shuffle-smart; size: 38px; icon-size: 17px; spinning: State.d-starting == "smart"; success: State.d-shuffle-ok; clicked => { State.detail-smart(); } }
+                if State.d-can-shuffle && root.others: ToolbarButton { text: root.words ? State.d-mix-name : ""; label: State.d-mix-name; icon: State.d-mix-name == "Shuffle" ? Icons.shuffle : Icons.shuffle-smart; size: 38px; icon-size: 16px; spinning: State.d-starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.detail-shuffle(); } }
+                if State.d-can-shuffle && State.d-mixes && root.others: ToolbarButton { label: "Choose what Shuffle plays"; icon: Icons.chevron-down; size: 38px; icon-size: 14px; clicked => { State.pick-detail-shuffle(self.absolute-position.x, self.absolute-position.y + 44px); } }
                 if State.d-can-save: ToolbarButton {
                     label: State.d-saved ? "Remove from your Spotify library" : "Save to your Spotify library";
                     icon: State.d-saved ? Icons.heart-fill : Icons.heart;
@@ -138,11 +138,13 @@ component RecoTitle inherits Rectangle {
 }
 
 export component DetailPage inherits Rectangle {
-    property <int> nrows: State.d-rows.length;
+    // An artist's songs: the first five, or their albums lie under a hundred of them.
+    property <bool> five: State.d-kind == "Artist" && State.d-cards.length > 0 && State.d-rows.length > 6 && !State.d-every && State.find == "";
+    property <int> nrows: root.five ? 5 : State.d-rows.length;
     // "Recommended songs" below the list: a title, then its rows.
     property <bool> reco: State.d-reco-title != "" && nrows > 0 && State.find == "";
     property <int> nreco: reco ? State.d-reco.length : 0;
-    property <int> rt: 2 + nrows;                       // its title's index
+    property <int> rt: 2 + nrows + (root.five ? 1 : 0); // its title's index
     property <int> after: rt + (reco ? 1 + nreco : 0);  // what follows it
     property <length> header-h: State.width-class == 0 ? 462px : 320px;
     property <int> cols: max(2, floor((self.width - 2 * Page.side + 22px) / (178px)));
@@ -162,13 +164,14 @@ export component DetailPage inherits Rectangle {
     property <int> list-gen: State.d-gen;
     changed list-gen => { lv.viewport-y = 0; }
     lv := ListView {
-        // 0 header · 1 rows title · rows · [recommended title · its rows] · cards title · card rows · spacer
+        // 0 header · 1 rows title · rows · [Show more] · [recommended title · its rows] · cards title · card rows · spacer
         for i in root.after + (root.card-rows > 0 ? 1 + root.card-rows : 0) + 1: item := Rectangle {
             property <int> ci: i - 1 - root.after;   // card row index
             property <int> ri: i - 1 - root.rt;      // recommended row index
             height: i == 0 ? root.header-h
                 : i == 1 ? root.tabs + (root.skeleton ? 360px : root.find ? (nrows == 0 ? 150px : 62px) : State.d-rows-title != "" ? 52px : 14px)
                 : i < 2 + root.nrows ? 56px
+                : root.five && i == 2 + root.nrows ? 54px
                 : root.reco && i == root.rt ? 92px
                 : root.reco && ri >= 0 && ri < root.nreco ? 56px
                 : i == root.after && root.card-rows > 0 ? 58px
@@ -178,14 +181,14 @@ export component DetailPage inherits Rectangle {
             if i == 1 && root.tabs > 0: GlassTabs {
                 x: Page.side;
                 y: 6px;
-                width: min(parent.width - 2 * Page.side, 470px);
+                width: min(parent.width - 2 * Page.side, 580px);
                 item-min: 60px;
-                labels: ["All", "Spotify", State.width-class == 0 ? "YouTube" : "YouTube Music", State.width-class == 0 ? "Device" : "This device"];
-                values: ["all", "spotify", "youtube", "device"];
+                labels: ["All", "Spotify", State.width-class == 0 ? "YouTube" : "YouTube Music", "SoundCloud", State.width-class == 0 ? "Device" : "This device"];
+                values: ["all", "spotify", "youtube", "soundcloud", "device"];
                 current: State.d-liked;
                 picked(v) => { State.set-liked-tab(v); }
             }
-            if i == 1 && root.find: FindRow { x: Page.side; y: root.tabs; height: parent.height - root.tabs; width: parent.width - 2 * Page.side; found: root.nrows; first: State.d-rows; }
+            if i == 1 && root.find: FindRow { x: Page.side; y: root.tabs; height: parent.height - root.tabs; width: parent.width - 2 * Page.side; found: State.d-rows.length; first: State.d-rows; }
             if i == 1 && !root.find && State.d-rows-title != "": SectionTitle { x: Page.side; text: State.d-rows-title; }
             if i == 1 && root.skeleton: SkeletonRows { x: Page.side - 8px; y: root.tabs; width: parent.width - 2 * Page.side + 16px; count: 6; }
             if i >= 2 && i < 2 + root.nrows: TrackRow {
@@ -194,6 +197,7 @@ export component DetailPage inherits Rectangle {
                 data: State.d-rows[i - 2];
                 show-art: State.d-kind != "Album" && State.d-kind != "Single" && State.d-kind != "Compilation" && State.d-kind != "Local album";
             }
+            if root.five && i == 2 + root.nrows: ActionButton { x: Page.side; y: 10px; width: self.preferred-width; text: "Show more"; clicked => { State.d-every = true; } }
             if root.reco && i == root.rt: RecoTitle { x: Page.side; width: parent.width - 2 * Page.side; }
             if root.reco && item.ri >= 0 && item.ri < root.nreco: TrackRow {
                 x: Page.side - 8px;

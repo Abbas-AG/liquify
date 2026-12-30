@@ -223,8 +223,13 @@ impl Player {
     /// so the music goes on without a gap and a quick Next has a song to go to. `over`: the
     /// list stands at its end already (`at_end`), and the radio starts as soon as it's there.
     pub(super) fn radio_after(&self, last: Track, over: bool) {
-        if last.is_local() {
+        if last.is_local() || !config::load_settings().keep_playing {
             return;
+        }
+        if over {
+            // (The ring, not a play symbol: it's coming.)
+            self.inner.lock().np.buffering = true;
+            self.publish();
         }
         let me = self.clone();
         tokio::spawn(async move {
@@ -237,7 +242,26 @@ impl Player {
             if g.radio_of.as_ref() == Some(&last.uri) {
                 g.radio_of = None;
             }
+            drop(g);
+            me.no_radio();
         });
+    }
+
+    /// The list stands at its end and no radio comes, or not soon: that's what shows.
+    pub(super) fn no_radio(&self) {
+        {
+            let mut g = self.inner.lock();
+            if !self.at_its_end(&g) {
+                return;
+            }
+            g.np.buffering = false;
+        }
+        self.publish();
+    }
+
+    /// Nothing was started since the list came to its end.
+    fn at_its_end(&self, g: &Inner) -> bool {
+        g.at_end == Some(self.turn.load(std::sync::atomic::Ordering::Relaxed))
     }
 
     pub(super) async fn go_on_after(&self, last: &Track) {
@@ -248,7 +272,14 @@ impl Player {
             if !ends(&self.inner.lock()) {
                 return;
             }
-            let radio = match self.youtube.match_song(last).await {
+            // From the last song, or the one playing while that one's isn't known: finding it
+            // can take three searches (~4 s).
+            let known = youtube::id_of(last).or_else(|| self.inner.lock().queue.current().and_then(youtube::id_of));
+            let seed = match known {
+                Some(id) => Ok(Some(id)),
+                None => self.youtube.match_song(last).await,
+            };
+            let radio = match seed {
                 Ok(Some(id)) => self.youtube.radio(&id).await,
                 Ok(None) => return,
                 Err(e) => Err(e),
@@ -257,6 +288,7 @@ impl Player {
                 Ok(r) => r,
                 Err(e) => {
                     log::info!("YouTube Music radio: {e:#}");
+                    self.no_radio();
                     continue;
                 }
             };
@@ -265,15 +297,15 @@ impl Player {
                 if !ends(&g) {
                     return;
                 }
-                let have: std::collections::HashSet<String> = g.queue.list().iter().filter_map(youtube::id_of).collect();
-                let fresh: Vec<Track> = radio.into_iter().filter(|t| youtube::id_of(t).is_none_or(|id| !have.contains(&id))).take(25).collect();
+                let fresh = order::new_songs(radio, &g.queue.list_and_radio(), 25);
                 if fresh.is_empty() {
                     return;
                 }
                 let had = g.queue.peek_next().is_some();
                 g.queue.go_on_with(fresh);
-                // Nothing was started since the list came to its end: on it goes.
-                let over = g.at_end.take() == Some(self.turn.load(std::sync::atomic::Ordering::Relaxed));
+                // (On it goes, when it waited for this.)
+                let over = self.at_its_end(&g);
+                g.at_end = None;
                 (had, over, if over { g.queue.next(false).cloned() } else { g.queue.peek_next().cloned() })
             };
             log::info!("the list is at its end; YouTube Music's radio goes on");
@@ -346,11 +378,13 @@ impl Player {
                     }
                 }
                 LocalEvent::Playing(p) => {
+                    // (Stopped at the list's end, waiting for the radio.)
+                    let waits = !p && inner.np.buffering && self.at_its_end(inner);
                     let np = &mut inner.np;
                     np.position_ms = np.position_now();
                     np.position_at = Instant::now();
                     np.playing = p;
-                    np.buffering = false;
+                    np.buffering = waits;
                 }
                 LocalEvent::Position(ms) => {
                     inner.np.position_ms = ms;
