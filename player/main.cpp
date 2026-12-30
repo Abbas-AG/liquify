@@ -179,6 +179,21 @@ static int restMs() {
   return ms;
 }
 
+// A command's `list`: only track IDs get through (it becomes part of a script).
+static QJsonArray songList(const QJsonObject &c) {
+  static const QRegularExpression track("^spotify:track:[A-Za-z0-9]{22}$");
+  QJsonArray list;
+  for (const QJsonValue &u : c.value("list").toArray())
+    if (track.match(u.toString()).hasMatch() && list.size() < 500) list.append(u);
+  return list;
+}
+
+// A command's `shuffle`, for its list from its first song on ("": as Spotify has it).
+static QString shuffleOf(const QJsonObject &c) {
+  const QString s = c.value("shuffle").toString();
+  return s == "on" || s == "off" || s == "smart" ? s : QString();
+}
+
 static void emitLine(const QJsonObject &o) {
   QByteArray b = QJsonDocument(o).toJson(QJsonDocument::Compact);
   fwrite(b.constData(), 1, b.size(), stdout);
@@ -495,7 +510,7 @@ int main(int argc, char **argv) {
     emitLine({{"type", "load"}, {"ok", ok}});
   });
   QObject::connect(page, &QWebEnginePage::renderProcessTerminated, [page](QWebEnginePage::RenderProcessTerminationStatus st, int code) {
-    emitLine({{"type", "error"}, {"message", QString("The Spotify page crashed (status %1, code %2); reloading.").arg(int(st)).arg(code)}});
+    emitLine({{"type", "crashed"}, {"message", QString("The Spotify page crashed (status %1, code %2); reloading.").arg(int(st)).arg(code)}});
     page->triggerAction(QWebEnginePage::Reload);
   });
   g_restTimer = new QTimer(&app);
@@ -628,15 +643,14 @@ int main(int argc, char **argv) {
       QStringList linked;
       for (const QJsonValue &l : c.value("linked").toArray())
         if (track.match(l.toString()).hasMatch() && linked.size() < 8) linked << "'" + l.toString() + "'";
-      // Shuffle for that list from its first song on ("on", "off", "smart"; none: as Spotify has it).
-      const QString sh = c.value("shuffle").toString();
-      const QString shuffle = sh == "on" || sh == "off" || sh == "smart" ? "'" + sh + "'" : QString("null");
+      const QJsonArray list = songList(c);
+      const QString shuffle = shuffleOf(c).isEmpty() ? QString("null") : "'" + shuffleOf(c) + "'";
       if (g_setActive && play) g_setActive(true);
       // A list opened ahead of time (Liquify shows it) is left for the light
       // page again later, like one that was started.
       if (g_restTimer) { if (!play && !c.value("show").toBool()) g_restTimer->start(restMs()); else g_restTimer->stop(); }
-      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5], %6, %7)")
-                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(","), c.value("alone").toBool() ? "true" : "false", shuffle));
+      page->runJavaScript(QString("window.__liquify && window.__liquify.openAndPlay('%1', %2, %3, %4, [%5], %6, %7, 0, %8)")
+                              .arg(path, play ? "true" : "false", index >= 0 ? QString::number(index) : "null", uri.isEmpty() ? "null" : "'" + uri + "'", linked.join(","), c.value("alone").toBool() ? "true" : "false", shuffle, list.isEmpty() ? "null" : QString::fromUtf8(QJsonDocument(list).toJson(QJsonDocument::Compact))));
       if (c.value("show").toBool()) { win.show(); win.raise(); win.activateWindow(); emitLine({{"type", "window"}, {"visible", true}}); }
     }
     else if (cmd == "resume") {
@@ -657,6 +671,8 @@ int main(int argc, char **argv) {
       for (const QJsonValue &l : c.value("linked").toArray())
         if (track.match(l.toString()).hasMatch() && linked.size() < 8) linked.append(l);
       w["linked"] = linked;
+      if (const QJsonArray list = songList(c); !list.isEmpty()) w["list"] = list;
+      w["shuffle"] = shuffleOf(c);
       // `prime`: only get the song ready (someone is at Liquify; nothing
       // was pressed): the page stays hidden.
       const bool prime = c.value("prime").toBool();
@@ -678,6 +694,13 @@ int main(int argc, char **argv) {
     // The visualizer's bass meter in the page (bridge.js `setViz`).
     else if (cmd == "viz") {
       page->runJavaScript(QString("window.__liquify && window.__liquify.setViz(%1)").arg(c.value("on").toBool() ? "true" : "false"));
+    }
+    // A song for Spotify's own queue, or (`uid`) one of it to go on to.
+    else if (cmd == "queue") {
+      static const QRegularExpression track("^spotify:track:[A-Za-z0-9]{22}$"), id("^[A-Za-z0-9_-]{1,64}$");
+      const QString uri = c.value("uri").toString(), uid = c.value("uid").toString();
+      if (track.match(uri).hasMatch() && (uid.isEmpty() || id.match(uid).hasMatch()))
+        page->runJavaScript(QString("window.__liquify && window.__liquify.queue('%1', '%2')").arg(uri, uid));
     }
     else if (cmd == "repeat") {
       const QString mode = c.value("mode").toString();

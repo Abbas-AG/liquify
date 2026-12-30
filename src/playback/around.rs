@@ -16,7 +16,13 @@ impl Player {
         if g.own_order() {
             return g.queue.there(steps);
         }
-        g.list.as_ref()?.tracks.get(Self::list_row(g, steps)?)
+        if steps > 0
+            && let Some(up) = Self::spotify_order(g)
+        {
+            return up.next.get(steps as usize - 1).map(|(t, _)| t);
+        }
+        let row = Self::list_row(g, steps).and_then(|i| g.list.as_ref()?.tracks.get(i));
+        row.or_else(|| g.spotify_next.prev.as_ref().filter(|_| steps == -1 && g.np.source == Source::Spotify && g.stand_in.is_none() && g.spotify_next.now == g.np.target))
     }
 
     /// The song after `target` (`dir` -1: before it), one of the next few that way: a second
@@ -33,7 +39,15 @@ impl Player {
         if g.own_order() {
             return g.queue.upcoming(n).into_iter().map(|t| t.art.clone()).collect();
         }
-        Self::list_rows_ahead(&g).take(n).map(|(_, t)| t.art.clone()).collect()
+        Self::spotify_upcoming(&g, n).into_iter().map(|t| t.art.clone()).collect()
+    }
+
+    /// The next `n` songs Spotify's player plays.
+    fn spotify_upcoming(g: &Inner, n: usize) -> Vec<&Track> {
+        match Self::spotify_order(g) {
+            Some(up) => up.next.iter().take(n).map(|(t, _)| t).collect(),
+            None => Self::list_rows_ahead(g).take(n).map(|(_, t)| t).collect(),
+        }
     }
 
     /// Shows `t` as playing at once (Spotify takes a moment to start it); the player's
@@ -103,21 +117,21 @@ impl Player {
         // goes back), like the button everywhere: read where it is before anything moves.
         let past_start = self.now().position_now() > 2500;
         if let Some(t) = prev {
-            self.show_now(&t, PENDING_START);
+            self.show_now(&t, PENDING_SKIP);
         }
-        if past_start {
+        if past_start && !self.engine.is_webplayer() {
             self.engine_cmd(json!({"command": "skip_prev"})).await?;
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
         self.engine_cmd(json!({"command": "skip_prev"})).await
     }
 
-    /// The songs after the one playing in the Spotify list it was started from (also after one
-    /// in place of one of its songs), while Spotify doesn't shuffle it. (An ad can come in
-    /// between.)
+    /// The songs after the one playing with Spotify: the rest of the list it was started from
+    /// (also after one in place of one of its songs), or what its web player says comes next.
+    /// (An ad can come in between.)
     pub fn list_upcoming(&self, n: usize) -> Vec<Track> {
         let g = self.inner.lock();
-        Self::list_rows_ahead(&g).take(n).map(|(_, t)| t.clone()).collect()
+        Self::spotify_upcoming(&g, n).into_iter().cloned().collect()
     }
 
     pub(super) fn list_rows_ahead(g: &Inner) -> impl Iterator<Item = (usize, &Track)> {
@@ -127,6 +141,11 @@ impl Player {
 
     /// Plays the `i`-th of [`Player::list_upcoming`]; the list goes on after it.
     pub async fn list_jump(&self, i: usize) -> Result<()> {
+        let theirs = Self::spotify_order(&self.inner.lock()).and_then(|u| u.next.get(i).cloned());
+        if let Some((t, uid)) = theirs {
+            self.show_now(&t, PENDING_SKIP);
+            return self.engine_cmd(json!({"command": "queue_jump", "uri": t.uri, "uid": uid})).await;
+        }
         let to = {
             let g = self.inner.lock();
             Self::list_rows_ahead(&g).nth(i).map(|(row, _)| row).zip(g.list.clone())

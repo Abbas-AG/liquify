@@ -188,6 +188,11 @@ impl Player {
                 Ok(())
             }
             Source::Spotify | Source::YouTube => {
+                let theirs = Self::spotify_order(&self.inner.lock()).map(|u| u.next[0].0.clone());
+                if let Some(t) = theirs {
+                    self.show_now(&t, PENDING_SKIP);
+                    return self.engine_cmd(json!({"command": "skip_next"})).await;
+                }
                 if let Some((tracks, to, context)) = self.list_step(1) {
                     if self.source() == Source::YouTube {
                         self.ytm.stop();
@@ -206,10 +211,6 @@ impl Player {
                         Ok(())
                     }
                     _ => {
-                        // Known from the list Spotify plays: shown at once.
-                        if let (_, Some(t)) = self.neighbors() {
-                            self.show_now(&t, PENDING_START);
-                        }
                         self.engine_cmd(json!({"command": "skip_next"})).await
                     }
                 }
@@ -264,6 +265,8 @@ impl Player {
                 self.ytm.act("seek", Some(0.0));
                 Ok(())
             }
+            // (The web player's step always goes back.)
+            _ if past_start && self.engine.is_webplayer() => self.seek(0).await,
             _ => self.engine_cmd(json!({"command": "skip_prev"})).await,
         }
     }

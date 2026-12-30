@@ -857,7 +857,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
             // Spotify's own picks can come in between). Known here, so no Web API call.
             let up = c.svc.player.list_upcoming(200);
             s.set_queue_can_move(false);
-            s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else { "Next from the list you started" }));
+            s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else if c.np.shuffle { "Next, in Spotify's shuffled order" } else { "Next from the list you started" }));
             let m = c.set_rows("queue", up, None);
             s.set_queue_rows(m);
             c.load_liked_flags("queue", None);

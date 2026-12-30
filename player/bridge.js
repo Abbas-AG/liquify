@@ -526,6 +526,7 @@
     if (action === "play" || action === "nexttrack" || action === "previoustrack") { R.userPaused = false; R.pausedAt = 0; }
     if (action === "nexttrack" || action === "previoustrack") R.seekOnStart = null;
     R.waitingPlay = null;   // any newer press replaces a play still waiting
+    if ((action === "nexttrack" || action === "previoustrack") && step(action === "nexttrack")) return true;
     const h = R.handlers[action];
     // Spotify's player sets up its controls a few seconds after the page
     // loads (right after sign-in, or a start of the web player): a play
@@ -543,6 +544,36 @@
     }
     try { h(Object.assign({ action }, extra || {})); return true; }
     catch (e) { send({ type: "error", message: `${action} failed: ${e}` }); return false; }
+  };
+
+  // On to the next song, or back to the one before (never just to this one's start: Liquify
+  // seeks for that). False: not through the interface.
+  const step = (on) => {
+    const s = apiState(), can = s && s.item && s.restrictions;
+    if (can && playerApi._harmony && (on ? can.canSkipNext : can.canSkipPrevious) !== false) {
+      const failed = (e) => send({ type: "step_failed", on, why: String((e && e.message) || e) });
+      (on ? playerApi.skipToNext() : playerApi._harmony.previousTrack(null)).catch(failed);
+      return true;
+    }
+    // Its own Previous starts a song past its first seconds over: pressed twice then.
+    if (!on && R.handlers.previoustrack && position() > 3) {
+      try { R.handlers.previoustrack({ action: "previoustrack" }); } catch (e) {}
+      setTimeout(() => { try { R.handlers.previoustrack({ action: "previoustrack" }); } catch (e) {} }, 250);
+      return true;
+    }
+    return false;
+  };
+
+  // Spotify's own queue: `uri` at its end, or (`uid`: one that's in what comes next) on to it now.
+  R.queue = async (uri, uid) => {
+    const a = findPlayerApi();
+    try {
+      if (!a) throw new Error("not ready");
+      await (uid ? a.skipToNext({ uri, uid }) : a.addToQueue([{ uri }]));
+    } catch (e) {
+      send({ type: "step_failed", why: String((e && e.message) || e) });
+      send({ type: "notice", message: uid ? "Spotify didn't go on to that song. Try again in a moment." : "Spotify didn't add that song to its queue. Try again in a moment." });
+    }
   };
 
   // Play once Spotify's player can (its media handler, or its own Play
@@ -619,7 +650,10 @@
         const f = stack.pop();
         if (!f) continue;
         const a = f.memoizedProps && f.memoizedProps.playerAPI;
-        if (a && typeof a.play === "function" && typeof a.getState === "function") return (playerApi = a);
+        if (a && typeof a.play === "function" && typeof a.getState === "function") {
+          try { a.getEvents().addListener("update", () => R.onUpdate && R.onUpdate()); } catch (e) {}
+          return (playerApi = a);
+        }
         if (f.child) stack.push(f.child);
         if (f.sibling) stack.push(f.sibling);
       }
@@ -653,8 +687,14 @@
     for (const el of R.media) if (el.__liquifyHush) { el.__liquifyHush = false; el.muted = false; }
   };
   const endStart = () => { clearInterval(startTimer); startTimer = 0; asked = sent = null; heard(); };
+  // It never came in: what played before isn't heard again in its place.
+  const giveUp = (message) => {
+    if (R.handlers.pause) try { R.handlers.pause({ action: "pause" }); } catch (e) {}
+    endStart();
+    send(message);
+  };
   const sendStart = (s) => {
-    const a = findPlayerApi(), h = a._harmony, real = h && h.playURI, st = apiState();
+    const a = findPlayerApi(), h = a._harmony || {}, { playURI, playPages } = h, st = apiState();
     sent = s;
     Object.assign(s, { at: Date.now(), before: st && st.playbackId, fresh: !(st && st.item), answer: undefined, landed: 0, offAt: 0 });
     const opts = s.skip ? { skipTo: s.skip } : {};
@@ -669,20 +709,24 @@
     // throws away what Spotify answers. Here it's always this player: brought over first, the
     // other device's song played here until the picked one came (seen live, 0.6 s to seconds).
     let answer;
-    if (real) h.playURI = function (uri, device, o) { return (answer = real.call(this, uri, device || "@local", o)); };
-    try { a.play({ uri: s.ctx }, {}, opts).catch(() => {}); } catch (e) { answer = Promise.reject(e); } finally { if (real) h.playURI = real; }
+    const here = (f) => function (what, device, o) { return (answer = f.call(this, what, device || "@local", o)); };
+    if (playURI) { h.playURI = here(playURI); h.playPages = here(playPages); }
+    try { a.play(s.list ? { uri: s.ctx, pages: [{ items: s.list.map((uri) => ({ type: "track", uri })) }] } : { uri: s.ctx }, {}, opts).catch(() => {}); }
+    catch (e) { answer = Promise.reject(e); }
+    finally { if (playURI) { delete h.playURI; delete h.playPages; if (h.playURI !== playURI) Object.assign(h, { playURI, playPages }); } }
     Promise.resolve(answer).then((v) => { s.answer = v !== false; }, (e) => { s.answer = false; s.why = String((e && e.message) || e); });
     if (!startTimer) startTimer = setInterval(followStart, 40);
   };
   const followStart = () => {
     const s = sent, st = apiState(), item = st && st.item, t = Date.now();
     const isIn = !!item && st.playbackId !== s.before;
-    const isIt = !!item && (!s.uris.length || s.uris.includes(item.uri) || s.uris.includes((item.metadata || {}).requested_uri));
+    // (An ad before it is Spotify's start too: it plays as Spotify has it.)
+    const isIt = !!item && (item.type === "ad" || /^spotify:ad:/.test(item.uri) || !s.uris.length || s.uris.includes(item.uri) || s.uris.includes((item.metadata || {}).requested_uri));
     if (!s.landed) {
-      const over = t - s.at > 8000;
+      const over = t - s.at > 12000;   // (Spotify's own "no answer" comes after 8 s.)
       if (asked !== s) { if (isIn || s.answer !== undefined || over) sendStart(asked); return; }
       if (s.answer === false) return refused(s);
-      if (!(isIn && (isIt || s.answer))) { if (over) endStart(); return; }   // (Liquify's own watch goes on from there)
+      if (!(isIn && (isIt || s.answer))) { if (over) giveUp({ type: "start_lost" }); return; }   // (Liquify's own watch goes on from there)
       // Another song in that row (the list changed since): the song itself then.
       if (!isIt && s.skip && s.skip.index !== undefined) {
         s.skip = { uri: s.uris[0] };
@@ -710,13 +754,28 @@
     if (!R.hushed && t - s.landed > (s.fresh ? 8000 : 0)) endStart();
   };
   // Spotify said no: that row by its song, then the song on its own, then all of it once more.
-  const refused = (s) => {
+  // Whether Spotify can be reached at all.
+  const reachable = () => fetch("/robots.txt", { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(4000) }).then(() => true, () => false);
+  const refused = async (s) => {
     send({ type: "refused", why: s.why || null, path: s.path, skip: s.skip || null });
     const uri = s.uris[0];
-    if (s.why && !s.waited) { s.waited = true; s.answer = undefined; s.at = Date.now(); setTimeout(() => { if (sent === s && asked === s) sendStart(s); }, 1000); return; }
+    s.answer = undefined;
+    // Without a connection it says no as well: it's asked again once that's back.
+    for (let away = false; ; await sleep(2000)) {
+      s.at = Date.now();
+      const there = await reachable();
+      if (sent !== s) return;
+      if (asked !== s && (there || away)) return sendStart(asked);
+      if (there && !away) break;
+      if (there) return sendStart(s);
+      if (Date.now() - s.first > 90000) return giveUp({ type: "error", message: "Spotify can't be reached. Check the connection and try again." });
+      if (!away) send({ type: "waiting" });
+      away = true;
+    }
+    if (s.why && !s.waited) { s.waited = true; await sleep(1000); if (sent === s) sendStart(asked); return; }
     if (uri && s.skip && s.skip.index !== undefined) s.skip = { uri };
-    else if (uri && s.ctx !== uri) { s.ctx = uri; s.skip = null; }
-    else { endStart(); send({ type: "error", message: "Spotify didn't start that. Try again in a moment." }); return; }
+    else if (uri && s.ctx !== uri) { s.ctx = uri; s.skip = s.list = null; }
+    else return giveUp(uri ? { type: "unavailable", uri } : { type: "error", message: "Spotify didn't start that. Try again in a moment." });
     sendStart(s);
   };
   // The start goes now, once the one before is in, or once the page is ready for one.
@@ -729,13 +788,13 @@
     // has to be in first.)
     if (!a || !(a._harmony || settled())) { R.fastPending = s; kick(); return; }
     R.fastPending = null;
-    s.ctx = contextOf(s.path, a);
-    // A playlist's or album's row by its place (the same song twice stays apart); Liked Songs
-    // by the song (its order is Spotify's to keep).
+    s.ctx = s.list ? "spotify:internal:harmony-play-tracks" : contextOf(s.path, a);   // (the name its own page gives such a list)
+    // A row by its place (the same song twice stays apart); Liked Songs by the song (its order
+    // is Spotify's to keep), and one gone back to (Liquify counts only the songs that play here).
     // (With another device playing nothing of this page's can be heard before the song asked for,
     // and its state here lags a second behind: heard at once, so by the song too.)
     const away = !!remoteDevice() && !sent && !!s.uris[0];
-    const byRow = !away && !/^\/track\//.test(s.path) && s.path !== "/collection/tracks" && s.index !== null;
+    const byRow = !away && !s.seek && (s.list || !/^\/track\//.test(s.path)) && s.path !== "/collection/tracks" && s.index !== null;
     if (away) heard();
     s.skip = byRow ? { index: s.index } : s.uris[0] && s.ctx !== s.uris[0] ? { uri: s.uris[0] } : null;
     R.pending = null;
@@ -749,8 +808,9 @@
   // `alone`: Liquify plays what comes after this song, not Spotify (see `endAlone`); left out,
   // it's the same start once more.
   // `shuffle`: "on", "off", "smart", or none (as Spotify last had it for that list). `seek`: where
-  // in the song (s).
-  R.openAndPlay = (path, play, index, uri, linked, alone, shuffle, seek) => {
+  // in the song (s). `list`: the songs around it, for a list Spotify has no name for (`index`: its
+  // place there); without the interface only the song itself plays.
+  R.openAndPlay = (path, play, index, uri, linked, alone, shuffle, seek, list) => {
     if (play && alone !== undefined) R.alone = alone ? [uri || "spotify:track:" + path.slice("/track/".length)].concat(linked || []) : null;
     // A page opened ahead of time (Liquify shows that list, so a click in
     // it starts at once) never replaces a start or a search under way.
@@ -770,7 +830,7 @@
       R.resuming = null;
       R.seekOnStart = null;
       const song = uri || (/^\/track\//.test(path) ? "spotify:track:" + path.slice("/track/".length) : null);
-      begin({ key, path, index: Number.isInteger(index) ? index : null, uris: song ? [song].concat(linked || []) : [], shuffle: shuffle || null, seek: seek || 0, then: [], first: Date.now(), linked, uri });
+      begin({ key, path, index: Number.isInteger(index) ? index : null, uris: song ? [song].concat(linked || []) : [], shuffle: shuffle || null, seek: seek || 0, then: [], first: Date.now(), linked, uri, list: list || null });
       return;
     }
     if (play && asked) endStart();
@@ -787,7 +847,7 @@
     // router changes the address at once, the page a moment later.
     // `linked`: the IDs Spotify shows the song under where it's relinked
     // (not available here, another version is): the same song.
-    const pending = { path, play, index: Number.isInteger(index) ? index : null, uri: uri || null, linked: Array.isArray(linked) ? linked : [], t: Date.now(), snap: location.pathname === path ? null : pageSnap() };
+    const pending = { path, play, index: Number.isInteger(index) && !list ? index : null, uri: uri || null, linked: Array.isArray(linked) ? linked : [], t: Date.now(), snap: location.pathname === path ? null : pageSnap() };
     try { sessionStorage.setItem("liquify.pending", JSON.stringify(pending)); } catch (e) {}
     R.pending = pending;
     go(path);
@@ -936,8 +996,9 @@
       if (Date.now() - f.first < 8000 && startable(f.path)) return;
       // Past 8 s without the interface: the old way.
       R.fastPending = null;
+      endStart();
       R.slowStart = true;
-      try { R.openAndPlay(f.path, true, f.index, f.uri, f.linked, undefined, f.shuffle, f.seek); } finally { R.slowStart = false; }
+      try { R.openAndPlay(f.path, true, f.index, f.uri, f.linked, undefined, f.shuffle, f.seek, f.list); } finally { R.slowStart = false; }
       return;
     }
     let p = R.pending;
@@ -1081,15 +1142,16 @@
         return;
       }
       const seek = w.pos > 1 ? w.pos : 0;
-      const start = () => R.openAndPlay(w.path, true, Number.isInteger(w.index) ? w.index : null, w.uri || null, w.linked || [], undefined, null, seek);
-      // The song shown, whatever the account plays elsewhere.
-      if (remote && w.path && findPlayerApi()) { clearInterval(tick); R.resuming = null; start(); return; }
+      const start = () => R.openAndPlay(w.path, true, Number.isInteger(w.index) ? w.index : null, w.uri || null, w.linked || [], undefined, w.shuffle || null, seek, w.list);
+      const title = ms && ms.metadata ? ms.metadata.title : null;
+      const same = !!title && norm(title) === norm(w.title);
+      // Asked for directly, whatever the account plays elsewhere, and without waiting for the
+      // song Spotify restores (about a second sooner), unless that's in already.
+      if (!prime && w.path && (remote || !same) && startable(w.path) && findPlayerApi()) { clearInterval(tick); R.resuming = null; start(); return; }
       if (remote && !takeOverGaveUp()) { takeOver(); return; }
       // The device bar comes with the player's controls, not always in the
       // same report: getting ready waits a moment more for it.
       if (prime && ready && Date.now() - readyAt < 1500) return;
-      const title = ms && ms.metadata ? ms.metadata.title : null;
-      const same = !!title && norm(title) === norm(w.title);
       // The player (up to 15 s), then the song it restores (up to 4 s more).
       if (!ready && Date.now() - t0 < 15000) return;
       if (ready && !same && !title && Date.now() - readyAt < 4000) return;
@@ -1259,10 +1321,12 @@
             if (want[what] === w) delete want[what];
             continue;
           }
-          if (go >= 6) {
-            const r = (apiState() || {}).restrictions;
+          const r = (apiState() || {}).restrictions, never = !!r && c.allowed(r) === false;
+          let radio = false;
+          if (never) try { radio = findPlayerApi().getQueue().current.provider === "autoplay"; } catch (e) {}
+          if (go >= (radio ? 0 : never ? 1 : 6)) {
             delete want[what];
-            send({ type: "notice", message: r && c.allowed(r) === false ? `Spotify doesn't allow ${what} for what's playing.` : `Spotify didn't change ${what}. Try again in a moment.` });
+            send({ type: "notice", message: radio && what === "shuffle" ? "Spotify picks the songs now, so there's nothing to shuffle." : never ? `Spotify doesn't allow ${what} for what's playing.` : `Spotify didn't change ${what}. Try again in a moment.` });
             break;
           }
           let there = false, why = null;
@@ -1595,8 +1659,9 @@
   let lastSent = 0;
   let drm = false;
   let drmAt = 0;
-  const report = () => {
-    tryPending();
+  // (`quick`: only what's new. The checks and guards below go by the regular looks.)
+  const report = (quick) => {
+    if (!quick) tryPending();
     const m = ms && ms.metadata;
     const np = nowPlaying();
     const loggedOut = !!$('[data-testid="login-button"]');
@@ -1608,9 +1673,12 @@
       drmAt = Date.now();
       drm = document.body ? /protected content is not enabled|enable the Widevine/i.test(document.body.innerText.slice(0, 4000)) : false;
     } else if (pb === "playing") drm = false;
-    checkStart(pb);
-    seekOnStart(pb);
-    latePlay(pb);
+    if (!quick) {
+      checkStart(pb);
+      seekOnStart(pb);
+      latePlay(pb);
+    }
+    if (pb === "playing" && !coming()) R.fastLast = null;   // (it took: the same song picked again starts over)
     const p = barPosition() || (R.pos ? { position: R.pos.position + (Date.now() - R.pos.at) / 1000, duration: R.pos.duration } : null);
     const shuffle = "shuffle" in want ? (want.shuffle === "smart" ? "smart" : want.shuffle ? "on" : "off") : (coming() && asked.shuffle) || shuffleState() || "off";
     if (Object.keys(want).length && !applying && isLoaded()) applyControls();
@@ -1622,6 +1690,7 @@
       playback: pb,
       meta: m ? { title: m.title, artist: m.artist, album: m.album, artwork: (m.artwork || []).map((a) => ({ src: a.src, sizes: a.sizes })) } : null,
       ad: adNow(np),
+      remote: remoteDevice(),
       album_uri: np && np.album,
       artist_uris: np ? np.artists : [],
       track_uri: trackUri(),
@@ -1636,9 +1705,11 @@
       smart_ok: smartOk(),
       repeat: "repeat" in want ? want.repeat : repeatState() || "off",
     };
-    adGuard(state.ad, pb, np);
-    stallGuard(pb, state.ad);
-    const remote = remoteDevice();
+    if (!quick) {
+      adGuard(state.ad, pb, np);
+      stallGuard(pb, state.ad);
+    }
+    const remote = state.remote;
     if (remote !== (R.remote || null)) { R.remote = remote; send({ type: "remote", device: remote }); }
     // Only a change in the implied start time (seek, pause, track change)
     // or a 5 s heartbeat sends a message; Liquify interpolates in between.
@@ -1653,14 +1724,37 @@
       lastSent = Date.now();
       console.log("LIQUIFY:" + JSON.stringify(state));
     }
+    if (!coming()) upNext();
+  };
+  // What Spotify plays next, and what came before, in the order it really has (shuffled, songs
+  // queued, its own picks after a list), whenever that changes.
+  let upKey = "";
+  const upNext = () => {
+    const s = apiState();
+    if (!s || !s.item) return;
+    const q = playerApi.getQueue(), next = q.queued.concat(q.nextUp).filter((x) => x.type === "track").slice(0, 50);
+    const prev = s.previousItems[s.previousItems.length - 1];
+    const key = [s.item.uri, prev && prev.uri].concat(next.map((x) => x.uid + x.uri)).join();
+    if (key === upKey) return;
+    upKey = key;
+    const brief = (x) => ({
+      uri: x.uri, uid: x.uid, title: x.name, ms: x.duration && x.duration.milliseconds,
+      artists: (x.artists || []).map((y) => [y.name, y.uri]), album: x.album && [x.album.name, x.album.uri],
+      image: ((x.images || []).find((i) => i.width === 300) || (x.images || [])[0] || {}).url,
+    });
+    send({ type: "upnext", now: s.item.uri, prev: prev && prev.type === "track" ? brief(prev) : null, next: next.map(brief) });
   };
   // A report that throws (Spotify changed something the bridge reads) is
   // logged once, not silently repeated: Liquify would just stop hearing.
-  setInterval(() => {
-    try { report(); } catch (e) {
+  const tell = (quick) => {
+    try { report(quick); } catch (e) {
       if (!R.reportFailed) { R.reportFailed = true; send({ type: "bridge_error", message: String((e && e.stack) || e).slice(0, 400) }); }
     }
-  }, 500);
+  };
+  setInterval(() => tell(false), 500);
+  // Its player says when something changed: told at once, not at the next look.
+  let soon = 0;
+  R.onUpdate = () => { if (!soon) soon = setTimeout(() => { soon = 0; tell(true); }, 30); };
   // A start that survived a full page load continues at once.
   try { if (sessionStorage.getItem("liquify.pending")) kick(); } catch (e) {}
   // After the ad blocker's last-resort reload, play on once the player is

@@ -27,6 +27,7 @@ use std::process::{Child, Command};
 #[cfg(not(target_os = "android"))]
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Instant;
 
 pub type Emit = Arc<dyn Fn(Value) + Send + Sync>;
 
@@ -188,6 +189,17 @@ pub fn uri_for_load(cmd: &Value) -> Option<String> {
     cmd["uris"].as_array().and_then(|l| l.first()).and_then(|u| u.as_str()).map(str::to_string)
 }
 
+/// The songs around `at` in `context`, and its place among them: what Spotify's player gets as a
+/// list where Spotify has none of its own (search results, a playlist in another order).
+fn song_list(context: &[(String, String)], at: usize) -> Option<(Vec<&str>, usize)> {
+    let songs = |r: &[(String, String)]| r.iter().filter(|(u, _)| u.starts_with("spotify:track:")).count();
+    let place = songs(context.get(..at)?);
+    // shortcut: 500 of them, the list ends there; hand over the next ones if that's ever noticed.
+    let from = place.saturating_sub(50);
+    let list: Vec<&str> = context.iter().map(|(u, _)| u.as_str()).filter(|u| u.starts_with("spotify:track:")).skip(from).take(500).collect();
+    (list.len() > 1 && context.get(at)?.0.starts_with("spotify:track:")).then_some((list, place - from))
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
@@ -240,6 +252,7 @@ pub fn state_to_playback(st: &Value, volume: u8, uri: &str) -> Value {
         "position": {"position_ms": pos_ms, "timestamp_ms": at, "speed": if playing { rate } else { 0.0 }},
         "volume": volume,
         "is_active": true,
+        "remote": st["remote"].is_string(),
         "options": {
             "shuffle": st["shuffle"].as_bool().unwrap_or(false),
             "smart_shuffle": st["smart"].as_bool().unwrap_or(false),
@@ -271,6 +284,8 @@ pub struct Resume {
     pub index: Option<u64>,
     pub uri: Option<String>,
     pub linked: Vec<String>,
+    /// As it was: "on", "off" or "smart".
+    shuffle: &'static str,
     context: Vec<(String, String)>,
     relinked: std::collections::HashMap<String, String>,
     ctx_pos: usize,
@@ -333,6 +348,8 @@ struct Inner {
     volume_set: std::collections::HashSet<u64>,
     /// The page's bridge has reported in (commands that run page script work).
     page_ready: bool,
+    /// When its page crashed lately.
+    crashes: Vec<Instant>,
     /// Spotify's player has set up its media controls (it can play/pause).
     /// Logged when it changes, so a problem report shows when it got ready.
     controls_ready: bool,
@@ -422,7 +439,7 @@ impl WebPlayer {
         let headless = matches!(mode, Mode::Headless | Mode::YtMusic);
         let (proc_, stdin, stdout, pid) = launch(widevine, data, cache, &mode, adblock, no_images, sink)?;
         let wp = Self {
-            inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
+            inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, crashes: vec![], controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
             status: Arc::new(Mutex::new(WebStatus { running: true, headless, ..Default::default() })),
             emit: emit.clone(),
         };
@@ -624,8 +641,19 @@ impl WebPlayer {
                 on_status(self.status());
             }
             Some("primed") => emit(v.clone()),
+            // (By the IDs Liquify's list knows the songs under.)
+            Some("upnext") => {
+                let mut v = v.clone();
+                if let Some(i) = self.inner.lock().as_ref()
+                    && let Some(own) = v["now"].as_str().and_then(|u| i.relinked.get(u))
+                {
+                    v["now"] = json!(own);
+                }
+                emit(v)
+            }
+            Some("step_failed") => log::warn!("Spotify's player didn't move on: {}", compact(v)),
             Some("near") => log::info!("Spotify's servers answer its player in {} ms: {} first", v["took"], v["at"].as_str().filter(|a| !a.is_empty()).unwrap_or("its own choice")),
-            Some("started") => log::debug!("web player started {}{}", v["index"], if v["already"] == true { " (already playing)" } else { "" }),
+            Some("started") => log::debug!("web player started {}{}", compact(v), if v["already"] == true { " (already playing)" } else { "" }),
             Some("search") => {
                 let id = v["id"].as_i64().unwrap_or(0);
                 if let Some(tx) = self.inner.lock().as_ref().and_then(|i| i.searches.get(&id).cloned()) {
@@ -660,10 +688,34 @@ impl WebPlayer {
             },
             Some("took_over") => log::info!("brought the playback here from {} ({} ms)", v["from"].as_str().unwrap_or("?"), v["ms"]),
             Some("take_over_failed") => log::warn!("couldn't bring the playback here from {}: {}", v["from"].as_str().unwrap_or("?"), v["why"].as_str().unwrap_or("?")),
-            Some("control") => log::debug!("pressed Spotify's {} button: {}", v["what"].as_str().unwrap_or("?"), compact(v)),
+            Some("control") => log::debug!("asked Spotify's player for {}: {}", v["what"].as_str().unwrap_or("?"), compact(v)),
             Some("window") => {
                 self.status.lock().visible = v["visible"].as_bool().unwrap_or(false);
                 on_status(self.status());
+            }
+            // The page's process is gone (on a phone Android ends it when memory is short) and
+            // it loads again: the song goes on from where it was, once it's back.
+            Some("crashed") => {
+                let on = {
+                    let mut g = self.inner.lock();
+                    let Some(i) = g.as_mut() else { return };
+                    (i.page_ready, i.controls_ready) = (false, false);
+                    let now = Instant::now();
+                    i.crashes.retain(|at| now - *at < std::time::Duration::from_secs(300));
+                    i.crashes.push(now);
+                    std::mem::take(&mut i.playing) && i.crashes.len() < 4
+                };
+                log::warn!("{}{}", v["message"].as_str().unwrap_or("?"), if on { " The song goes on after it" } else { "" });
+                match self.resume_point().filter(|_| on) {
+                    Some(mut r) => {
+                        let at = self.inner.lock().as_ref().and_then(|i| i.last_state["pos"]["at"].as_u64()).unwrap_or_else(now_ms);
+                        r.pos += now_ms().saturating_sub(at).min(10_000) as f64 / 1000.0;
+                        let _ = self.resume(&r);
+                        emit(json!({"type": "reloading"}));
+                    }
+                    None if on => emit(json!({"type": "error", "message": v["message"]})),
+                    None => {}
+                }
             }
             Some("error") => {
                 log::warn!("Spotify's player: {}{}", v["message"].as_str().unwrap_or("?"), v["code"].as_str().map(|c| format!(" ({c}, {})", compact(v))).unwrap_or_default());
@@ -690,9 +742,21 @@ impl WebPlayer {
             Some("play_again") => log::info!("Spotify ignored a play; pressed it again"),
             Some("play_waiting") => log::info!("play pressed before Spotify's player was ready; waiting for it (up to 15 s)"),
             Some("play_ready") => log::info!("Spotify's player got ready after {} ms; playing (via its {})", v["waited_ms"], v["via"].as_str().unwrap_or("?")),
-            // Something the listener should know that isn't a failure (the
-            // start goes on), shown the same way.
-            Some("notice") => emit(json!({"type": "error", "message": v["message"]})),
+            // Something the listener should know that isn't a failure: a start on its way goes on.
+            Some("notice") => emit(v.clone()),
+            // Asked for that song in its list and on its own, Spotify said no each time.
+            Some("unavailable") => {
+                log::warn!("Spotify's player wouldn't start {}", v["uri"]);
+                emit(v.clone())
+            }
+            Some("waiting") => {
+                log::info!("Spotify can't be reached; the start waits for the connection");
+                emit(v.clone())
+            }
+            Some("start_lost") => log::warn!("Spotify's player didn't act on a start"),
+            Some("refused") => log::info!("Spotify said no to a start; asking another way: {}", compact(v)),
+            Some("other_song") => log::info!("another song is in that row now (the list changed); asking for the one picked"),
+            Some("put_back") => log::info!("Spotify's page put its last song back over a start; asked again"),
             Some("show_liquify") | Some("signin") | Some("yt_session") => emit(v.clone()),
             // YouTube Music's player (ytm.js): its audio goes where Spotify's does once it
             // plays (the effects chain, Liquify's volume), and its reports go on to Liquify.
@@ -801,6 +865,15 @@ impl WebPlayer {
                 if let Some(i) = index {
                     msg["index"] = json!(i);
                 }
+                if path.starts_with("/track/")
+                    && cmd["alone"] != true
+                    && cmd["context_tracks"].is_array()
+                    && let Some(i) = self.inner.lock().as_ref()
+                    && let Some((list, at)) = song_list(&i.context, i.ctx_pos)
+                {
+                    msg["list"] = json!(list);
+                    msg["index"] = json!(at);
+                }
                 if let Some(u) = uri {
                     msg["uri"] = json!(u);
                 }
@@ -809,6 +882,9 @@ impl WebPlayer {
                 }
                 if cmd["alone"] == true {
                     msg["alone"] = json!(true);
+                }
+                if let Some(s) = cmd["shuffle"].as_str() {
+                    msg["shuffle"] = json!(s);
                 }
                 self.write(msg)
             }
@@ -842,7 +918,6 @@ impl WebPlayer {
                 self.write(json!({"cmd": "open", "path": path, "play": false}))
             }
             "activate" | "get_queue" | "get_auth_state" => Ok(()),
-            // The player's own shuffle and repeat buttons, pressed by the page bridge.
             "set_shuffle" => self.write(json!({"cmd": "shuffle", "on": cmd["enabled"].as_bool().unwrap_or(false), "smart": cmd["smart"].as_bool().unwrap_or(false)})),
             "set_repeat" => {
                 let mode = match cmd["mode"].as_str() {
@@ -855,7 +930,7 @@ impl WebPlayer {
             "set_repeat_context" => self.write(json!({"cmd": "repeat", "mode": if cmd["enabled"].as_bool().unwrap_or(false) { "all" } else { "off" }})),
             "set_repeat_track" => self.write(json!({"cmd": "repeat", "mode": if cmd["enabled"].as_bool().unwrap_or(false) { "one" } else { "all" }})),
             "set_adblock" => self.write(json!({"cmd": "adblock", "on": cmd["enabled"].as_bool().unwrap_or(false)})),
-            "add_to_queue" | "clear_queue" => bail!("Adding to the queue isn't available with Spotify Free playback in Liquify yet."),
+            "add_to_queue" | "queue_jump" => self.write(json!({"cmd": "queue", "uri": cmd["uri"], "uid": cmd["uid"].as_str().unwrap_or("")})),
             other => bail!("unknown command: {other}"),
         }
     }
@@ -919,7 +994,7 @@ impl WebPlayer {
             i.relinked = r.relinked.clone();
             i.ctx_pos = r.ctx_pos;
         }
-        let mut msg = json!({"cmd": "resume", "title": r.title, "pos": r.pos, "linked": r.linked, "prime": prime});
+        let mut msg = json!({"cmd": "resume", "title": r.title, "pos": r.pos, "linked": r.linked, "shuffle": r.shuffle, "prime": prime});
         if let Some(p) = &r.path {
             msg["path"] = json!(p);
         }
@@ -928,6 +1003,13 @@ impl WebPlayer {
         }
         if let Some(u) = &r.uri {
             msg["uri"] = json!(u);
+        }
+        if r.index.is_some()
+            && r.path.as_ref().is_some_and(|p| p.starts_with("/track/"))
+            && let Some((list, at)) = song_list(&r.context, r.ctx_pos)
+        {
+            msg["list"] = json!(list);
+            msg["index"] = json!(at);
         }
         self.write(msg)
     }
@@ -1123,7 +1205,10 @@ fn resume_from(st: &Value, last_start: Option<&Value>, context: &[(String, Strin
     let page = st["track_uri"].as_str().map(own);
     let in_list = context.get(ctx_pos).filter(|(u, t)| *t == normalize(title) || page.as_ref() == Some(u)).map(|(u, _)| u.clone());
     let (path, index, uri) = match (last_start, in_list) {
-        (Some(s), Some(u)) if s["cmd"] == "open" && s["index"].is_u64() => (s["path"].as_str().map(str::to_string), Some(ctx_pos as u64), Some(u)),
+        (Some(s), Some(u)) if s["index"].is_u64() => {
+            let path = if s["list"].is_array() { uri_to_path(&u) } else { s["path"].as_str().map(str::to_string) };
+            (path, Some(ctx_pos as u64), Some(u))
+        }
         // Resumed before and not moved on since: the same place.
         (Some(s), _) if s["cmd"] == "resume" && s["title"].as_str().is_some_and(|t| normalize(t) == normalize(title)) => {
             (s["path"].as_str().map(str::to_string), s["index"].as_u64(), s["uri"].as_str().map(str::to_string))
@@ -1134,7 +1219,8 @@ fn resume_from(st: &Value, last_start: Option<&Value>, context: &[(String, Strin
         }
     };
     let linked = uri.as_ref().map(|u| relinked.iter().filter(|(_, own)| *own == u).map(|(l, _)| l.clone()).take(8).collect()).unwrap_or_default();
-    Some(Resume { title: title.to_string(), pos, path, index, uri, linked, context: context.to_vec(), relinked: relinked.clone(), ctx_pos })
+    let shuffle = if st["smart"] == true { "smart" } else if st["shuffle"] == true { "on" } else { "off" };
+    Some(Resume { title: title.to_string(), pos, path, index, uri, linked, shuffle, context: context.to_vec(), relinked: relinked.clone(), ctx_pos })
 }
 
 /// Liquify section → web player page.
@@ -1270,6 +1356,18 @@ mod tests {
         // No usable context: the track's own page.
         assert_eq!(load_target(&json!({"uris": [t], "offset_index": 0})), Some(("/track/4uLU6hMCjMI75M1A2tKUQC".into(), None, None)));
         assert_eq!(load_target(&json!({"context_uri": "spotify:artist:0OdUWJ0sBjDrqHygGUXeCF", "offset_uri": t})).unwrap().0, "/track/4uLU6hMCjMI75M1A2tKUQC");
+    }
+
+    #[test]
+    fn a_list_without_a_name_goes_along_as_its_songs() {
+        let t = |i: usize| (format!("spotify:track:{i}"), String::new());
+        let mut l: Vec<_> = (0..900).map(t).collect();
+        let (songs, at) = song_list(&l, 700).unwrap();
+        assert_eq!((songs[at], at, songs.len()), ("spotify:track:700", 50, 250));
+        l[1].0 = "spotify:episode:e".into();
+        let (songs, at) = song_list(&l, 5).unwrap();
+        assert_eq!((songs[at], songs.len()), ("spotify:track:5", 500), "an episode before it isn't one of them");
+        assert!(song_list(&l, 1).is_none() && song_list(&l[..1], 0).is_none() && song_list(&l, 900).is_none());
     }
 
     #[test]

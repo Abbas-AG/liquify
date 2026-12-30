@@ -559,6 +559,30 @@ async fn a_spotify_lists_queue_has_every_song_that_will_play() {
     assert!(p.list_upcoming(9).is_empty() && p.neighbors().1.is_none(), "Spotify's own shuffled order isn't known");
 }
 
+/// Shuffled, or with a song queued on Spotify, what's shown next is what Spotify plays next.
+#[tokio::test]
+async fn spotifys_own_order_is_what_shows_next() {
+    let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+    p.youtube_all.store(false, std::sync::atomic::Ordering::Relaxed);
+    let song = |id: &str| Track { uri: format!("spotify:track:{id}"), title: id.into(), playable: true, ..Default::default() };
+    {
+        let mut g = p.inner.lock();
+        (g.np.source, g.np.target, g.np.shuffle) = (Source::Spotify, "spotify:track:a".into(), true);
+        g.list = Some(ListPlay { tracks: ["a", "b", "c", "d"].map(song).to_vec(), context: Some("spotify:playlist:p".into()) });
+    }
+    let row = |id: &str| json!({"uri": format!("spotify:track:{id}"), "uid": id, "title": format!("page {id}"), "ms": 1000, "artists": [], "album": null, "image": null});
+    let order = |now: &str, next: &[&str]| json!({"type": "upnext", "now": format!("spotify:track:{now}"), "prev": null, "next": next.iter().map(|i| row(i)).collect::<Vec<_>>()});
+    let names = |l: Vec<Track>| l.into_iter().map(|t| t.title).collect::<Vec<_>>().join(" ");
+    p.on_engine_json(&order("a", &["d", "x", "b"]));
+    assert_eq!(names(p.list_upcoming(9)), "d page x b", "the list's own rows where they are ones");
+    let _ = p.next().await;
+    assert_eq!(p.now().title, "d");
+    assert!(p.list_upcoming(9).is_empty(), "what came after a isn't what comes after d");
+    p.on_engine_json(&order("d", &["x", "b"]));
+    let _ = p.list_jump(1).await;
+    assert_eq!(p.now().title, "b");
+}
+
 /// A song picked in a Spotify list is a play once its player says it plays: it never got
 /// into the history (it was shown already, so its first report changed nothing).
 #[tokio::test]
@@ -669,4 +693,25 @@ async fn the_ring_shows_while_the_radio_is_awaited() {
     assert!(p.now().buffering, "the song that stops doesn't end the wait");
     p.no_radio();
     assert!(!p.now().buffering && !p.now().playing);
+}
+
+/// What Spotify's player says besides "it plays" doesn't undo what's shown: a note, or its
+/// song on another of the account's devices.
+#[tokio::test]
+async fn a_note_or_another_devices_song_leaves_what_plays_alone() {
+    let (p, ..) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+    let song = Track { uri: "spotify:track:a".into(), title: "A".into(), playable: true, ..Default::default() };
+    p.inner.lock().np.source = Source::Spotify;
+    p.show_now(&song, PENDING_START);
+    p.on_engine_json(&json!({"type": "notice", "message": "Shuffled instead."}));
+    assert!(p.now().playing && p.inner.lock().pending_start.is_some(), "a start on its way goes on");
+    {
+        let mut g = p.inner.lock();
+        (g.np.source, g.pending_start) = (Source::Local, None);
+    }
+    let theirs = |remote: bool| json!({"type": "playback_state", "status": "playing", "remote": remote, "item": {"uri": "spotify:track:b", "decorations": {"identity": {"name": "B"}}}});
+    p.on_engine_json(&theirs(true));
+    assert_eq!((p.now().source, p.now().title.as_str()), (Source::Local, "A"));
+    p.on_engine_json(&theirs(false));
+    assert_eq!(p.now().source, Source::Spotify, "started here, it's what plays");
 }

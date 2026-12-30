@@ -273,7 +273,7 @@ pub(crate) fn play_card(c: &mut Ctx, card: Card) {
         CardKind::Album | CardKind::Playlist | CardKind::Artist => {
             let p = c.svc.player.clone();
             let uri = card.uri.clone();
-            c.spawn(async move { p.play_context(&uri, false).await }, |c, r| {
+            c.spawn(async move { p.play_context(&uri, None).await }, |c, r| {
                 if let Err(e) = r {
                     c.player_error(e);
                 }
@@ -296,7 +296,7 @@ pub(crate) fn play_card(c: &mut Ctx, card: Card) {
                     },
                 );
             } else if let Some(uri) = c.me.as_ref().map(|m| format!("spotify:user:{}:collection", m.id)) {
-                c.spawn(async move { p.play_context(&uri, false).await }, |c, r| {
+                c.spawn(async move { p.play_context(&uri, None).await }, |c, r| {
                     if let Err(e) = r {
                         c.player_error(e);
                     }
