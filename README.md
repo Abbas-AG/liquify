@@ -85,7 +85,7 @@ And from 0.2.1:
 And from 0.2.0:
 
 - 🟥 **YouTube Music, built in.** No account. Home, search, albums, playlists, artists, radio and lyrics, played by Liquify's own engine.
-- 🟧 **SoundCloud, built in.** No account. Search, Home, artists, sets, radio and pasted links, on the same engine.
+- 🟧 **SoundCloud, built in.** Search, Home, artists, sets, radio and pasted links, on the same engine. No account needed; sign in and your likes, playlists, albums and the artists you follow are in Library.
 - 🪶 **Spotify songs from YouTube Music too**: same lists, same covers, same hearts, and about 510 MB less memory on a computer.
 - 📱 **Two ways to sign in on your phone**: Spotify's page, or scan a code from your computer.
 - ⚡ **Quicker everywhere**: you're in a second after signing in, and Spotify songs start in about 2 s.
@@ -161,18 +161,18 @@ Nothing needs an account except Spotify. Local music, YouTube Music and SoundClo
 
 ### Spotify
 
-**On a computer:** click *Sign in with Spotify*. Spotify's own page opens (in a small window, or in your browser). Sign in, press *Continue*, done.
+**On a computer:** click *Sign in with Spotify*. Spotify's own page opens in your browser. Signed in there already, it's one click. *Copy link* opens it in another browser on the same computer.
 
 **On a phone**, pick one:
 
-1. **Sign in with Spotify**: Spotify's page opens inside Liquify. Use your Spotify email there (Google's sign-in doesn't work inside apps).
-2. **Scan the code on your computer**: if Liquify on your computer is signed in, open *Settings → Account → Set up your phone* there and point your phone at the code. No password, and Google accounts work too.
+1. **Sign in with Spotify**: Spotify's page opens in your phone's browser, and Liquify goes on by itself.
+2. **Scan the code on your computer**: it brings Spotify, YouTube Music and SoundCloud at once. If Liquify on your computer is signed in, open *Settings → Account → Set up your phone* there and point your phone at the code. No password.
 
 > The code *is* your sign-in: anyone who scans it is signed in as you. It hides itself after two minutes. Don't share pictures of it.
 
-### YouTube Music
+### YouTube Music and SoundCloud
 
-*Settings → Account → YouTube Music → Sign in*, on a computer or a phone. Google's own page opens; sign in there and the window closes by itself.
+*Settings → Account → Sign in*. On Linux, Liquify takes the sign-in your default browser already has for that one site (Brave, Chrome, Chromium, Edge, Vivaldi, Opera, Firefox and its relatives), or opens the site's page there and goes on once you're in. It reads nothing else, only after you press Sign in, and your browser stays signed in. On Windows that works with Firefox; otherwise, in the Flatpak and on a phone, the site's page opens in a window that closes by itself.
 
 Your playlists, albums and artists are then in *Library → YouTube Music*, Home is made for you, and a heart on a YouTube Music song likes it on your account too. Searching and playing stay signed out, so what you play isn't added to your YouTube history.
 
@@ -226,7 +226,7 @@ Spotify Free has ads when its songs play through Spotify's player. Liquify has a
 Spotify doesn't have them in your country. Liquify plays another release of the same recording, your own copy, or YouTube Music's.
 
 **Is my login safe?**<br>
-You sign in on Spotify's or Google's own page, and Liquify doesn't read your password. It keeps the sign-ins themselves (Spotify's tokens, and the session cookies of YouTube Music) in your home folder (on Android: its private storage), readable only by you. *Sign out* deletes them.
+You sign in on Spotify's, Google's or SoundCloud's own page, and Liquify doesn't read your password. On a computer it can take a sign-in from your browser: only when you press Sign in, only that service's, from a copy it deletes at once. It keeps the sign-ins themselves (tokens of Spotify and SoundCloud, session cookies of YouTube Music) in your home folder (on Android: its private storage), readable only by you. *Sign out* deletes them.
 
 **Where is my music?**<br>
 Liquify reads `~/Music` by default (on Android: Music and Download). Add other folders in Settings → Library on a computer.
