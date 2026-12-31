@@ -1,8 +1,9 @@
 # Code signing policy
 
 **Today `liquify.exe` isn't signed.** Windows may say *"Windows protected your PC"* the first time
-you open it; *More info → Run anyway* starts it. Liquify is asking the SignPath Foundation, which signs
-open source programs for free, to sign it. This page is the policy that will apply from then on.
+you open it; *More info → Run anyway* starts it. The plan is to have it signed by the SignPath
+Foundation, which signs open source programs for free. This page is the policy that will apply from
+then on.
 
 ## What is signed
 

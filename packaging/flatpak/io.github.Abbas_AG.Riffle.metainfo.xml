@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.10.0" type="stable" date="2027-01-01">
+      <description><p>Spotify's player starts the right song and shuffles when you ask, Windows works on older Intel graphics, and downloads finish after a restart.</p></description>
+    </release>
     <release version="0.9.0" type="stable" date="2026-12-30">
       <description><p>Sign in with your own browser, your SoundCloud library, a Jam that's simple, and a Shuffle that plays your list.</p></description>
     </release>

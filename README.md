@@ -48,6 +48,12 @@ When a new version is out, Liquify says *"Liquify X is out"*, and one click inst
 
 ---
 
+## 🆕 New in 0.10.0
+
+- 🎯 **Spotify's player does what you ask**: only the song you picked is heard, and shuffle, repeat and quick skips work again.
+- 🪟 **Windows, gone over**: right on older Intel graphics, fits any screen, restarts quicker, and says why when it can't start.
+- ⬇️ **Downloads finish** after you closed Liquify, and songs you move keep their playlists and hearts.
+
 ## 🆕 New in 0.8.0
 
 - 📱 **Android, made anew.** Three places, one dock with your song on it, big sheets for the rest. Twice as smooth on small phones, lighter on the battery, and it opens finished.

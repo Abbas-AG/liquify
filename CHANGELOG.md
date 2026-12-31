@@ -2,6 +2,42 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Frozen 0.10.0 (beta)
+
+**Spotify**
+
+- **Only the song you picked is heard.** When another of your devices had the music, or Spotify remembered an earlier session, Spotify's player first played that song for a moment and then yours. Songs picked in quick succession were all heard in turn. Now it stays silent until your song is in.
+- **Shuffle and repeat work again in Spotify's player.** Liquify pressed buttons that are missing for a moment at every start, and told you Spotify was busy. It now uses the player's own interface, together with the start, and tries again quietly.
+- **"Spotify is busy" is rarely in your way.** Liquify says it only when something you asked for has to wait. Search shows YouTube Music's answers in the meantime.
+- **Pressing Next or Previous quickly counts every press.** Four quick presses used to move two songs.
+- **Up next is what Spotify really plays next**, also shuffled, and after a list's end.
+- **Search results and sorted lists play as lists in Spotify's player.** Only the first song did, and a song past row 200 started the first one.
+- **It recovers by itself**: a start without a connection waits for it, a crashed player goes on with its song, and a player that doesn't answer is started afresh.
+
+**Windows**
+
+- **The picture and your clicks are in the right place on older Intel graphics** (HD Graphics 4000 to 5200). The whole window was drawn a title bar too low there when maximized, so every click landed beside what you meant.
+- **The first window fits your screen**, also at 150 %, and a maximized one stays maximized when the scale changes.
+- **A taskbar that hides itself comes up again** over a maximized Liquify.
+- **A click on the tray icon hides Liquify when it's in front.** It never did.
+- **Restarting is quicker**: up to 6 seconds less after an update or a crash.
+- **When Liquify can't start, it says why.** Without a graphics driver that has OpenGL it used to vanish without a word.
+- **Uninstall removes everything it should**, and an old `liquify.exe` opened again leaves the newer one alone.
+- Windows' proxy setting is followed, and the media controls show the cover of your own files.
+
+**Everywhere**
+
+- **Downloads finish.** Close Liquify in the middle of a playlist and the rest goes on at the next start.
+- **A full disk is dealt with**: songs kept from long ago make room for new ones, and Liquify says so when that isn't enough.
+- **Songs you move or rename keep their playlists and hearts.**
+- **Songs from YouTube Music start more reliably.** YouTube refuses about 3 in 10 new signed-out sessions for good, and Liquify now asks for another one.
+- **Without a connection**, Library keeps Liked Songs and your own playlists, and covers that couldn't come arrive once it's back. A song that takes longer than 8 seconds says what it waits for.
+- **Less memory after a lot of skipping**: 100 quick skips left 271 MB in use, now about 100.
+- **Searching shows the songs on your device at once**, however slow a service is.
+- **Very large libraries are quicker**: opening the list of 50 playlists took 14 ms, now under 1; taking a folder of 5,000 songs off the list took 1.3 seconds, now 0.02.
+- **On phones by Tecno, Infinix and itel** the music no longer stops between two songs with the screen off, and the lock screen's cover comes when the connection is back.
+- Keyboard shortcuts and a phone's Back button work after a text field has closed, Home shows today's date after hours in the background, and seeking stops at a song's end.
+
 ## Frozen 0.9.0 (beta)
 
 - **Jam, made simple.** One screen shows who's here, what plays and what's next, with **Add songs** always at the bottom: it searches right there. Anywhere else in Liquify, the + beside a song or "Add to Jam" in its menu does the same, and every song shows who added it.
