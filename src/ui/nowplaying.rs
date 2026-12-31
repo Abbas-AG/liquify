@@ -278,6 +278,9 @@ static ON_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 pub fn on_screen(is: bool) {
     ON_SCREEN.store(is, std::sync::atomic::Ordering::Relaxed);
     tick();
+    if is {
+        with(super::pages::home_again);
+    }
 }
 
 /// Whether somebody could see the window.

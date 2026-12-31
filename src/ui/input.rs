@@ -38,7 +38,11 @@ pub(super) fn install_input_hook(ui: &AppWindow) {
             return;
         }
         asked = Some(std::time::Instant::now());
-        if let Some((rt, player)) = with(|c| (c.svc.rt.clone(), c.svc.player.clone())) {
+        let svc = with(|c| {
+            pages::home_again(c);
+            (c.svc.rt.clone(), c.svc.player.clone())
+        });
+        if let Some((rt, player)) = svc {
             rt.spawn(async move { player.prewarm_if(sure).await });
         }
     };
