@@ -16,6 +16,7 @@ use crate::core::{scaccount, youtube};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 pub(crate) use detail::*;
 use home::*;
+pub(crate) use home::home_again;
 pub(crate) use library::*;
 pub(crate) use reco::*;
 pub(crate) use search::*;

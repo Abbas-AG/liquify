@@ -58,6 +58,12 @@ pub fn pretend_matched(json: &[u8]) {
     *MATCHES.lock() = serde_json::from_slice(json).unwrap();
 }
 
+/// `uri` looked for, and not found, in this run only.
+#[cfg(test)]
+pub fn pretend_not_there(uri: &str) {
+    MATCHES.lock().insert(uri.to_string(), (String::new(), unix_now()));
+}
+
 /// The file `path`, all there, read as one still downloading (`on` false: as itself again).
 #[cfg(test)]
 pub fn pretend_growing(path: &std::path::Path, on: bool) {
@@ -143,13 +149,30 @@ impl YouTube {
         }
         let id = id_of(t).ok_or_else(|| anyhow!("no audio"))?;
         let t = t.clone();
-        tokio::task::spawn_blocking(move || keep(&id, Some(&t))).await?
+        tokio::task::spawn_blocking(move || keep(&id, Some(&t))).await?.map_err(out_of_room)
     }
 }
 
 #[cfg(test)]
 mod downloads_tests {
     use super::*;
+
+    #[test]
+    fn the_songs_played_longest_ago_make_room() {
+        let dir = std::env::temp_dir().join(format!("liquify-room-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, name) in ["new.m4a", "old.m4a", "older.m4a", "matches.json"].into_iter().enumerate() {
+            std::fs::write(dir.join(name), [0; 100]).unwrap();
+            let at = std::time::SystemTime::now() - Duration::from_secs(60 * i as u64);
+            std::fs::File::options().append(true).open(dir.join(name)).unwrap().set_modified(at).unwrap();
+        }
+        assert_eq!(audio::trim(&dir, |all| all - 150), 200);
+        assert!(dir.join("new.m4a").exists() && dir.join("matches.json").exists());
+        assert_eq!(audio::trim(&dir, |_| 100), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+        let e = out_of_room(std::io::Error::from(std::io::ErrorKind::StorageFull).into());
+        assert!(full(&e) && !offline(&e) && !full(&out_of_room(anyhow!("anything else"))));
+    }
 
     #[test]
     fn a_download_outlives_the_cache_and_goes_back_to_it_when_removed() {

@@ -107,7 +107,7 @@ export component SearchPage inherits Rectangle {
     property <bool> narrow: State.width-class == 0;
     // Kept built (app.slint): back on it, typing goes to the field at once, as when it opened.
     changed visible => { if self.visible { field.focus-input(); } }
-    property <bool> has-query: State.search-text != "";
+    property <bool> has-query: State.search-text != "" && State.search-text != " ";
     property <string> f: State.search-filter;
     property <bool> any-results: State.search-top.length + State.search-tracks.length + State.search-local-tracks.length + State.search-library-tracks.length
         + State.search-artists.length + State.search-albums.length + State.search-playlists.length + State.search-local.length

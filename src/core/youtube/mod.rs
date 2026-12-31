@@ -136,6 +136,19 @@ pub fn overtaken(e: &anyhow::Error) -> bool {
     e.to_string().contains(OVERTAKEN)
 }
 
+const FULL: &str = "This device's storage is full";
+
+/// There was no room for the song.
+pub fn full(e: &anyhow::Error) -> bool {
+    e.to_string().contains(FULL)
+}
+
+/// An error in words, when it's that the storage is full ("os error 28").
+fn out_of_room(e: anyhow::Error) -> anyhow::Error {
+    use std::io::ErrorKind::{QuotaExceeded, StorageFull};
+    if e.downcast_ref::<std::io::Error>().is_some_and(|e| matches!(e.kind(), StorageFull | QuotaExceeded)) { anyhow!(FULL) } else { e }
+}
+
 /// The network is away (not an answer Liquify didn't like): worth waiting for.
 pub fn offline(e: &anyhow::Error) -> bool {
     let e = format!("{e:#}");

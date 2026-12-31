@@ -675,7 +675,7 @@ component PhFound inherits VerticalLayout {
 
 // ================================================================== Search
 export component PhoneSearch inherits Rectangle {
-    property <bool> asked: State.search-text != "";
+    property <bool> asked: State.search-text != "" && State.search-text != " ";
     property <string> f: State.search-filter;
     // The service's answer, or anything at all (what's in the library is there at once).
     property <bool> answered: State.search-top.length + State.search-tracks.length + State.search-artists.length + State.search-albums.length + State.search-playlists.length > 0;

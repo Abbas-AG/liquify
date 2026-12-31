@@ -180,11 +180,28 @@ impl Ctx {
                             c.apply_art(&list_s, idx, img);
                         }
                     }
-                    Err(e) => log::debug!("artwork: {e}"),
+                    Err(e) => {
+                        log::debug!("artwork: {e}");
+                        // (Not one asked for again: that's its server, not the connection.)
+                        if !here && e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_connect() || e.is_timeout()) {
+                            c.art_missed.push((true, list_s, idx, art, size));
+                            net::doubt(c);
+                        }
+                    }
                 }
                 c.pump_art();
             });
         }
+    }
+
+    /// The connection is back: the covers that couldn't come are asked for once more (among
+    /// those at hand, so one that fails again is told apart).
+    pub(super) fn art_again(&mut self) {
+        let missed = std::mem::take(&mut self.art_missed);
+        let over = missed.len().saturating_sub(ART_QUEUE_MAX);
+        self.art_inflight.extend(missed[over..].iter().map(|m| (m.1.clone(), m.2)));
+        self.art_queue.extend(missed.into_iter().skip(over));
+        self.pump_art();
     }
 
     pub(super) fn art_at(&self, list: &str, idx: usize) -> Option<Art> {

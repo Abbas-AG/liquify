@@ -439,6 +439,12 @@ pub(crate) fn rescan(c: &mut Ctx) {
             if let Some(ui) = c.ui() {
                 ui.global::<State>().set_s_scan_status(ss(msg));
             }
+            // (Songs that moved took their hearts along.)
+            if r.is_ok_and(|rep| rep.removed > 0) {
+                let keys = c.svc.library.lock().device_like_keys().unwrap_or_default();
+                keys.iter().for_each(|k| c.likes.set_device(k, true));
+                c.refresh_rows();
+            }
             pages::refresh_local_if_open(c);
         },
     );

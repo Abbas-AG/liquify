@@ -91,6 +91,18 @@ pub(crate) fn lost(c: &mut Ctx) {
     look();
 }
 
+/// A cover couldn't be loaded: for want of a connection? Else it's asked for again at once.
+pub(crate) fn doubt(c: &mut Ctx) {
+    if AWAY.get() || LAST.with(|l| l.borrow().offline) || ASKING.replace(true) {
+        return; // (`back` asks for it)
+    }
+    let yt = c.svc.player.youtube.clone();
+    c.spawn(async move { yt.reachable().await }, |c, there| {
+        ASKING.set(false);
+        if there { c.art_again() } else { lost(c) }
+    });
+}
+
 fn look() {
     LOOKING.with(|t| {
         if !t.running() {
@@ -135,6 +147,7 @@ fn ask(c: &mut Ctx) {
 /// Reachable again: what waited goes on.
 fn back(c: &mut Ctx) {
     super::hearts::send_next(c); // (its likes waited for the network too)
+    c.art_again();
     if c.me.is_none() {
         super::pages::refresh_me(c);
     }

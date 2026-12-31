@@ -317,7 +317,13 @@ impl YouTube {
             .or_insert_with(|| {
                 let (me, id) = (self.clone(), video_id.to_string());
                 let task = tokio::spawn(async move {
-                    let r = me.download(&id).await.map_err(|e| format!("{e:#}"));
+                    let mut r = me.download(&id).await.map_err(out_of_room);
+                    // (Songs kept from before make room for it, once. One from its middle has its
+                    // place no more: it's asked for from its start.)
+                    if r.as_ref().is_err_and(full) && tokio::task::spawn_blocking(make_room).await.is_ok_and(|freed| freed > 0) && split_name(&id).1 == 0 {
+                        r = me.download(&id).await.map_err(out_of_room);
+                    }
+                    let r = r.map_err(|e| format!("{e:#}"));
                     me.0.downloads.lock().remove(&id);
                     let mut first = FIRST.lock();
                     if first.as_deref() == Some(id.as_str()) {
@@ -361,11 +367,12 @@ impl YouTube {
             Err(e) if format!("{e:#}").contains("403") => {
                 log::info!("YouTube Music: the audio address was refused; asking again");
                 let (url, len) = self.audio_url_now(video_id).await?;
+                let used = self.visitor().await.0;
                 match self.fetch_audio(video_id, &url, len, vec![], 0).await {
                     // Refused again: the anonymous session is what's stale, once more with a
                     // new one. (Else the song goes to the web player, ~600 MB.)
                     Err(e) if format!("{e:#}").contains("403") => {
-                        self.new_session().await;
+                        self.new_session(&used).await;
                         let (url, len) = self.audio_url_now(video_id).await?;
                         self.fetch_audio(video_id, &url, len, vec![], 0).await
                     }
@@ -692,11 +699,16 @@ impl YouTube {
         });
     }
 
-    /// Forgets the anonymous session: the next request starts a new one.
-    pub(super) async fn new_session(&self) {
+    /// Forgets the anonymous session that was refused: the next request starts a new one.
+    pub(super) async fn new_session(&self, refused: &str) {
+        let mut g = self.0.visitor.lock().await;
+        // (Several songs were refused with it at once: the first has got another already.)
+        if g.as_ref().is_some_and(|(v, _)| v != refused) {
+            return;
+        }
         log::info!("YouTube Music: a new anonymous session");
         let _ = std::fs::remove_file(dir().join("visitor"));
-        *self.0.visitor.lock().await = None;
+        *g = None;
     }
 
     /// The direct URL of the song's AAC audio and its length.
@@ -705,22 +717,27 @@ impl YouTube {
         if std::env::var_os("LIQUIFY_TEST_NO_YT_AUDIO").is_some() {
             bail!("no direct audio (test)");
         }
-        let ask = || self.call(&VISIONOS, "player", json!({"videoId": video_id, "contentCheckOk": true, "racyCheckOk": true}));
-        let mut v = match ask().await {
-            // (What a stale anonymous session gets too: once more with a new one.)
-            Err(e) if !offline(&e) => {
-                log::info!("YouTube Music: {e:#}");
-                self.new_session().await;
-                ask().await?
+        // About 3 in 10 new anonymous sessions are refused for good ("Precondition check
+        // failed", 2026-12-30), and a stale one is too: once more with another. It's the same for
+        // "Sign in to confirm you're not a bot" and "the page needs to be reloaded".
+        let mut tries = 0;
+        let v = loop {
+            let used = self.visitor().await.0;
+            let r = self.call(&VISIONOS, "player", json!({"videoId": video_id, "contentCheckOk": true, "racyCheckOk": true})).await;
+            tries += 1;
+            let again = match &r {
+                Err(e) if e.to_string().contains(" 400") => tries < 4,
+                Err(e) => !offline(e) && tries < 2,
+                Ok(v) => tries < 3 && v["playabilityStatus"]["status"] == "UNPLAYABLE" && v["playabilityStatus"]["reason"].as_str().is_some_and(|r| r.contains("bot") || r.contains("reload")),
+            };
+            if !again {
+                break r?;
             }
-            v => v?,
+            if let Err(e) = &r {
+                log::info!("YouTube Music: {e:#}");
+            }
+            self.new_session(&used).await;
         };
-        // "Sign in to confirm you're not a bot" (checked: what a missing or stale anonymous
-        // session gets) or "the page needs to be reloaded": a new session, once.
-        if v["playabilityStatus"]["status"] == "UNPLAYABLE" && v["playabilityStatus"]["reason"].as_str().is_some_and(|r| r.contains("bot") || r.contains("reload")) {
-            self.new_session().await;
-            v = ask().await?;
-        }
         let st = &v["playabilityStatus"];
         if st["status"] != "OK" {
             bail!("YouTube Music won't play this here ({})", st["reason"].as_str().unwrap_or(st["status"].as_str().unwrap_or("no answer")));
@@ -753,7 +770,20 @@ pub(super) fn pick_audio(formats: &Value) -> Option<(String, u64)> {
 
 /// Keeps the downloaded songs under [`CACHE_BYTES`], the least recently played going first.
 pub(super) fn prune() {
-    let Ok(rd) = std::fs::read_dir(dir()) else { return };
+    trim(&dir(), |_| CACHE_BYTES);
+}
+
+/// The storage is full: the songs played longest ago go (their bytes), enough for some 15 new ones.
+fn make_room() -> u64 {
+    let freed = trim(&dir(), |all| all.saturating_sub(64 * 1024 * 1024));
+    log::warn!("the storage is full: {} MB of songs kept from before removed", freed >> 20);
+    freed
+}
+
+/// Removes the songs in `dir` played longest ago until what's left is as `most` says of all
+/// their bytes; how many went.
+pub(super) fn trim(dir: &std::path::Path, most: impl FnOnce(u64) -> u64) -> u64 {
+    let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = rd
         .flatten()
         .filter(|e| e.path().extension().is_some_and(|x| x == "m4a" || x == "part"))
@@ -768,16 +798,18 @@ pub(super) fn prune() {
         let stale = p.extension().is_some_and(|x| x == "part") && !PARTIALS.lock().values().any(|d| d.part == *p) && at.elapsed().is_ok_and(|age| age > Duration::from_secs(15 * 60));
         !(stale && std::fs::remove_file(p).is_ok())
     });
-    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    let all: u64 = files.iter().map(|f| f.1).sum();
+    let (most, mut total) = (most(all), all);
     files.sort();
     for (_, len, p) in files {
-        if total <= CACHE_BYTES {
+        if total <= most {
             break;
         }
         if std::fs::remove_file(&p).is_ok() {
             total -= len;
         }
     }
+    all - total
 }
 
 /// A song fetched from its middle on (a jump far into a long one) is a file of its own: its

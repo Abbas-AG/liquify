@@ -4,7 +4,7 @@
 use super::slint_ui::State;
 use super::{Ctx, Page, ss};
 use crate::core::model::Track;
-use crate::core::{mp3, youtube};
+use crate::core::{config, mp3, youtube};
 use slint::ComponentHandle;
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -13,7 +13,7 @@ use std::time::Duration;
 /// YouTube Music for their match.
 const PARALLEL: usize = 2;
 
-#[derive(Clone, Copy, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Job {
     Download,
     /// Download (if it isn't yet), then save as MP3.
@@ -23,6 +23,8 @@ pub(crate) enum Job {
 #[derive(Default)]
 pub(crate) struct Jobs {
     todo: VecDeque<(Job, Track)>,
+    /// All of this batch, as it is on disk (see [`resume`]).
+    asked: Vec<(Job, Track)>,
     running: usize,
     /// Of this batch (from the first job until the list is empty).
     total: usize,
@@ -51,14 +53,50 @@ pub(crate) fn add(c: &mut Ctx, job: Job, tracks: Vec<Track>) {
         return;
     }
     c.jobs.total += new.len();
+    c.jobs.asked.extend(new.iter().map(|t| (job, t.clone())));
     c.jobs.todo.extend(new.into_iter().map(|t| (job, t)));
+    keep(c);
     pump(c);
+}
+
+/// The batch on disk, until it's done or stopped.
+fn waiting() -> std::path::PathBuf {
+    config::data_dir().join("downloads-waiting.json")
+}
+
+fn keep(c: &Ctx) {
+    let r = match &c.jobs.asked[..] {
+        [] => std::fs::remove_file(waiting()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }).map_err(Into::into),
+        all => serde_json::to_vec(all).map_err(Into::into).and_then(|b| config::write_private(&waiting(), &b, 0o600)),
+    };
+    if let Err(e) = r {
+        log::warn!("the downloads waiting couldn't be noted: {e:#}");
+    }
+}
+
+/// Liquify was closed (or a phone ended it) in the middle of a batch: what's left of it.
+fn left(file: &std::path::Path, done: impl Fn(&Track) -> bool) -> Vec<(Job, Track)> {
+    let all: Vec<(Job, Track)> = std::fs::read(file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+    all.into_iter().filter(|(job, t)| *job == Job::Mp3 || !done(t)).collect()
+}
+
+/// ... goes on at the next start. (An MP3 that's there already is passed over.)
+pub(crate) fn resume(c: &mut Ctx) {
+    let (songs, mp3s): (Vec<_>, Vec<_>) = left(&waiting(), |t| youtube::is_downloaded(&t.uri)).into_iter().partition(|(job, _)| *job == Job::Download);
+    for (job, some) in [(Job::Download, songs), (Job::Mp3, mp3s)] {
+        if !some.is_empty() {
+            log::info!("{} to go on with: {job:?}", some.len());
+            add(c, job, some.into_iter().map(|(_, t)| t).collect());
+        }
+    }
+    keep(c); // (Nothing left of it: the file goes.)
 }
 
 /// Stop: what's waiting is dropped (the songs under way finish quietly).
 pub(crate) fn stop(c: &mut Ctx) {
     let done = c.jobs.done;
     c.jobs = Jobs { batch: c.jobs.batch + 1, ..Default::default() };
+    keep(c);
     show(c);
     c.toast(format!("Stopped after {}", crate::core::model::songs(done)), false);
 }
@@ -125,6 +163,10 @@ fn finished(c: &mut Ctx, batch: u64, job: Job, r: anyhow::Result<()>) {
         Err(e) => {
             log::warn!("{job:?}: {e:#}");
             j.failed += 1;
+            // (The others won't fit either.)
+            if youtube::full(&e) {
+                j.failed += std::mem::take(&mut j.todo).len();
+            }
             j.first_error.get_or_insert(format!("{e:#}"));
         }
     }
@@ -134,6 +176,7 @@ fn finished(c: &mut Ctx, batch: u64, job: Job, r: anyhow::Result<()>) {
     // All done: what happened, once.
     let (done, failed, mp3s, err) = (j.done, j.failed, j.mp3s, j.first_error.take());
     c.jobs = Jobs { batch: c.jobs.batch, ..Default::default() };
+    keep(c);
     show(c);
     if c.page == Page::Downloads {
         c.reload();
@@ -179,6 +222,18 @@ fn show(c: &mut Ctx) {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[test]
+    fn a_batch_cut_off_goes_on_with_what_is_left() {
+        let song = |n: &str| Track { uri: format!("ytmusic:track:{n}"), ..Default::default() };
+        let file = std::env::temp_dir().join(format!("liquify-waiting-{}.json", std::process::id()));
+        std::fs::write(&file, serde_json::to_vec(&[(Job::Download, song("a")), (Job::Download, song("b")), (Job::Mp3, song("a"))]).unwrap()).unwrap();
+        assert_eq!(left(&file, |t| t.uri.ends_with('a')), [(Job::Download, song("b")), (Job::Mp3, song("a"))]);
+        std::fs::write(&file, b"{half").unwrap();
+        assert!(left(&file, |_| false).is_empty());
+        std::fs::remove_file(&file).unwrap();
+        assert!(left(&file, |_| false).is_empty());
+    }
 
     #[tokio::test]
     async fn a_download_waits_for_the_connection_only() {

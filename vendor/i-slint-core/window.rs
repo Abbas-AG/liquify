@@ -1440,6 +1440,13 @@ impl WindowInner {
             item = None;
         }
 
+        // LIQUIFY-PATCH: nothing has the focus (its text field went with its panel, or let go
+        // of it): the window's first focusable item, its key handler, takes the key.
+        if item.is_none() && internal_key_event.event_type == KeyEventType::KeyPressed {
+            self.focus_next_item();
+            item = self.focus_item.borrow().clone().upgrade();
+        }
+
         let item_list = {
             let mut tmp = Vec::new();
             let mut item = item.clone();

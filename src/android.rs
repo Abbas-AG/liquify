@@ -315,6 +315,7 @@ fn follow_now_playing(
         // The newest cover that came: its number, whose it is, its file.
         let (cover_tx, mut cover_rx) = tokio::sync::watch::channel((0u32, Art::None, String::new()));
         let mut asked = Art::None;
+        let mut fetching: Option<tokio::task::JoinHandle<()>> = None;
         let mut n = 0u32;
         let mut last: Option<MediaInfo> = None;
         let mut sent_at = std::time::Instant::now();
@@ -330,8 +331,14 @@ fn follow_now_playing(
                 // A new name for new art: the session reloads the picture when the path changes.
                 let (n, file) = (n, config::cache_dir().join(format!("media-art-{}", n % 4)));
                 let (art, want, cover_tx) = (art.clone(), np.art.clone(), cover_tx.clone());
-                tokio::spawn(async move {
-                    if let Ok(b) = art.bytes(&want).await
+                let coming = tokio::spawn(async move {
+                    let mut got = art.bytes(&want).await;
+                    // (Without a connection the picture follows once there is one.)
+                    while got.as_ref().is_err_and(|e| crate::core::art::may_come(&want, e)) {
+                        tokio::time::sleep(std::time::Duration::from_secs(10)).await;
+                        got = art.bytes(&want).await;
+                    }
+                    if let Ok(b) = got
                         && tokio::fs::write(&file, &b).await.is_ok()
                     {
                         // (A slow one for a song long gone replaces no newer one.)
@@ -344,6 +351,9 @@ fn follow_now_playing(
                         });
                     }
                 });
+                if let Some(before) = fetching.replace(coming) {
+                    before.abort();
+                }
                 // At hand, it comes with the song's name; from a slow network it follows.
                 let here = cover_rx.wait_for(|c| c.0 >= n);
                 let _ = tokio::time::timeout(std::time::Duration::from_millis(150), here).await;

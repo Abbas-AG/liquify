@@ -5,6 +5,8 @@ use super::*;
 
 /// How long a song waits for the network to come back.
 const OFFLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// A song that takes longer than this to come: the listener hears why it's quiet.
+const SLOW: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// A YouTube Music download that wouldn't decode: dropped from the cache so it's fetched
 /// again (true), once per song and run.
@@ -106,9 +108,17 @@ impl Player {
             let at = Instant::now();
             let (mut tries, mut again) = (0u32, 0);
             loop {
-                let r = me.youtube.song_audio(&t, Some(from)).await;
+                let r = {
+                    let mut song = std::pin::pin!(me.youtube.song_audio(&t, Some(from)));
+                    let soon = tokio::time::timeout(SLOW, &mut song).await;
+                    // (A network that's there and doesn't answer: a minute until it's given up.)
+                    if soon.is_err() && tries == 0 && me.wanted(turn, &t) && !me.passed_by() && me.now().playing {
+                        me.notice(Notice::Info(format!("The connection is slow: “{}” plays as soon as it's here", t.title)));
+                    }
+                    if let Ok(r) = soon { r } else { song.await }
+                };
                 // Still the song wanted.
-                if !me.wanted(turn, &t) {
+                if !me.wanted(turn, &t) || me.passed_by() {
                     return;
                 }
                 let e = match r {
@@ -156,6 +166,9 @@ impl Player {
                     continue;
                 }
                 log::warn!("YouTube Music audio for “{}”: {e:#}", t.title);
+                if youtube::full(&e) {
+                    me.say_once("full", format!("{e:#}, so songs may not play. Free up some space."));
+                }
                 return me.play_own_elsewhere(t, turn).await;
             }
         });
@@ -264,6 +277,18 @@ impl Player {
         g.at_end == Some(self.turn.load(std::sync::atomic::Ordering::Relaxed))
     }
 
+    /// Next was pressed on the list's last song before it was in: it doesn't start anymore, here
+    /// or in another player. Play asks for it again.
+    fn passed_by(&self) -> bool {
+        let mut g = self.inner.lock();
+        let over = self.at_its_end(&g);
+        if over {
+            g.loading = false;
+            g.np.restored = true;
+        }
+        over
+    }
+
     pub(super) async fn go_on_after(&self, last: &Track) {
         let ends = |g: &Inner| g.np.source == Source::Local && g.stand_in.is_none() && g.queue.ending().is_some_and(|t| t.uri == last.uri);
         // (Asked again for a while when the network is away.)
@@ -279,6 +304,8 @@ impl Player {
                 Some(id) => Ok(Some(id)),
                 None => self.youtube.match_song(last).await,
             };
+            // (YouTube Music doesn't have that one: from the list's last song that it has.)
+            let seed = seed.map(|id| id.or_else(|| self.inner.lock().queue.list().iter().rev().find_map(youtube::id_of)));
             let radio = match seed {
                 Ok(Some(id)) => self.youtube.radio(&id).await,
                 Ok(None) => return,
@@ -463,7 +490,6 @@ impl Player {
             }
         }
         if started {
-            self.save_queue();
             let np = self.now();
             let resumed = std::mem::take(&mut self.inner.lock().resuming);
             let source = if soundcloud::is_soundcloud(&np.target) { "soundcloud" } else if youtube::is_youtube(&np.target) { "youtube" } else if np.target.starts_with("spotify:") { "spotify" } else { "local" };

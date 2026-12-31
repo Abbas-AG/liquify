@@ -122,6 +122,15 @@ fn durations_ids_and_the_visitor() {
     assert_eq!(parse_sw_data(sw), Some(("CgstdWhpVmZ6MDBrYyiNxObYBjIKCgJJURIEGgA%3D".into(), "IQ".into())));
 }
 
+#[tokio::test]
+async fn a_session_another_song_just_got_is_kept() {
+    crate::install_crypto_provider();
+    let yt = YouTube::new();
+    *yt.0.visitor.lock().await = Some(("new".into(), String::new()));
+    yt.new_session("refused").await;
+    assert_eq!(yt.visitor().await.0, "new");
+}
+
 #[test]
 fn only_the_recording_itself_is_taken_from_soundcloud() {
     let song = |title: &str, by: &str, ms: u64| Track { title: title.into(), artists: vec![(by.into(), String::new())], duration_ms: ms, ..Default::default() };

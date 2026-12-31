@@ -71,6 +71,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         art_inflight: HashSet::new(),
         card_px: HashMap::new(),
         art_queue: Vec::new(),
+        art_missed: Vec::new(),
         art_running: [0; 2],
         images: ImageCache::default(),
         covered: HashMap::new(),
@@ -163,6 +164,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         }
         c.navigate(Page::Home, false);
         pages::refresh_me(c);
+        jobs::resume(c);
         #[cfg(target_os = "android")]
         if crate::android_web::was_signing_in() && !c.svc.spotify.has_refresh_token() {
             c.toast_link("Android closed Liquify while you were signing in. Your browser knows you now, so it takes one more tap.", "Sign in", crate::ui::SPOTIFY_SIGNIN.to_string());

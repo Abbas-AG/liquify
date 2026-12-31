@@ -715,3 +715,22 @@ async fn a_note_or_another_devices_song_leaves_what_plays_alone() {
     p.on_engine_json(&theirs(false));
     assert_eq!(p.now().source, Source::Spotify, "started here, it's what plays");
 }
+
+/// Next on a list's last song while it's still looked for: when YouTube Music turns out not to
+/// have it, no other player is tried for it, and Play asks for it again.
+#[tokio::test]
+async fn a_last_song_skipped_before_it_came_does_not_start_anymore() {
+    let (p, _np, mut notices) = Player::new(Arc::new(Mutex::new(Library::open_in_memory().unwrap())));
+    p.youtube_all.store(true, std::sync::atomic::Ordering::Relaxed);
+    let t = Track { uri: "spotify:track:liquifytst8".into(), title: "last".into(), playable: true, ..Default::default() };
+    youtube::pretend_not_there(&t.uri);
+    p.play_list(vec![t], 0, None).await.unwrap();
+    p.next().await.unwrap();
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    while let Ok(n) = notices.try_recv() {
+        assert!(!matches!(n, Notice::Error(_) | Notice::Info(_)), "nothing's said of a song that was skipped");
+    }
+    assert!(!p.now().playing && !p.now().buffering);
+    p.play().await.unwrap();
+    assert!(p.now().playing, "and Play still plays it");
+}

@@ -7,7 +7,7 @@ use super::slint_ui::State;
 use super::{AppWindow, Ctx, on, ss, with};
 use crate::core::catalog;
 use crate::core::lyrics;
-use crate::core::art::{Palette, Pixels};
+use crate::core::art::{Palette, Pixels, may_come};
 use crate::core::model::Art;
 use crate::playback::{Notice, NowPlaying, Origin, Repeat, Source};
 use slint::{ComponentHandle, Model, Timer, TimerMode};
@@ -232,6 +232,7 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
 
     if track_changed {
         c.refresh_rows();
+        c.schedule_trim(); // (the last one's sound and covers)
         if spotify_track && !c.likes.known(&np.target) && c.svc.spotify.has_refresh_token() {
             let sp = c.svc.spotify.clone();
             let uri = np.target.clone();
@@ -277,6 +278,9 @@ static ON_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 pub fn on_screen(is: bool) {
     ON_SCREEN.store(is, std::sync::atomic::Ordering::Relaxed);
     tick();
+    if is {
+        with(super::pages::home_again);
+    }
 }
 
 /// Whether somebody could see the window.
@@ -534,7 +538,8 @@ fn show_covers(c: &mut Ctx) {
         let cache = c.svc.art.clone();
         c.spawn(async move { cache.now_playing(&art, size, small).await }, move |c, got| match got {
             Ok(p) => came(c, w.id, &w.art, p, true),
-            Err(_) => ask_again(w.id),
+            Err(e) if may_come(&w.art, &e) => ask_again(w.id),
+            Err(_) => {}
         });
     }
 }
@@ -585,7 +590,8 @@ fn make_ready(c: &mut Ctx, art: Art) {
                 }
             }),
             Ok(p) => ids.into_iter().for_each(|id| came(c, id, &art, p.clone(), true)),
-            Err(_) => ids.into_iter().for_each(ask_again),
+            Err(e) if may_come(&art, &e) => ids.into_iter().for_each(ask_again),
+            Err(_) => {}
         }
     });
 }

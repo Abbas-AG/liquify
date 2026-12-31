@@ -68,6 +68,16 @@ pub(super) fn home(c: &mut Ctx) {
     home_spotify(c);
 }
 
+/// Somebody is back. Left on Home for hours (in the tray, in a phone's background), it still had
+/// yesterday's date and greeting: another part of the day is a new Home.
+pub(crate) fn home_again(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    if c.page == Page::Home && (s.get_greeting() != crate::ui::home_greeting() || s.get_date_text() != crate::ui::date_text()) {
+        home(c);
+    }
+}
+
 /// Local sections of Home: instant, no network.
 pub(super) fn home_local(c: &mut Ctx) {
     let lib = c.svc.library.clone();

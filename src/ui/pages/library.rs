@@ -48,39 +48,36 @@ pub(crate) fn library(c: &mut Ctx) {
     c.spawn_page(
         async move {
             // What's liked, wherever it's kept, and the playlists kept here (no account needed).
-            let mut yt: Vec<Card> = (t2 == "playlists").then(crate::ui::liked::card).into_iter().collect();
+            let mut kept: Vec<Card> = (t2 == "playlists").then(crate::ui::liked::card).into_iter().collect();
             if let Some(lib) = here {
                 let mut mine = tokio::task::spawn_blocking(move || local_playlists(&lib.lock())).await.unwrap_or_default();
                 mine.iter_mut().for_each(|p| p.subtitle.push_str(" · on this phone"));
-                yt.extend(mine);
+                kept.extend(mine);
             }
-            if from_soundcloud {
-                if scaccount::current().is_some() {
-                    yt.extend(crate::core::soundcloud::library(ytm.http(), &t2).await?);
+            let asked = async {
+                if from_soundcloud {
+                    let all = if scaccount::current().is_some() { crate::core::soundcloud::library(ytm.http(), &t2).await? } else { vec![] };
+                    return Ok((all, vec![]));
                 }
-                return Ok((yt, vec![]));
-            }
-            if other {
-                if ytm.account().is_some() {
+                if other {
+                    let mut all = if ytm.account().is_some() { ytm.library(&t2).await? } else { vec![] };
                     // (Its Liked Music is a tab of Liked Songs.)
-                    yt.extend(ytm.library(&t2).await?.into_iter().filter(|c| c.uri != youtube::LIKED_MUSIC));
+                    all.retain(|c| c.uri != youtube::LIKED_MUSIC);
+                    return Ok((all, vec![]));
                 }
-                return Ok((yt, vec![]));
-            }
-            if signed_out {
-                return Ok((yt, vec![]));
-            }
-            match t2.as_str() {
-                "albums" => catalog::saved_albums(&sp, 500).await.map(|v| (v, vec![])),
-                "artists" => catalog::followed_artists(&sp).await.map(|v| (v, vec![])),
-                _ => catalog::my_playlists(&sp, 500).await.map(|v| {
-                    let mut cards = yt;
-                    cards.extend(v.iter().map(|(c, _)| c.clone()));
-                    (cards, v)
-                }),
-            }
+                if signed_out {
+                    return Ok((vec![], vec![]));
+                }
+                match t2.as_str() {
+                    "albums" => catalog::saved_albums(&sp, 500).await.map(|v| (v, vec![])),
+                    "artists" => catalog::followed_artists(&sp).await.map(|v| (v, vec![])),
+                    _ => catalog::my_playlists(&sp, 500).await.map(|v| (v.iter().map(|(c, _)| c.clone()).collect(), v)),
+                }
+            };
+            let r = asked.await;
+            (kept, r)
         },
-        move |c, r| {
+        move |c, (mut kept, r)| {
             let Some(ui) = c.ui() else { return };
             let s = ui.global::<State>();
             // Another tab was picked meanwhile: its own answer fills the page.
@@ -102,10 +99,21 @@ pub(crate) fn library(c: &mut Ctx) {
                         "artists" => "You don't follow any artists yet.",
                         _ => "No playlists yet.",
                     }));
-                    let m = c.set_cards("grid", cards);
+                    kept.extend(cards);
+                    let m = c.set_cards("grid", kept);
                     s.set_grid_cards(m);
                 }
-                Err(e) => set_error(c, &e.to_string()),
+                // (What's kept here needs no answer.)
+                Err(e) => {
+                    let e = e.to_string();
+                    set_error(c, &e);
+                    // (The desktop's page says why beside it.)
+                    if s.get_phone() && !kept.is_empty() && error_kind(&e) != "offline" {
+                        c.toast(&e, true);
+                    }
+                    let m = c.set_cards("grid", kept);
+                    s.set_grid_cards(m);
+                }
             }
         },
     );

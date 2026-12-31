@@ -235,6 +235,9 @@ loop and Liquify was gone, at start or in the middle of a song.
   Android's own lists).
 - A `Flickable` that only goes up and down takes a finger only when it goes more that way than
   sideways, so a shelf on a page gets its swipes; the other way round too.
+- `window.rs`, `process_key_input` (since Liquify 0.10): a key pressed while nothing has the
+  focus (a text field that went with its panel, or let go) goes to the window's first focusable
+  item, Liquify's key handler. It went nowhere, and an unhandled Back closes Android's activity.
 - `input.rs`, `window.rs`: the press a `Flickable` holds back (100 ms) goes to what's inside as
   soon as the finger has moved on in a way the `Flickable` doesn't scroll. A quick flick across a
   shelf was over before the shelf knew of it, and got lost.

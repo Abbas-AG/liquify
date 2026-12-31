@@ -314,7 +314,7 @@ impl Library {
 
     fn init(conn: Connection) -> Result<Self> {
         conn.execute_batch(
-            "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+            "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;
              CREATE TABLE IF NOT EXISTS tracks(
                id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL, artist TEXT NOT NULL,
                album TEXT NOT NULL, album_artist TEXT NOT NULL, track_no INTEGER, disc_no INTEGER, year INTEGER,
@@ -331,6 +331,9 @@ impl Library {
              CREATE TABLE IF NOT EXISTS playlist_songs(
                playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
                json TEXT NOT NULL, pos INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS playlist_tracks_list ON playlist_tracks(playlist_id);
+             CREATE INDEX IF NOT EXISTS playlist_tracks_track ON playlist_tracks(track_id);
+             CREATE INDEX IF NOT EXISTS playlist_songs_list ON playlist_songs(playlist_id);
              CREATE TABLE IF NOT EXISTS lyrics_cache(key TEXT PRIMARY KEY, json TEXT NOT NULL,
                fetched_at INTEGER NOT NULL DEFAULT (strftime('%s','now')));
              CREATE TABLE IF NOT EXISTS loudness(key TEXT PRIMARY KEY, stamp INTEGER NOT NULL, lufs REAL NOT NULL, peak REAL NOT NULL, secs REAL NOT NULL);
@@ -886,10 +889,20 @@ pub fn scan(lib: &Mutex<Library>, dirs: &[String]) -> Result<ScanReport> {
     }
     // Remove rows for vanished files that were inside the scanned roots.
     // A folder that can't be read now (an unplugged drive) keeps its songs, and their places in playlists.
-    let gone: Vec<&String> = known.keys().filter(|p| !seen.contains(*p) && dirs.iter().any(|d| Path::new(p).starts_with(d)) && !unread.iter().any(|u| Path::new(p).starts_with(u))).collect();
+    let gone: std::collections::HashSet<&String> = known.keys().filter(|p| !seen.contains(*p) && dirs.iter().any(|d| Path::new(p).starts_with(d)) && !unread.iter().any(|u| Path::new(p).starts_with(u))).collect();
     let l = lib.lock();
+    // One moved or renamed is the same song at another place: its playlists and its heart go along.
+    let mut all = if gone.is_empty() { vec![] } else { l.tracks(None)? };
+    all.sort_by_key(|t| !known.contains_key(&t.path)); // (a file new here before a copy there was)
+    let song = |t: &LocalTrack| (t.title.clone(), t.artist.clone(), t.album.clone(), t.duration_ms);
+    let here: std::collections::HashMap<_, _> = all.iter().filter(|t| seen.contains(&t.path)).map(|t| (song(t), t)).collect();
     let tx = l.conn.unchecked_transaction()?;
-    for path in gone {
+    for old in all.iter().filter(|t| gone.contains(&t.path)) {
+        let path = &old.path;
+        if let Some(new) = here.get(&song(old)) {
+            l.conn.execute("UPDATE playlist_tracks SET track_id=?2 WHERE track_id=?1", [old.id, new.id])?;
+            l.conn.execute("UPDATE OR REPLACE saved_tracks SET uri=?2, json=json_set(json, '$.path', ?2) WHERE uri=?1", [path, &new.path])?;
+        }
         l.conn.execute("DELETE FROM tracks WHERE path=?1", [path])?;
         rep.removed += 1;
     }
@@ -1155,6 +1168,34 @@ mod tests {
         std::fs::rename(&away, &root).unwrap();
         std::fs::remove_file(root.join("a.wav")).unwrap();
         assert_eq!((scan(&l, &dirs).unwrap().removed, paths()), (1, 1), "emptied; the drive's song stays");
+    }
+
+    #[test]
+    fn a_song_moved_or_renamed_keeps_its_playlists_and_its_heart() {
+        let dir = tempfile::tempdir().unwrap();
+        for d in ["old", "new"] {
+            std::fs::create_dir(dir.path().join(d)).unwrap();
+        }
+        let (a, b, moved) = (dir.path().join("old/a.wav"), dir.path().join("old/b.wav"), dir.path().join("new/a.wav"));
+        write_wav(&a, 1);
+        write_wav(&b, 2);
+        let l = Mutex::new(Library::open_in_memory().unwrap());
+        let dirs = [dir.path().to_string_lossy().into_owned()];
+        scan(&l, &dirs).unwrap();
+        let id = l.lock().create_playlist("Mine").unwrap();
+        let songs = l.lock().tracks(None).unwrap();
+        for t in songs {
+            l.lock().playlist_add(id, &[t.id]).unwrap();
+            l.lock().like_on_device(&t.to_track()).unwrap();
+        }
+        std::fs::rename(&a, &moved).unwrap();
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(scan(&l, &dirs).unwrap().removed, 2);
+        let l = l.into_inner();
+        let moved = moved.to_string_lossy().into_owned();
+        assert_eq!(l.playlist(id).unwrap().iter().map(|t| t.path.clone()).collect::<Vec<_>>(), [moved.clone()], "b is gone for good");
+        assert!(l.device_like_keys().unwrap().contains(&moved));
+        assert!(l.device_likes().unwrap().iter().any(|(t, _)| t.path == moved && t.playable));
     }
 
     #[test]

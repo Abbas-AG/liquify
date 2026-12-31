@@ -1509,6 +1509,34 @@ fn add_songs_searches_in_the_jams_panel_whatever_page_is_open() {
 }
 
 #[test]
+fn keys_work_after_the_field_that_had_the_focus_is_gone() {
+    // A phone's Back after "Add songs" went nowhere: the field was gone, its focus with it.
+    let (ui, log) = app();
+    let keys = log.clone();
+    ui.global::<State>().on_key(move |t, _, _, _| {
+        keys.borrow_mut().push(format!("key {t}"));
+        true
+    });
+    let press = |t: &str| {
+        ui.window().dispatch_event(WindowEvent::KeyPressed { text: t.into() });
+        ui.window().dispatch_event(WindowEvent::KeyReleased { text: t.into() });
+    };
+    let j = in_a_jam(&ui, false, 3);
+    j.set_view("add".into());
+    settle();
+    press("a");
+    assert!(taken(&log).is_empty(), "typed into the field");
+    j.set_view("".into());
+    settle();
+    press("b");
+    assert_eq!(taken(&log), ["key b"], "the panel's first page");
+    j.set_open(false);
+    settle();
+    press("c");
+    assert_eq!(taken(&log), ["key c"]);
+}
+
+#[test]
 fn a_menu_beside_the_jams_panel_lies_over_it() {
     // A row's menu opened beneath the panel: "Add to queue" couldn't be pressed (seen 2026-12-29).
     let (ui, log) = app();

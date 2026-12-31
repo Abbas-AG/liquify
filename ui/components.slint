@@ -1062,7 +1062,8 @@ export component StatusPill inherits GlassSurface {
             tint: State.net-kind == "offline" ? Theme.danger : Theme.accent;
         }
         Text {
-            text: State.net-text + (State.net-countdown > 0 ? " · retrying in " + State.net-countdown + " s" : "");
+            // (A narrow window has no room for more beside its buttons.)
+            text: State.width-class < 2 && State.net-kind == "offline" ? "Offline" : State.net-text + (State.net-countdown > 0 ? " · retrying in " + State.net-countdown + " s" : "");
             color: Theme.text-2;
             font-size: 12.5px;
             vertical-alignment: center;
