@@ -11,13 +11,14 @@
 //! All of it for this user only (no administrator).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use windows::Win32::Foundation::ERROR_SUCCESS;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile};
-use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW};
+use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegQueryValueExW, RegSetValueExW};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs, IShellLinkW, KNOWN_FOLDER_FLAG, SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, SHGetKnownFolderPath, ShellLink};
-use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MessageBoxW};
+use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MB_OK, MB_SETFOREGROUND, MessageBoxW};
 use windows::Win32::System::Com::StructuredStorage::{PROPVARIANT, PROPVARIANT_0, PROPVARIANT_0_0, PROPVARIANT_0_0_0, PropVariantClear};
 use windows::Win32::System::Variant::VT_LPWSTR;
 use windows::Win32::UI::Shell::SHStrDupW;
@@ -86,14 +87,23 @@ fn set(path: &str, name: &str, value: &str) -> bool {
     put(path, name, REG_SZ.0, bytes)
 }
 
+/// Something in the registry wasn't as [`setup`] wants it.
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
 fn put(path: &str, name: &str, kind: u32, bytes: &[u8]) -> bool {
     let mut key = HKEY::default();
     unsafe {
-        if RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, None, REG_OPTION_NON_VOLATILE, KEY_WRITE, None, &mut key, None) != ERROR_SUCCESS {
+        if RegCreateKeyExW(HKEY_CURRENT_USER, &HSTRING::from(path), None, None, REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, None, &mut key, None) != ERROR_SUCCESS {
             return false;
         }
         let name = HSTRING::from(name);
-        let ok = RegSetValueExW(key, if name.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) }, None, windows::Win32::System::Registry::REG_VALUE_TYPE(kind), Some(bytes)) == ERROR_SUCCESS;
+        let name = if name.is_empty() { PCWSTR::null() } else { PCWSTR(name.as_ptr()) };
+        let (mut has, mut len, mut is) = (vec![0u8; bytes.len() + 2], bytes.len() as u32 + 2, REG_VALUE_TYPE(0));
+        let same = RegQueryValueExW(key, name, None, Some(&mut is), Some(has.as_mut_ptr()), Some(&mut len)) == ERROR_SUCCESS && is.0 == kind && has[..len as usize] == *bytes;
+        let ok = same || RegSetValueExW(key, name, None, REG_VALUE_TYPE(kind), Some(bytes)) == ERROR_SUCCESS;
+        if !same {
+            CHANGED.store(true, Relaxed);
+        }
         let _ = RegCloseKey(key);
         ok
     }
@@ -129,15 +139,20 @@ unsafe fn shortcut(lnk: &Path, target: &Path) -> windows::core::Result<()> {
 }
 
 /// The program Liquify runs as from now on: the copy in Programs, made or brought up to
-/// date from this one (a running copy can't be replaced: the next start does it).
-fn install_copy() -> PathBuf {
-    let Ok(me) = std::env::current_exe() else { return PathBuf::new() };
+/// date from this one (a running copy can't be replaced: the next start does it). None: the
+/// one there is newer (it updated itself, and this is the file once downloaded, opened again).
+fn install_copy() -> Option<PathBuf> {
+    let me = std::env::current_exe().ok()?;
     let dir = programs();
     let target = dir.join("liquify.exe");
     // The one an update moved aside (see put_update), no longer running.
     let _ = std::fs::remove_file(dir.join("liquify.exe.old"));
     if me == target {
-        return target;
+        return Some(target);
+    }
+    if target.exists() && installed_version().is_some_and(|v| super::update::newer(&v, env!("CARGO_PKG_VERSION"))) {
+        log::info!("the installed Liquify is newer: it stays as it is");
+        return None;
     }
     let same = |a: &Path, b: &Path| a.metadata().ok().map(|m| m.len()) == b.metadata().ok().map(|m| m.len()) && std::fs::read(a).ok() == std::fs::read(b).ok();
     if !(target.exists() && same(&me, &target)) {
@@ -148,15 +163,12 @@ fn install_copy() -> PathBuf {
             log::info!("Liquify's copy in Programs stays as it is ({e})");
         }
     }
-    if target.exists() { target } else { me }
+    Some(if target.exists() { target } else { me })
 }
 
 /// Everything at the top of this file. On a thread of its own, at start.
 pub fn setup() {
-    let exe = install_copy();
-    if exe.as_os_str().is_empty() {
-        return;
-    }
+    let Some(exe) = install_copy() else { return };
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
@@ -190,7 +202,7 @@ pub fn setup() {
     let dir = exe.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
     set(UNINSTALL, "DisplayName", "Liquify Frozen");
     set(UNINSTALL, "DisplayVersion", env!("CARGO_PKG_VERSION"));
-    set(UNINSTALL, "Publisher", "Abbas-AG");
+    set(UNINSTALL, "Publisher", "Liquify contributors");
     set(UNINSTALL, "DisplayIcon", &icon);
     set(UNINSTALL, "InstallLocation", &dir);
     set(UNINSTALL, "UninstallString", &format!("\"{exe_s}\" --uninstall"));
@@ -200,12 +212,16 @@ pub fn setup() {
     }
     let kb = exe.metadata().map(|m| (m.len() / 1024) as u32).unwrap_or(0);
     put(UNINSTALL, "EstimatedSize", REG_DWORD.0, &kb.to_le_bytes());
-    // The Start menu's shortcut always; the desktop's once (one deleted stays deleted).
+    // The Start menu's shortcut always; the desktop's once (one deleted stays deleted). As they
+    // are when nothing is new: told of a change, Explorer reads every icon again.
+    let mut changed = CHANGED.load(Relaxed);
     let marker = crate::core::config::data_dir().join("desktop-shortcut");
     for (place, always) in [(folder(&FOLDERID_Programs), true), (folder(&FOLDERID_Desktop), false)] {
         let Some(place) = place else { continue };
         let lnk = place.join("Liquify.lnk");
-        if always || !marker.exists() || lnk.exists() {
+        let write = if lnk.exists() { changed } else { always || !marker.exists() };
+        if write {
+            changed = true;
             if let Err(e) = unsafe { shortcut(&lnk, &exe) } {
                 log::warn!("shortcut {}: {e}", lnk.display());
             } else if !always {
@@ -213,15 +229,18 @@ pub fn setup() {
             }
         }
     }
-    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    log::info!("Windows: Liquify is set up from {exe_s}");
+    if changed {
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+        log::info!("Windows: Liquify is set up from {exe_s}");
+    }
 }
 
 /// `liquify.exe --uninstall` (Settings → Apps → Uninstall): everything [`setup`] made goes;
 /// the music library, settings and sign-ins stay (for a reinstall), in the folders named.
 pub fn uninstall() {
-    super::instance::control("quit");
-    std::thread::sleep(std::time::Duration::from_millis(800));
+    if super::instance::control("quit") {
+        super::instance::gone();
+    }
     for ext in TYPES {
         remove(&VERB.replace("{ext}", ext));
     }
@@ -232,17 +251,24 @@ pub fn uninstall() {
         let _ = std::fs::remove_file(place.join("Liquify.lnk"));
     }
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
-    // The program itself goes once this one has ended (a running program can't be deleted).
+    // What's kept for speed only (covers, answers already given), and the note that the desktop
+    // had its shortcut.
+    let _ = std::fs::remove_file(crate::core::config::data_dir().join("desktop-shortcut"));
+    let _ = std::fs::remove_dir_all(crate::core::config::cache_dir());
+    let kept = crate::core::config::data_dir();
+    let text = HSTRING::from(format!("Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too).", kept.display()));
+    unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    // The program itself last: a running one can't be deleted, so Windows' own command line
+    // does it when this one has ended (at once, or in the next half minute).
     let dir = programs();
     if dir.exists() {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/c", "ping", "127.0.0.1", "-n", "3", ">", "nul", "&", "rmdir", "/s", "/q"])
-            .arg(&dir)
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .spawn();
+        let _ = std::process::Command::new("cmd").raw_arg(remove_folder(&dir)).current_dir(std::env::temp_dir()).creation_flags(0x0800_0000 /* CREATE_NO_WINDOW */).spawn();
     }
-    let kept = crate::core::config::data_dir();
-    let text = HSTRING::from(format!("Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too).", kept.display()));
-    unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION) };
+}
+
+/// cmd's arguments to remove `dir` as soon as nothing uses it.
+fn remove_folder(dir: &Path) -> String {
+    let d = dir.display();
+    format!("/c \"for /l %i in (1,1,30) do @(rmdir /s /q \"{d}\" 2>nul & if not exist \"{d}\" (exit) else (ping -n 2 127.0.0.1 >nul))\"")
 }

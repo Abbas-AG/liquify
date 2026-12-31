@@ -36,6 +36,8 @@ pub mod update;
 #[cfg(not(target_os = "android"))]
 pub mod window_glass;
 #[cfg(windows)]
+pub mod windows_frame;
+#[cfg(windows)]
 pub mod windows_install;
 #[cfg(windows)]
 pub mod windows_notify;

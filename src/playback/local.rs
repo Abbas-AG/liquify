@@ -56,6 +56,8 @@ pub enum LocalEvent {
     /// A YouTube Music song stopped at this position, well before its end: its download was
     /// cut off (the network went away).
     Cut(u64),
+    /// There's no sound output, for some seconds now: the song starts once there is one.
+    NoOutput,
     Error(String),
 }
 
@@ -506,6 +508,9 @@ impl Engine {
             && self.revived < REVIVE_TRIES
         {
             log::warn!("no sound output: {e}; “{}” starts when there is one", path.file_name().unwrap_or_default().to_string_lossy());
+            if self.revived == 2 {
+                self.emit(LocalEvent::NoOutput);
+            }
             self.unannounced = announce;
             self.playing = true;
             self.moved = (start_ms, Instant::now());
@@ -519,7 +524,7 @@ impl Engine {
             self.playing = false;
             self.current = None;
             self.state.lock().playing = false;
-            self.emit(LocalEvent::Error(e));
+            self.emit(LocalEvent::Error(if no_output { "There's no working sound output. Connect speakers or headphones, then press play".into() } else { e }));
             self.emit(LocalEvent::Playing(false));
         }
     }

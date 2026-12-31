@@ -15,6 +15,8 @@
 use crate::core::browsers::{Browser, Cookie, Reader};
 use crate::core::scaccount;
 use anyhow::{Result, anyhow};
+#[cfg(not(target_os = "android"))]
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Service {
@@ -229,7 +231,18 @@ async fn in_browser(service: Service) -> Result<String> {
 /// shows a page under `done` and has the cookies `need` for it: all of them there.
 #[cfg(not(target_os = "android"))]
 async fn in_browser_at(browser: &std::path::Path, start: &str, done: &str, need: &[&str], extra: &[&str]) -> Result<String> {
-    let profile = crate::core::config::cache_dir().join(format!("sign-in-{}", std::process::id()));
+    // One for each window: YouTube Music's and SoundCloud's may be open at once.
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let cache = crate::core::config::cache_dir();
+    let mine = format!("sign-in-{}-", std::process::id());
+    // (Left by a Liquify that was quit before the sign-in was done.)
+    for e in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        if name.starts_with("sign-in-") && !name.starts_with(&mine) {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let profile = cache.join(format!("{mine}{}", COUNT.fetch_add(1, Relaxed)));
     let _ = std::fs::remove_dir_all(&profile);
     std::fs::create_dir_all(&profile)?;
     #[cfg(unix)]
@@ -246,12 +259,14 @@ async fn in_browser_at(browser: &std::path::Path, start: &str, done: &str, need:
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .spawn()?;
+    let ended = AtomicBool::new(false);
     let r = tokio::select! {
-        r = session_in(&profile, done, need) => r,
+        r = session_in(&profile, done, need, &ended) => r,
         // (Some start their window in another process and end: closed is when it doesn't
         // answer either, see `session_in`. None came up at all:)
         _ = async {
             let _ = child.wait().await;
+            ended.store(true, Relaxed);
             tokio::time::sleep(std::time::Duration::from_secs(10)).await;
             if profile.join("DevToolsActivePort").exists() {
                 std::future::pending::<()>().await;
@@ -271,9 +286,10 @@ async fn in_browser_at(browser: &std::path::Path, start: &str, done: &str, need:
 }
 
 #[cfg(not(target_os = "android"))]
-async fn session_in(profile: &std::path::Path, done: &str, need: &[&str]) -> Result<String> {
+async fn session_in(profile: &std::path::Path, done: &str, need: &[&str], ended: &AtomicBool) -> Result<String> {
     use serde_json::Value;
-    let http = reqwest::Client::new();
+    // (A proxy can't reach a port of this computer's: the window counted as closed.)
+    let http = reqwest::Client::builder().no_proxy().build()?;
     let mut gone = 0;
     loop {
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -282,13 +298,17 @@ async fn session_in(profile: &std::path::Path, done: &str, need: &[&str]) -> Res
         let mut lines = port.lines();
         let (Some(port), Some(path)) = (lines.next(), lines.next()) else { continue };
         // Only looked at from outside until the person is through: which pages are open.
-        let Ok(r) = http.get(format!("http://127.0.0.1:{port}/json/list")).timeout(std::time::Duration::from_secs(3)).send().await else {
-            // The window was closed: nobody answers at its port anymore (asked for 3 s).
-            gone += 1;
-            if gone > 6 {
-                return Err(anyhow!(CLOSED));
+        let r = match http.get(format!("http://127.0.0.1:{port}/json/list")).timeout(std::time::Duration::from_secs(3)).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                // The window was closed: nobody answers at its port anymore. (Windows takes 2 s to
+                // say so: asked again only while the browser itself still runs, or is just slow.)
+                gone += 1;
+                if gone > 6 || (ended.load(Relaxed) && !e.is_timeout()) {
+                    return Err(anyhow!(CLOSED));
+                }
+                continue;
             }
-            continue;
         };
         gone = 0;
         let Ok(pages) = r.json::<Value>().await else { continue };
@@ -417,5 +437,13 @@ mod tests {
             got.sort();
             assert_eq!(got, ["LOGIN_INFO=x:y", "SAPISID=abc"]);
         }
+        // Closed before that: known within a moment.
+        let closed = dir.path().join("closed");
+        std::fs::write(&closed, format!("#!/bin/sh\nexec timeout 4 {browser} \"$@\"\n")).unwrap();
+        std::fs::set_permissions(&closed, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        let from = std::time::Instant::now();
+        let got = in_browser_at(&closed, &format!("{at}/start"), &format!("{at}/never/"), &["SAPISID"], &["--headless=new"]).await;
+        assert_eq!(got.unwrap_err().to_string(), CLOSED);
+        assert!(from.elapsed().as_secs() < 8, "{:?}", from.elapsed());
     }
 }

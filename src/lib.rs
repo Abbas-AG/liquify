@@ -89,6 +89,13 @@ pub fn http_client_builder() -> reqwest::ClientBuilder {
         Some(c) => b.tls_backend_preconfigured(c),
         None => b,
     };
+    // Windows' own proxy setting, looked up for each new connection: VPN programs switch it on
+    // and off. (Spotify's own connection, librespot's, doesn't go through it.)
+    #[cfg(windows)]
+    let b = b.proxy(reqwest::Proxy::custom(|url| {
+        let to = url.as_str().parse().ok()?;
+        Some(hyper_util::client::proxy::matcher::Matcher::from_system().intercept(&to)?.uri().to_string())
+    }));
     b
 }
 
@@ -324,6 +331,18 @@ fn fonts_for_windows() {
 /// The desktop app: everything `main` used to do.
 #[cfg(not(target_os = "android"))]
 pub fn run_desktop() -> anyhow::Result<()> {
+    let r = start_desktop();
+    // (Windows shows nobody what a program without a console returns.)
+    #[cfg(windows)]
+    if let Err(e) = &r {
+        log::error!("{e:#}");
+        system::windows_shell::say_why(e);
+    }
+    r
+}
+
+#[cfg(not(target_os = "android"))]
+fn start_desktop() -> anyhow::Result<()> {
     let started = std::time::Instant::now();
     // Two malloc arenas, before any thread exists: the UI thread keeps the
     // main one and every worker shares the second. glibc's default (8 per
@@ -385,6 +404,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
         let _ = std::fs::create_dir_all(core::config::data_dir());
         system::logbuf::also_to_file(&core::config::data_dir().join("liquify.log"));
         log::info!("Liquify {} on {}", env!("CARGO_PKG_VERSION"), system::windows_shell::version());
+        std::panic::set_hook(Box::new(|i| log::error!("{i}")));
     }
 
     #[cfg(windows)]
@@ -405,7 +425,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
     log::debug!("startup: runtime at {} ms", started.elapsed().as_millis());
 
     let settings = config::load_settings_at_start();
-    let library = Arc::new(Mutex::new(Library::open(&config::data_dir().join("library.sqlite3"))?));
+    let library = Arc::new(Mutex::new(anyhow::Context::with_context(Library::open(&config::data_dir().join("library.sqlite3")), || format!("Liquify can't use its folder, {}", config::data_dir().display()))?));
     let spotify = Arc::new(Spotify::new());
     let art = Arc::new(ArtCache::new(spotify.http().clone(), config::cache_dir().join("art")));
     {
@@ -460,7 +480,14 @@ pub fn run_desktop() -> anyhow::Result<()> {
     log::debug!("startup: backend at {} ms", started.elapsed().as_millis());
     let window = ui::build(svc, np_rx.clone(), notices)?;
     // (Asked for here too: the interface's own preferred size overrules the hook's.)
+    #[cfg(not(windows))]
     window.window().set_size(slint::LogicalSize::new(w as f32, h as f32));
+    #[cfg(windows)]
+    {
+        let ((w, h), (x, y)) = system::windows_frame::first_place(w as f32, h as f32);
+        window.window().set_position(slint::PhysicalPosition::new(x, y));
+        window.window().set_size(slint::LogicalSize::new(w, h));
+    }
     log::debug!("startup: ui built at {} ms", started.elapsed().as_millis());
 
     // ---- desktop integration
@@ -527,7 +554,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
         let mut display_known = false;
         // LIQUIFY_FRAME_STATS=gpu: each frame also waits for the GPU
         // (glFinish), so its cost includes GPU time (pacing then suffers:
-        // use =1 to measure frame rates). The GL renderer is logged once.
+        // use =1 to measure frame rates).
         let wait_for_gpu = std::env::var("LIQUIFY_FRAME_STATS").is_ok_and(|v| v == "gpu");
         let mut gl_finish: Option<unsafe extern "C" fn()> = None;
         let mut gl_logged = false;
@@ -540,10 +567,7 @@ pub fn run_desktop() -> anyhow::Result<()> {
                 let sz = w.window().size();
                 r.after_rendering(api, sz.width, sz.height);
             }
-            if stats.is_some()
-                && !gl_logged
-                && let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api
-            {
+            if !gl_logged && let slint::GraphicsAPI::NativeOpenGL { get_proc_address } = api {
                 gl_logged = true;
                 let finish = get_proc_address(c"glFinish");
                 let get_string = get_proc_address(c"glGetString");
@@ -552,9 +576,16 @@ pub fn run_desktop() -> anyhow::Result<()> {
                 }
                 if !get_string.is_null() {
                     let get_string: unsafe extern "C" fn(u32) -> *const std::ffi::c_char = unsafe { std::mem::transmute(get_string) };
-                    let renderer = unsafe { get_string(0x1F01) };
-                    if !renderer.is_null() {
-                        log::info!("GL renderer: {}", unsafe { std::ffi::CStr::from_ptr(renderer) }.to_string_lossy());
+                    let of = |name: u32| {
+                        let s = unsafe { get_string(name) };
+                        if s.is_null() { String::new() } else { unsafe { std::ffi::CStr::from_ptr(s) }.to_string_lossy().into_owned() }
+                    };
+                    let (vendor, renderer, version) = (of(0x1F00), of(0x1F01), of(0x1F02));
+                    log::info!("OpenGL: {vendor}, {renderer}, {version}");
+                    #[cfg(windows)]
+                    if let Some(w) = weak_rec.upgrade() {
+                        use slint::winit_030::WinitWindowAccessor;
+                        w.window().with_winit_window(|w| system::windows_frame::install(w, &vendor, &version));
                     }
                 }
             }

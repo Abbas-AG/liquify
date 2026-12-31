@@ -3471,6 +3471,7 @@ dependencies = [
  "env_logger",
  "flate2",
  "futures-util",
+ "hyper-util",
  "i-slint-backend-android-activity",
  "i-slint-backend-testing",
  "i-slint-core",

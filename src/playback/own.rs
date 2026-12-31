@@ -369,6 +369,7 @@ impl Player {
                 match &e {
                     LocalEvent::Started { path, gapless: false, .. } if inner.queue.current().is_none_or(|t| plays_from(t, path)) => inner.loading = false,
                     LocalEvent::Error(_) => inner.loading = false,
+                    LocalEvent::NoOutput => {}
                     _ => return,
                 }
             }
@@ -459,6 +460,11 @@ impl Player {
                         return self.skip_unplayable(&t, "stops before its end");
                     }
                     return self.load_own_from(&t, ms.max(1));
+                }
+                LocalEvent::NoOutput => {
+                    let title = inner.np.title.clone();
+                    drop(g);
+                    return self.notice(Notice::Info(format!("There's no working sound output. “{title}” starts once there is one")));
                 }
                 LocalEvent::Error(msg) => {
                     // A file that can't be read (not the audio device): a YouTube Music
