@@ -2,8 +2,8 @@
 <!-- Liquify for Android (branch `android`, docs/ANDROID.md). Built by android/build-apk.sh. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.abbas_ag.liquify"
-    android:versionCode="32"
-    android:versionName="0.10.1-beta">
+    android:versionCode="33"
+    android:versionName="0.11.0-beta">
 
     <!-- Spotify, artwork, lyrics, update checks -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -108,6 +108,13 @@
         <activity
             android:name=".PickActivity"
             android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Opens Liquify anew after it has quit (another language, a restored backup) -->
+        <activity
+            android:name=".AgainActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:process=":again"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- Awake while the browser is in front for a sign-in: it answers to Liquify -->
         <service

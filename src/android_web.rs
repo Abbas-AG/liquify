@@ -272,6 +272,18 @@ pub async fn pick_file() -> Result<Option<String>> {
     }
 }
 
+/// Liquify starts anew once this one has quit.
+pub fn start_again() {
+    let r = with_env(|env, activity| {
+        let class = app_class(env, activity, "AgainActivity")?;
+        env.call_static_method(&class, "start", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        log::warn!("starting again: {e:#}");
+    }
+}
+
 /// The home screen widget's song and button.
 pub fn widget(title: &str, artist: &str, art: &str, playing: bool, active: bool) {
     let r = with_env(|env, activity| {

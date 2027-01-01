@@ -153,16 +153,20 @@ fn belongs(host: &str, domain: &str) -> bool {
 }
 
 /// A private copy of a store, gone when it's dropped. (The browser holds the original.)
-struct Copy(PathBuf);
+pub(super) struct Copy(PathBuf);
 
 impl Copy {
-    fn of(store: &Path, into: &Path) -> Result<Self> {
+    pub(super) fn file(&self) -> PathBuf {
+        self.0.join("c")
+    }
+
+    pub(super) fn of(store: &Path, into: &Path) -> Result<Self> {
         let _ = std::fs::remove_dir_all(into); // (left by a Liquify that was killed)
         std::fs::create_dir_all(into)?;
         let me = Self(into.to_path_buf());
         #[cfg(unix)]
         std::fs::set_permissions(into, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-        std::fs::copy(store, me.0.join("c"))?;
+        std::fs::copy(store, me.file())?;
         for end in ["-wal", "-journal"] {
             let beside = beside(store, end);
             if beside.is_file() {
@@ -176,7 +180,7 @@ impl Copy {
 impl Drop for Copy {
     fn drop(&mut self) {
         if let Err(e) = std::fs::remove_dir_all(&self.0) {
-            log::warn!("a copy of the browser's cookies couldn't be removed: {e}");
+            log::warn!("a private copy couldn't be removed: {e}");
         }
     }
 }
@@ -339,7 +343,7 @@ impl Reader {
             let from = store.clone();
             let got = tokio::task::spawn_blocking(move || {
                 let copy = Copy::of(&from, &scratch)?;
-                rows(&copy.0.join("c"), firefox, domain)
+                rows(&copy.file(), firefox, domain)
             })
             .await?;
             match got {

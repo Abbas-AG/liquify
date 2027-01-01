@@ -86,6 +86,14 @@ Chrome's DevTools. Never publish one.
   hands it to `PairActivity`, where a link from the phone's own camera app arrives too.
 - **Spotify's player** is its web player in an Android WebView (Widevine), driven by the same
   bridge as the desktop's (`src/android_web.rs`, `WebPlayerHost`, `player/bridge.js`).
+- **The home screen widget** (`MusicWidget.java`) is drawn by Android from `res/layout/widget_*.xml`;
+  Liquify tells it the song, and its buttons go to the media session.
+- **Android Auto** (`CarService.java`): the lists are written to `car.json` while Liquify runs
+  (`src/ui/car.rs`), so the car can show them before it does. Playing needs Liquify running: after
+  a restart of the phone it has to be opened once, and the car says so. An APK that isn't from
+  Google Play shows in the car only with *Unknown sources* on in Android Auto's developer settings.
+- **Choosing a file** (a backup, a playlist) goes through `PickActivity.java`, which copies it in.
+- **Starting anew** (another language): `AgainActivity.java`, in a process of its own.
 - **YouTube Music and local files** play on Liquify's own engine through AAudio.
 
 ## Not there yet

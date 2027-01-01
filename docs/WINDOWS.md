@@ -30,6 +30,9 @@ the caches, and keeps the library, settings and sign-ins in `%APPDATA%\liquify`.
 it up to date: a newer liquify.exe replaces the copy, an older one (the file once downloaded,
 opened again after an update) leaves it alone.
 
+`liquify.exe --install` does only that and ends, without a window, and `--uninstall --quiet` asks
+nothing: both are for winget.
+
 **Portable:** with a file named `liquify.portable` beside liquify.exe (or `LIQUIFY_NO_INSTALL=1`),
 none of that happens: no copy, shortcuts, registry entries or updates of its own. The release's
 `liquify-windows-x86_64.zip` is that, for package managers. Song notifications need the app ID the

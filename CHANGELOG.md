@@ -19,6 +19,11 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 - **Just "Liquify".** "Frozen" is now only the name of the winter look, which is off until you turn it on in Settings.
 
+**Steadier**
+
+- **Logging out or a crash of the desktop no longer costs you your place.** Liquify saves the song, the queue and the time you listened before it goes.
+- **"Restart" restarts** on Android and in a copy built from source. It only closed Liquify there.
+
 ## Frozen 0.10.1 (beta)
 
 - **Lyrics in your language.** The globe in the lyrics panel translates them into one of 31 languages, each line right under its own, also in songs that mix languages. It stays on for the next songs. Asked for by Devusiks (issue 4).

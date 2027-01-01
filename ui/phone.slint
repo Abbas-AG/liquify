@@ -110,13 +110,15 @@ component Dock inherits Rectangle {
                 tapped => { State.haptic(0); State.np-expanded = true; }
             }
         }
-        keys := HorizontalLayout {
+        keys := Ltr {
             x: parent.width - self.width - 6px;
             y: 0;
-            width: self.preferred-width;
+            width: both.preferred-width;
             height: 60px;
-            PlayKey { width: 48px; }
-            StepKey { width: 44px; accessible-label: @tr("Next"); icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+            both := HorizontalLayout {
+                PlayKey { width: 48px; }
+                StepKey { width: 44px; accessible-label: @tr("Next"); icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+            }
         }
         // How far the song is: the line between it and the places.
         Ltr {

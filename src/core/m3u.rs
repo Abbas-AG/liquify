@@ -55,7 +55,9 @@ pub fn export(lib: &Mutex<Library>, id: i64, dir: &Path) -> Result<PathBuf> {
             Ok(old) if old == text.as_bytes() => return Ok(file),
             Ok(_) => continue,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => continue,
+            Err(_) if file.exists() => continue,
+            // (A folder that can't be looked into: every number fails, it tried them forever.)
+            Err(e) => return Err(e).with_context(|| format!("write {}", file.display())),
         }
         std::fs::write(&file, &text).inspect_err(|_| drop(std::fs::remove_file(&file))).with_context(|| format!("write {}", file.display()))?;
         return Ok(file);
@@ -250,6 +252,14 @@ mod tests {
         std::fs::write(&file, "mine").unwrap();
         assert_eq!(export(&lib, id, &out).unwrap(), out.join("Road_ trip (2).m3u8"));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "mine");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let closed = dir.path().join("closed");
+            std::fs::create_dir(&closed).unwrap();
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o600)).unwrap();
+            assert!(export(&lib, id, &closed).is_err(), "and it doesn't look for a name forever");
+        }
         let r = import(&lib, &out.join("Road_ trip (2).m3u8")).unwrap();
         assert_eq!((r.name.as_str(), r.songs, r.missing), ("Road: trip", 4, 0));
         let l = lib.lock();

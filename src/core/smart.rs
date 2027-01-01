@@ -22,6 +22,8 @@ struct Song {
     last: i64,
 }
 
+// shortcut: reads the whole history, 0.3 s at its limit of 200,000 plays; keep a table of counts
+// if that's ever felt.
 /// Every song of the history, and how often it was heard (not skipped) since `since`.
 fn heard(l: &Library, since: i64) -> Result<Vec<Song>> {
     let mut st = l.conn.prepare(

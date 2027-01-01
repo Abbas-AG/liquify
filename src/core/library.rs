@@ -216,7 +216,9 @@ pub fn sanitize(s: &str) -> String {
         .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0') || c.is_control() { '_' } else { c })
         .collect();
     let t = cleaned.trim().trim_matches('.').trim();
-    let t: String = t.chars().take(120).collect();
+    // (A name on a disk holds 255 bytes, its number and ending too: 120 Japanese letters are 360.)
+    let mut room = 230;
+    let t: String = t.chars().take(120).take_while(|c| room >= c.len_utf8() && { room -= c.len_utf8(); true }).collect();
     if t.is_empty() { "Unknown".into() } else { t }
 }
 
@@ -292,6 +294,15 @@ impl Library {
         let Ok(old) = Connection::open(path) else { return Ok(saved) };
         // (No other connection: its index of the newest changes needs no file of its own then.)
         let _ = old.execute_batch("PRAGMA locking_mode=EXCLUSIVE");
+        // (A file that can't be written can't be locked, and so not read, either: a copy can.)
+        #[cfg(not(target_os = "android"))]
+        let (_copy, old) = if old.query_row("SELECT COUNT(*) FROM sqlite_master", [], |_| Ok(())).is_ok() {
+            (None, old)
+        } else {
+            let copy = super::browsers::Copy::of(path, &std::env::temp_dir().join(format!("liquify-library-{}", std::process::id()))).ok();
+            let Some(there) = copy.as_ref().and_then(|c| Connection::open(c.file()).ok()) else { return Ok(saved) };
+            (copy, there)
+        };
         let tx = self.conn.unchecked_transaction()?;
         for table in ["tracks", "playlists", "playlist_tracks", "playlist_songs", "saved_tracks", "account_likes", "like_queue", "like_twins", "history", "kv", "loudness", "lyrics_cache"] {
             // From both ends, up to the damage.
@@ -463,14 +474,21 @@ impl Library {
     /// A playlist's songs in order: files as the library has them now, and the songs of
     /// YouTube Music, SoundCloud and Spotify as they were when they came in.
     pub fn playlist(&self, id: i64) -> Result<Vec<Track>> {
-        if id < 0 {
-            return super::smart::songs(self, id);
-        }
-        let mut st = self.conn.prepare("SELECT t.*, pt.pos FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=?1")?;
-        let files = st.query_map([id], |r| Ok((r.get("pos")?, row_to_track(r)?.to_track())))?;
-        let mut st = self.conn.prepare("SELECT json, pos FROM playlist_songs WHERE playlist_id=?1")?;
+        if id < 0 { super::smart::songs(self, id) } else { self.playlist_songs(id, -1) }
+    }
+
+    /// A playlist's first song, whose cover stands for it.
+    pub fn playlist_first(&self, id: i64) -> Result<Option<Track>> {
+        Ok(self.playlist_songs(id, 1)?.into_iter().next())
+    }
+
+    /// At least the first `most` songs (-1: all).
+    fn playlist_songs(&self, id: i64, most: i64) -> Result<Vec<Track>> {
+        let mut st = self.conn.prepare("SELECT t.*, pt.pos FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=?1 ORDER BY pt.pos LIMIT ?2")?;
+        let files = st.query_map([id, most], |r| Ok((r.get("pos")?, row_to_track(r)?.to_track())))?;
+        let mut st = self.conn.prepare("SELECT json, pos FROM playlist_songs WHERE playlist_id=?1 ORDER BY pos LIMIT ?2")?;
         // (One that can't be read keeps its line: songs are removed by their place.)
-        let songs = st.query_map([id], |r| Ok((r.get(1)?, serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default())))?;
+        let songs = st.query_map([id, most], |r| Ok((r.get(1)?, serde_json::from_str(&r.get::<_, String>(0)?).unwrap_or_default())))?;
         let mut all = files.chain(songs).collect::<rusqlite::Result<Vec<(i64, Track)>>>()?;
         all.sort_by_key(|(pos, _)| *pos);
         Ok(all.into_iter().map(|(_, t)| t).collect())
@@ -1137,6 +1155,20 @@ mod tests {
         let other = dir.path().join("dir.sqlite3");
         std::fs::create_dir(&other).unwrap();
         assert!(Library::open(&other).unwrap().unsaved && other.is_dir() && aside() == 2);
+        // A library that may only be read (Liquify was started with sudo once) shows what it has.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let may = |p: &Path, mode| std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+            let theirs = dir.path().join("theirs");
+            let file = theirs.join("library.sqlite3");
+            Library::open(&file).unwrap().create_playlist("Mine").unwrap();
+            may(&file, 0o444);
+            may(&theirs, 0o555);
+            let l = Library::open(&file).unwrap();
+            may(&theirs, 0o755);
+            assert_eq!((l.unsaved, l.playlists().unwrap().len()), (true, 1));
+        }
     }
 
     #[test]
@@ -1262,6 +1294,7 @@ mod tests {
         assert_eq!(sanitize("AC/DC: Live?"), "AC_DC_ Live_");
         assert_eq!(sanitize("  ..  "), "Unknown");
         assert_eq!(sanitize("../../etc"), "_.._etc");
+        assert_eq!((sanitize(&"a".repeat(300)).len(), sanitize(&"音".repeat(300)).len()), (120, 228));
     }
 
     #[test]
@@ -1297,6 +1330,7 @@ mod tests {
         assert_eq!(names(), ["two", "two", "three", "one", "three"]);
         assert_eq!(l.playlists().unwrap()[0].track_count, 5);
         assert_eq!(l.playlist(p).unwrap()[2], Track { position: None, ..song("three") });
+        assert_eq!(l.playlist_first(p).unwrap().unwrap().title, "two");
         assert!(l.playlist_add_song(p, &Track { path: "/not/here.mp3".into(), ..Default::default() }).is_err());
         l.playlist_remove_at(p, 2).unwrap();
         l.playlist_remove_at(p, 9).unwrap();

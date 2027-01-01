@@ -77,7 +77,7 @@ The few misses are frames that build a new screen, such as Home's artwork or Now
 
 **Earlier measurements (3.0, before the glass).** These numbers aren't an internal counter. They were cross-checked from the compositor's side: Weston's protocol log records every frame callback it sends after a repaint that presented Liquify's new buffer. Navigation animations were **presented** at 139–142 fps at 144 Hz and 263–270 fps at 280 Hz. The median and 95th-percentile intervals were one refresh at both rates. Building and submitting a frame takes about **1.0 ms** of CPU (95th percentile 1.2–2.5 ms), well inside even the 3.57 ms budget at 280 Hz. The first ~0.8 s after launch is slower, because textures, glyphs and shadows are created as Home fills in. Track changes occasionally miss a refresh while the new artwork's textures are uploaded.
 
-**Why 3.0 holds high refresh rates.** Profiling (`perf`) showed most of the frame time going into creating GPU framebuffers, not drawing. In femtovg, Slint's renderer, the blur and layer textures behind backdrop blur were deleted after every frame. They were recreated on the next frame, and NVIDIA's driver busy-waits while setting up each framebuffer. Liquify ships a patched femtovg (`vendor/femtovg`, see [LIQUIFY-PATCH.md](vendor/femtovg/LIQUIFY-PATCH.md)) that keeps recently used textures pooled across frames. The UI also follows rules that keep Slint's texture caches valid during animations:
+**Why 3.0 holds high refresh rates.** Profiling (`perf`) showed most of the frame time going into creating GPU framebuffers, not drawing. In femtovg, Slint's renderer, the blur and layer textures behind backdrop blur were deleted after every frame. They were recreated on the next frame, and NVIDIA's driver busy-waits while setting up each framebuffer. Liquify ships a patched femtovg (`vendor/femtovg`, see [LIQUIFY-PATCH.md](../vendor/femtovg/LIQUIFY-PATCH.md)) that keeps recently used textures pooled across frames. The UI also follows rules that keep Slint's texture caches valid during animations:
 
 - Shadows never animate their size, blur or colour. A hover cross-fades to a second, fixed shadow.
 - Icons switch colour instantly and fade only their alpha. An animated tint re-colours the icon into a new texture on every frame.
@@ -124,7 +124,7 @@ What `core/ytaccount.rs` keeps in `youtube-account.json` (mode 0600) is three co
 
 ## Spotify Free playback
 
-**Why a built-in engine.** Spotify serves Free-account audio only to its own players. Every outside route needs Premium (librespot, the Web Playback SDK, the Web API's player endpoints, Spotify Soloist). The alternatives mean defeating Spotify's DRM (PlayPlay, Widevine outside a browser) or playing Free audio without Spotify's ads. Liquify does none of those. The full investigation, with sources, is in [docs/RESEARCH.md](docs/RESEARCH.md) and [docs/SPOTIFY.md](docs/SPOTIFY.md). The legitimate route is Spotify's own web player, which plays Free accounts with ads. Liquify runs it as its playback engine for Free accounts.
+**Why a built-in engine.** Spotify serves Free-account audio only to its own players. Every outside route needs Premium (librespot, the Web Playback SDK, the Web API's player endpoints, Spotify Soloist). The alternatives mean defeating Spotify's DRM (PlayPlay, Widevine outside a browser) or playing Free audio without Spotify's ads. Liquify does none of those. The full investigation, with sources, is in [docs/RESEARCH.md](RESEARCH.md) and [docs/SPOTIFY.md](SPOTIFY.md). The legitimate route is Spotify's own web player, which plays Free accounts with ads. Liquify runs it as its playback engine for Free accounts.
 
 **How it works**
 - `liquify-player` (`player/`, about 300 lines of C++) hosts Spotify's web player in Qt WebEngine. It uses Google's Widevine module, downloaded and checked the way Firefox does it. It runs on Qt's **offscreen** platform, so no window ever appears on your desktop.
@@ -246,6 +246,33 @@ Since 6.0.1 (measured on an isolated profile, then live): no GPU in the engine (
   bundled one has only the cuts Liquify draws with (13.2 → 2.9 MB).
 - The phone's own shell, its glass and its graphics: [ANDROID.md](ANDROID.md).
 
+## Languages, radio, backups, lists of their own (0.11)
+
+- **Languages** (`src/core/lang.rs`, `lang/*.po`): English stays in the code. The interface's texts
+  are marked `@tr` and looked up through a hook in the vendored Slint; what the Rust side says is
+  turned where it's shown (`ts()` in `src/ui/mod.rs`), and a text with names in it is recognised by
+  what stands around them. `dev/lang.py` collects the texts. Written from the right, every item sits
+  mirrored in its parent (`vendor/i-slint-core/mirror.rs`), so the `.slint` files know nothing of it;
+  `Ltr` keeps the direction of a player's buttons and time line.
+  [How to add one](TRANSLATING.md).
+- **Radio** (`src/core/radio.rs`): stations come from the open Radio Browser directory. A station
+  plays through Liquify's own engine as a song without an end: what comes goes into half a megabyte
+  of memory, the names in between it are taken out (ICY), and nothing is written to the disk. Paused,
+  its connection closes. Gone quiet, it's tuned in again 6 times within about a minute. HLS stations
+  (a tenth of the popular ones) are left out.
+- **Backup** (`src/core/backup.rs`): one JSON file. Restoring adds in one transaction and is safe to
+  do twice; files are found again by their path, or by title, artist and length. Settings about this
+  one device stay out of it, and sign-ins always.
+- **Smart playlists** (`src/core/smart.rs`) are queries on the history and the library, made when
+  they're opened, with IDs below zero.
+- **ListenBrainz** (`src/core/listens.rs`) is fed from the history, which knows how long each song was
+  heard, so plays without a connection follow later and none is sent twice. A file's path never goes.
+- **Mini players** (`ui/mini-layouts.slint`): one table of layouts, each with its size; Settings draws
+  its pictures of them with the same components. They keep their window's buttons off the player's
+  (test: `every_mini_player_layout_keeps_its_buttons_inside`).
+- **Ending**: a session that ends (SIGTERM) or a desktop that goes away saves the song's place and
+  the time it was heard, as Quit does.
+
 ## Architecture
 
 ```
@@ -304,7 +331,8 @@ python3 player/tests/drive_bridge.py player/build/liquify-player # the engine's 
 Packages:
 
 - **Flatpak** (every distribution): `packaging/flatpak/io.github.Abbas_AG.Riffle.yml`, built with `org.flatpak.Builder` (see the comment at its top).
-- **Arch Linux**: `cd packaging/arch && makepkg -f && sudo pacman -U liquify-*.pkg.tar.zst` after `cargo build --release`.
+- **Arch Linux**: `cd packaging/arch && makepkg -f && sudo pacman -U liquify-*.pkg.tar.zst` after `cargo build --release`. `packaging/arch/repo.sh` makes the list (`liquify.db`) that turns a release on GitHub into a repository for pacman.
+- **winget** (Windows): `packaging/winget.sh` writes the files for a pull request to microsoft/winget-pkgs.
 
 Dependencies for a native build: Rust ≥ 1.88, `fontconfig`, `libxkbcommon`, `wayland`, `libglvnd`, `alsa-lib`, `libpulse`, and the Inter font. The Spotify engine needs Qt ≥ 6.8 with Qt WebEngine. PipeWire (`pw-dump`, `pw-cli`, `pipewire`) for device choice and sound effects.
 

@@ -134,7 +134,8 @@ component Seek inherits GlassSlider {
     changed(v) => { State.seek(v * State.np-duration-ms); }
 }
 
-component Time inherits Text { font-family: Theme.digit-font; color: Theme.digit-ink; font-size: 11px; vertical-alignment: center; }
+// (Over the desktop, where the third ink is too faint.)
+component Time inherits Text { font-family: Theme.digit-font; color: Theme.digit-ink == Theme.text-3 ? Theme.text-2 : Theme.digit-ink; font-size: 11px; vertical-alignment: center; }
 
 component SeekTimes inherits Ltr {
     in property <bool> live: true;
@@ -399,12 +400,14 @@ export component MiniFace inherits Rectangle {
             opacity: parent.shade;
             Title { fg: #ffffff; }
             TickerText { text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: #ffffffc0; font-size: 12.5px; }
-            HorizontalLayout {
-                alignment: center;
-                spacing: 8px;
-                Prev { ground: #ffffff; y: 4px; size: 36px; }
-                Play { size: 44px; }
-                Next { ground: #ffffff; y: 4px; size: 36px; }
+            Ltr {
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    Prev { ground: #ffffff; y: 4px; size: 36px; }
+                    Play { size: 44px; }
+                    Next { ground: #ffffff; y: 4px; size: 36px; }
+                }
             }
         }
     }

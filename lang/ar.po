@@ -806,6 +806,10 @@ msgstr "تكبير"
 msgid "PLAYING FROM"
 msgstr "يعمل من"
 
+#: ui/now-playing.slint ui/pages/common.slint ui/phone-pages.slint ui/state.slint src/ui/nowplaying.rs src/ui/phone.rs
+msgid "Radio"
+msgstr "راديو"
+
 #: ui/now-playing.slint
 msgid "Add to a playlist"
 msgstr "إضافة إلى قائمة تشغيل"
@@ -957,10 +961,6 @@ msgstr "فتح الصفحة مجددًا"
 #: ui/pages/accounts.slint ui/pages/settings.slint ui/phone-pages.slint
 msgid "Scan code"
 msgstr "مسح الرمز"
-
-#: ui/pages/common.slint ui/phone-pages.slint ui/state.slint src/ui/nowplaying.rs src/ui/phone.rs
-msgid "Radio"
-msgstr "راديو"
 
 #: ui/pages/common.slint ui/pages/home.slint ui/pages/library.slint ui/phone-pages.slint
 msgid "You're offline"

@@ -257,7 +257,12 @@ pub fn relaunch() {
         Install::Windows => {
             let _ = std::process::Command::new(super::windows_install::installed_exe()).arg("--after-update").spawn();
         }
-        _ => {}
+        #[cfg(target_os = "android")]
+        _ => crate::android_web::start_again(),
+        #[cfg(not(target_os = "android"))]
+        _ => {
+            let _ = std::env::current_exe().and_then(|me| std::process::Command::new(me).arg("--after-update").spawn());
+        }
     }
 }
 
