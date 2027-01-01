@@ -1091,9 +1091,11 @@ public class SlintAndroidJavaHelper {
         // notification shade's and lock screen's media controls beside the transport.
         int icon = mActivity.getResources().getIdentifier(mLiked ? "ic_heart_fill" : "ic_heart", "drawable",
                 mActivity.getPackageName());
-        if (mCanLike && icon != 0) {
+        int label = mActivity.getResources().getIdentifier(mLiked ? "heart_remove" : "heart_add", "string",
+                mActivity.getPackageName());
+        if (mCanLike && icon != 0 && label != 0) {
             b.addCustomAction(new android.media.session.PlaybackState.CustomAction.Builder(LIKE_ACTION,
-                    mLiked ? "Remove from Liked Songs" : "Add to Liked Songs", icon).build());
+                    mActivity.getString(label), icon).build());
         }
         s.setPlaybackState(b.build());
     }

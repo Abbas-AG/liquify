@@ -59,6 +59,15 @@ impl Account {
         if kept.is_empty() { self.cookie_header() } else { kept.join("; ") }
     }
 
+    /// This same sign-in with the newer key among `cookies`. None: that's another sign-in, or
+    /// nothing in it is new.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn goes_on_with(&self, cookies: &str) -> Option<Self> {
+        let new = Self::from_cookies(cookies).ok()?;
+        let same = new.sapisid().is_some() && ["SAPISID", "__Secure-3PAPISID"].iter().any(|n| self.cookies.get(*n).is_some_and(|v| Some(v.as_str()) == new.sapisid()));
+        (same && new.cookies != self.cookies).then(|| Self { cookies: new.cookies, ..self.clone() })
+    }
+
     pub fn cookie_header(&self) -> String {
         self.cookies.iter().map(|(n, v)| format!("{n}={v}")).collect::<Vec<_>>().join("; ")
     }
@@ -106,5 +115,16 @@ mod tests {
         assert!(!a.renew("SIDCC=2; Path=/") && a.cookie_header().contains("SIDCC=2"), "kept, not worth a write");
         assert!(!a.renew("SAPISID=; Max-Age=0") && !a.renew("SAPISID=EXPIRED") && !a.renew("other=1"));
         assert!(a.cookie_header().contains("SAPISID=abc/def"));
+    }
+
+    #[test]
+    fn only_the_same_sign_in_goes_on_with_a_newer_key() {
+        let of = |id: &str, key: &str| format!("__Secure-3PSID=s; __Secure-3PAPISID={id}; __Secure-3PSIDTS={key}");
+        let mine = Account { name: "Me".into(), ..Account::from_cookies(&of("me", "old")).unwrap() };
+        let on = mine.goes_on_with(&of("me", "new")).unwrap();
+        assert!(on.name == "Me" && on.cookie_header().contains("PSIDTS=new"));
+        assert!(mine.goes_on_with(&of("me", "old")).is_none(), "nothing new");
+        assert!(mine.goes_on_with(&of("someone-else", "new")).is_none());
+        assert!(mine.goes_on_with("PREF=x").is_none());
     }
 }

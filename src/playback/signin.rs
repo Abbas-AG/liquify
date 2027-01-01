@@ -106,6 +106,27 @@ impl Look {
     }
 }
 
+/// YouTube Music's session goes on in the browser it was taken from, and Google changes its key
+/// there every while: Liquify's copy ended after an hour or so. `kept` with the key of now, when
+/// the browser still has that very sign-in.
+#[cfg(not(target_os = "android"))]
+pub async fn renewed(kept: &crate::core::ytaccount::Account) -> Option<crate::core::ytaccount::Account> {
+    // (One reader, which remembers the keyring's answer.)
+    static LOOK: tokio::sync::Mutex<Option<Reader>> = tokio::sync::Mutex::const_new(None);
+    let mut look = LOOK.lock().await;
+    if look.is_none() {
+        let browser = tokio::task::spawn_blocking(Browser::mine).await.ok().flatten()?;
+        *look = Some(Reader::quiet(browser, Service::YouTube.domain()));
+    }
+    renewed_in(look.as_mut()?, kept).await
+}
+
+#[cfg(not(target_os = "android"))]
+async fn renewed_in(reader: &mut Reader, kept: &crate::core::ytaccount::Account) -> Option<crate::core::ytaccount::Account> {
+    let found = reader.look().await.inspect_err(|e| log::info!("{}: {e:#}", reader.browser.name)).ok()?;
+    found.iter().filter_map(|(_, cookies)| Service::YouTube.session(cookies)).find_map(|s| kept.goes_on_with(&s))
+}
+
 /// Spotify's sign-in (its two cookies) in the person's browser, where they signed in a moment
 /// ago: a browser writes that down within half a minute. For Spotify's own player.
 #[cfg(not(target_os = "android"))]
@@ -380,6 +401,27 @@ mod tests {
         assert_eq!(sc(&token(1_700_000_000)), None);
         assert_eq!(sc(&token(4_000_000_000)).unwrap(), format!("oauth_token={}", token(4_000_000_000)));
         assert_eq!(sc(""), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_session_goes_on_with_the_browsers_newer_key() {
+        use crate::core::ytaccount::Account;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".mozilla/firefox/me.default");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.parent().unwrap().join("profiles.ini"), "[Profile0]\nName=me\nIsRelative=1\nPath=me.default\nDefault=1\n").unwrap();
+        let db = rusqlite::Connection::open(root.join("cookies.sqlite")).unwrap();
+        db.execute_batch("CREATE TABLE moz_cookies(name TEXT, value TEXT, host TEXT, originAttributes TEXT, creationTime INTEGER)").unwrap();
+        for (name, value) in [("__Secure-3PSID", "s"), ("__Secure-3PAPISID", "me"), ("__Secure-3PSIDTS", "new")] {
+            db.execute("INSERT INTO moz_cookies VALUES(?1, ?2, '.youtube.com', '', 1)", [name, value]).unwrap();
+        }
+        let look = || Reader::quiet(Browser::by_desktop_file("firefox.desktop", dir.path()).unwrap(), "youtube.com");
+        let kept = |who: &str| Account::from_cookies(&format!("__Secure-3PSID=s; __Secure-3PAPISID={who}; __Secure-3PSIDTS=old")).unwrap();
+        let on = renewed_in(&mut look(), &kept("me")).await.unwrap();
+        assert!(on.cookie_header().contains("3PSIDTS=new"));
+        assert!(renewed_in(&mut look(), &on).await.is_none(), "that's the newest");
+        assert!(renewed_in(&mut look(), &kept("someone-else")).await.is_none());
     }
 
     /// `cargo test -- --ignored --exact …the_browsers_session_opens_the_library`: with the

@@ -238,11 +238,13 @@ fn open_file(path: &Path) -> Result<Opened, String> {
 
 /// Everything but Opus.
 fn symphonia(path: &Path, media: BufReader<Box<dyn Media>>, len: u64, seekable: bool, kind: Option<&str>) -> Result<Decoder<BufReader<Box<dyn Media>>>, String> {
-    let mut b = Decoder::builder().with_data(media).with_seekable(seekable).with_gapless(true);
+    let mut b = Decoder::builder().with_data(media).with_gapless(true);
     // (A station has no end.)
     if kind.is_none() {
         b = b.with_byte_len(len);
     }
+    // (After the length, which sets it to true.)
+    b = b.with_seekable(seekable);
     if let Some(ext) = kind.or_else(|| path.extension().and_then(|e| e.to_str())) {
         b = b.with_hint(ext);
     }
@@ -1063,6 +1065,20 @@ pub(super) mod tests {
         assert_eq!(o.channels, 2);
         assert!((o.duration_ms as i64 - 1000).abs() <= 5, "{}", o.duration_ms);
         assert!(open_file(&dir.path().join("missing.flac")).is_err());
+    }
+
+    #[test]
+    fn a_song_still_coming_in_is_not_jumped_around_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("t.wav");
+        write_wav(&p, 48000, 1.0);
+        let back = |seekable: bool| {
+            let media: Box<dyn Media> = Box::new(std::fs::File::open(&p).unwrap());
+            let mut d = symphonia(&p, BufReader::new(media), std::fs::metadata(&p).unwrap().len(), seekable, None).unwrap();
+            d.by_ref().take(48000).for_each(drop);
+            d.try_seek(Duration::ZERO).is_ok()
+        };
+        assert!(back(true) && !back(false));
     }
 
     /// 16-bit stereo sine WAV (440 Hz).

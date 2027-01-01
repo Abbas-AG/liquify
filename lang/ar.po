@@ -1381,12 +1381,12 @@ msgid "Bass boost, equaliser, stereo width"
 msgstr "تعزيز الجهير، المعادل، عرض الستيريو"
 
 #: ui/pages/settings.slint
-msgid "Music folders, importing"
-msgstr "مجلدات الموسيقى، الاستيراد"
+msgid "Music folders, importing, backup"
+msgstr "مجلدات الموسيقى، الاستيراد، النسخ الاحتياطي"
 
 #: ui/pages/settings.slint
-msgid "Themes, dark or light, transparency, motion"
-msgstr "السمات، الداكن أو الفاتح، الشفافية، الحركة"
+msgid "Themes, language, dark or light, motion"
+msgstr "السمات، اللغة، الداكن أو الفاتح، الحركة"
 
 #: ui/pages/settings.slint
 msgid "Liquify {}"

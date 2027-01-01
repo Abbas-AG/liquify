@@ -250,7 +250,7 @@ Spotify Free has ads when its songs play through Spotify's player. Liquify has a
 Spotify doesn't have them in your country. Liquify plays another release of the same recording, your own copy, or YouTube Music's.
 
 **Is my login safe?**<br>
-You sign in on Spotify's, Google's or SoundCloud's own page, and Liquify doesn't read your password. On a computer it can take a sign-in from your browser: only when you press Sign in, only that service's, from a copy it deletes at once. It keeps the sign-ins themselves (tokens of Spotify and SoundCloud, session cookies of YouTube Music) in your home folder (on Android: its private storage), readable only by you. *Sign out* deletes them.
+You sign in on Spotify's, Google's or SoundCloud's own page, and Liquify doesn't read your password. On a computer it can take a sign-in from your browser: only when you press Sign in, only that service's, from a copy it deletes at once. Google changes the key of a YouTube Music sign-in every while, so Liquify then looks up the new one in the same browser, for that same sign-in only. It keeps the sign-ins themselves (tokens of Spotify and SoundCloud, session cookies of YouTube Music) in your home folder (on Android: its private storage), readable only by you. *Sign out* deletes them.
 
 **What does it send, and to whom?**<br>
 Nothing to us. Which services it talks to, and what each one gets: [Privacy](docs/PRIVACY.md).

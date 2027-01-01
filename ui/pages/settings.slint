@@ -47,8 +47,8 @@ export component SettingsPage inherits Rectangle {
                 SectionLink { icon: Icons.artist; title: @tr("Account"); value: "account"; detail: State.logged-in || State.yt-signed-in || State.sc-signed-in ? (State.logged-in ? "Spotify" : "") + (State.logged-in && State.yt-signed-in ? ", " : "") + (State.yt-signed-in ? "YouTube Music" : "") + ((State.logged-in || State.yt-signed-in) && State.sc-signed-in ? ", " : "") + (State.sc-signed-in ? "SoundCloud" : "") : @tr("Not signed in"); }
                 SectionLink { icon: Icons.play; title: @tr("Playback"); value: "playback"; detail: State.s-youtube-all ? @tr("Everything from YouTube Music") : @tr("YouTube Music for everything, quality, loudness"); }
                 SectionLink { icon: Icons.volume; title: @tr("Sound"); value: "sound"; detail: State.fx-enabled ? @tr("Effects on · {}", State.fx-preset-label) : @tr("Bass boost, equaliser, stereo width"); }
-                SectionLink { icon: Icons.library; title: @tr("Library"); value: "library"; detail: @tr("Music folders, importing"); }
-                SectionLink { icon: Icons.sun; title: @tr("Display"); value: "desktop"; detail: @tr("Themes, dark or light, transparency, motion"); }
+                SectionLink { icon: Icons.library; title: @tr("Library"); value: "library"; detail: @tr("Music folders, importing, backup"); }
+                SectionLink { icon: Icons.sun; title: @tr("Display"); value: "desktop"; detail: @tr("Themes, language, dark or light, motion"); }
                 SectionLink { icon: Icons.info; title: @tr("About"); value: "about"; detail: @tr("Liquify {}", State.version); last: true; }
             }
             if !State.phone: HorizontalLayout {

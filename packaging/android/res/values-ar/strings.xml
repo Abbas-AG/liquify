@@ -6,5 +6,7 @@
     <string name="widget_pause">إيقاف مؤقت</string>
     <string name="widget_next">التالي</string>
     <string name="widget_previous">السابق</string>
+    <string name="heart_add">إضافة إلى الأغاني المفضّلة</string>
+    <string name="heart_remove">إزالة من الأغاني المفضّلة</string>
     <string name="car_open_first">افتح Liquify على هاتفك، ثم يعمل هنا.</string>
 </resources>

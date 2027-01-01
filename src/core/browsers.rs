@@ -1,5 +1,6 @@
 //! The session a person already has in their own browser, for one site: what "Sign in" takes
-//! when they press it (playback/signin.rs), and never otherwise. Of the browser's cookie
+//! when they press it (playback/signin.rs), and after that only the newer key of the very
+//! sign-in they took then (`signin::renewed`). Of the browser's cookie
 //! store only the rows of that site are read, from a private copy that's gone right after,
 //! and nothing of it is logged. No history, no passwords, no other site.
 //!
@@ -78,7 +79,7 @@ impl Browser {
     }
 
     #[cfg(not(any(windows, target_os = "android")))]
-    fn by_desktop_file(file: &str, home: &Path) -> Option<Self> {
+    pub(crate) fn by_desktop_file(file: &str, home: &Path) -> Option<Self> {
         let file = file.to_lowercase();
         let (_, name, kind, folders) = KNOWN.iter().find(|k| k.0.iter().any(|w| file.contains(w)))?;
         // (A Flatpak or a Snap of it goes by its own ID: that one's folder first.)
@@ -258,10 +259,10 @@ fn key_of(password: &str) -> [u8; 16] {
 
 /// The browser's passwords for its cookies in the desktop's keyring.
 #[cfg(target_os = "linux")]
-async fn keyring(name: &str) -> Vec<String> {
+async fn keyring(name: &str, quiet: bool) -> Vec<String> {
     let Ok(bus) = zbus::Connection::session().await else { return vec![] };
     let mut out = vec![];
-    match kwallet(&bus, name).await {
+    match kwallet(&bus, name, quiet).await {
         Ok(p) => out.extend(p),
         Err(e) => log::info!("KWallet: {e:#}"),
     }
@@ -273,7 +274,7 @@ async fn keyring(name: &str) -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-async fn kwallet(bus: &zbus::Connection, name: &str) -> Result<Option<String>> {
+async fn kwallet(bus: &zbus::Connection, name: &str, quiet: bool) -> Result<Option<String>> {
     let (folder, key) = (format!("{name} Keys"), format!("{name} Safe Storage"));
     let dbus = zbus::fdo::DBusProxy::new(bus).await?;
     for n in ["6", "5"] {
@@ -285,6 +286,9 @@ async fn kwallet(bus: &zbus::Connection, name: &str) -> Result<Option<String>> {
         let wallet: String = p.call("networkWallet", &()).await?;
         if p.call::<_, _, bool>("keyDoesNotExist", &(&wallet, &folder, &key)).await? {
             continue;
+        }
+        if quiet && !p.call::<_, _, bool>("isOpen", &(&wallet,)).await? {
+            bail!("it is locked");
         }
         // (Locked, KWallet asks the person for its password here.)
         let h: i32 = p.call("open", &(&wallet, 0i64, "Liquify")).await?;
@@ -324,11 +328,18 @@ pub struct Reader {
     scratch: PathBuf,
     keys: Option<Vec<[u8; 16]>>,
     seen: HashMap<PathBuf, SystemTime>,
+    /// Nobody pressed anything: a locked keyring isn't asked for its password.
+    quiet: bool,
 }
 
 impl Reader {
     pub fn new(browser: Browser, domain: &'static str) -> Self {
-        Self { browser, domain, scratch: super::config::cache_dir().join(format!("browser-{domain}")), keys: None, seen: HashMap::new() }
+        Self { browser, domain, scratch: super::config::cache_dir().join(format!("browser-{domain}")), keys: None, seen: HashMap::new(), quiet: false }
+    }
+
+    /// For a look nobody waits for.
+    pub fn quiet(browser: Browser, domain: &'static str) -> Self {
+        Self { scratch: super::config::cache_dir().join(format!("browser-{domain}-again")), quiet: true, ..Self::new(browser, domain) }
     }
 
     /// The site's cookies in each profile whose store changed since the last look.
@@ -365,7 +376,10 @@ impl Reader {
             && let Kind::Chromium(name) = self.browser.kind
             && got.iter().any(|(_, sealed)| sealed.starts_with(b"v11"))
         {
-            let mut passwords = keyring(name).await;
+            let mut passwords = keyring(name, self.quiet).await;
+            if self.quiet && passwords.is_empty() {
+                bail!("the keyring is locked"); // (asked again next time)
+            }
             passwords.push(String::new()); // (what Chromium uses when its keyring failed)
             self.keys = Some(passwords.iter().map(|p| key_of(p)).collect());
         }

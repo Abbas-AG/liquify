@@ -87,7 +87,7 @@ fn station(v: &Value) -> Option<Track> {
         return None;
     }
     let tags: Vec<&str> = s("tags").split(',').map(str::trim).filter(|t| !t.is_empty() && t.len() < 24).take(3).collect();
-    let about: Vec<&str> = [s("country")].into_iter().chain(tags).filter(|x| !x.is_empty()).collect();
+    let about: Vec<&str> = [short(s("country"))].into_iter().chain(tags).filter(|x| !x.is_empty()).collect();
     let picture = s("favicon");
     let drawn = picture.starts_with("http") && !["ico", "svg"].contains(&picture.rsplit(['.', '?']).next().unwrap_or_default().to_lowercase().as_str());
     let rate = v["bitrate"].as_i64().unwrap_or(0);
@@ -101,6 +101,19 @@ fn station(v: &Value) -> Option<Track> {
         playable: true,
         ..Default::default()
     })
+}
+
+/// The list has the countries by their official names ("The Russian Federation").
+fn short(country: &str) -> &str {
+    match country.strip_prefix("The ").unwrap_or(country) {
+        "United States Of America" => "United States",
+        "United Kingdom Of Great Britain And Northern Ireland" => "United Kingdom",
+        "Russian Federation" => "Russia",
+        "Islamic Republic Of Iran" => "Iran",
+        "Syrian Arab Republic" => "Syria",
+        "Republic Of Korea" => "South Korea",
+        c => c,
+    }
 }
 
 /// (It goes into addresses.)
@@ -465,6 +478,7 @@ mod tests {
         assert_eq!(all.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["One", "Four"]);
         assert_eq!(all[0].artist_names(), "Iraq · pop · hits");
         assert_eq!(all[0].art, Art::default(), "no icon files as pictures");
+        assert_eq!([short("The Russian Federation"), short("The Netherlands"), short("Iraq")], ["Russia", "Netherlands", "Iraq"]);
     }
 
     #[test]

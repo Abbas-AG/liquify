@@ -282,7 +282,18 @@ impl YouTube {
     }
 
     async fn call(&self, c: &Client, endpoint: &str, body: Value) -> Result<Value> {
-        let r = self.call_as(c, endpoint, body.clone()).await;
+        let before = self.0.account.lock().as_ref().map(Account::cookie_header).filter(|_| c.name == WEB_REMIX.name);
+        let mut r = self.call_as(c, endpoint, body.clone()).await;
+        let ended = match &r {
+            Ok(v) => endpoint == "browse" && !logged_in(v),
+            Err(e) => e.to_string() == SESSION_ENDED,
+        };
+        if ended
+            && let Some(before) = before
+            && self.renewed_in_browser(&before).await
+        {
+            r = self.call_as(c, endpoint, body.clone()).await;
+        }
         // A web app version YouTube no longer takes (400): the one it publishes, once.
         if c.name == WEB_REMIX.name
             && r.as_ref().err().is_some_and(|e| e.to_string().contains(" 400"))
@@ -294,6 +305,37 @@ impl YouTube {
             return self.call_as(c, endpoint, body).await;
         }
         r
+    }
+
+    /// The session `before` has ended here: goes on with the newer key the person's browser has
+    /// for it (playback/signin.rs, `renewed`). True: there's another one to try now.
+    #[cfg(not(target_os = "android"))]
+    async fn renewed_in_browser(&self, before: &str) -> bool {
+        static LOOKED_AT: tokio::sync::Mutex<Option<std::time::Instant>> = tokio::sync::Mutex::const_new(None);
+        let mut at = LOOKED_AT.lock().await;
+        let Some(kept) = self.0.account.lock().clone() else { return false };
+        if kept.cookie_header() != before {
+            return true; // (Several pages asked at once: the first one did it.)
+        }
+        if at.is_some_and(|a| a.elapsed() < Duration::from_secs(60)) {
+            return false;
+        }
+        *at = Some(std::time::Instant::now());
+        let Some(new) = crate::playback::signin::renewed(&kept).await else { return false };
+        let mut g = self.0.account.lock();
+        // (Signed out or in meanwhile: that counts.)
+        if g.as_ref().is_some_and(|a| a.cookie_header() == before) {
+            log::info!("YouTube Music: the sign-in goes on with the browser's newer key");
+            if let Err(e) = new.save() {
+                log::warn!("YouTube Music account: {e:#}");
+            }
+            *g = Some(new);
+        }
+        g.is_some()
+    }
+    #[cfg(target_os = "android")]
+    async fn renewed_in_browser(&self, _: &str) -> bool {
+        false
     }
 
     /// The web app's current version, from sw.js_data.

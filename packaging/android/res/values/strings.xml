@@ -6,5 +6,7 @@
     <string name="widget_pause">Pause</string>
     <string name="widget_next">Next</string>
     <string name="widget_previous">Previous</string>
+    <string name="heart_add">Add to Liked Songs</string>
+    <string name="heart_remove">Remove from Liked Songs</string>
     <string name="car_open_first">Open Liquify on your phone, then it plays here.</string>
 </resources>
