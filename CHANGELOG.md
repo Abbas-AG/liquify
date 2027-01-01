@@ -36,6 +36,8 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **Searching shows the songs on your device at once**, however slow a service is.
 - **Very large libraries are quicker**: opening the list of 50 playlists took 14 ms, now under 1; taking a folder of 5,000 songs off the list took 1.3 seconds, now 0.02.
 - **On phones by Tecno, Infinix and itel** the music no longer stops between two songs with the screen off, and the lock screen's cover comes when the connection is back.
+- **Wrapped opens on last year** until the new year has its first song. One song started on the first of January was enough for an empty page.
+- **The player stays at the window's edge** when you resize or maximize it. It came after half a second later, with a piece of the full player showing through.
 - Keyboard shortcuts and a phone's Back button work after a text field has closed, Home shows today's date after hours in the background, and seeking stops at a song's end.
 
 ## Frozen 0.9.0 (beta)

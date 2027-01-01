@@ -426,7 +426,7 @@ pub(crate) fn rescan(c: &mut Ctx) {
         |c, r| {
             let msg = match &r {
                 Ok(rep) => {
-                    let mut t = format!("{} files", rep.scanned);
+                    let mut t = format!("{} file{}", rep.scanned, if rep.scanned == 1 { "" } else { "s" });
                     for (n, what) in [(rep.added_or_updated, "new or changed"), (rep.removed, "removed")] {
                         if n > 0 {
                             t += &format!(" · {n} {what}");

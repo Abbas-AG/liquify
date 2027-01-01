@@ -643,6 +643,25 @@ fn one_click_selects_a_song_and_a_double_click_plays_it_once() {
 }
 
 #[test]
+fn a_window_that_grows_has_its_bar_at_the_bottom_at_once_and_no_closed_player_in_it() {
+    let (ui, _log) = app();
+    let sheet = || ElementHandle::find_by_accessible_label(&ui, "PLAYING FROM").map(|e| rect(&e).1).next();
+    let lyrics = find(&ui, "Lyrics");
+    let bar = || rect(&lyrics).1;
+    let before = bar();
+    ui.window().set_size(slint::LogicalSize::new(1280.0, 1080.0));
+    mock_elapsed_time(Duration::from_millis(20));
+    assert_eq!(bar(), before + 260.0);
+    assert!(sheet().is_none_or(|y| y >= 1080.0), "{:?}", sheet());
+    ui.global::<State>().set_np_expanded(true);
+    settle();
+    assert!(sheet().is_some_and(|y| y < 100.0), "open, it's all there: {:?}", sheet());
+    ui.global::<State>().set_np_expanded(false);
+    settle();
+    assert!(sheet().is_none_or(|y| y >= 1080.0), "{:?}", sheet());
+}
+
+#[test]
 fn queue_rows_play_on_double_click() {
     // Before 5.1 the queue's own double-click handler sat beneath the row
     // and could never fire.

@@ -143,6 +143,14 @@ pub fn periods(lib: &Library) -> Vec<(String, String)> {
     out
 }
 
+/// What to show at first: the newest year, or the one before while that has nothing yet (on the
+/// first of January everyone's was empty).
+pub fn newest(periods: &[(String, String)], of: impl Fn(&str) -> Wrapped) -> (String, Wrapped) {
+    let mut all = periods.iter().take(2).map(|(p, _)| (p.clone(), of(p)));
+    let first = all.next().unwrap_or_default();
+    if first.1.plays > 0 { first } else { all.find(|(_, w)| w.plays > 0).unwrap_or(first) }
+}
+
 /// `known`: what Liquify has stored about Spotify's songs and artists, by URI (plays from
 /// before 0.3 have no cover, length or pages of their own).
 pub fn of_period(lib: &Library, period: &str, known: impl Fn(&[String]) -> HashMap<String, Value>) -> Result<Wrapped> {
@@ -192,6 +200,15 @@ mod tests {
     fn h(title: &str, artist: &str, main: &str, ms: u64, day: i64, hour: u32) -> Heard {
         let play = Play { title: title.into(), artist: artist.into(), main_artist: main.into(), album: "Al".into(), duration_ms: 200_000, ..Default::default() };
         Heard { play, ms, date: format!("2026-01-{:02}", day), hour, day }
+    }
+
+    #[test]
+    fn a_year_that_has_just_begun_waits_for_its_first_song() {
+        let years = |y: &[&str]| y.iter().map(|y| (y.to_string(), y.to_string())).collect::<Vec<_>>();
+        let of = |played: &'static str| move |p: &str| Wrapped { plays: (p == played) as u32, ..Default::default() };
+        assert_eq!(newest(&years(&["2027", "2026", "month"]), of("2026")).0, "2026");
+        assert_eq!(newest(&years(&["2027", "2026", "month"]), of("2027")).0, "2027");
+        assert_eq!(newest(&years(&["2027", "month"]), of("")).0, "2027", "nothing at all: as it was");
     }
 
     #[test]

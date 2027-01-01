@@ -199,7 +199,6 @@ component DesktopShell inherits Rectangle {
         // Always fully in the window (it used to wait below the edge until the first
         // song, and looked cut off).
         y: parent.height - self.height - (Skin.glass ? 14px : self.across ? Skin.border : Skin.gap);
-        animate y { duration: Motion.sheet; easing: spring(0.2); }
         size-class: root.bar-class;
         // The message while out of the bar's middle.
         property <bool> toast-out: toast.liquid && toast.y + toast.height / 2 < self.y + self.height / 2 - 0.5px;
@@ -386,8 +385,10 @@ export component AppWindow inherits Window {
     property <float> boot: State.launched ? 1 : 0;
     animate boot { duration: State.launched && Motion.full ? 640ms : 0ms; easing: spring(0.3); }
     // Mirrors the sheet's position (its animated y), read by np-covers.
-    property <length> np-y: State.np-expanded ? State.np-drag : self.height + 40px;
-    animate np-y { duration: State.np-dragging ? 0ms : Motion.sheet; easing: spring(0.1); }
+    // (Animated as a share: closed, it's out of sight at every height of the window, also at once.)
+    property <float> np-away: State.np-expanded ? State.np-drag / (self.height + 40px) : 1;
+    animate np-away { duration: State.np-dragging ? 0ms : Motion.sheet; easing: spring(0.1); }
+    property <length> np-y: root.np-away * (self.height + 40px);
 
     RailMotion { }
 

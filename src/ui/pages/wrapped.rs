@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// Wrapped for `period` (None: the one shown last, at first the newest year).
+/// Wrapped for `period` (None: the one shown last, at first the newest year with anything in it).
 pub(crate) fn wrapped(c: &mut Ctx, period: Option<String>) {
     let Some(ui) = c.ui() else { return };
     let shown = ui.global::<State>().get_w_period().to_string();
@@ -13,8 +13,11 @@ pub(crate) fn wrapped(c: &mut Ctx, period: Option<String>) {
             tokio::task::spawn_blocking(move || {
                 let l = lib.lock();
                 let periods = crate::core::wrapped::periods(&l);
-                let period = period.filter(|p| periods.iter().any(|x| x.0 == *p)).unwrap_or_else(|| periods[0].0.clone());
-                let w = crate::core::wrapped::of_period(&l, &period, |uris| sp.meta.entities(uris)).unwrap_or_default();
+                let of = |p: &str| crate::core::wrapped::of_period(&l, p, |uris| sp.meta.entities(uris)).unwrap_or_default();
+                let (period, w) = match period.filter(|p| periods.iter().any(|x| x.0 == *p)) {
+                    Some(p) => (p.clone(), of(&p)),
+                    None => crate::core::wrapped::newest(&periods, of),
+                };
                 (periods, period, w)
             })
             .await
