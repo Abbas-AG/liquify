@@ -48,7 +48,11 @@ When a new version is out, Liquify says *"Liquify X is out"*, and one click inst
 
 ---
 
-## 🆕 New in 0.10.0
+## 🆕 New in 0.10.1
+
+- 🌍 **Lyrics in your language**: pick one of 31 behind the globe, and each line has its translation right under it.
+
+**In 0.10.0**
 
 - 🎯 **Spotify's player does what you ask**: only the song you picked is heard, and shuffle, repeat and quick skips work again.
 - 🪟 **Windows, gone over**: right on older Intel graphics, fits any screen, restarts quicker, and says why when it can't start.

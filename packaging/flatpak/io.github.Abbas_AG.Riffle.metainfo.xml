@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.10.1" type="stable" date="2027-01-01">
+      <description><p>Lyrics can be translated into 31 languages, line by line, and messages come out of the player bar at the play button.</p></description>
+    </release>
     <release version="0.10.0" type="stable" date="2027-01-01">
       <description><p>Spotify's player starts the right song and shuffles when you ask, Windows works on older Intel graphics, and downloads finish after a restart.</p></description>
     </release>

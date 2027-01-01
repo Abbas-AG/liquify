@@ -101,6 +101,8 @@ export component PlayerBar inherits Rectangle {
     in property <length> join-b-width;
     in property <length> join-b-height;
     in property <length> join-b-radius;
+    // Where messages come out: at the play button (the narrowest bar has it at its side).
+    out property <length> spout: root.size-class == 0 ? root.width / 2 : play.absolute-position.x - root.absolute-position.x + play.width / 2;
     // Launch: it rises into place and settles.
     property <float> boot: State.launched ? 1 : 0;
     animate boot { duration: State.launched && Motion.full ? 700ms : 0ms; delay: State.launched ? 40ms : 0ms; easing: spring(0.32); }
@@ -310,7 +312,7 @@ export component PlayerBar inherits Rectangle {
                 }
                 // On a touch screen a tap just beside the button still plays or pauses
                 // (it stays the same size), and Next has a finger's width around its icon.
-                Rectangle {
+                play := Rectangle {
                     width: State.touch ? 58px : 44px;
                     height: 44px;
                     if State.touch: TouchArea { y: -8px; height: 60px; enabled: State.np-active; clicked => { State.haptic(2); State.toggle-play(); } }

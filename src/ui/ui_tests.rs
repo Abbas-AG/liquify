@@ -548,6 +548,28 @@ fn scrolled_lyrics_find_the_song_again() {
     assert_eq!(at(&ui), sung, "back at the song");
 }
 
+/// A message stands over the play button, whatever is beside the bar, and never past its ends.
+#[test]
+fn a_message_comes_out_of_the_bar_at_the_play_button() {
+    let (ui, _log) = app();
+    let s = ui.global::<State>();
+    s.set_np_active(true);
+    s.set_toast("Added to the queue".into());
+    s.set_toast_visible(true);
+    let middle = |id: &str| ElementHandle::find_by_element_id(&ui, id).next().map(|e| rect(&e)).map(|(x, _, w, _)| x + w / 2.0);
+    for (w, h) in [(1280.0, 820.0), (1900.0, 1000.0), (900.0, 700.0)] {
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+        settle();
+        let (toast, play) = (middle("DesktopShell::toast").unwrap(), middle("PlayerBar::play").unwrap());
+        assert!((toast - play).abs() < 1.0, "{w}: message at {toast}, play button at {play}");
+    }
+    s.set_toast("A message with so much to say that it is longer than the bar below it, ".repeat(5).into());
+    settle();
+    let at = |id: &str| rect(&ElementHandle::find_by_element_id(&ui, id).next().unwrap());
+    let (toast, bar) = (at("DesktopShell::toast"), at("DesktopShell::player-bar"));
+    assert!(toast.0 > bar.0 && toast.0 + toast.2 < bar.0 + bar.2, "{toast:?} {bar:?}");
+}
+
 /// A translated line stands right under its own, in all three ways lyrics are shown.
 #[test]
 fn a_translated_line_stands_under_its_own() {

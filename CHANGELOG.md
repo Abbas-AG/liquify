@@ -2,9 +2,11 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
-## Unreleased
+## Frozen 0.10.1 (beta)
 
 - **Lyrics in your language.** The globe in the lyrics panel translates them into one of 31 languages, each line right under its own, also in songs that mix languages. It stays on for the next songs. Asked for by Devusiks (issue 4).
+- **Messages come out of the player bar at the play button**, not at the middle of the window.
+- A list taller than the window no longer lies beneath the window's own buttons.
 
 ## Frozen 0.10.0 (beta)
 
