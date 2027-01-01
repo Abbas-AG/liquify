@@ -564,6 +564,8 @@ vec4 renderGlass() {
     if (material > 5.5) {
         vec4 seen = glassTap0(fpos);
         vec3 c = glassUnpremultiply(seen);
+        // Marked to be left as it is (alpha 253, see blur_backdrop in Slint's renderer).
+        if (abs(seen.a * 255.0 - 253.0) < 0.5) return vec4(c, 1.0) * alpha;
         float lum = dot(c, vec3(0.299, 0.587, 0.114));
         if (material < 6.5) {
             // Sixteen greys; a value between two becomes a pattern of both (Bayer 4 x 4).

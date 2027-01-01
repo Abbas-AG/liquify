@@ -298,6 +298,8 @@ export component ThemePicker inherits VerticalLayout {
                     dark: Looks.is-dark(l, State.s-dark);
                     cache-rendering-hint: true;
                 }
+                // Each in its own colours: the filter of the theme that's on passes them by.
+                if Skin.now.filter > 0: Rectangle { width: root.w; height: root.pic; y: 0; border-radius: State.phone ? 12px : 8px; glass-material: 9; }
                 // which one is on, and which one is under the pointer
                 Rectangle {
                     x: -4px;

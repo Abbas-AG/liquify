@@ -23,6 +23,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 **Steadier**
 
 - **Your YouTube Music sign-in lasts.** Taken from your browser, it ended after about an hour and asked you to sign in again, because Google had changed its key in the browser. Liquify now goes on with the new one by itself.
+- **The theme picker shows every theme in its own colours.** With a theme that turns everything into one colour or black and white, the other themes' pictures were turned with it.
 - **A radio station comes back** also when the network is away for longer than a moment.
 - **A library Liquify may only read shows what's in it.** It looked empty, though nothing was lost.
 - **Logging out or a crash of the desktop no longer costs you your place.** Liquify saves the song, the queue and the time you listened before it goes.

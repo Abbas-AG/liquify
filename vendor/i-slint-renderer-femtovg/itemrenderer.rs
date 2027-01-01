@@ -1425,6 +1425,20 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         // Right to left: the places in it count from its right edge.
         flip: bool,
     ) {
+        // LIQUIFY-PATCH: kept as it is by a theme's filter (6 to 8) drawn later: two parts in
+        // 255 off the alpha, which the shader looks for. What is drawn over it is opaque again.
+        if backdrop_blur.glass_material() == 9 {
+            let path = rect_with_radius_to_path(
+                PhysicalRect::from_size(size * self.scale_factor),
+                backdrop_blur.logical_border_radius() * self.scale_factor,
+            );
+            let mut canvas = self.canvas.borrow_mut();
+            canvas.save_with(|canvas| {
+                canvas.global_composite_operation(femtovg::CompositeOperation::DestinationOut);
+                canvas.fill_path(&path, &femtovg::Paint::color(femtovg::Color::rgba(0, 0, 0, 2)));
+            });
+            return;
+        }
         // LIQUIFY-PATCH: Liquid Glass (vendor/femtovg/src/glass.rs).
         let material = match backdrop_blur.glass_material() {
             1 => Some(femtovg::GlassMaterial::Clear),

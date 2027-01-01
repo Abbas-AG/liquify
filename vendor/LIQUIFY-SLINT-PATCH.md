@@ -208,7 +208,9 @@ loop and Liquify was gone, at start or in the middle of a song.
   the screen even where their item lies between two (`draw_glyph_run` in the FemtoVG renderer);
   off for Liquid Glass, whose pixels stay as they were.
 - `i-slint-renderer-femtovg/itemrenderer.rs`: `glass-material` 6, 7, 8 are femtovg's `Paper`,
-  `Tube` and `RedOnly` (see `femtovg/LIQUIFY-PATCH.md`); `glass-tint` is the tube's colour.
+  `Tube` and `RedOnly` (see `femtovg/LIQUIFY-PATCH.md`); `glass-tint` is the tube's colour. 9 marks
+  what is drawn so far to be left alone by a filter above it (the theme picker's pictures): it takes
+  two parts in 255 off the alpha, and the filter's shader skips alpha 253.
 - `widgets/fluent/scrollview.slint`: global `ScrollBarLook` (exported from `std-widgets.slint`)
   picks one of four other scroll bars; 0 is the glass capsule.
 
