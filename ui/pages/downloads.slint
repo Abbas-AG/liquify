@@ -30,11 +30,11 @@ export component DownloadsPage inherits Rectangle {
                 padding-bottom: 8px;
                 spacing: 28px;
                 alignment: start;
-                PageHeader { title: "Downloads"; caption: "On this device"; }
+                PageHeader { title: @tr("Downloads"); caption: @tr("On this device"); }
                 if State.dl-empty: EmptyState {
                     icon: Icons.import;
-                    title: "Nothing downloaded yet";
-                    text: "Choose Download in a song's menu, or on an album, a playlist or Liked Songs, and the music is here, playing without a connection.";
+                    title: @tr("Nothing downloaded yet");
+                    text: @tr("Choose Download in a song's menu, or on an album, a playlist or Liked Songs, and the music is here, playing without a connection.");
                 }
                 if !State.dl-empty: Rectangle {
                     height: hero.preferred-height;
@@ -100,23 +100,23 @@ export component DownloadsPage inherits Rectangle {
                                 }
                             }
                         }
-                        ActionButton { y: (parent.height - self.height) / 2; text: "Stop"; clicked => { State.dl-stop(); } }
+                        ActionButton { y: (parent.height - self.height) / 2; text: @tr("Stop"); clicked => { State.dl-stop(); } }
                     }
                 }
                 if !State.dl-empty: HorizontalLayout {
                     spacing: 12px;
                     alignment: start;
-                    GlassButton { height: 44px; text: "Play"; icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.lit-ink; elevated: true; clicked => { State.downloads-play(false); } }
+                    GlassButton { height: 44px; text: @tr("Play"); icon: Icons.play; has-icon: true; icon-size: 15px; tint: Theme.accent; foreground: Theme.lit-ink; elevated: true; clicked => { State.downloads-play(false); } }
                     GlassToolbar {
                         height: 44px;
-                        ToolbarButton { text: root.width < 380px ? "" : "Shuffle"; label: "Shuffle"; icon: Icons.shuffle; size: 38px; icon-size: 16px; clicked => { State.downloads-play(true); } }
-                        ToolbarButton { text: State.width-class > 0 ? "Save all as MP3" : "MP3"; label: "Save every downloaded song as an MP3 file in Music/Liquify"; icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.downloads-export(); } }
-                        if State.dl-can-open: ToolbarButton { text: State.width-class > 0 ? "MP3 folder" : ""; label: "Open the MP3 folder"; icon: Icons.folder; size: 38px; icon-size: 16px; clicked => { State.downloads-folder(); } }
+                        ToolbarButton { text: root.width < 380px ? "" : @tr("Shuffle"); label: @tr("Shuffle"); icon: Icons.shuffle; size: 38px; icon-size: 16px; clicked => { State.downloads-play(true); } }
+                        ToolbarButton { text: State.width-class > 0 ? @tr("Save all as MP3") : "MP3"; label: @tr("Save every downloaded song as an MP3 file in Music/Liquify"); icon: Icons.import; size: 38px; icon-size: 17px; clicked => { State.downloads-export(); } }
+                        if State.dl-can-open: ToolbarButton { text: State.width-class > 0 ? @tr("MP3 folder") : ""; label: @tr("Open the MP3 folder"); icon: Icons.folder; size: 38px; icon-size: 16px; clicked => { State.downloads-folder(); } }
                     }
                 }
                 if !State.dl-empty: HorizontalLayout {
                     spacing: 16px;
-                    SectionTitle { text: "Songs"; vertical-alignment: center; horizontal-stretch: 0; max-height: 42px; }
+                    SectionTitle { text: @tr("Songs"); vertical-alignment: center; horizontal-stretch: 0; max-height: 42px; }
                     if State.page == "downloads" && State.find-can: FindRow { horizontal-stretch: 1; found: root.nrows; first: State.dl-songs; }
                 }
             }

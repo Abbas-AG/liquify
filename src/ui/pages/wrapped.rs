@@ -28,33 +28,35 @@ pub(crate) fn wrapped(c: &mut Ctx, period: Option<String>) {
             s.set_loading(false);
             let Ok((periods, period, w)) = r else { return };
             let strings = |v: Vec<String>| ModelRc::new(VecModel::from(v.iter().map(ss).collect::<Vec<_>>()));
-            s.set_w_period_labels(strings(periods.iter().map(|p| p.1.clone()).collect()));
+            s.set_w_period_labels(strings(periods.iter().map(|p| crate::core::lang::t(&p.1)).collect()));
             s.set_w_periods(strings(periods.into_iter().map(|p| p.0).collect()));
             s.set_w_period(ss(&period));
             s.set_w_empty(w.plays == 0);
             let minutes = w.ms / 60_000;
             s.set_w_minutes(ss(model::thousands(minutes)));
-            let count = |n: usize, one: &str| format!("{} {one}{}", model::thousands(n as u64), if n == 1 { "" } else { "s" });
-            let length = if minutes >= 120 { format!("{} hours · ", model::thousands(minutes / 60)) } else { String::new() };
-            s.set_w_summary(ss(format!("{length}{} of {} by {}", count(w.plays as usize, "play"), count(w.songs, "song"), count(w.artists, "artist"))));
+            use crate::core::lang::{count, with};
+            let length = if minutes >= 120 { count(minutes / 60, "{n} hour", "{n} hours") + " · " } else { String::new() };
+            let plays = |n: usize| count(n, "{n} play", "{n} plays");
+            let what = with("{} of {} by {}", &[&plays(w.plays as usize), &model::songs(w.songs), &count(w.artists, "{n} artist", "{n} artists")]);
+            s.set_w_summary(ss(length + &what));
             let mut facts = vec![];
-            let mut fact = |label: &str, value: String, note: String| facts.push(crate::ui::slint_ui::WrappedFact { label: ss(label), value: ss(value), note: ss(note) });
+            let mut fact = |label: &str, value: String, note: String| facts.push(crate::ui::slint_ui::WrappedFact { label: ts(label), value: ss(value), note: ts(note) });
             if let Some(a) = w.top_artists.first() {
-                fact("Top artist", a.name.clone(), format!("{} · {}", count(a.plays as usize, "play"), model::fmt_total(a.ms)));
+                fact("Top artist", a.name.clone(), format!("{} · {}", plays(a.plays as usize), model::fmt_total(a.ms)));
             }
             if let Some(p) = &w.first {
                 fact("It started with", p.title.clone(), p.artist.clone());
             }
             if w.streak > 1 {
-                fact("Longest streak", count(w.streak as usize, "day"), "with music every day".into());
+                fact("Longest streak", count(w.streak as u64, "{n} day", "{n} days"), "with music every day".into());
             }
             if w.best_day.1 > 0 {
-                fact("Biggest day", crate::ui::day_text(&w.best_day.0), format!("{} minutes", model::thousands(w.best_day.1 as u64)));
+                fact("Biggest day", crate::ui::day_text(&w.best_day.0), count(w.best_day.1 as u64, "{n} minute", "{n} minutes"));
             }
             if facts.len() < 4
                 && let Some((h, m)) = w.hours.iter().enumerate().max_by_key(|(_, m)| **m).filter(|(_, m)| **m > 0)
             {
-                facts.push(crate::ui::slint_ui::WrappedFact { label: ss("You listen most at"), value: ss(format!("{h}:00")), note: ss(format!("{} minutes", model::thousands(*m as u64))) });
+                facts.push(crate::ui::slint_ui::WrappedFact { label: ts("You listen most at"), value: ss(format!("{h}:00")), note: ss(count(*m as u64, "{n} minute", "{n} minutes")) });
             }
             s.set_w_facts(ModelRc::new(VecModel::from(facts)));
             let year = period.parse::<i32>().is_ok();
@@ -65,7 +67,7 @@ pub(crate) fn wrapped(c: &mut Ctx, period: Option<String>) {
             // (How often, where other lists have the album.)
             for (i, t) in w.top_songs.iter().enumerate() {
                 if let Some(mut r) = m.row_data(i) {
-                    r.album = ss(count(t.plays as usize, "play"));
+                    r.album = ss(plays(t.plays as usize));
                     if s.get_phone() {
                         r.subtitle = if r.subtitle.is_empty() { r.album.clone() } else { ss(format!("{} · {}", r.album, r.subtitle)) };
                     }
@@ -83,7 +85,7 @@ pub(crate) fn wrapped(c: &mut Ctx, period: Option<String>) {
                             id: page_id(uri),
                             uri: uri.clone(),
                             title: t.name.clone(),
-                            subtitle: format!("{} · {}", count(t.plays as usize, "play"), model::fmt_total(t.ms)),
+                            subtitle: format!("{} · {}", plays(t.plays as usize), model::fmt_total(t.ms)),
                             art: heard_art(&t.play),
                         }
                     })

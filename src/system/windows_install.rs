@@ -8,6 +8,9 @@
 //!   deleted);
 //! - an entry in Settings → Apps, whose Uninstall runs `liquify.exe --uninstall`.
 //!
+//! `liquify.exe --install` does only that and ends, without a window, and `--uninstall --quiet`
+//! asks and says nothing: for winget (packaging/winget.sh).
+//!
 //! All of it for this user only (no administrator).
 
 use std::path::{Path, PathBuf};
@@ -196,16 +199,17 @@ pub fn setup() {
     if std::fs::metadata(&toast_icon).is_err() {
         let _ = std::fs::create_dir_all(crate::core::config::data_dir()).and_then(|_| std::fs::write(&toast_icon, include_bytes!("../../assets/128x128@2x.png")));
     }
-    set(AUMID, "DisplayName", "Liquify Frozen");
+    set(AUMID, "DisplayName", "Liquify");
     set(AUMID, "IconUri", &toast_icon.to_string_lossy());
     // Settings → Apps.
     let dir = exe.parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
-    set(UNINSTALL, "DisplayName", "Liquify Frozen");
+    set(UNINSTALL, "DisplayName", "Liquify");
     set(UNINSTALL, "DisplayVersion", env!("CARGO_PKG_VERSION"));
     set(UNINSTALL, "Publisher", "Liquify contributors");
     set(UNINSTALL, "DisplayIcon", &icon);
     set(UNINSTALL, "InstallLocation", &dir);
     set(UNINSTALL, "UninstallString", &format!("\"{exe_s}\" --uninstall"));
+    set(UNINSTALL, "QuietUninstallString", &format!("\"{exe_s}\" --uninstall --quiet"));
     set(UNINSTALL, "URLInfoAbout", "https://github.com/Abbas-AG/liquify");
     for flag in ["NoModify", "NoRepair"] {
         put(UNINSTALL, flag, REG_DWORD.0, &1u32.to_le_bytes());
@@ -237,7 +241,7 @@ pub fn setup() {
 
 /// `liquify.exe --uninstall` (Settings → Apps → Uninstall): everything [`setup`] made goes;
 /// the music library, settings and sign-ins stay (for a reinstall), in the folders named.
-pub fn uninstall() {
+pub fn uninstall(quiet: bool) {
     if super::instance::control("quit") {
         super::instance::gone();
     }
@@ -255,9 +259,11 @@ pub fn uninstall() {
     // had its shortcut.
     let _ = std::fs::remove_file(crate::core::config::data_dir().join("desktop-shortcut"));
     let _ = std::fs::remove_dir_all(crate::core::config::cache_dir());
-    let kept = crate::core::config::data_dir();
-    let text = HSTRING::from(format!("Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too).", kept.display()));
-    unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    if !quiet {
+        let kept = crate::core::config::data_dir();
+        let text = HSTRING::from(format!("Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too).", kept.display()));
+        unsafe { MessageBoxW(None, &text, w!("Liquify"), MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) };
+    }
     // The program itself last: a running one can't be deleted, so Windows' own command line
     // does it when this one has ended (at once, or in the next half minute).
     let dir = programs();

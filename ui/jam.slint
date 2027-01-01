@@ -2,7 +2,7 @@
 // can be picked and added while it's open; on a phone a sheet from the bottom.
 import { State, Row } from "state.slint";
 import { Skin, Part } from "looks.slint";
-import { Theme, Icons, Motion } from "theme.slint";
+import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { GlassSurface, GlassField, GlassSwitch, ToolbarButton, BusyRing, Tap } from "glass.slint";
 import { ActionButton, Artwork, Icon, Ground } from "components.slint";
 
@@ -124,7 +124,7 @@ export component JamChip inherits Rectangle {
     width: row.preferred-width;
     height: root.size + 6px;
     ta := Tap {
-        accessible-label: "Jam, " + Jam.people.length + (Jam.people.length == 1 ? " person" : " people");
+        accessible-label: @tr("Jam, {n} person" | "Jam, {n} people" % Jam.people.length);
         clicked => { if Jam.open && Jam.view == "" { Jam.open = false; } else { Jam.show(); } }
         Rectangle {
             border-radius: self.height / 2;
@@ -136,7 +136,7 @@ export component JamChip inherits Rectangle {
             padding-right: 12px;
             spacing: 7px;
             VerticalLayout { alignment: center; Faces { size: root.size; most: 3; } }
-            Text { text: "Jam"; color: Theme.accent; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
+            Text { text: @tr("Jam"); color: Theme.accent; font-size: 12.5px; font-weight: 700; vertical-alignment: center; }
         }
     }
 }
@@ -169,7 +169,7 @@ component Invite inherits VerticalLayout {
         }
     }
     ActionButton {
-        text: State.touch ? "Send the link" : root.copied ? "Link copied" : "Copy link";
+        text: State.touch ? @tr("Send the link") : root.copied ? @tr("Link copied") : @tr("Copy link");
         has-icon: root.copied;
         icon: Icons.check;
         primary: true;
@@ -204,7 +204,7 @@ component Song inherits HorizontalLayout {
         alignment: center;
         Rectangle {
             accessible-role: text;
-            accessible-label: "Added by " + root.by.name;
+            accessible-label: @tr("Added by {}", root.by.name);
             height: 26px;
             width: min(124px, who.preferred-width + 38px);
             border-radius: 13px;
@@ -221,7 +221,7 @@ component Found inherits Tap {
     in property <int> mark;
     height: 56px;
     active: root.mark == 0;
-    accessible-label: root.mark == 2 ? root.data.title + ", added" : "Add " + root.data.title + " to the Jam";
+    accessible-label: root.mark == 2 ? @tr("{}, added", root.data.title) : @tr("Add {} to the Jam", root.data.title);
     Rectangle { x: -8px; width: parent.width + 16px; border-radius: 12px; background: root.pressed ? Theme.fill-3 : Theme.fill-1; opacity: root.has-hover ? 1 : 0; }
     HorizontalLayout {
         spacing: 12px;
@@ -297,8 +297,8 @@ export component JamSheet inherits Rectangle {
                     alignment: start;
                     spacing: 14px;
                     HorizontalLayout {
-                        Heading { text: "Jam"; font-size: 24px; horizontal-stretch: 1; }
-                        ToolbarButton { label: "Close"; icon: Icons.close; size: 34px; icon-size: 14px; clicked => { Jam.open = false; } }
+                        Heading { text: @tr("Jam"); font-size: 24px; horizontal-stretch: 1; }
+                        ToolbarButton { label: @tr("Close"); icon: Icons.close; size: 34px; icon-size: 14px; clicked => { Jam.open = false; } }
                     }
                     // You, and the places beside you.
                     Rectangle {
@@ -329,15 +329,15 @@ export component JamSheet inherits Rectangle {
                             }
                         }
                     }
-                    Text { text: "Listen together"; color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; horizontal-alignment: center; wrap: word-wrap; }
-                    Words { text: "Everyone hears the same song at the same moment, and anyone can add songs. Works with any account, or none."; horizontal-alignment: center; }
+                    Text { text: @tr("Listen together"); color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; horizontal-alignment: center; wrap: word-wrap; }
+                    Words { text: @tr("Everyone hears the same song at the same moment, and anyone can add songs. Works with any account, or none."); horizontal-alignment: center; }
                     if Jam.error != "": Text { text: Jam.error; color: Theme.danger; font-size: 13.5px; wrap: word-wrap; horizontal-alignment: center; }
                     Rectangle { height: 2px; }
-                    ActionButton { text: "Start a Jam"; primary: true; height: 48px; clicked => { State.haptic(1); Jam.start(); } }
+                    ActionButton { text: @tr("Start a Jam"); primary: true; height: 48px; clicked => { State.haptic(1); Jam.start(); } }
                     HorizontalLayout {
                         spacing: 10px;
-                        field := GlassField { icon: Icons.people; placeholder: "Join with a code or link"; horizontal-stretch: 1; accepted(t) => { Jam.join(t); } }
-                        VerticalLayout { alignment: center; ActionButton { text: "Join"; height: 44px; enabled: field.text != ""; clicked => { Jam.join(field.text); } } }
+                        field := GlassField { icon: Icons.people; placeholder: @tr("Join with a code or link"); horizontal-stretch: 1; accepted(t) => { Jam.join(t); } }
+                        VerticalLayout { alignment: center; ActionButton { text: @tr("Join"); height: 44px; enabled: field.text != ""; clicked => { Jam.join(field.text); } } }
                     }
                     if State.logged-in: Rectangle { height: 1px; background: Theme.separator; }
                     if State.logged-in: HorizontalLayout {
@@ -345,13 +345,13 @@ export component JamSheet inherits Rectangle {
                         VerticalLayout {
                             horizontal-stretch: 1;
                             spacing: 2px;
-                            Text { text: "Spotify Jam"; color: Theme.text; font-size: 14.5px; font-weight: 650; }
-                            Words { text: Jam.spotify-note != "" ? Jam.spotify-note : "With friends in Spotify's own app. Hosting needs Premium."; font-size: 12.5px; }
+                            Text { text: @tr("Spotify Jam"); color: Theme.text; font-size: 14.5px; font-weight: 650; }
+                            Words { text: Jam.spotify-note != "" ? Jam.spotify-note : @tr("With friends in Spotify's own app. Hosting needs Premium."); font-size: 12.5px; }
                         }
                         VerticalLayout {
                             alignment: center;
                             ActionButton {
-                                text: Jam.spotify-stage == "on" ? "Leave" : Jam.spotify-stage == "busy" ? "Starting" : "Start";
+                                text: Jam.spotify-stage == "on" ? @tr("Leave") : Jam.spotify-stage == "busy" ? @tr("Starting") : @tr("Start");
                                 enabled: Jam.spotify-stage != "busy";
                                 clicked => { if Jam.spotify-stage == "on" { Jam.spotify-leave(); } else { Jam.spotify-start(); } }
                             }
@@ -367,10 +367,10 @@ export component JamSheet inherits Rectangle {
                 spacing: 14px;
                 HorizontalLayout {
                     spacing: 6px;
-                    if Jam.view != "": ToolbarButton { label: "Back"; icon: Icons.back; size: 34px; icon-size: 15px; clicked => { Jam.view = ""; } }
-                    Heading { text: Jam.view == "invite" ? "Invite friends" : Jam.view == "people" ? "In this Jam" : Jam.view == "add" ? "Add songs" : Jam.name; font-size: 22px; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
+                    if Jam.view != "": ToolbarButton { label: @tr("Back"); icon: Icons.back; size: 34px; icon-size: 15px; clicked => { Jam.view = ""; } }
+                    Heading { text: Jam.view == "invite" ? @tr("Invite friends") : Jam.view == "people" ? @tr("In this Jam") : Jam.view == "add" ? @tr("Add songs") : Jam.name; font-size: 22px; overflow: elide; horizontal-stretch: 1; min-width: 0px; }
                     if Jam.stage == "connecting": BusyRing { y: 7px; width: 20px; height: 20px; ink: Theme.accent; }
-                    ToolbarButton { label: "Close"; icon: Icons.close; size: 34px; icon-size: 14px; clicked => { Jam.open = false; } }
+                    ToolbarButton { label: @tr("Close"); icon: Icons.close; size: 34px; icon-size: 14px; clicked => { Jam.open = false; } }
                 }
 
                 // ---- who's here, what plays, what's next
@@ -393,17 +393,17 @@ export component JamSheet inherits Rectangle {
                                 interactive: self.content-width > self.width;
                                 Tap {
                                     width: min(parent.width, Jam.people.length * 62px);
-                                    accessible-label: Jam.people.length == 1 ? "Only you are in this Jam" : Jam.people.length + " people in this Jam";
+                                    accessible-label: Jam.people.length == 1 ? @tr("Only you are in this Jam") : @tr("{n} person in this Jam" | "{n} people in this Jam" % Jam.people.length);
                                     clicked => { Jam.view = "people"; }
                                 }
-                                for p[i] in Jam.people: Seat { x: i * 62px; y: 0; name: p.me ? "You" : p.name; Face { who: p; size: 50px; } }
+                                for p[i] in Jam.people: Seat { x: i * 62px; y: 0; name: p.me ? @tr("You") : p.name; Face { who: p; size: 50px; } }
                             }
                             ask-in := Tap {
                                 width: 62px;
-                                accessible-label: "Invite friends";
+                                accessible-label: @tr("Invite friends");
                                 clicked => { Jam.view = "invite"; }
                                 Seat {
-                                    name: "Invite";
+                                    name: @tr("Invite");
                                     Rectangle {
                                         width: 50px;
                                         height: 50px;
@@ -434,7 +434,7 @@ export component JamSheet inherits Rectangle {
                                         spacing: 2px;
                                         Text { text: Jam.rows[0].title; color: Theme.text; font-size: 16.5px; font-weight: 700; overflow: elide; min-width: 0px; }
                                         Words { text: Jam.rows[0].subtitle; wrap: no-wrap; overflow: elide; min-width: 0px; }
-                                        if Jam.by[0].name != "": Words { text: "Added by " + Jam.by[0].name; font-size: 12.5px; color: Theme.text-3; wrap: no-wrap; overflow: elide; min-width: 0px; }
+                                        if Jam.by[0].name != "": Words { text: @tr("Added by {}", Jam.by[0].name); font-size: 12.5px; color: Theme.text-3; wrap: no-wrap; overflow: elide; min-width: 0px; }
                                         HorizontalLayout {
                                             spacing: 6px;
                                             if Jam.good: Icon { y: 1px; width: 13px; height: 13px; source: Icons.check; tint: Theme.accent; }
@@ -444,22 +444,24 @@ export component JamSheet inherits Rectangle {
                                 }
                                 // (A computer has the player's own buttons in sight; the host's
                                 // speaker is only moved from here.)
-                                if State.phone || (Jam.speaker && !Jam.host && Jam.can-control): HorizontalLayout {
-                                    alignment: center;
-                                    spacing: 14px;
-                                    if Jam.host || Jam.can-control: ToolbarButton { label: "Previous, for everyone"; icon: Icons.prev; size: 44px; icon-size: 19px; clicked => { State.haptic(0); Jam.ask("prev"); } }
-                                    if Jam.host || Jam.can-control || !Jam.speaker: ToolbarButton { label: (Jam.playing ? "Pause" : "Play") + (Jam.host || Jam.can-control ? ", for everyone" : ", only for you"); icon: Jam.playing ? Icons.pause : Icons.play; size: 44px; icon-size: 21px; clicked => { State.haptic(1); Jam.ask("toggle"); } }
-                                    if Jam.host || Jam.can-control: ToolbarButton { label: "Next, for everyone"; icon: Icons.next; size: 44px; icon-size: 19px; clicked => { State.haptic(0); Jam.ask("next"); } }
+                                if State.phone || (Jam.speaker && !Jam.host && Jam.can-control): Ltr {
+                                    HorizontalLayout {
+                                        alignment: center;
+                                        spacing: 14px;
+                                        if Jam.host || Jam.can-control: ToolbarButton { label: @tr("Previous, for everyone"); icon: Icons.prev; size: 44px; icon-size: 19px; clicked => { State.haptic(0); Jam.ask("prev"); } }
+                                        if Jam.host || Jam.can-control || !Jam.speaker: ToolbarButton { label: (Jam.playing ? @tr("Pause") : @tr("Play")) + (Jam.host || Jam.can-control ? @tr(", for everyone") : @tr(", only for you")); icon: Jam.playing ? Icons.pause : Icons.play; size: 44px; icon-size: 21px; clicked => { State.haptic(1); Jam.ask("toggle"); } }
+                                        if Jam.host || Jam.can-control: ToolbarButton { label: @tr("Next, for everyone"); icon: Icons.next; size: 44px; icon-size: 19px; clicked => { State.haptic(0); Jam.ask("next"); } }
+                                    }
                                 }
                             }
                         }
                         if Jam.host: VerticalLayout {
                             spacing: 14px;
                             padding-top: 2px;
-                            Choice { title: "Everyone hears it on their own device"; on: !Jam.speaker; toggled(v) => { State.haptic(0); Jam.set-speaker(!v); } }
-                            Choice { title: "Guests can pause and skip"; on: Jam.can-control; toggled(v) => { State.haptic(0); Jam.set-control(v); } }
+                            Choice { title: @tr("Everyone hears it on their own device"); on: !Jam.speaker; toggled(v) => { State.haptic(0); Jam.set-speaker(!v); } }
+                            Choice { title: @tr("Guests can pause and skip"); on: Jam.can-control; toggled(v) => { State.haptic(0); Jam.set-control(v); } }
                         }
-                        if Jam.rows.length > 1: Heading { text: "Next up"; }
+                        if Jam.rows.length > 1: Heading { text: @tr("Next up"); }
                         if Jam.rows.length > 1: VerticalLayout {
                             for r[i] in Jam.rows: VerticalLayout {
                                 if i > 0: Song { data: r; by: Jam.by[i]; }
@@ -468,8 +470,8 @@ export component JamSheet inherits Rectangle {
                         if Jam.rows.length == 0: VerticalLayout {
                             padding-top: 22px;
                             spacing: 6px;
-                            Text { text: Jam.stage == "on" ? "Nothing plays yet" : Jam.host ? "Starting the Jam" : "Joining the Jam"; color: Theme.text; font-size: 17px; font-weight: 700; horizontal-alignment: center; }
-                            if Jam.stage == "on": Words { text: Jam.host ? "Play any song in Liquify, or add one here." : "Add the first song."; horizontal-alignment: center; }
+                            Text { text: Jam.stage == "on" ? @tr("Nothing plays yet") : Jam.host ? @tr("Starting the Jam") : @tr("Joining the Jam"); color: Theme.text; font-size: 17px; font-weight: 700; horizontal-alignment: center; }
+                            if Jam.stage == "on": Words { text: Jam.host ? @tr("Play any song in Liquify, or add one here.") : @tr("Add the first song."); horizontal-alignment: center; }
                         }
                     }
                 }
@@ -480,7 +482,7 @@ export component JamSheet inherits Rectangle {
                     spacing: 10px;
                     GlassField {
                         icon: Icons.search;
-                        placeholder: "A song or an artist";
+                        placeholder: @tr("A song or an artist");
                         init => { self.focus-input(); }
                         edited(t) => { Jam.search(t); }
                         accepted(t) => { self.let-go(); }
@@ -499,7 +501,7 @@ export component JamSheet inherits Rectangle {
                             if State.touch && Jam.found.length > 0: Rectangle { height: 320px; }
                             if Jam.found.length == 0 && Jam.searching: HorizontalLayout { padding-top: 26px; alignment: center; BusyRing { width: 22px; height: 22px; ink: Theme.accent; } }
                             if Jam.found.length == 0 && !Jam.searching: Words {
-                                text: Jam.found-note != "" ? Jam.found-note : "You can also browse Liquify and press + on any song.";
+                                text: Jam.found-note != "" ? Jam.found-note : @tr("You can also browse Liquify and press + on any song.");
                                 horizontal-alignment: center;
                                 height: 84px;
                                 vertical-alignment: center;
@@ -518,9 +520,9 @@ export component JamSheet inherits Rectangle {
                         width: parent.width;
                         alignment: start;
                         spacing: 18px;
-                        Words { text: "Friends point their phone's camera at this, open the link, or type the code in Jam."; }
+                        Words { text: @tr("Friends point their phone's camera at this, open the link, or type the code in Jam."); }
                         Invite { qr: Jam.qr; link: Jam.link; code: Jam.code; }
-                        ActionButton { text: "Done"; height: 44px; clicked => { Jam.view = ""; } }
+                        ActionButton { text: @tr("Done"); height: 44px; clicked => { Jam.view = ""; } }
                     }
                 }
 
@@ -543,10 +545,10 @@ export component JamSheet inherits Rectangle {
                                     alignment: center;
                                     horizontal-stretch: 1;
                                     spacing: 2px;
-                                    Text { text: p.me ? p.name + " (you)" : p.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; min-width: 0px; }
-                                    Words { text: p.host ? "Host" : p.listening ? "Listening on their own device" : "Adds songs"; font-size: 12.5px; wrap: no-wrap; overflow: elide; min-width: 0px; }
+                                    Text { text: p.me ? @tr("{} (you)", p.name) : p.name; color: Theme.text; font-size: 15px; font-weight: 600; overflow: elide; min-width: 0px; }
+                                    Words { text: p.host ? @tr("Host") : p.listening ? @tr("Listening on their own device") : @tr("Adds songs"); font-size: 12.5px; wrap: no-wrap; overflow: elide; min-width: 0px; }
                                 }
-                                if Jam.host && !p.host: VerticalLayout { alignment: center; ActionButton { text: "Remove"; clicked => { Jam.remove(p.id); } } }
+                                if Jam.host && !p.host: VerticalLayout { alignment: center; ActionButton { text: @tr("Remove"); clicked => { Jam.remove(p.id); } } }
                             }
                         }
                         if !Jam.host && !Jam.speaker: Rectangle { height: 1px; background: Theme.separator; }
@@ -555,12 +557,12 @@ export component JamSheet inherits Rectangle {
                             VerticalLayout {
                                 horizontal-stretch: 1;
                                 spacing: 2px;
-                                Text { text: "Fine-tune the timing"; color: Theme.text; font-size: 14.5px; font-weight: 550; }
-                                Words { text: "If you hear the song after everyone else, press +. Bluetooth may need it."; font-size: 12.5px; }
+                                Text { text: @tr("Fine-tune the timing"); color: Theme.text; font-size: 14.5px; font-weight: 550; }
+                                Words { text: @tr("If you hear the song after everyone else, press +. Bluetooth may need it."); font-size: 12.5px; }
                             }
-                            ToolbarButton { y: (parent.height - self.height) / 2; label: "Play later"; icon: Icons.minimize; size: 36px; icon-size: 15px; clicked => { Jam.set-nudge(Jam.nudge - 20); } }
-                            Text { width: 54px; text: Jam.nudge + " ms"; color: Theme.text; font-family: Theme.digit-font; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
-                            ToolbarButton { y: (parent.height - self.height) / 2; label: "Play sooner"; icon: Icons.plus; size: 36px; icon-size: 15px; clicked => { Jam.set-nudge(Jam.nudge + 20); } }
+                            ToolbarButton { y: (parent.height - self.height) / 2; label: @tr("Play later"); icon: Icons.minimize; size: 36px; icon-size: 15px; clicked => { Jam.set-nudge(Jam.nudge - 20); } }
+                            Text { width: 54px; text: @tr("{} ms", Jam.nudge); color: Theme.text; font-family: Theme.digit-font; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+                            ToolbarButton { y: (parent.height - self.height) / 2; label: @tr("Play sooner"); icon: Icons.plus; size: 36px; icon-size: 15px; clicked => { Jam.set-nudge(Jam.nudge + 20); } }
                         }
                     }
                 }
@@ -576,7 +578,7 @@ export component JamSheet inherits Rectangle {
                     spacing: 10px;
                     ActionButton {
                         horizontal-stretch: 1;
-                        text: "Add songs";
+                        text: @tr("Add songs");
                         has-icon: true;
                         icon: Icons.plus;
                         primary: true;
@@ -586,7 +588,7 @@ export component JamSheet inherits Rectangle {
                     }
                     ActionButton {
                         property <bool> sure;
-                        text: !Jam.host ? "Leave" : self.sure ? "End for everyone" : "End";
+                        text: !Jam.host ? @tr("Leave") : self.sure ? @tr("End for everyone") : @tr("End");
                         danger: true;
                         height: 46px;
                         clicked => {

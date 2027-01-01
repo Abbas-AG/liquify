@@ -11,7 +11,7 @@ import { Page, PageHeader } from "common.slint";
 // Minutes by month: one series in the accent colour, thin bars standing on one line. The
 // busiest month says its number, the others under the pointer (or a finger).
 export component MonthBars inherits Rectangle {
-    property <[string]> names: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    property <[string]> names: [@tr("Jan"), @tr("Feb"), @tr("Mar"), @tr("Apr"), @tr("May"), @tr("Jun"), @tr("Jul"), @tr("Aug"), @tr("Sep"), @tr("Oct"), @tr("Nov"), @tr("Dec")];
     property <[string]> letters: ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
     property <int> over: -1;
     property <length> plot: root.height - 24px - 22px;
@@ -37,7 +37,7 @@ export component MonthBars inherits Rectangle {
             width: 90px;
             x: clamp((parent.width - self.width) / 2, -parent.x, root.width - parent.x - self.width);
             horizontal-alignment: i == 0 && State.phone ? left : i == 11 && State.phone ? right : center;
-            text: round(m) + " min";
+            text: @tr("{} min", round(m));
             font-size: 12px;
             font-weight: 650;
             color: Theme.text;
@@ -70,7 +70,7 @@ export component WrappedPage inherits Rectangle {
             padding-bottom: Page.bottom;
             spacing: 28px;
             alignment: start;
-            PageHeader { title: "Wrapped"; caption: "Everything you played on Liquify"; }
+            PageHeader { title: @tr("Wrapped"); caption: @tr("Everything you played on Liquify"); }
             if State.w-periods.length > 0: HorizontalLayout {
                 alignment: start;
                 GlassTabs {
@@ -84,8 +84,8 @@ export component WrappedPage inherits Rectangle {
             }
             if State.w-empty && !State.loading: EmptyState {
                 icon: Icons.sparkle;
-                title: "Nothing here yet";
-                text: "Play some music: every song counts here, whether it comes from Spotify, YouTube Music or your own files.";
+                title: @tr("Nothing here yet");
+                text: @tr("Play some music: every song counts here, whether it comes from Spotify, YouTube Music or your own files.");
             }
             if !State.w-empty: Rectangle {
                 height: hero.preferred-height;
@@ -104,7 +104,7 @@ export component WrappedPage inherits Rectangle {
                         color: Skin.glass ? #ffffff : Theme.on-accent;
                         overflow: elide;
                     }
-                    Text { text: "minutes of music"; font-size: 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
+                    Text { text: @tr("minutes of music"); font-size: 22px; font-weight: 700; color: Skin.glass ? #ffffffe0 : Theme.on-accent; }
                     Text { text: State.w-summary; font-size: 14px; color: Skin.glass ? #ffffffb8 : Theme.on-accent; wrap: word-wrap; }
                 }
             }
@@ -129,9 +129,9 @@ export component WrappedPage inherits Rectangle {
             if !State.w-empty && State.w-songs.length > 0: VerticalLayout {
                 spacing: 14px;
                 HorizontalLayout {
-                    SectionTitle { text: "Your top songs"; horizontal-stretch: 1; }
+                    SectionTitle { text: @tr("Your top songs"); horizontal-stretch: 1; }
                     if State.w-songs.length > 10: ActionButton {
-                        text: root.all-songs ? "Top 10" : "Top " + State.w-songs.length;
+                        text: root.all-songs ? @tr("Top 10") : @tr("Top {}", State.w-songs.length);
                         clicked => { root.all-songs = !root.all-songs; }
                     }
                 }
@@ -151,25 +151,25 @@ export component WrappedPage inherits Rectangle {
                         spacing: 3px;
                         horizontal-stretch: 1;
                         min-width: 0px;
-                        Text { text: "Games"; color: Theme.text; font-size: 16px; font-weight: 700; }
-                        Text { text: State.width-class == 0 ? "First Notes, and a cover puzzle" : "Name a song you know from its first notes, or put its cover back together."; color: Theme.text-2; font-size: 13px; overflow: elide; }
+                        Text { text: @tr("Games"); color: Theme.text; font-size: 16px; font-weight: 700; }
+                        Text { text: State.width-class == 0 ? @tr("First Notes, and a cover puzzle") : @tr("Name a song you know from its first notes, or put its cover back together."); color: Theme.text-2; font-size: 13px; overflow: elide; }
                     }
-                    ActionButton { y: (parent.height - self.height) / 2; text: "Open"; clicked => { State.navigate("games"); } }
+                    ActionButton { y: (parent.height - self.height) / 2; text: @tr("Open"); clicked => { State.navigate("games"); } }
                 }
             }
             if !State.w-empty && State.w-artists.length > 0: VerticalLayout {
                 spacing: 14px;
-                SectionTitle { text: "Your top artists"; }
+                SectionTitle { text: @tr("Your top artists"); }
                 CardRow { cards: State.w-artists; art-size: 148px; }
             }
             if !State.w-empty && State.w-albums.length > 0: VerticalLayout {
                 spacing: 14px;
-                SectionTitle { text: "Your top albums"; }
+                SectionTitle { text: @tr("Your top albums"); }
                 CardRow { cards: State.w-albums; }
             }
             if !State.w-empty && State.w-months.length > 0: VerticalLayout {
                 spacing: 14px;
-                SectionTitle { text: "Minutes by month"; }
+                SectionTitle { text: @tr("Minutes by month"); }
                 MonthBars { }
             }
         }

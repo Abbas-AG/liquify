@@ -1,5 +1,5 @@
 import { State, Cover } from "state.slint";
-import { Theme, Icons, Motion } from "theme.slint";
+import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Face } from "looks.slint";
 import { Icon } from "components.slint";
 
@@ -56,7 +56,7 @@ export component CoverNow inherits Rectangle {
 
 // The full player's. On a touch screen the covers ride side by side and follow the finger;
 // else a change of song fades from one to the next with a little drift.
-export component CoverRail inherits Rectangle {
+export component CoverRail inherits Ltr {
     in property <length> size;
     in property <length> radius: Theme.r-xl;
     in property <length> pitch: root.size + 28px;
@@ -90,7 +90,7 @@ export component CoverRail inherits Rectangle {
         visible: root.side-by-side ? abs(self.off) < 0.999 || State.cover-held : self.near > 0.004;
         transform-scale: root.side-by-side ? 0.88 + 0.12 * self.near : 1 - 0.08 * (1 - self.near);
         accessible-role: image;
-        accessible-label: "Cover of " + t.title;
+        accessible-label: @tr("Cover of {}", t.title);
         Rectangle {
             border-radius: root.radius;
             drop-shadow-blur: root.shade;

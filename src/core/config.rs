@@ -156,13 +156,21 @@ pub struct Settings {
     pub bass_visualizer: bool,
     /// Rolling Hills' picture that moves with the music (0: the song's cover), see ui/visuals.rs.
     pub visual: usize,
-    /// Liquify Frozen's winter look: a winter-night backdrop, frost and snow on the glass,
-    /// Christmas lights on Home.
+    /// The Frozen look: a winter-night backdrop, frost and snow on the glass, Christmas
+    /// lights on Home.
     pub frozen_theme: bool,
+    /// The setting above went from on to off by default (0.11), once (see
+    /// `load_settings_at_start`). Missing in a file from before: false.
+    #[serde(default)]
+    pub frozen_moved: bool,
+    /// The app's language (a code like "ar"). Empty: the system's.
+    pub language: String,
     /// The theme, by its id in ui/looks.slint. Empty: Liquid Glass.
     pub theme: String,
     /// Snow falling behind the glass (with the Frozen look).
     pub snowfall: bool,
+    /// The mini player's layout, by its id in ui/mini-layouts.slint. Empty: the classic one.
+    pub mini_layout: String,
     /// Where new hearts go (core/likes.rs): "" the song's own account, "both" that and this
     /// device, "device" this device only.
     pub hearts_to: String,
@@ -271,10 +279,13 @@ impl Default for Settings {
             // battery (measured ~45 % of a core and half the GPU), so it's asked for there.
             bass_visualizer: !cfg!(target_os = "android"),
             visual: 1,
-            frozen_theme: true,
+            frozen_theme: false,
+            frozen_moved: true,
+            language: String::new(),
             theme: String::new(),
             // (It redraws the whole screen all the time: a phone's battery.)
             snowfall: !cfg!(target_os = "android"),
+            mini_layout: String::new(),
             hearts_to: String::new(),
             tune_best: 0,
             appearance: 0,
@@ -366,7 +377,7 @@ pub fn load_settings() -> Settings {
 /// The settings as Liquify starts, with what changed its default since they were saved.
 pub fn load_settings_at_start() -> Settings {
     let mut s = load_settings();
-    if move_youtube_all(&mut s)
+    if (move_youtube_all(&mut s) | move_frozen(&mut s))
         && let Err(e) = save_settings(&s)
     {
         log::warn!("could not save the settings: {e:#}");
@@ -381,6 +392,16 @@ fn move_youtube_all(s: &mut Settings) -> bool {
     }
     s.youtube_all = true;
     s.youtube_all_moved = true;
+    true
+}
+/// Every settings file before 0.11 says "on", the default then: nobody's choice. One
+/// switched on since stays.
+fn move_frozen(s: &mut Settings) -> bool {
+    if s.frozen_moved {
+        return false;
+    }
+    s.frozen_theme = false;
+    s.frozen_moved = true;
     true
 }
 /// Changes the settings: one change at a time, so none overwrites another.
@@ -456,5 +477,14 @@ mod tests {
         let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
         assert!(!move_youtube_all(&mut s) && !s.youtube_all, "switched off since");
         assert!(Settings::default().youtube_all && !move_youtube_all(&mut Settings::default()), "a new install");
+    }
+    #[test]
+    fn the_frozen_look_goes_off_once_and_on_stays_on() {
+        let mut s: Settings = serde_json::from_str(r#"{"frozen_theme":true}"#).unwrap();
+        assert!(move_frozen(&mut s) && !s.frozen_theme, "the old default");
+        s.frozen_theme = true;
+        let mut s: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert!(!move_frozen(&mut s) && s.frozen_theme, "switched on since");
+        assert!(!Settings::default().frozen_theme && !move_frozen(&mut Settings::default()), "a new install");
     }
 }

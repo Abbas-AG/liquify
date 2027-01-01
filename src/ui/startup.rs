@@ -32,8 +32,15 @@ pub(crate) fn frame(window: &winit::window::Window, mini: bool, translucent: boo
 
 /// Build the window, wire callbacks and start background sync.
 pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, notices: tokio::sync::mpsc::UnboundedReceiver<crate::playback::Notice>) -> anyhow::Result<AppWindow> {
-    let ui = AppWindow::new()?;
     let settings = crate::core::config::load_settings();
+    // (Before there is a window: nothing asks again later.)
+    use crate::core::lang;
+    lang::init(&settings.language);
+    let _ = i_slint_core::translations::TRANSLATOR.set(lang::for_slint);
+    i_slint_core::mirror::set(lang::right_to_left());
+    let ui = AppWindow::new()?;
+    ui.global::<crate::ui::slint_ui::Lang>().on_t(|s| ts(s));
+    ui.global::<crate::ui::slint_ui::Lang>().set_rtl(lang::right_to_left());
     {
         let s = ui.global::<State>();
         s.set_version(ss(env!("CARGO_PKG_VERSION").replace("-beta", " beta")));
@@ -53,7 +60,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         #[cfg(target_os = "android")]
         nowplaying::last_light(&s);
         s.set_volume(settings.local_volume as i32);
-        s.set_greeting(ss(home_greeting()));
+        s.set_greeting(ts(home_greeting()));
         s.set_logged_in(svc.spotify.has_refresh_token());
         if !settings.last_tier.is_empty() {
             s.set_plan(ss(plan_label(&settings.last_tier)));

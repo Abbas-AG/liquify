@@ -38,23 +38,29 @@ pub(crate) fn library(c: &mut Ctx) {
     let sp = c.svc.spotify.clone();
     let t2 = tab.clone();
     // (YouTube Music's or SoundCloud's, else Spotify's.)
-    let (other, from_soundcloud) = (streamed_source(c), soundcloud_source(c));
+    let (other, from_soundcloud, radio) = (streamed_source(c), soundcloud_source(c), radio_source(c));
     if other {
         crate::ui::actions::know_browser(c);
     }
     let ytm = c.svc.player.youtube.clone();
     // (A phone's Library is all there is; the desktop has them under Local Music.)
     let here = (tab == "playlists" && s.get_phone()).then(|| c.svc.library.clone());
+    let stations = radio.then(|| c.svc.library.clone());
     c.spawn_page(
         async move {
             // What's liked, wherever it's kept, and the playlists kept here (no account needed).
             let mut kept: Vec<Card> = (t2 == "playlists").then(crate::ui::liked::card).into_iter().collect();
             if let Some(lib) = here {
-                let mut mine = tokio::task::spawn_blocking(move || local_playlists(&lib.lock())).await.unwrap_or_default();
+                let mut mine = tokio::task::spawn_blocking(move || device_playlists(&lib.lock())).await.unwrap_or_default();
                 mine.iter_mut().for_each(|p| p.subtitle.push_str(" · on this phone"));
                 kept.extend(mine);
             }
             let asked = async {
+                if let Some(lib) = stations {
+                    let mine = tokio::task::spawn_blocking(move || super::home::liked_stations(&lib.lock())).await.unwrap_or_default();
+                    let card = |t: Track| Card { kind: CardKind::Track, id: t.uri.clone(), subtitle: t.artist_names(), art: t.art, title: t.title, uri: t.uri };
+                    return Ok((mine.into_iter().map(card).collect(), vec![]));
+                }
                 if from_soundcloud {
                     let all = if scaccount::current().is_some() { crate::core::soundcloud::library(ytm.http(), &t2).await? } else { vec![] };
                     return Ok((all, vec![]));
@@ -94,7 +100,7 @@ pub(crate) fn library(c: &mut Ctx) {
                         c.my_playlists = pl;
                     }
                     set_error(c, "");
-                    s.set_grid_empty(ss(match tab.as_str() {
+                    s.set_grid_empty(ts(match tab.as_str() {
                         "albums" => "No saved albums yet. Tap ♥ on an album to save it.",
                         "artists" => "You don't follow any artists yet.",
                         _ => "No playlists yet.",
@@ -126,6 +132,21 @@ pub(crate) fn local_playlists(l: &crate::core::library::Library) -> Vec<Card> {
     all.map(|p| Card { kind: CardKind::LocalPlaylist, id: p.id.to_string(), art: first(p.id), title: p.name, subtitle: model::songs(p.track_count), ..Default::default() }).collect()
 }
 
+/// The playlists that keep themselves (core/smart.rs): those with songs in them.
+fn smart_playlists(l: &crate::core::library::Library) -> Vec<Card> {
+    let card = |(id, name, _): (i64, &str, &str)| {
+        let songs = l.playlist(id).unwrap_or_default();
+        let art = songs.first()?.art.clone();
+        Some(Card { kind: CardKind::LocalPlaylist, id: id.to_string(), art, title: name.into(), subtitle: format!("{} · updates itself", model::songs(songs.len())), ..Default::default() })
+    };
+    crate::core::smart::LISTS.into_iter().filter_map(card).collect()
+}
+
+/// A device's playlists as its own page shows them: the ones that keep themselves first.
+fn device_playlists(l: &crate::core::library::Library) -> Vec<Card> {
+    smart_playlists(l).into_iter().chain(local_playlists(l)).collect()
+}
+
 pub(crate) fn local(c: &mut Ctx) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
@@ -137,7 +158,7 @@ pub(crate) fn local(c: &mut Ctx) {
             tokio::task::spawn_blocking(move || {
                 let l = lib.lock();
                 match t2.as_str() {
-                    "playlists" => (local_playlists(&l), vec![], false),
+                    "playlists" => (device_playlists(&l), vec![], false),
                     "tracks" => {
                         let t = l.tracks(None).unwrap_or_default();
                         let empty = t.is_empty();
@@ -159,7 +180,7 @@ pub(crate) fn local(c: &mut Ctx) {
                 return;
             }
             s.set_loading(false);
-            s.set_grid_empty(ss(if empty {
+            s.set_grid_empty(ts(if empty {
                 if cfg!(target_os = "android") { "Songs in this phone's Music and Download folders show up here (MP3, FLAC, Opus, M4A …)." } else { "No music found yet. Add the folders that hold your music (FLAC, MP3, WAV, Ogg, Opus, M4A …)." }
             } else if tab == "playlists" && cards.is_empty() {
                 if s.get_phone() { "Create one, then add songs to it from their menu." } else { "Create one, then add songs to it with their + button." }
@@ -185,9 +206,9 @@ pub(crate) fn downloads(c: &mut Ctx) {
     s.set_dl_can_open(cfg!(not(target_os = "android")));
     let ms: u64 = tracks.iter().map(|t| t.duration_ms).sum();
     s.set_dl_count(ss(model::thousands(tracks.len() as u64)));
-    s.set_dl_count_label(ss(if tracks.len() == 1 { "song downloaded" } else { "songs downloaded" }));
+    s.set_dl_count_label(ts(if tracks.len() == 1 { "song downloaded" } else { "songs downloaded" }));
     let long = model::fmt_total(ms);
-    s.set_dl_summary(ss(if s.get_phone() { long } else { format!("{long} of music that plays without a connection") }));
+    s.set_dl_summary(ts(if s.get_phone() { long } else { format!("{long} of music that plays without a connection") }));
     let spotify = tracks.iter().filter(|t| t.uri.starts_with("spotify:")).count();
     let soundcloud = tracks.iter().filter(|t| crate::core::soundcloud::is_soundcloud(&t.uri)).count();
     let youtube = tracks.len() - spotify - soundcloud;
@@ -199,7 +220,7 @@ pub(crate) fn downloads(c: &mut Ctx) {
         async move { tokio::task::spawn_blocking(move || (youtube::downloads_bytes(), crate::core::mp3::saved())).await.unwrap_or_default() },
         move |c, (bytes, mp3s)| {
             let Some(ui) = c.ui() else { return };
-            let fact = |label: &str, value: String, note: &str| crate::ui::slint_ui::WrappedFact { label: ss(label), value: ss(value), note: ss(note) };
+            let fact = |label: &str, value: String, note: &str| crate::ui::slint_ui::WrappedFact { label: ts(label), value: ts(value), note: ts(note) };
             let size = if bytes >= 1 << 30 { format!("{:.1} GB", bytes as f64 / (1u64 << 30) as f64) } else { format!("{} MB", (bytes + (1 << 19)) >> 20) };
             let facts = vec![
                 fact("On this device", size, "out of the cache's reach"),

@@ -196,6 +196,8 @@ impl Item for Flickable {
         self_rc: &ItemRc,
         _: &mut super::MouseCursorInner,
     ) -> InputEventFilterResult {
+        // LIQUIFY-PATCH (see mirror.rs)
+        let event = &*crate::mirror::event(event, self_rc);
         if let Some(pos) = event.position() {
             let geometry = Self::geometry_without_virtual_keyboard(self_rc);
 
@@ -221,6 +223,8 @@ impl Item for Flickable {
         self_rc: &ItemRc,
         _: &mut super::MouseCursorInner,
     ) -> InputEventResult {
+        // LIQUIFY-PATCH (see mirror.rs)
+        let event = &*crate::mirror::event(event, self_rc);
         if !self.accepts_pan_event(event) {
             return InputEventResult::EventIgnored;
         }

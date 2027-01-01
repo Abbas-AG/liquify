@@ -8,6 +8,7 @@ use zbus::zvariant::{OwnedValue, Value};
 
 /// Ask the user for folders (`directory = true`) or files. Returns local paths.
 pub async fn choose(title: &str, directory: bool, multiple: bool) -> Result<Vec<String>> {
+    let title = &crate::core::lang::t(title);
     let conn = zbus::Connection::session().await?;
     let token = format!("liquify{}", rand::random::<u32>());
     let sender = conn.unique_name().ok_or_else(|| anyhow!("no D-Bus name"))?.trim_start_matches(':').replace('.', "_");

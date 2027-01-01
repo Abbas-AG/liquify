@@ -98,6 +98,8 @@ pub enum MediaCommand {
     Duck(bool),
     /// The sound is somebody else's now: the player pauses.
     Yield,
+    /// A choice made in the car waits in PairActivity.
+    Chosen,
 }
 
 thread_local! {

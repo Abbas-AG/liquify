@@ -3,7 +3,7 @@
 //! dot, coloured by a palette. visualizer.rs' clock asks for a frame only while they show.
 
 use super::slint_ui::Visual as UiVisual;
-use super::{Ctx, actions};
+use super::{Ctx, actions, ts};
 use crate::core::config;
 use crate::playback::{dsp, output};
 use slint::{ComponentHandle, Rgba8Pixel, SharedPixelBuffer};
@@ -26,7 +26,7 @@ pub(crate) fn show(c: &Ctx) {
     if let Some(ui) = c.ui() {
         let v = ui.global::<UiVisual>();
         v.set_kind(kind as i32);
-        v.set_name(NAMES[kind].into());
+        v.set_name(ts(NAMES[kind]));
         // A picture of the listener's own beside the settings is the full player's wallpaper.
         if let Some(p) = ["jpg", "jpeg", "png"].iter().map(|e| config::config_dir().join(format!("rolling-hills.{e}"))).find(|p| !v.get_has_wallpaper() && p.is_file()) {
             match image::open(&p) {

@@ -232,7 +232,8 @@ macro_rules! for_each_builtin_function {
                 with_window_adapter(&window.rc, |w| window.item.hide(w, &window.rc))
             }
             ItemAbsolutePosition: pure fn item_absolute_position(element: ItemRc => ElementReference) -> LogicalPosition {
-                logical_position_to_api(element.map_to_window(element.geometry().origin))
+                // LIQUIFY-PATCH (see i-slint-core's mirror.rs)
+                logical_position_to_api(crate::mirror::absolute_position(&element))
             }
             RegisterCustomFontByPath: impure fn(path: SharedString) -> ()
             RegisterCustomFontByMemory: impure fn(resource: i32) -> ()

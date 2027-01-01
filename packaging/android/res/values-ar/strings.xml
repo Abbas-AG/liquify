@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_about">الأغنية الحالية مع أزرارها</string>
+    <string name="widget_empty">لا شيء قيد التشغيل</string>
+    <string name="widget_play">تشغيل</string>
+    <string name="widget_pause">إيقاف مؤقت</string>
+    <string name="widget_next">التالي</string>
+    <string name="widget_previous">السابق</string>
+    <string name="car_open_first">افتح Liquify على هاتفك، ثم يعمل هنا.</string>
+</resources>

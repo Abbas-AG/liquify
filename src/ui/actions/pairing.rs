@@ -41,7 +41,7 @@ pub(super) fn pair_set(c: &Ctx, stage: &str, error: &str) {
     if let Some(ui) = c.ui() {
         let s = ui.global::<State>();
         s.set_pair_stage(ss(stage));
-        s.set_pair_error(ss(error));
+        s.set_pair_error(ts(error));
     }
 }
 

@@ -146,8 +146,8 @@ pub fn fmt_duration(ms: u64) -> String {
 }
 
 /// `1 song`, `12 songs`.
-pub fn songs<N: std::fmt::Display + PartialEq + From<u8>>(n: N) -> String {
-    if n == N::from(1) { "1 song".into() } else { format!("{n} songs") }
+pub fn songs(n: impl TryInto<u64>) -> String {
+    super::lang::count(n, "{n} song", "{n} songs")
 }
 
 /// `1,234,567`
@@ -159,7 +159,7 @@ pub fn thousands(n: u64) -> String {
 /// `1 hr 4 min`, `38 min`.
 pub fn fmt_total(ms: u64) -> String {
     let min = (ms + 30_000) / 60_000;
-    if min >= 60 { format!("{} hr {} min", min / 60, min % 60) } else { format!("{min} min") }
+    super::lang::t(&if min >= 60 { format!("{} hr {} min", min / 60, min % 60) } else { format!("{min} min") })
 }
 
 fn s(v: &Value, k: &str) -> String {

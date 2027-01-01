@@ -2,7 +2,7 @@
 
 <img src="assets/128x128@2x.png" width="112" alt="Liquify icon">
 
-# Liquify Frozen ❄️
+# Liquify
 
 ### Your music, Spotify, YouTube Music and SoundCloud, in liquid glass. 🫧🎧
 
@@ -30,7 +30,13 @@ Your own files, Spotify (Premium *and* Free), YouTube Music (with your account, 
 curl -fsSL https://raw.githubusercontent.com/Abbas-AG/liquify/main/install.sh | sh
 ```
 
-It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have it. On **Arch** you can take the package from the [latest release](https://github.com/Abbas-AG/liquify/releases/latest) instead: `sudo pacman -U liquify-frozen-*.pkg.tar.zst`.
+It shows up in your app menu. 🎉 The script sets Flatpak up if you don't have it. On **Arch** use Liquify's own repository instead, and it updates with the rest of your system: add this to the end of `/etc/pacman.conf`, then `sudo pacman -Syu liquify`.
+
+```ini
+[liquify]
+SigLevel = Optional TrustAll
+Server = https://github.com/Abbas-AG/liquify/releases/latest/download
+```
 
 **Android** 8 or newer (64-bit ARM): download **[liquify.apk](https://github.com/Abbas-AG/liquify/releases/latest/download/liquify.apk)** and open it. Android asks once to allow apps from your browser.
 
@@ -48,12 +54,18 @@ When a new version is out, Liquify says *"Liquify X is out"*, and one click inst
 
 ---
 
-## 🆕 New in 0.10.1
+## 🆕 New in 0.11.0
+
+- 🗣️ **Liquify speaks Arabic**, mirrored from right to left. [Add your language](docs/TRANSLATING.md): it takes one text file and no building.
+- 📻 **Internet radio**: more than 50,000 stations, with the song that's on.
+- 🛟 **Backup and restore**: playlists, hearts, history and settings in one file.
+- 🧊 **Thirteen mini players**, from a round cover to a tower with every button.
+- 📈 **Lists that fill themselves** (most played, recently added, not heard for a while), and your plays on ListenBrainz if you like.
+- 📱 **A widget for your home screen and Android Auto.**
+
+## 🆕 New in 0.10
 
 - 🌍 **Lyrics in your language**: pick one of 31 behind the globe, and each line has its translation right under it.
-
-**In 0.10.0**
-
 - 🎯 **Spotify's player does what you ask**: only the song you picked is heard, and shuffle, repeat and quick skips work again.
 - 🪟 **Windows, gone over**: right on older Intel graphics, fits any screen, restarts quicker, and says why when it can't start.
 - ⬇️ **Downloads finish** after you closed Liquify, and songs you move keep their playlists and hearts.
@@ -153,15 +165,17 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 | 🎵 **Your music** | FLAC, ALAC, WAV, AIFF, MP3, Ogg, AAC, WavPack: gapless and bit-perfect, or all at the same loudness (ReplayGain); playlists in and out as M3U |
 | 🟢 **Spotify Premium and Free** | Your library with full songs, no Spotify app needed |
 | 🟥 **YouTube Music** | Songs start in about a second, the next one is ready before you press Next, and played songs stay on your device for offline. Sign in for your own library, likes and Home, or don't |
+| 📻 **Internet radio** | More than 50,000 stations by name, country or kind of music, from the open [Radio Browser](https://www.radio-browser.info) directory |
 | ⬇️ **Downloads** | Any song or whole list kept on your device to play offline, and saved as MP3 if you like |
-| 🎁 **Wrapped** | Your minutes, top songs, artists and albums, and streaks, whenever you like |
+| 🎁 **Wrapped** | Your minutes, top songs, artists and albums, and streaks, whenever you like; counted on [ListenBrainz](https://listenbrainz.org) too if you connect it |
 | 🛟 **Keeps playing** | A lost connection, a sound device that goes away or a deleted video doesn't end your music |
 | 🔀 **One or the other** | Spotify's library with YouTube Music's sound (the default), or through Spotify's own player running hidden inside Liquify |
 | 🫧 **Liquid Glass** | Real refracting glass, jelly sliders, springy switches, light that follows your pointer |
 | 🚀 **Fast** | Draws at your screen's refresh rate (60 → 280 Hz) and uses next to nothing when idle |
 | 🎚️ **Sound** | Bass boost, 7-band EQ with presets, stereo width, reverb (reverb on Linux only) |
 | 🎤 **Extras** | Synced lyrics, translated if you like, queue, Smart Shuffle, media keys, lock-screen controls, tray, notifications |
-| 🧊 **Mini player** | Just the liquid glass, floating over your desktop with it softly blurred behind (computers) |
+| 🧊 **Mini player** | Thirteen layouts of just the liquid glass, floating over your desktop with it softly blurred behind (computers) |
+| 🗣️ **Your language** | English and Arabic so far; [add yours](docs/TRANSLATING.md) |
 
 ---
 
@@ -244,8 +258,11 @@ Nothing to us. Which services it talks to, and what each one gets: [Privacy](doc
 **Where is my music?**<br>
 Liquify reads `~/Music` by default (on Android: Music and Download). Add other folders in Settings → Library on a computer.
 
+**How do I move to a new computer or phone?**<br>
+Settings → Library → *Back up* makes one file with your playlists, hearts, history and settings. Choose *Restore* in the new one. Sign in again there: sign-ins are never in the file.
+
 **How do I uninstall?**<br>
-`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name. On Windows: *Settings → Apps → Liquify Frozen → Uninstall* (your library stays in `%APPDATA%\liquify`: delete that too to remove everything).
+`flatpak uninstall --user io.github.Abbas_AG.Riffle` (add `--delete-data` to remove your settings too). Riffle is Liquify's old name. On Windows: *Settings → Apps → Liquify → Uninstall* (your library stays in `%APPDATA%\liquify`: delete that too to remove everything).
 
 **No sound with Spotify at first?**<br>
 On Linux the first song through Spotify's own player downloads Google's Widevine module, as Firefox does. Give it a few seconds on the first go.

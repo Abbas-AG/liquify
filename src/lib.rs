@@ -374,7 +374,7 @@ fn start_desktop() -> anyhow::Result<()> {
     }
 
     if std::env::args().any(|a| a == "--version") {
-        println!("Liquify Frozen {}", env!("CARGO_PKG_VERSION"));
+        println!("Liquify {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
     // Files passed on the command line / by "Open with" (file paths or file:// URIs).
@@ -389,9 +389,16 @@ fn start_desktop() -> anyhow::Result<()> {
         .collect();
     let spotify_uri = std::env::args().skip(1).find_map(|a| crate::core::model::parse_spotify_link(&a));
     #[cfg(windows)]
-    if std::env::args().any(|a| a == "--uninstall") {
-        system::windows_install::uninstall();
-        return Ok(());
+    {
+        let asked = |what: &str| std::env::args().any(|a| a == what);
+        if asked("--uninstall") {
+            system::windows_install::uninstall(asked("--quiet"));
+            return Ok(());
+        }
+        if asked("--install") {
+            system::windows_install::setup();
+            return Ok(());
+        }
     }
     if system::instance::signal_existing(&files, spotify_uri.as_deref()) {
         log::info!("Liquify is already running; asked it to show its window");
@@ -497,6 +504,17 @@ fn start_desktop() -> anyhow::Result<()> {
     system::windows_shell::spawn(sys_tx.clone(), np_rx);
     #[cfg(target_os = "linux")]
     system::sleep::watch(sys_tx.clone());
+    // Logging out or shutting down asks this way: the song's place and what was heard are kept.
+    #[cfg(unix)]
+    for kind in [tokio::signal::unix::SignalKind::terminate(), tokio::signal::unix::SignalKind::hangup()] {
+        let tx = sys_tx.clone();
+        rt.spawn(async move {
+            if let Ok(mut asked) = tokio::signal::unix::signal(kind) {
+                asked.recv().await;
+                let _ = tx.send(system::SysCmd::Quit);
+            }
+        });
+    }
     #[cfg(target_os = "linux")]
     {
         let lib = library.clone();
@@ -522,6 +540,9 @@ fn start_desktop() -> anyhow::Result<()> {
             });
         }
     });
+
+    // Plays still to be counted at ListenBrainz (heard without a connection, or the last one).
+    rt.spawn(core::listens::tell(library.clone(), None));
 
     // ---- reconnect Spotify in the background
     if player.engine.status().has_credentials || spotify.has_refresh_token() || !settings.last_tier.is_empty() {
@@ -632,14 +653,25 @@ fn start_desktop() -> anyhow::Result<()> {
         window.window().with_winit_window(system::window_glass::no_border);
     }
     log::debug!("startup: shown at {} ms", started.elapsed().as_millis());
-    slint::run_event_loop_until_quit()?;
+    let ended = slint::run_event_loop_until_quit();
 
-    // ---- shutdown
+    // ---- shutdown (also when the desktop went away under the window)
     record::finish();
-    let _ = window.hide();
+    if ended.is_ok() {
+        let _ = window.hide();
+    }
     ui::shutdown();
     player.shutdown();
     system::instance::cleanup();
+    #[cfg(unix)]
+    if let Err(e) = ended {
+        log::error!("the window's connection ended: {e}");
+        rt.shutdown_timeout(std::time::Duration::from_secs(2));
+        // (Taking the window apart without its desktop aborts.)
+        unsafe { libc::_exit(1) };
+    }
+    #[cfg(not(unix))]
+    ended?;
     #[cfg(windows)]
     system::windows_shell::cleanup();
     drop(window);

@@ -8,7 +8,7 @@ mod search;
 mod wrapped;
 
 use super::slint_ui::{Section as UiSection, State};
-use super::{Ctx, Page, ss, with};
+use super::{Ctx, Page, ss, ts, with};
 use crate::core::catalog;
 use crate::core::library::LocalTrack;
 use crate::core::model::{self, Art, Card, CardKind, Track};
@@ -78,13 +78,17 @@ pub(crate) fn youtube_source(c: &Ctx) -> bool {
     c.ui().is_some_and(|ui| ui.global::<State>().get_music_source() == "youtube")
 }
 
+pub(crate) fn radio_source(c: &Ctx) -> bool {
+    c.ui().is_some_and(|ui| ui.global::<State>().get_music_source() == "radio")
+}
+
 pub(crate) fn soundcloud_source(c: &Ctx) -> bool {
     c.ui().is_some_and(|ui| ui.global::<State>().get_music_source() == "soundcloud")
 }
 
 /// They take it from a catalogue Liquify streams itself, no account needed.
 pub(crate) fn streamed_source(c: &Ctx) -> bool {
-    youtube_source(c) || soundcloud_source(c)
+    youtube_source(c) || soundcloud_source(c) || radio_source(c)
 }
 
 pub(crate) fn premium(c: &Ctx) -> bool {
@@ -209,7 +213,7 @@ pub(crate) fn error_kind(msg: &str) -> &'static str {
 pub(crate) fn set_error(c: &mut Ctx, msg: &str) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
-    s.set_error(ss(msg));
+    s.set_error(ts(msg));
     s.set_error_kind(ss(if msg.is_empty() { "" } else { error_kind(msg) }));
     // Remember to reload this page automatically once Spotify answers again.
     c.page_failed = !msg.is_empty() && error_kind(msg) != "other";
@@ -235,7 +239,7 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
         },
         Some(CardKind::Liked) => Page::Liked(super::liked::Shelf::All),
         // A YouTube Music or SoundCloud song on a shelf: it plays, with its radio after it.
-        Some(CardKind::Track) if youtube::is_streamed(id) => {
+        Some(CardKind::Track) if youtube::is_streamed(id) || crate::core::radio::is_radio(id) => {
             return play_card(c, Card { kind: CardKind::Track, id: id.into(), uri: id.into(), ..Default::default() });
         }
         _ => return,
@@ -250,6 +254,18 @@ pub(crate) fn open_card(c: &mut Ctx, kind: &str, id: &str) {
 /// Play a card directly (hover play button).
 pub(crate) fn play_card(c: &mut Ctx, card: Card) {
     if crate::ui::jam::taken(c) {
+        return;
+    }
+    if crate::core::radio::is_radio(&card.uri) {
+        // (A station with a heart, in the Library.)
+        let all = home::liked_stations(&c.svc.library.lock());
+        let at = all.iter().position(|t| t.uri == card.uri).unwrap_or(0);
+        let p = c.svc.player.clone();
+        c.spawn(async move { p.play_list(all, at, None).await }, |c, r| {
+            if let Err(e) = r {
+                c.player_error(e);
+            }
+        });
         return;
     }
     if youtube::is_streamed(&card.uri) {

@@ -3,7 +3,7 @@
 //! by itself (no Retry button).
 
 use super::slint_ui::State;
-use super::{Ctx, on, ss};
+use super::{Ctx, on, ss, ts};
 use crate::core::spotify_api::NetState;
 use crate::core::writes::{Edit, Outcome};
 use slint::{ComponentHandle, Timer, TimerMode};
@@ -213,13 +213,13 @@ fn show(c: &mut Ctx, st: &NetState) {
     if st.offline || AWAY.get() {
         s.set_net_visible(true);
         s.set_net_kind(ss("offline"));
-        s.set_net_text(ss(if s.get_phone() { format!("Offline{waiting}") } else { format!("Offline · showing saved content{waiting}") }));
+        s.set_net_text(ts(if s.get_phone() { format!("Offline{waiting}") } else { format!("Offline · showing saved content{waiting}") }));
         s.set_net_countdown(0);
     // (Said when something waits for it. Nearly everything comes another way.)
     } else if st.cooldown_until.is_some() && (st.waiting > 0 || c.page_failed || !waiting.is_empty()) {
         s.set_net_visible(true);
         s.set_net_kind(ss("limited"));
-        s.set_net_text(ss(if left > 0 { format!("Spotify is busy{waiting}") } else { format!("Spotify is busy · checking{waiting}") }));
+        s.set_net_text(ts(if left > 0 { format!("Spotify is busy{waiting}") } else { format!("Spotify is busy · checking{waiting}") }));
         s.set_net_countdown(left.max(0));
     } else {
         s.set_net_visible(false);

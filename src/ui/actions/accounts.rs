@@ -212,7 +212,7 @@ async fn in_their_browser(service: Service, yt: &youtube::YouTube, words: &mut U
 fn ask_which(c: &mut Ctx, service: Service, browser: &str, names: &[String]) {
     let Some(ui) = c.ui() else { return };
     let ic = icons(&ui);
-    let mut entries: Vec<_> = names.iter().enumerate().map(|(i, n)| menu_entry(&format!("signin:{}:{i}", id(service)), n, ic.get_artist(), false)).collect();
+    let mut entries: Vec<_> = names.iter().enumerate().map(|(i, n)| menu_named(&format!("signin:{}:{i}", id(service)), n, ic.get_artist())).collect();
     entries.push(menu_entry(&format!("signin:{}:no", id(service)), "Cancel", ic.get_close(), false));
     c.menu_target = None;
     c.menu_mode = "picker".into();

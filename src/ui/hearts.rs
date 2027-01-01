@@ -4,7 +4,7 @@
 //! `like_queue`).
 
 use super::slint_ui::{HeartPlace, Hearts as UiHearts, State};
-use super::{Ctx, interaction, on, ss};
+use super::{Ctx, interaction, on, ss, ts};
 use crate::core::catalog;
 use crate::core::likes::{self, Change, Place, Places, Rule};
 use crate::core::model::Track;
@@ -546,14 +546,14 @@ fn set_rule_shown(c: &mut Ctx) {
         Rule::Both => "both",
         Rule::Device => "device",
     }));
-    h.set_card_rule(ss(rule_name(c.hearts.rule)));
+    h.set_card_rule(ts(rule_name(c.hearts.rule)));
 }
 
 // ------------------------------------------------------------ the card
 
 /// The hearts' words (see `likes::describe`).
 pub(crate) fn wire_words(h: &UiHearts) {
-    h.on_describe(|places, liked, waiting, only| ss(likes::describe(Places(places as u8), liked, waiting, Place::from_bit(only))));
+    h.on_describe(|places, liked, waiting, only| ts(likes::describe(Places(places as u8), liked, waiting, Place::from_bit(only))));
 }
 
 pub(crate) fn wire(ui: &super::AppWindow) {
@@ -660,8 +660,8 @@ pub(crate) fn show_card(c: &mut Ctx) {
             };
             HeartPlace {
                 place: p.bit() as i32,
-                name: ss(if p == Place::Device { "This device" } else { p.name() }),
-                note: ss(note),
+                name: ts(if p == Place::Device { "This device" } else { p.name() }),
+                note: ts(note),
                 on,
                 can,
                 busy: card.looking == Some(p),

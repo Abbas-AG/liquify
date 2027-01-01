@@ -57,6 +57,12 @@ fn property(name: &str) -> Option<String> {
     (n > 0).then(|| unsafe { std::ffi::CStr::from_ptr(v.as_ptr()) }.to_string_lossy().into_owned())
 }
 
+/// The country of the phone's network, or of its SIM card ("iq").
+pub fn country() -> Option<String> {
+    let code = |name| property(name)?.split(',').find(|c| c.len() == 2).map(str::to_uppercase);
+    code("gsm.operator.iso-country").or_else(|| code("gsm.sim.operator.iso-country"))
+}
+
 /// The permission that lets the app read the music in the phone's shared folders:
 /// READ_MEDIA_AUDIO since Android 13, the storage permission before.
 fn music_permission() -> &'static str {
@@ -308,6 +314,7 @@ fn follow_now_playing(
             MediaCommand::Duck(on) => return crate::playback::output::duck(on),
             MediaCommand::Yield if own(&now.borrow()) => SysCmd::Pause,
             MediaCommand::Yield => return,
+            MediaCommand::Chosen => return crate::ui::take_pair_link(),
         });
     });
     rt.spawn(async move {
@@ -387,7 +394,10 @@ fn follow_now_playing(
             if !unchanged || jumped {
                 last = Some(info.clone());
                 sent_at = std::time::Instant::now();
-                let _ = slint::invoke_from_event_loop(move || i_slint_backend_android_activity::media_update(&info));
+                let _ = slint::invoke_from_event_loop(move || {
+                    i_slint_backend_android_activity::media_update(&info);
+                    crate::android_web::widget(&info.title, &info.artist, &info.art_path, info.playing, info.active);
+                });
             }
             tokio::select! {
                 song = np_rx.changed() => if song.is_err() { break },
@@ -424,7 +434,7 @@ fn android_main(app: slint::android::AndroidApp) {
     crate::install_crypto_provider();
     install_fonts(&app);
     crate::android_web::set_app(&app);
-    log::info!("Liquify Frozen {} on Android, {}", env!("CARGO_PKG_VERSION"), device_name());
+    log::info!("Liquify {} on Android, {}", env!("CARGO_PKG_VERSION"), device_name());
     if let Err(e) = run(app) {
         log::error!("Liquify stopped: {e:#}");
     }
@@ -507,6 +517,10 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         if let PollEvent::Main(MainEvent::Stop | MainEvent::LowMemory) = e {
             slint::Timer::single_shot(std::time::Duration::ZERO, || crate::ui::with_ctx(|c| c.hidden_to_tray()));
         }
+        // (The car's lists, as they are when the phone is put away.)
+        if let PollEvent::Main(MainEvent::Stop) = e {
+            slint::Timer::single_shot(std::time::Duration::ZERO, || crate::ui::with_ctx(|c| crate::ui::car::write(c)));
+        }
         if let PollEvent::Main(m @ (MainEvent::Pause | MainEvent::Resume { .. } | MainEvent::Destroy | MainEvent::Stop | MainEvent::Start)) = e {
             log::info!("activity: {}", match m {
                 MainEvent::Pause => "paused",
@@ -523,7 +537,7 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         rt: rt.handle().clone(),
         spotify: spotify.clone(),
         player: player.clone(),
-        library,
+        library: library.clone(),
         art: art.clone(),
     };
     let window = crate::ui::build(svc, np_rx.clone(), notices)?;
@@ -548,6 +562,8 @@ fn run(app: slint::android::AndroidApp) -> anyhow::Result<()> {
         }
     });
 
+    // Plays still to be counted at ListenBrainz.
+    rt.spawn(crate::core::listens::tell(library.clone(), None));
     if player.engine.status().has_credentials || spotify.has_refresh_token() || !settings.last_tier.is_empty() {
         let (sp, e) = (spotify.clone(), player.engine.clone());
         rt.spawn(async move {

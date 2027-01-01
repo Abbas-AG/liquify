@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::watch;
 
-/// Liquify Frozen's application on Discord (its name and icon show with the status).
+/// Liquify's application on Discord (its name and icon show with the status).
 const APP_ID: &str = "1583267945973547092";
 const ICON: &str = "https://raw.githubusercontent.com/Abbas-AG/liquify/main/assets/128x128@2x.png";
 const DOWNLOAD: &str = "https://github.com/Abbas-AG/liquify/releases/latest";
@@ -123,7 +123,7 @@ fn activity(np: &NowPlaying, speed: f32) -> Option<Value> {
             "large_image": cover,
             "large_text": fit(if np.album.is_empty() { &np.title } else { &np.album }),
             "small_image": ICON,
-            "small_text": "Liquify Frozen",
+            "small_text": "Liquify",
         },
         "buttons": [{ "label": "Download Liquify", "url": DOWNLOAD }],
     });

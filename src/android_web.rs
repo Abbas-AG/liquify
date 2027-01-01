@@ -10,7 +10,7 @@
 //! Every host gets a number (`id`) that each call between the two sides carries: a host
 //! that's replaced can't talk into its successor's pipe.
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::sys::jlong;
 use jni::{JNIEnv, JavaVM, NativeMethod};
@@ -224,26 +224,65 @@ fn provider<'l>(env: &mut JNIEnv<'l>, activity: &JObject) -> jni::errors::Result
     Ok(JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?))
 }
 
-/// The pairing link `PairActivity` holds for Liquify (the computer's code opened it), once.
-pub fn take_pair_link() -> Option<String> {
-    let r = with_env(|env, activity| {
-        let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
-        let name = env.new_string("io.github.abbas_ag.liquify.PairActivity")?;
-        let class = env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?;
-        let link = env.call_static_method(&JClass::from(class), "take", "()Ljava/lang/String;", &[])?.l()?;
-        if link.is_null() {
+/// One of Liquify's own classes, by way of the activity (a native thread sees the system's only).
+fn app_class<'a>(env: &mut JNIEnv<'a>, activity: &JObject, name: &str) -> jni::errors::Result<JClass<'a>> {
+    let loader = env.call_method(activity, "getClassLoader", "()Ljava/lang/ClassLoader;", &[])?.l()?;
+    let name = env.new_string(format!("io.github.abbas_ag.liquify.{name}"))?;
+    Ok(JClass::from(env.call_method(&loader, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;", &[JValue::Object(&name)])?.l()?))
+}
+
+/// What `class` keeps for Liquify (its static `take()`), None while there's nothing.
+fn taken(class: &str) -> Result<Option<String>> {
+    with_env(|env, activity| {
+        let class = app_class(env, activity, class)?;
+        let text = env.call_static_method(&class, "take", "()Ljava/lang/String;", &[])?.l()?;
+        if text.is_null() {
             return Ok(None);
         }
-        let link = JString::from(link);
-        let text: String = env.get_string(&link)?.into();
-        Ok(Some(text))
-    });
-    match r {
-        Ok(link) => link,
-        Err(e) => {
-            log::warn!("pairing link: {e:#}");
-            None
+        Ok(Some(env.get_string(&JString::from(text))?.into()))
+    })
+}
+
+/// The link `PairActivity` holds for Liquify (the computer's code opened it, or the widget or
+/// the car asked for something), once.
+pub fn take_pair_link() -> Option<String> {
+    taken("PairActivity").unwrap_or_else(|e| {
+        log::warn!("pairing link: {e:#}");
+        None
+    })
+}
+
+/// Android's file chooser: the path of a copy of the file picked, None when none was.
+pub async fn pick_file() -> Result<Option<String>> {
+    with_env(|env, activity| {
+        let class = app_class(env, activity, "PickActivity")?;
+        env.call_static_method(&class, "start", "(Landroid/app/Activity;)V", &[JValue::Object(activity)])?;
+        Ok(())
+    })?;
+    loop {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        match taken("PickActivity")? {
+            None => {}
+            Some(p) if p.is_empty() => return Ok(None),
+            Some(p) => match p.strip_prefix('!') {
+                Some(why) => bail!("{why}"),
+                None => return Ok(Some(p)),
+            },
         }
+    }
+}
+
+/// The home screen widget's song and button.
+pub fn widget(title: &str, artist: &str, art: &str, playing: bool, active: bool) {
+    let r = with_env(|env, activity| {
+        let class = app_class(env, activity, "MusicWidget")?;
+        let (title, artist, art) = (env.new_string(title)?, env.new_string(artist)?, env.new_string(art)?);
+        let args = [JValue::Object(activity), JValue::Object(&title), JValue::Object(&artist), JValue::Object(&art), JValue::Bool(playing as u8), JValue::Bool(active as u8)];
+        env.call_static_method(&class, "show", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZZ)V", &args)?;
+        Ok(())
+    });
+    if let Err(e) = r {
+        log::warn!("widget: {e:#}");
     }
 }
 

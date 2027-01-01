@@ -329,6 +329,7 @@ fn with_render_text_layout<R>(
 ) -> Option<R> {
     let layout_builder = shaping_builder(text, item_rc, text.wrap(), scale_factor);
     let (horizontal_align, vertical_align) = text.alignment();
+    let horizontal_align = crate::mirror::alignment(item_rc, horizontal_align); // LIQUIFY-PATCH
     with_text_layout(
         cache,
         item_rc,
@@ -505,7 +506,7 @@ pub fn draw_text_input(
         Some(item_rc),
         text_input,
         &layout_builder,
-        LayoutOptions::new_from_textinput(text_input, Some(width), Some(height)),
+        LayoutOptions::new_from_textinput(text_input, item_rc, Some(width), Some(height)),
         window_adapter.window(),
         |layout| {
             item_renderer.save_state();
@@ -799,7 +800,7 @@ fn text_input_byte_offset_for_position_impl(
         Some(item_rc),
         text_input,
         &layout_builder,
-        LayoutOptions::new_from_textinput(text_input, Some(width), Some(height)),
+        LayoutOptions::new_from_textinput(text_input, item_rc, Some(width), Some(height)),
         window_adapter.window(),
         |layout| layout.byte_offset_from_point(pos),
     )
@@ -865,7 +866,7 @@ fn text_input_cursor_rect_for_byte_offset_impl(
         Some(item_rc),
         text_input,
         &layout_builder,
-        LayoutOptions::new_from_textinput(text_input, Some(width), Some(height)),
+        LayoutOptions::new_from_textinput(text_input, item_rc, Some(width), Some(height)),
         window_adapter.window(),
         |layout| {
             layout.cursor_rect_for_byte_offset(byte_offset, affinity, cursor_width) / scale_factor
@@ -970,7 +971,7 @@ fn with_text_input_layout_impl<R>(
         Some(item_rc),
         text_input,
         &layout_builder,
-        LayoutOptions::new_from_textinput(text_input, Some(width), Some(height)),
+        LayoutOptions::new_from_textinput(text_input, item_rc, Some(width), Some(height)),
         window_adapter.window(),
         |layout| f(TextInputLayout { layout, text: &text }),
     )

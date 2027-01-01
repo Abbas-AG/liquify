@@ -3,7 +3,7 @@
 use super::hearts::signed;
 use super::pages::clear_detail;
 use super::slint_ui::State;
-use super::{Ctx, Page, liked_cover, ss};
+use super::{Ctx, Page, liked_cover, ss, ts};
 use crate::core::library::Library;
 use crate::core::likes::{self, Likes, Merged, Place, Places};
 use crate::core::model::{self, Card, CardKind, Track};
@@ -120,7 +120,7 @@ async fn songs(sp: Arc<Spotify>, lib: Arc<Mutex<Library>>, likes: Likes, web: Ve
 
 /// "280 on Spotify · 40 on YouTube Music · 12 on this device · 9 in more than one place".
 fn count_text(n: [usize; 4], rows: usize) -> String {
-    let mut out: Vec<String> = n.iter().zip(["on Spotify", "on YouTube Music", "on SoundCloud", "on this device"]).filter(|(n, _)| **n > 0).map(|(n, p)| format!("{n} {p}")).collect();
+    let mut out: Vec<String> = n.iter().zip(["{} on Spotify", "{} on YouTube Music", "{} on SoundCloud", "{} on this device"]).filter(|(n, _)| **n > 0).map(|(n, p)| crate::core::lang::with(p, &[&n.to_string()])).collect();
     let twice = n.iter().sum::<usize>().saturating_sub(rows);
     if twice > 0 {
         out.push(format!("{twice} in more than one place"));
@@ -187,11 +187,11 @@ pub(crate) fn open(c: &mut Ctx, shelf: Shelf) {
     let s = ui.global::<State>();
     let account = |name: slint::SharedString| if name.is_empty() { String::new() } else { format!(" ({name})") };
     s.set_d_liked(ss(shelf.name()));
-    s.set_d_title(ss("Liked Songs"));
+    s.set_d_title(ts("Liked Songs"));
     s.set_d_image(liked_cover());
     s.set_d_has_image(true);
     s.set_d_tint(slint::Color::from_rgb_u8(150, 40, 60));
-    s.set_d_subtitle(ss(match shelf {
+    s.set_d_subtitle(ts(match shelf {
         Shelf::All => "Everything you've liked, wherever it's kept".to_string(),
         Shelf::Only(Place::Spotify) => format!("In your Spotify account{}", account(s.get_user_name())),
         Shelf::Only(Place::YouTube) => format!("In your YouTube Music account{}", account(s.get_yt_name())),
@@ -290,7 +290,7 @@ fn show(c: &mut Ctx, shelf: Shelf, first: bool) {
         if unread > 0 && !wait {
             meta.push_str(&format!(" · {unread} more when Spotify answers"));
         }
-        s.set_d_meta(ss(meta));
+        s.set_d_meta(ts(meta));
         s.set_d_can_download(!rows.is_empty());
         // What has a page of its own to be downloaded from; else its rows are (detail_jobs).
         c.detail.uri = String::new();

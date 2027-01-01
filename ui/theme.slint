@@ -1,4 +1,4 @@
-import { State } from "state.slint";
+import { State, Lang } from "state.slint";
 import { Skin, Face } from "looks.slint";
 
 // ================================================================== Theme
@@ -85,6 +85,15 @@ export global Motion {
     out property <duration> stagger: full ? 30ms : 0ms;
 }
 
+// What keeps its direction in a language written from the right: a player's buttons, a time
+// line, a picture put together from parts. Everything else is mirrored by the renderer
+// (vendor/i-slint-core/mirror.rs, which looks for exactly this).
+export component Ltr inherits SwipeGestureHandler {
+    in property <bool> on: true;
+    enabled: false;
+    handle-swipe-up: root.on;
+}
+
 export global Icons {
     out property <image> home: Skin.icons == 0 ? @image-url("icons/home.svg") : Skin.icons == 1 ? @image-url("icons/thin/home.svg") : Skin.icons == 2 ? @image-url("icons/bold/home.svg") : @image-url("icons/hard/home.svg");
     out property <image> search: Skin.icons == 0 ? @image-url("icons/search.svg") : Skin.icons == 1 ? @image-url("icons/thin/search.svg") : Skin.icons == 2 ? @image-url("icons/bold/search.svg") : @image-url("icons/hard/search.svg");
@@ -109,10 +118,14 @@ export global Icons {
     out property <image> lyrics: Skin.icons == 0 ? @image-url("icons/lyrics.svg") : Skin.icons == 1 ? @image-url("icons/thin/lyrics.svg") : Skin.icons == 2 ? @image-url("icons/bold/lyrics.svg") : @image-url("icons/hard/lyrics.svg");
     out property <image> heart: Skin.icons == 0 ? @image-url("icons/heart.svg") : Skin.icons == 1 ? @image-url("icons/thin/heart.svg") : Skin.icons == 2 ? @image-url("icons/bold/heart.svg") : @image-url("icons/hard/heart.svg");
     out property <image> heart-fill: Skin.icons == 0 ? @image-url("icons/heart-fill.svg") : Skin.icons == 1 ? @image-url("icons/thin/heart-fill.svg") : Skin.icons == 2 ? @image-url("icons/bold/heart-fill.svg") : @image-url("icons/hard/heart-fill.svg");
-    out property <image> back: Skin.icons == 0 ? @image-url("icons/back.svg") : Skin.icons == 1 ? @image-url("icons/thin/back.svg") : Skin.icons == 2 ? @image-url("icons/bold/back.svg") : @image-url("icons/hard/back.svg");
-    out property <image> forward: Skin.icons == 0 ? @image-url("icons/forward.svg") : Skin.icons == 1 ? @image-url("icons/thin/forward.svg") : Skin.icons == 2 ? @image-url("icons/bold/forward.svg") : @image-url("icons/hard/forward.svg");
+    property <image> left: Skin.icons == 0 ? @image-url("icons/back.svg") : Skin.icons == 1 ? @image-url("icons/thin/back.svg") : Skin.icons == 2 ? @image-url("icons/bold/back.svg") : @image-url("icons/hard/back.svg");
+    property <image> right: Skin.icons == 0 ? @image-url("icons/forward.svg") : Skin.icons == 1 ? @image-url("icons/thin/forward.svg") : Skin.icons == 2 ? @image-url("icons/bold/forward.svg") : @image-url("icons/hard/forward.svg");
     out property <image> chevron-down: Skin.icons == 0 ? @image-url("icons/chevron-down.svg") : Skin.icons == 1 ? @image-url("icons/thin/chevron-down.svg") : Skin.icons == 2 ? @image-url("icons/bold/chevron-down.svg") : @image-url("icons/hard/chevron-down.svg");
-    out property <image> chevron-right: Skin.icons == 0 ? @image-url("icons/chevron-right.svg") : Skin.icons == 1 ? @image-url("icons/thin/chevron-right.svg") : Skin.icons == 2 ? @image-url("icons/bold/chevron-right.svg") : @image-url("icons/hard/chevron-right.svg");
+    out property <image> back: Lang.rtl ? right : left;
+    out property <image> forward: Lang.rtl ? left : right;
+    // (Small, where "back" has no room to mean anything else.)
+    out property <image> chevron-right: Lang.rtl ? left : ahead;
+    property <image> ahead: Skin.icons == 0 ? @image-url("icons/chevron-right.svg") : Skin.icons == 1 ? @image-url("icons/thin/chevron-right.svg") : Skin.icons == 2 ? @image-url("icons/bold/chevron-right.svg") : @image-url("icons/hard/chevron-right.svg");
     out property <image> edit: Skin.icons == 0 ? @image-url("icons/edit.svg") : Skin.icons == 1 ? @image-url("icons/thin/edit.svg") : Skin.icons == 2 ? @image-url("icons/bold/edit.svg") : @image-url("icons/hard/edit.svg");
     out property <image> trash: Skin.icons == 0 ? @image-url("icons/trash.svg") : Skin.icons == 1 ? @image-url("icons/thin/trash.svg") : Skin.icons == 2 ? @image-url("icons/bold/trash.svg") : @image-url("icons/hard/trash.svg");
     out property <image> grip: Skin.icons == 0 ? @image-url("icons/grip.svg") : Skin.icons == 1 ? @image-url("icons/thin/grip.svg") : Skin.icons == 2 ? @image-url("icons/bold/grip.svg") : @image-url("icons/hard/grip.svg");

@@ -1,0 +1,5565 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Liquify\n"
+"Language: ar\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=6; plural=(n==0 ? 0 : n==1 ? 1 : n==2 ? 2 : n%100>=3 && n%100<=10 ? 3 : n%100>=11 ? 4 : 5);\n"
+
+#: ui/app.slint ui/games.slint ui/pages/downloads.slint ui/phone-pages.slint ui/phone.slint
+msgid "Stop"
+msgstr "إيقاف"
+
+#: ui/app.slint
+msgid "Set up Liquify on your phone"
+msgstr "إعداد Liquify على هاتفك"
+
+#: ui/app.slint
+msgid "Getting your sign-ins ready…"
+msgstr "نجهّز حساباتك…"
+
+#: ui/app.slint
+msgid "On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code signs in to your accounts: anyone who scans it signs in as you, so only your phone. It hides itself in {} s."
+msgstr "على هاتفك، افتح Liquify واضغط «مسح الرمز الظاهر على حاسوبك» ووجّه الكاميرا إلى هنا. (تطبيق الكاميرا يكفي أيضًا: افتح الرابط الذي يجده.)\nهذا الرمز يسجّل الدخول إلى حساباتك: من يمسحه يدخل باسمك، فلا تعرضه إلا على هاتفك. يختفي وحده بعد {} ث."
+
+#: ui/app.slint ui/games.slint ui/jam.slint
+msgid "Done"
+msgstr "تم"
+
+#: ui/app.slint
+msgid "Name"
+msgstr "الاسم"
+
+#: ui/app.slint ui/pages/accounts.slint src/ui/actions/accounts.rs
+msgid "Cancel"
+msgstr "إلغاء"
+
+#: ui/components.slint ui/jam.slint ui/phone-pages.slint ui/sidebar.slint ui/skins.slint
+msgid "Back"
+msgstr "رجوع"
+
+#: ui/components.slint ui/jam.slint ui/phone.slint src/system/tray.rs src/system/windows_shell.rs
+msgid "Pause"
+msgstr "إيقاف مؤقت"
+
+#: ui/components.slint ui/games.slint ui/jam.slint ui/pages/detail.slint ui/pages/downloads.slint ui/phone-pages.slint ui/phone.slint src/ui/actions/menus.rs src/ui/phone.rs
+msgid "Play"
+msgstr "تشغيل"
+
+#: ui/components.slint ui/mini-layouts.slint ui/phone-pages.slint
+msgid "Play {}"
+msgstr "تشغيل {}"
+
+#: ui/components.slint ui/mini-layouts.slint ui/phone.slint ui/player-bar.slint
+msgid "Go to {}"
+msgstr "الانتقال إلى {}"
+
+#: ui/components.slint ui/jam.slint
+msgid "Add {} to the Jam"
+msgstr "إضافة {} إلى الـ Jam"
+
+#: ui/components.slint
+msgid "Add {} to a playlist"
+msgstr "إضافة {} إلى قائمة تشغيل"
+
+#: ui/components.slint ui/phone-pages.slint
+msgid "Add {} to this list"
+msgstr "إضافة {} إلى هذه القائمة"
+
+#: ui/components.slint
+msgid "Add"
+msgstr "إضافة"
+
+#: ui/components.slint ui/phone-pages.slint
+msgid "More for {}"
+msgstr "المزيد عن {}"
+
+#: ui/components.slint
+msgid "Offline"
+msgstr "بلا اتصال"
+
+#: ui/components.slint
+msgid " · retrying in {} s"
+msgstr " · محاولة أخرى بعد {} ث"
+
+#: ui/covers.slint
+msgid "Cover of {}"
+msgstr "غلاف {}"
+
+#: ui/games.slint
+msgid "Song {} of {}"
+msgstr "الأغنية {} من {}"
+
+#: ui/games.slint
+msgid "{n} point"
+msgid_plural "{n} points"
+msgstr[0] "{n} نقطة"
+msgstr[1] "نقطة واحدة"
+msgstr[2] "نقطتان"
+msgstr[3] "{n} نقاط"
+msgstr[4] "{n} نقطة"
+msgstr[5] "{n} نقطة"
+
+#: ui/games.slint
+msgid "Finding a song"
+msgstr "نبحث عن أغنية"
+
+#: ui/games.slint
+msgid "Listening"
+msgstr "استمع"
+
+#: ui/games.slint
+msgid "Play it again"
+msgstr "إعادة تشغيلها"
+
+#: ui/games.slint
+msgid "Hear more, −1 point"
+msgstr "سماع المزيد، −1 نقطة"
+
+#: ui/games.slint
+msgid "See the result"
+msgstr "عرض النتيجة"
+
+#: ui/games.slint
+msgid "Next song"
+msgstr "الأغنية التالية"
+
+#: ui/games.slint
+msgid "{n} move"
+msgid_plural "{n} moves"
+msgstr[0] "{n} حركة"
+msgstr[1] "حركة واحدة"
+msgstr[2] "حركتان"
+msgstr[3] "{n} حركات"
+msgstr[4] "{n} حركة"
+msgstr[5] "{n} حركة"
+
+#: ui/games.slint
+msgid "Square {}"
+msgstr "المربع {}"
+
+#: ui/games.slint
+msgid "Done in {n} move."
+msgid_plural "Done in {n} moves."
+msgstr[0] "اكتملت في {n} حركة."
+msgstr[1] "اكتملت في حركة واحدة."
+msgstr[2] "اكتملت في حركتين."
+msgstr[3] "اكتملت في {n} حركات."
+msgstr[4] "اكتملت في {n} حركة."
+msgstr[5] "اكتملت في {n} حركة."
+
+#: ui/games.slint
+msgid "Slide the squares until the cover is whole."
+msgstr "حرّك المربعات حتى يكتمل الغلاف."
+
+#: ui/games.slint
+msgid "Slide the squares until the cover is whole. The arrow keys work too."
+msgstr "حرّك المربعات حتى يكتمل الغلاف. مفاتيح الأسهم تعمل أيضًا."
+
+#: ui/games.slint
+msgid "Another one"
+msgstr "غلاف آخر"
+
+#: ui/games.slint
+msgid "Mix it again"
+msgstr "خلطها من جديد"
+
+#: ui/games.slint
+msgid "Hide numbers"
+msgstr "إخفاء الأرقام"
+
+#: ui/games.slint
+msgid "Numbers"
+msgstr "الأرقام"
+
+#: ui/games.slint ui/pages/wrapped.slint src/ui/phone.rs
+msgid "Games"
+msgstr "الألعاب"
+
+#: ui/games.slint
+msgid "Cover puzzle"
+msgstr "أحجية الغلاف"
+
+#: ui/games.slint
+msgid "First Notes"
+msgstr "النغمات الأولى"
+
+#: ui/games.slint
+msgid "First Notes needs at least 12 different songs to ask about. Like a few, or add your music folder in Settings, Library."
+msgstr "تحتاج «النغمات الأولى» إلى 12 أغنية مختلفة على الأقل لتسأل عنها. ضع قلبًا على بعض الأغاني، أو أضف مجلد موسيقاك من الإعدادات، المكتبة."
+
+#: ui/games.slint
+msgid "A song you know starts to play. Name it from its first two seconds, out of four."
+msgstr "تبدأ أغنية تعرفها. سمِّها من أول ثانيتين، من بين أربع."
+
+#: ui/games.slint
+msgid "Best: {} of {}"
+msgstr "الأفضل: {} من {}"
+
+#: ui/games.slint
+msgid "8 songs"
+msgstr "8 أغانٍ"
+
+#: ui/games.slint
+msgid "The cover of the song playing, cut into squares and mixed up. Slide it back together."
+msgstr "غلاف الأغنية التي تعمل الآن، مقطّع إلى مربعات ومخلوط. أعده كما كان."
+
+#: ui/games.slint
+msgid "of {n} point"
+msgid_plural "of {n} points"
+msgstr[0] "من {n} نقطة"
+msgstr[1] "من نقطة واحدة"
+msgstr[2] "من نقطتين"
+msgstr[3] "من {n} نقاط"
+msgstr[4] "من {n} نقطة"
+msgstr[5] "من {n} نقطة"
+
+#: ui/games.slint
+msgid "Play again"
+msgstr "العب مجددًا"
+
+#: ui/games.slint ui/pages/settings.slint
+msgid "Keyboard shortcuts"
+msgstr "اختصارات لوحة المفاتيح"
+
+#: ui/games.slint
+msgid "Play or pause"
+msgstr "تشغيل أو إيقاف مؤقت"
+
+#: ui/games.slint
+msgid "Space"
+msgstr "المسافة"
+
+#: ui/games.slint
+msgid "Previous, next"
+msgstr "السابق، التالي"
+
+#: ui/games.slint
+msgid "Back or forward 10 seconds"
+msgstr "10 ثوانٍ إلى الخلف أو الأمام"
+
+#: ui/games.slint
+msgid "Shift"
+msgstr "Shift"
+
+#: ui/games.slint ui/mini-layouts.slint ui/now-playing.slint ui/player-bar.slint
+msgid "Volume"
+msgstr "مستوى الصوت"
+
+#: ui/games.slint ui/mini-layouts.slint ui/player-bar.slint
+msgid "Mute"
+msgstr "كتم الصوت"
+
+#: ui/games.slint
+msgid "Shuffle, repeat"
+msgstr "عشوائي، تكرار"
+
+#: ui/games.slint ui/pages/search.slint ui/phone-pages.slint ui/phone.slint ui/sidebar.slint
+msgid "Search"
+msgstr "بحث"
+
+#: ui/games.slint ui/pages/settings.slint
+msgid "Find in the open list"
+msgstr "البحث في القائمة المفتوحة"
+
+#: ui/games.slint
+msgid "Queue, lyrics, full player"
+msgstr "قائمة الانتظار، الكلمات، المشغّل الكامل"
+
+#: ui/games.slint
+msgid "Like the song playing"
+msgstr "وضع قلب على الأغنية الحالية"
+
+#: ui/games.slint ui/pages/settings-parts.slint ui/player-bar.slint
+msgid "Mini player"
+msgstr "المشغّل المصغّر"
+
+#: ui/games.slint ui/pages/settings.slint ui/sidebar.slint src/ui/phone.rs
+msgid "Settings"
+msgstr "الإعدادات"
+
+#: ui/games.slint
+msgid "This sheet"
+msgstr "هذه الصفحة"
+
+#: ui/games.slint
+msgid "One or two more aren't on the list."
+msgstr "هناك اختصار أو اثنان ليسا في القائمة."
+
+#: ui/hearts.slint
+msgid "Right-click to choose where"
+msgstr "انقر بالزر الأيمن لاختيار المكان"
+
+#: ui/hearts.slint
+msgid "Change where new hearts go"
+msgstr "تغيير مكان حفظ القلوب الجديدة"
+
+#: ui/hearts.slint ui/pages/settings.slint
+msgid "New hearts go to"
+msgstr "القلوب الجديدة تُحفظ في"
+
+#: ui/jam.slint
+msgid "Jam, {n} person"
+msgid_plural "Jam, {n} people"
+msgstr[0] "Jam، {n} شخص"
+msgstr[1] "Jam، شخص واحد"
+msgstr[2] "Jam، شخصان"
+msgstr[3] "Jam، {n} أشخاص"
+msgstr[4] "Jam، {n} شخصًا"
+msgstr[5] "Jam، {n} شخص"
+
+#: ui/jam.slint ui/now-playing.slint src/ui/jam.rs
+msgid "Jam"
+msgstr "Jam"
+
+#: ui/jam.slint
+msgid "Send the link"
+msgstr "إرسال الرابط"
+
+#: ui/jam.slint
+msgid "Link copied"
+msgstr "نُسخ الرابط"
+
+#: ui/jam.slint ui/pages/accounts.slint
+msgid "Copy link"
+msgstr "نسخ الرابط"
+
+#: ui/jam.slint
+msgid "Added by {}"
+msgstr "أضافها {}"
+
+#: ui/jam.slint
+msgid "{}, added"
+msgstr "{}، أُضيفت"
+
+#: ui/jam.slint ui/mini-layouts.slint ui/mini-player.slint ui/phone.slint
+msgid "Close"
+msgstr "إغلاق"
+
+#: ui/jam.slint
+msgid "Listen together"
+msgstr "الاستماع معًا"
+
+#: ui/jam.slint
+msgid "Everyone hears the same song at the same moment, and anyone can add songs. Works with any account, or none."
+msgstr "يسمع الجميع الأغنية نفسها في اللحظة نفسها، ويمكن لأي شخص إضافة أغانٍ. يعمل مع أي حساب، أو بلا حساب."
+
+#: ui/jam.slint
+msgid "Start a Jam"
+msgstr "بدء Jam"
+
+#: ui/jam.slint
+msgid "Join with a code or link"
+msgstr "الانضمام برمز أو رابط"
+
+#: ui/jam.slint
+msgid "Join"
+msgstr "انضمام"
+
+#: ui/jam.slint
+msgid "Spotify Jam"
+msgstr "Jam من Spotify"
+
+#: ui/jam.slint
+msgid "With friends in Spotify's own app. Hosting needs Premium."
+msgstr "مع أصدقائك في تطبيق Spotify نفسه. الاستضافة تحتاج Premium."
+
+#: ui/jam.slint src/ui/jam.rs
+msgid "Leave"
+msgstr "مغادرة"
+
+#: ui/jam.slint
+msgid "Starting"
+msgstr "يبدأ الآن"
+
+#: ui/jam.slint
+msgid "Start"
+msgstr "بدء"
+
+#: ui/jam.slint
+msgid "Invite friends"
+msgstr "دعوة الأصدقاء"
+
+#: ui/jam.slint
+msgid "In this Jam"
+msgstr "في هذا الـ Jam"
+
+#: ui/jam.slint
+msgid "Add songs"
+msgstr "إضافة أغانٍ"
+
+#: ui/jam.slint
+msgid "Only you are in this Jam"
+msgstr "أنت وحدك في هذا الـ Jam"
+
+#: ui/jam.slint
+msgid "{n} person in this Jam"
+msgid_plural "{n} people in this Jam"
+msgstr[0] "{n} شخص في هذا الـ Jam"
+msgstr[1] "شخص واحد في هذا الـ Jam"
+msgstr[2] "شخصان في هذا الـ Jam"
+msgstr[3] "{n} أشخاص في هذا الـ Jam"
+msgstr[4] "{n} شخصًا في هذا الـ Jam"
+msgstr[5] "{n} شخص في هذا الـ Jam"
+
+#: ui/jam.slint
+msgid "You"
+msgstr "أنت"
+
+#: ui/jam.slint
+msgid "Invite"
+msgstr "دعوة"
+
+#: ui/jam.slint
+msgid "Previous, for everyone"
+msgstr "السابق، للجميع"
+
+#: ui/jam.slint
+msgid ", for everyone"
+msgstr "، للجميع"
+
+#: ui/jam.slint
+msgid ", only for you"
+msgstr "، لك وحدك"
+
+#: ui/jam.slint
+msgid "Next, for everyone"
+msgstr "التالي، للجميع"
+
+#: ui/jam.slint
+msgid "Everyone hears it on their own device"
+msgstr "يسمعه الجميع، كلٌّ على جهازه"
+
+#: ui/jam.slint
+msgid "Guests can pause and skip"
+msgstr "يمكن للضيوف الإيقاف والتخطي"
+
+#: ui/jam.slint
+msgid "Next up"
+msgstr "التالي"
+
+#: ui/jam.slint
+msgid "Nothing plays yet"
+msgstr "لا شيء يعمل بعد"
+
+#: ui/jam.slint
+msgid "Starting the Jam"
+msgstr "نبدأ الـ Jam"
+
+#: ui/jam.slint
+msgid "Joining the Jam"
+msgstr "ننضم إلى الـ Jam"
+
+#: ui/jam.slint
+msgid "Play any song in Liquify, or add one here."
+msgstr "شغّل أي أغنية في Liquify، أو أضف واحدة هنا."
+
+#: ui/jam.slint
+msgid "Add the first song."
+msgstr "أضف الأغنية الأولى."
+
+#: ui/jam.slint
+msgid "A song or an artist"
+msgstr "أغنية أو فنان"
+
+#: ui/jam.slint
+msgid "You can also browse Liquify and press + on any song."
+msgstr "يمكنك أيضًا تصفّح Liquify والضغط على + بجانب أي أغنية."
+
+#: ui/jam.slint
+msgid "Friends point their phone's camera at this, open the link, or type the code in Jam."
+msgstr "يوجّه أصدقاؤك كاميرا هواتفهم إلى هذا، أو يفتحون الرابط، أو يكتبون الرمز في Jam."
+
+#: ui/jam.slint
+msgid "{} (you)"
+msgstr "{} (أنت)"
+
+#: ui/jam.slint src/ui/jam.rs
+msgid "Host"
+msgstr "المضيف"
+
+#: ui/jam.slint
+msgid "Listening on their own device"
+msgstr "يستمع على جهازه"
+
+#: ui/jam.slint
+msgid "Adds songs"
+msgstr "يضيف أغانٍ"
+
+#: ui/jam.slint
+msgid "Remove"
+msgstr "إزالة"
+
+#: ui/jam.slint
+msgid "Fine-tune the timing"
+msgstr "ضبط التوقيت بدقة"
+
+#: ui/jam.slint
+msgid "If you hear the song after everyone else, press +. Bluetooth may need it."
+msgstr "إن كنت تسمع الأغنية بعد الآخرين فاضغط +. قد يحتاج البلوتوث إلى ذلك."
+
+#: ui/jam.slint
+msgid "Play later"
+msgstr "تأخير"
+
+#: ui/jam.slint
+msgid "{} ms"
+msgstr "{} م.ث"
+
+#: ui/jam.slint
+msgid "Play sooner"
+msgstr "تقديم"
+
+#: ui/jam.slint
+msgid "End for everyone"
+msgstr "إنهاء للجميع"
+
+#: ui/jam.slint
+msgid "End"
+msgstr "إنهاء"
+
+#: ui/looks.slint ui/pages/settings-parts.slint ui/pages/settings.slint
+msgid "Liquid Glass"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Clear glass that bends the light of your music"
+msgstr "زجاج صافٍ ينحني فيه ضوء موسيقاك"
+
+#: ui/looks.slint
+msgid "Eleven Panes"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Mica, acrylic and one small accent line"
+msgstr "ميكا وأكريليك وخط صغير واحد ملوّن"
+
+#: ui/looks.slint
+msgid "Googol"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Soft shapes, dressed in the colours of the cover"
+msgstr "أشكال ناعمة بألوان الغلاف"
+
+#: ui/looks.slint
+msgid "Slide to Unlock"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Leather, linen, brushed metal and real gloss"
+msgstr "جلد وكتّان ومعدن مصقول ولمعان حقيقي"
+
+#: ui/looks.slint
+msgid "Rolling Hills"
+msgstr ""
+
+#: ui/looks.slint
+msgid "A blue title bar, a green button and a clear sky"
+msgstr "شريط عنوان أزرق وزر أخضر وسماء صافية"
+
+#: ui/looks.slint
+msgid "Llama"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Bevels, an LCD and a spectrum, very much 1998"
+msgstr "حواف بارزة وشاشة LCD وطيف صوتي، من قلب عام 1998"
+
+#: ui/looks.slint
+msgid "Phosphor"
+msgstr ""
+
+#: ui/looks.slint
+msgid "A green screen at night. Light is amber"
+msgstr "شاشة خضراء في الليل. والضوء كهرماني"
+
+#: ui/looks.slint
+msgid "Inkpaper"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Ink on paper. Nothing moves until you turn the page"
+msgstr "حبر على ورق. لا شيء يتحرك حتى تقلب الصفحة"
+
+#: ui/looks.slint
+msgid "Walnut"
+msgstr ""
+
+#: ui/looks.slint
+msgid "An amplifier by the window, needles moving"
+msgstr "مضخّم صوت قرب النافذة، ومؤشراته تتحرك"
+
+#: ui/looks.slint
+msgid "Ulm"
+msgstr ""
+
+#: ui/looks.slint
+msgid "As little as possible, and one orange dot"
+msgstr "أقل ما يمكن، ونقطة برتقالية واحدة"
+
+#: ui/looks.slint
+msgid "Dot Matrix"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Black, white, and red where it matters"
+msgstr "أسود وأبيض، وأحمر حيث يلزم"
+
+#: ui/looks.slint
+msgid "Baghdad Nights"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Blue tilework and brass, after sunset"
+msgstr "بلاط أزرق ونحاس، بعد الغروب"
+
+#: ui/looks.slint
+msgid "Lights Out"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Black. Then type"
+msgstr "سواد. ثم حروف"
+
+#: ui/looks.slint
+msgid "Five Apples"
+msgstr ""
+
+#: ui/looks.slint
+msgid "Pink gingham, a red bow and thick outlines"
+msgstr "مربعات وردية وشريطة حمراء وخطوط سميكة"
+
+#: ui/lyrics.slint src/ui/actions/play.rs
+msgid "Translate lyrics"
+msgstr "ترجمة الكلمات"
+
+#: ui/lyrics.slint
+msgid "Translate lyrics ({})"
+msgstr "ترجمة الكلمات ({})"
+
+#: ui/mini-layouts.slint
+msgid "Classic"
+msgstr "كلاسيكي"
+
+#: ui/mini-layouts.slint
+msgid "Cover, progress, volume and heart"
+msgstr "الغلاف والتقدّم والصوت والقلب"
+
+#: ui/mini-layouts.slint
+msgid "Dot"
+msgstr "نقطة"
+
+#: ui/mini-layouts.slint
+msgid "Only the cover, play under the pointer"
+msgstr "الغلاف فقط، والتشغيل تحت المؤشر"
+
+#: ui/mini-layouts.slint
+msgid "Buttons"
+msgstr "أزرار"
+
+#: ui/mini-layouts.slint
+msgid "Previous, play, next and heart"
+msgstr "السابق والتشغيل والتالي والقلب"
+
+#: ui/mini-layouts.slint
+msgid "Pill"
+msgstr "كبسولة"
+
+#: ui/mini-layouts.slint
+msgid "Cover, title and play"
+msgstr "الغلاف والعنوان والتشغيل"
+
+#: ui/mini-layouts.slint
+msgid "Slim"
+msgstr "نحيف"
+
+#: ui/mini-layouts.slint
+msgid "One line with previous and next"
+msgstr "سطر واحد مع السابق والتالي"
+
+#: ui/mini-layouts.slint
+msgid "Strip"
+msgstr "شريط"
+
+#: ui/mini-layouts.slint
+msgid "Everything in one long line"
+msgstr "كل شيء في سطر طويل واحد"
+
+#: ui/mini-layouts.slint
+msgid "Column"
+msgstr "عمود"
+
+#: ui/mini-layouts.slint
+msgid "Stands at the screen's side"
+msgstr "يقف على جانب الشاشة"
+
+#: ui/mini-layouts.slint
+msgid "Cover"
+msgstr "الغلاف"
+
+#: ui/mini-layouts.slint
+msgid "The picture, buttons under the pointer"
+msgstr "الصورة، والأزرار تحت المؤشر"
+
+#: ui/mini-layouts.slint
+msgid "Card"
+msgstr "بطاقة"
+
+#: ui/mini-layouts.slint
+msgid "Large cover with the main buttons"
+msgstr "غلاف كبير مع الأزرار الأساسية"
+
+#: ui/mini-layouts.slint
+msgid "Large"
+msgstr "كبير"
+
+#: ui/mini-layouts.slint
+msgid "Shuffle, repeat and times as well"
+msgstr "العشوائي والتكرار والوقت أيضًا"
+
+#: ui/mini-layouts.slint
+msgid "Tower"
+msgstr "برج"
+
+#: ui/mini-layouts.slint
+msgid "Every button under a big cover"
+msgstr "كل الأزرار تحت غلاف كبير"
+
+#: ui/mini-layouts.slint ui/now-playing.slint ui/phone.slint ui/player-bar.slint
+msgid "Lyrics"
+msgstr "الكلمات"
+
+#: ui/mini-layouts.slint
+msgid "The lines as they're sung"
+msgstr "السطور كما تُغنّى"
+
+#: ui/mini-layouts.slint ui/panels.slint
+msgid "Up next"
+msgstr "التالي"
+
+#: ui/mini-layouts.slint
+msgid "The player over what comes next"
+msgstr "المشغّل فوق ما يأتي بعده"
+
+#: ui/mini-layouts.slint ui/now-playing.slint ui/player-bar.slint
+msgid "Not playing"
+msgstr "لا شيء يعمل"
+
+#: ui/mini-layouts.slint ui/phone.slint ui/player-bar.slint src/system/tray.rs src/system/windows_shell.rs
+msgid "Previous"
+msgstr "السابق"
+
+#: ui/mini-layouts.slint ui/phone.slint ui/player-bar.slint src/system/tray.rs src/system/windows_shell.rs
+msgid "Next"
+msgstr "التالي"
+
+#: ui/mini-layouts.slint ui/now-playing.slint ui/phone.slint ui/player-bar.slint
+msgid "Shuffle (on, with suggested songs)"
+msgstr "عشوائي (يعمل، مع أغانٍ مقترحة)"
+
+#: ui/mini-layouts.slint ui/now-playing.slint ui/phone.slint ui/player-bar.slint
+msgid "Shuffle (on)"
+msgstr "عشوائي (يعمل)"
+
+#: ui/mini-layouts.slint ui/now-playing.slint ui/pages/downloads.slint ui/phone-pages.slint ui/phone.slint ui/player-bar.slint ui/state.slint src/ui/actions/play.rs
+msgid "Shuffle"
+msgstr "عشوائي"
+
+#: ui/mini-layouts.slint ui/phone.slint ui/player-bar.slint
+msgid "Repeat"
+msgstr "تكرار"
+
+#: ui/mini-layouts.slint ui/player-bar.slint
+msgid "Position"
+msgstr "الموضع"
+
+#: ui/mini-layouts.slint ui/now-playing.slint ui/phone.slint ui/player-bar.slint
+msgid "Live"
+msgstr "مباشر"
+
+#: ui/mini-layouts.slint
+msgid "Another layout"
+msgstr "شكل آخر"
+
+#: ui/mini-layouts.slint
+msgid "Back to the full window"
+msgstr "العودة إلى النافذة الكاملة"
+
+#: ui/mini-layouts.slint
+msgid "Nothing comes next yet"
+msgstr "لا شيء بعدها حتى الآن"
+
+#: ui/mini-player.slint
+msgid "Minimize"
+msgstr "تصغير"
+
+#: ui/mini-player.slint ui/pages/settings.slint
+msgid "Restore"
+msgstr "استعادة"
+
+#: ui/mini-player.slint
+msgid "Maximize"
+msgstr "تكبير"
+
+#: ui/now-playing.slint
+msgid "PLAYING FROM"
+msgstr "يعمل من"
+
+#: ui/now-playing.slint
+msgid "Add to a playlist"
+msgstr "إضافة إلى قائمة تشغيل"
+
+#: ui/now-playing.slint ui/phone.slint ui/player-bar.slint
+msgid "Queue"
+msgstr "قائمة الانتظار"
+
+#: ui/now-playing.slint
+msgid "Jam (on)"
+msgstr "Jam (يعمل)"
+
+#: ui/now-playing.slint src/ui/phone.rs
+msgid "Sleep timer: pauses at {}"
+msgstr "مؤقّت النوم: يتوقف عند {}"
+
+#: ui/now-playing.slint
+msgid "Sleep timer"
+msgstr "مؤقّت النوم"
+
+#: ui/now-playing.slint ui/pages/search.slint ui/phone-pages.slint src/ui/pages/detail.rs
+msgid "Album"
+msgstr "ألبوم"
+
+#: ui/pages/accounts.slint
+msgid "Sign in here, or scan the code from Liquify on your computer: it brings every account signed in there."
+msgstr "سجّل الدخول هنا، أو امسح الرمز من Liquify على حاسوبك: يجلب كل حساب مسجّل هناك."
+
+#: ui/pages/accounts.slint
+msgid "One click if you're signed in to it in {}. Liquify takes your {} sign-in from there and reads nothing else."
+msgstr "بنقرة واحدة إن كنت مسجّل الدخول إليه في {}. يأخذ Liquify تسجيل دخولك إلى {} من هناك ولا يقرأ شيئًا آخر."
+
+#: ui/pages/accounts.slint
+msgid "Its sign-in page opens in a window of its own. Liquify never sees your password."
+msgstr "تفتح صفحة تسجيل الدخول في نافذة خاصة بها. لا يرى Liquify كلمة مرورك أبدًا."
+
+#: ui/pages/accounts.slint
+msgid "Sign in on the page that opened in {}. Liquify goes on by itself, up to half a minute after you're done."
+msgstr "سجّل الدخول في الصفحة التي فُتحت في {}. يكمل Liquify وحده خلال نصف دقيقة على الأكثر بعد أن تنتهي."
+
+#: ui/pages/accounts.slint
+msgid "{} is signed in to {} in more than one of its profiles. Choose the one to use."
+msgstr "{} مسجّل الدخول إلى {} في أكثر من ملف شخصي. اختر الذي تريد استخدامه."
+
+#: ui/pages/accounts.slint
+msgid "Sign in on the page that opened."
+msgstr "سجّل الدخول في الصفحة التي فُتحت."
+
+#: ui/pages/accounts.slint ui/phone-pages.slint ui/sidebar.slint ui/state.slint
+msgid "Signing in…"
+msgstr "جارٍ تسجيل الدخول…"
+
+#: ui/pages/accounts.slint
+msgid "Spotify · {}"
+msgstr "Spotify · {}"
+
+#: ui/pages/accounts.slint
+msgid "signed in"
+msgstr "مسجّل الدخول"
+
+#: ui/pages/accounts.slint
+msgid "{}Sign in once more on Spotify's page, so Spotify's player can play your music here."
+msgstr "{}سجّل الدخول مرة أخرى في صفحة Spotify، ليتمكن مشغّل Spotify من تشغيل موسيقاك هنا."
+
+#: ui/pages/accounts.slint
+msgid "Spotify {} · "
+msgstr "Spotify {} · "
+
+#: ui/pages/accounts.slint
+msgid "Spotify {} · {}"
+msgstr "Spotify {} · {}"
+
+#: ui/pages/accounts.slint
+msgid "Sign in on Spotify's page in your browser. Liquify goes on by itself when you're done. For another browser, copy the link and open it there, on this phone."
+msgstr "سجّل الدخول في صفحة Spotify في متصفّحك. يكمل Liquify وحده حين تنتهي. لاستخدام متصفّح آخر، انسخ الرابط وافتحه فيه على هذا الهاتف."
+
+#: ui/pages/accounts.slint
+msgid "Sign in on Spotify's page in your browser. Liquify goes on by itself when you're done. For another browser, copy the link and open it there, on this computer."
+msgstr "سجّل الدخول في صفحة Spotify في متصفّحك. يكمل Liquify وحده حين تنتهي. لاستخدام متصفّح آخر، انسخ الرابط وافتحه فيه على هذا الحاسوب."
+
+#: ui/pages/accounts.slint
+msgid "Your playlists, likes, albums and artists. Spotify's page opens in your browser: signed in there already, it takes one tap."
+msgstr "قوائمك وإعجاباتك وألبوماتك وفنانوك. تفتح صفحة Spotify في متصفّحك: إن كنت مسجّل الدخول هناك فتكفي لمسة واحدة."
+
+#: ui/pages/accounts.slint
+msgid "Your playlists, likes, albums and artists. Spotify's page opens in your browser: signed in there already, it takes one click.{}"
+msgstr "قوائمك وإعجاباتك وألبوماتك وفنانوك. تفتح صفحة Spotify في متصفّحك: إن كنت مسجّل الدخول هناك فتكفي نقرة واحدة.{}"
+
+#: ui/pages/accounts.slint
+msgid " Liquify also takes your Spotify sign-in from {} for Spotify's own player, and reads nothing else there."
+msgstr " ويأخذ Liquify أيضًا تسجيل دخولك إلى Spotify من {} لمشغّل Spotify نفسه، ولا يقرأ شيئًا آخر هناك."
+
+#: ui/pages/accounts.slint
+msgid "Re-check plan"
+msgstr "إعادة فحص الاشتراك"
+
+#: ui/pages/accounts.slint ui/phone-pages.slint ui/sidebar.slint src/ui/actions/signin.rs src/ui/mod.rs src/ui/nowplaying.rs src/ui/pages/mod.rs src/ui/phone.rs src/ui/startup.rs
+msgid "Sign in"
+msgstr "تسجيل الدخول"
+
+#: ui/pages/accounts.slint
+msgid "Copied"
+msgstr "نُسخ"
+
+#: ui/pages/accounts.slint
+msgid "Sign out"
+msgstr "تسجيل الخروج"
+
+#: ui/pages/accounts.slint
+msgid "Open again"
+msgstr "فتح مجددًا"
+
+#: ui/pages/accounts.slint
+msgid "This sign-in has ended. {}"
+msgstr "انتهى تسجيل الدخول هذا. {}"
+
+#: ui/pages/accounts.slint
+msgid "Use a window"
+msgstr "استخدام نافذة"
+
+#: ui/pages/accounts.slint
+msgid "Choose"
+msgstr "اختيار"
+
+#: ui/pages/accounts.slint src/ui/actions/accounts.rs
+msgid "Sign in again"
+msgstr "تسجيل الدخول مجددًا"
+
+#: ui/pages/accounts.slint
+msgid "Your {} library"
+msgstr "مكتبتك في {}"
+
+#: ui/pages/accounts.slint
+msgid "Your playlists, likes, albums and the artists you follow. "
+msgstr "قوائمك وإعجاباتك وألبوماتك والفنانون الذين تتابعهم. "
+
+#: ui/pages/accounts.slint
+msgid "Your playlists, likes, albums and artists. "
+msgstr "قوائمك وإعجاباتك وألبوماتك وفنانوك. "
+
+#: ui/pages/accounts.slint
+msgid "Sign in to {}"
+msgstr "تسجيل الدخول إلى {}"
+
+#: ui/pages/accounts.slint ui/state.slint
+msgid "Open the page again"
+msgstr "فتح الصفحة مجددًا"
+
+#: ui/pages/accounts.slint ui/pages/settings.slint ui/phone-pages.slint
+msgid "Scan code"
+msgstr "مسح الرمز"
+
+#: ui/pages/common.slint ui/phone-pages.slint ui/state.slint src/ui/nowplaying.rs src/ui/phone.rs
+msgid "Radio"
+msgstr "راديو"
+
+#: ui/pages/common.slint ui/pages/home.slint ui/pages/library.slint ui/phone-pages.slint
+msgid "You're offline"
+msgstr "لا يوجد اتصال"
+
+#: ui/pages/common.slint ui/phone-pages.slint
+msgid "Spotify is busy right now"
+msgstr "Spotify مشغول الآن"
+
+#: ui/pages/common.slint ui/phone-pages.slint
+msgid "Couldn't load this"
+msgstr "تعذّر تحميل هذا"
+
+#: ui/pages/common.slint ui/pages/home.slint
+msgid "Liquify will load this as soon as the connection is back. Your local music keeps working."
+msgstr "سيحمّل Liquify هذا فور عودة الاتصال. وتبقى موسيقاك المحلية تعمل."
+
+#: ui/pages/common.slint
+msgid "Spotify is rate-limiting the desktop login that every third-party app shares. Liquify retries on its own and shows saved copies whenever it has them."
+msgstr "يحدّ Spotify من طلبات تسجيل دخول الحاسوب الذي تتشاركه كل التطبيقات الأخرى. يعيد Liquify المحاولة وحده ويعرض النسخ المحفوظة متى وُجدت."
+
+#: ui/pages/common.slint
+msgid "Open in Spotify"
+msgstr "فتح في Spotify"
+
+#: ui/pages/common.slint ui/pages/home.slint
+msgid "Local music"
+msgstr "الموسيقى المحلية"
+
+#: ui/pages/common.slint
+msgid "Scan the code on your computer"
+msgstr "مسح الرمز الظاهر على حاسوبك"
+
+#: ui/pages/common.slint ui/phone-pages.slint src/ui/phone.rs
+msgid "Find in this list"
+msgstr "البحث في هذه القائمة"
+
+#: ui/pages/common.slint ui/phone-pages.slint
+msgid "Sort (not in list order)"
+msgstr "ترتيب (ليس بترتيب القائمة)"
+
+#: ui/pages/common.slint ui/phone-pages.slint
+msgid "Sort"
+msgstr "ترتيب"
+
+#: ui/pages/common.slint src/core/model.rs
+msgid "{n} song"
+msgid_plural "{n} songs"
+msgstr[0] "لا أغانٍ"
+msgstr[1] "أغنية واحدة"
+msgstr[2] "أغنيتان"
+msgstr[3] "{n} أغانٍ"
+msgstr[4] "{n} أغنية"
+msgstr[5] "{n} أغنية"
+
+#: ui/pages/common.slint ui/phone-pages.slint
+msgid "No song here matches “{}”."
+msgstr "لا توجد هنا أغنية تطابق “{}”."
+
+#: ui/pages/detail.slint ui/phone-pages.slint
+msgid "Choose what Shuffle plays"
+msgstr "اختيار ما يشغّله العشوائي"
+
+#: ui/pages/detail.slint
+msgid "Remove from your Spotify library"
+msgstr "إزالة من مكتبتك في Spotify"
+
+#: ui/pages/detail.slint
+msgid "Save to your Spotify library"
+msgstr "حفظ في مكتبتك في Spotify"
+
+#: ui/pages/detail.slint src/ui/actions/menus.rs
+msgid "Download"
+msgstr "تنزيل"
+
+#: ui/pages/detail.slint ui/phone-pages.slint
+msgid "Download every song of this list"
+msgstr "تنزيل كل أغاني هذه القائمة"
+
+#: ui/pages/detail.slint
+msgid "Rename"
+msgstr "إعادة تسمية"
+
+#: ui/pages/detail.slint
+msgid "Save as a playlist file (M3U)"
+msgstr "حفظ كملف قائمة تشغيل (M3U)"
+
+#: ui/pages/detail.slint
+msgid "Really delete?"
+msgstr "حذف فعلًا؟"
+
+#: ui/pages/detail.slint
+msgid "Delete"
+msgstr "حذف"
+
+#: ui/pages/detail.slint ui/phone-pages.slint
+msgid "Other recommendations"
+msgstr "توصيات أخرى"
+
+#: ui/pages/detail.slint
+msgid "Refresh"
+msgstr "تحديث"
+
+#: ui/pages/detail.slint ui/pages/search.slint ui/phone-pages.slint
+msgid "All"
+msgstr "الكل"
+
+#: ui/pages/detail.slint
+msgid "Device"
+msgstr "الجهاز"
+
+#: ui/pages/detail.slint ui/pages/settings.slint src/ui/hearts.rs
+msgid "This device"
+msgstr "هذا الجهاز"
+
+#: ui/pages/detail.slint ui/phone-pages.slint
+msgid "Show more"
+msgstr "عرض المزيد"
+
+#: ui/pages/downloads.slint ui/phone-pages.slint ui/sidebar.slint src/ui/car.rs
+msgid "Downloads"
+msgstr "التنزيلات"
+
+#: ui/pages/downloads.slint src/ui/pages/library.rs
+msgid "On this device"
+msgstr "على هذا الجهاز"
+
+#: ui/pages/downloads.slint ui/phone-pages.slint
+msgid "Nothing downloaded yet"
+msgstr "لا تنزيلات بعد"
+
+#: ui/pages/downloads.slint
+msgid "Choose Download in a song's menu, or on an album, a playlist or Liked Songs, and the music is here, playing without a connection."
+msgstr "اختر «تنزيل» من قائمة أي أغنية، أو في ألبوم أو قائمة تشغيل أو الأغاني المفضّلة، فتكون الموسيقى هنا وتعمل بلا اتصال."
+
+#: ui/pages/downloads.slint
+msgid "Save all as MP3"
+msgstr "حفظ الكل بصيغة MP3"
+
+#: ui/pages/downloads.slint ui/phone-pages.slint
+msgid "Save every downloaded song as an MP3 file in Music/Liquify"
+msgstr "حفظ كل أغنية منزّلة كملف MP3 في Music/Liquify"
+
+#: ui/pages/downloads.slint
+msgid "MP3 folder"
+msgstr "مجلد MP3"
+
+#: ui/pages/downloads.slint
+msgid "Open the MP3 folder"
+msgstr "فتح مجلد MP3"
+
+#: ui/pages/downloads.slint ui/pages/library.slint ui/pages/search.slint ui/phone-pages.slint
+msgid "Songs"
+msgstr "الأغاني"
+
+#: ui/pages/home.slint
+msgid "Connect your Spotify account"
+msgstr "اربط حسابك في Spotify"
+
+#: ui/pages/home.slint
+msgid "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done (the button opens the page again)."
+msgstr "سجّل الدخول في صفحة Spotify في متصفّحك. يكمل Liquify وحده حين تنتهي (يفتح الزر الصفحة مجددًا)."
+
+#: ui/pages/home.slint
+msgid "Sign in on Spotify's page in the small window that opened."
+msgstr "سجّل الدخول في صفحة Spotify في النافذة الصغيرة التي فُتحت."
+
+#: ui/pages/home.slint
+msgid "Sign in once with your Spotify account, in your browser: your playlists and likes are then here, played from YouTube Music. Local music and YouTube Music work without an account."
+msgstr "سجّل الدخول مرة واحدة بحسابك في Spotify في متصفّحك: تظهر قوائمك وإعجاباتك هنا وتعمل من YouTube Music. الموسيقى المحلية وYouTube Music يعملان بلا حساب."
+
+#: ui/pages/home.slint
+msgid "Sign in once with your Spotify account, in Liquify's window: that's all Liquify and its player need. Premium and Free both play inside Liquify. Local music works without an account."
+msgstr "سجّل الدخول مرة واحدة بحسابك في Spotify في نافذة Liquify: هذا كل ما يحتاجه Liquify ومشغّله. يعمل Premium وFree داخل Liquify. والموسيقى المحلية تعمل بلا حساب."
+
+#: ui/pages/library.slint
+msgid "Your Library"
+msgstr "مكتبتك"
+
+#: ui/pages/library.slint ui/phone-pages.slint
+msgid "New playlist"
+msgstr "قائمة تشغيل جديدة"
+
+#: ui/pages/library.slint ui/pages/search.slint ui/phone-pages.slint ui/sidebar.slint src/ui/actions/menus.rs src/ui/pages/home.rs
+msgid "Playlists"
+msgstr "قوائم التشغيل"
+
+#: ui/pages/library.slint ui/pages/search.slint ui/phone-pages.slint ui/sidebar.slint src/core/youtube/pages.rs
+msgid "Albums"
+msgstr "الألبومات"
+
+#: ui/pages/library.slint ui/pages/search.slint ui/phone-pages.slint ui/sidebar.slint src/core/youtube/parse.rs
+msgid "Artists"
+msgstr "الفنانون"
+
+#: ui/pages/library.slint
+msgid "Your Spotify library lives here"
+msgstr "مكتبتك في Spotify مكانها هنا"
+
+#: ui/pages/library.slint
+msgid "Sign in with Spotify to see your playlists, albums and artists."
+msgstr "سجّل الدخول بحساب Spotify لترى قوائمك وألبوماتك وفنانيك."
+
+#: ui/pages/library.slint ui/pages/wrapped.slint ui/phone-pages.slint
+msgid "Nothing here yet"
+msgstr "لا شيء هنا بعد"
+
+#: ui/pages/library.slint ui/sidebar.slint
+msgid "Local Music"
+msgstr "الموسيقى المحلية"
+
+#: ui/pages/library.slint ui/pages/settings.slint
+msgid "Rescan"
+msgstr "إعادة الفحص"
+
+#: ui/pages/library.slint
+msgid "Import"
+msgstr "استيراد"
+
+#: ui/pages/library.slint
+msgid "Import a playlist file (M3U)"
+msgstr "استيراد ملف قائمة تشغيل (M3U)"
+
+#: ui/pages/library.slint
+msgid "New"
+msgstr "جديد"
+
+#: ui/pages/library.slint
+msgid "No local playlists yet"
+msgstr "لا قوائم تشغيل محلية بعد"
+
+#: ui/pages/library.slint
+msgid "Bring your music in"
+msgstr "أحضر موسيقاك"
+
+#: ui/pages/library.slint
+msgid "Choose folder"
+msgstr "اختيار مجلد"
+
+#: ui/pages/search.slint ui/phone-pages.slint src/ui/pages/detail.rs
+msgid "Artist"
+msgstr "فنان"
+
+#: ui/pages/search.slint ui/phone-pages.slint src/ui/liked.rs src/ui/pages/detail.rs
+msgid "Playlist"
+msgstr "قائمة تشغيل"
+
+#: ui/pages/search.slint
+msgid "Radio stations by name, country or kind of music, and your local files"
+msgstr "محطات الراديو بالاسم أو البلد أو نوع الموسيقى، وملفاتك المحلية"
+
+#: ui/pages/search.slint
+msgid "Songs, artists and playlists on SoundCloud, a link to one, and your local files"
+msgstr "أغانٍ وفنانون وقوائم على SoundCloud، أو رابط إليها، وملفاتك المحلية"
+
+#: ui/pages/search.slint
+msgid "Songs, artists, albums and playlists on YouTube Music, and your local files"
+msgstr "أغانٍ وفنانون وألبومات وقوائم على YouTube Music، وملفاتك المحلية"
+
+#: ui/pages/search.slint
+msgid "Songs, artists, albums, playlists and your local files"
+msgstr "أغانٍ وفنانون وألبومات وقوائم تشغيل وملفاتك المحلية"
+
+#: ui/pages/search.slint
+msgid "Local"
+msgstr "محلي"
+
+#: ui/pages/search.slint
+msgid "Recent searches"
+msgstr "عمليات البحث الأخيرة"
+
+#: ui/pages/search.slint ui/panels.slint ui/phone-pages.slint
+msgid "Clear"
+msgstr "مسح"
+
+#: ui/pages/search.slint
+msgid "Find something to play"
+msgstr "ابحث عن شيء تشغّله"
+
+#: ui/pages/search.slint
+msgid "Over 50,000 stations from everywhere. Try a city, a country or a kind of music."
+msgstr "أكثر من 50,000 محطة من كل مكان. جرّب مدينة أو بلدًا أو نوعًا من الموسيقى."
+
+#: ui/pages/search.slint
+msgid "SoundCloud answers as you type, no account needed. A link to a song works too."
+msgstr "يجيب SoundCloud وأنت تكتب، بلا حساب. ويمكنك لصق رابط أغنية أيضًا."
+
+#: ui/pages/search.slint
+msgid "YouTube Music's catalogue answers as you type, no account needed."
+msgstr "يجيب YouTube Music وأنت تكتب، بلا حساب."
+
+#: ui/pages/search.slint
+msgid "Results from your library appear instantly; Spotify's catalogue follows as you type."
+msgstr "تظهر نتائج مكتبتك فورًا، ثم نتائج Spotify وأنت تكتب."
+
+#: ui/pages/search.slint
+msgid "No results for “{}”"
+msgstr "لا نتائج عن “{}”"
+
+#: ui/pages/search.slint
+msgid "Check the spelling, or try fewer or different words."
+msgstr "راجع الإملاء، أو جرّب كلمات أقل أو مختلفة."
+
+#: ui/pages/search.slint ui/phone-pages.slint
+msgid "In your library"
+msgstr "في مكتبتك"
+
+#: ui/pages/search.slint ui/phone-pages.slint
+msgid "Artists you follow"
+msgstr "فنانون تتابعهم"
+
+#: ui/pages/search.slint ui/phone-pages.slint
+msgid "Your albums"
+msgstr "ألبوماتك"
+
+#: ui/pages/search.slint
+msgid "Top result"
+msgstr "أفضل نتيجة"
+
+#: ui/pages/search.slint src/ui/pages/home.rs
+msgid "On this computer"
+msgstr "على هذا الحاسوب"
+
+#: ui/pages/search.slint
+msgid "Local albums"
+msgstr "ألبومات محلية"
+
+#: ui/pages/search.slint ui/phone-pages.slint
+msgid "Songs you've browsed"
+msgstr "أغانٍ تصفّحتها"
+
+#: ui/pages/settings-parts.slint
+msgid "{}{} dB"
+msgstr "{}{} dB"
+
+#: ui/pages/settings-parts.slint
+msgid "Theme"
+msgstr "السمة"
+
+#: ui/pages/settings-parts.slint
+msgid "{}{}The settings it decides say so below, and are as you left them in Liquid Glass."
+msgstr "{}{}الإعدادات التي تقرّرها السمة مبيّنة أدناه، وتبقى كما تركتها في Liquid Glass."
+
+#: ui/pages/settings-parts.slint
+msgid "{} brings its own shapes, type and movement, in the colours of what's playing. "
+msgstr "لـ {} أشكالها وخطوطها وحركتها الخاصة، بألوان ما يعمل الآن. "
+
+#: ui/pages/settings-parts.slint
+msgid "{} brings its own shapes, type, movement and colours. "
+msgstr "لـ {} أشكالها وخطوطها وحركتها وألوانها الخاصة. "
+
+#: ui/pages/settings-parts.slint
+msgid "It is always dark. "
+msgstr "وهي داكنة دائمًا. "
+
+#: ui/pages/settings-parts.slint
+msgid "It is always light. "
+msgstr "وهي فاتحة دائمًا. "
+
+#: ui/pages/settings-parts.slint
+msgid "Mini player: {}. {}"
+msgstr "المشغّل المصغّر: {}. {}"
+
+#: ui/pages/settings.slint
+msgid "{} is always dark. Your choice is back with a theme that has both."
+msgstr "{} داكنة دائمًا. يعود اختيارك مع سمة فيها الاثنان."
+
+#: ui/pages/settings.slint
+msgid "{} is always light. Your choice is back with a theme that has both."
+msgstr "{} فاتحة دائمًا. يعود اختيارك مع سمة فيها الاثنان."
+
+#: ui/pages/settings.slint ui/sidebar.slint
+msgid "Account"
+msgstr "الحساب"
+
+#: ui/pages/settings.slint
+msgid "Playback"
+msgstr "التشغيل"
+
+#: ui/pages/settings.slint
+msgid "Sound"
+msgstr "الصوت"
+
+#: ui/pages/settings.slint ui/phone-pages.slint ui/phone.slint ui/sidebar.slint
+msgid "Library"
+msgstr "المكتبة"
+
+#: ui/pages/settings.slint
+msgid "Display"
+msgstr "العرض"
+
+#: ui/pages/settings.slint
+msgid "Desktop"
+msgstr "سطح المكتب"
+
+#: ui/pages/settings.slint
+msgid "About"
+msgstr "حول"
+
+#: ui/pages/settings.slint
+msgid "Not signed in"
+msgstr "لم تسجّل الدخول"
+
+#: ui/pages/settings.slint
+msgid "Everything from YouTube Music"
+msgstr "كل شيء من YouTube Music"
+
+#: ui/pages/settings.slint
+msgid "YouTube Music for everything, quality, loudness"
+msgstr "YouTube Music لكل شيء، الجودة، مستوى الصوت"
+
+#: ui/pages/settings.slint
+msgid "Effects on · {}"
+msgstr "المؤثرات تعمل · {}"
+
+#: ui/pages/settings.slint
+msgid "Bass boost, equaliser, stereo width"
+msgstr "تعزيز الجهير، المعادل، عرض الستيريو"
+
+#: ui/pages/settings.slint
+msgid "Music folders, importing"
+msgstr "مجلدات الموسيقى، الاستيراد"
+
+#: ui/pages/settings.slint
+msgid "Themes, dark or light, transparency, motion"
+msgstr "السمات، الداكن أو الفاتح، الشفافية، الحركة"
+
+#: ui/pages/settings.slint
+msgid "Liquify {}"
+msgstr "Liquify {}"
+
+#: ui/pages/settings.slint
+msgid "Your playlists, albums, artists, likes and Home.{}"
+msgstr "قوائمك وألبوماتك وفنانوك وإعجاباتك والصفحة الرئيسية.{}"
+
+#: ui/pages/settings.slint
+msgid " What you play isn't added to your YouTube history."
+msgstr " لا يُضاف ما تشغّله إلى سجلّك في YouTube."
+
+#: ui/pages/settings.slint
+msgid "Your likes, playlists, albums and the artists you follow.{}"
+msgstr "إعجاباتك وقوائمك وألبوماتك والفنانون الذين تتابعهم.{}"
+
+#: ui/pages/settings.slint
+msgid " Hearts on SoundCloud's songs go to your likes there."
+msgstr " القلوب على أغاني SoundCloud تُحفظ في إعجاباتك هناك."
+
+#: ui/pages/settings.slint
+msgid "Set up your phone"
+msgstr "إعداد هاتفك"
+
+#: ui/pages/settings.slint
+msgid "Liquify on your phone signs in with the accounts above: tap Scan the code there. No passwords, no Wi-Fi setup."
+msgstr "يسجّل Liquify على هاتفك الدخول بالحسابات أعلاه: اضغط هناك «مسح الرمز». بلا كلمات مرور وبلا إعداد Wi-Fi."
+
+#: ui/pages/settings.slint
+msgid "Show code"
+msgstr "إظهار الرمز"
+
+#: ui/pages/settings.slint
+msgid "Sign in with your computer"
+msgstr "تسجيل الدخول بحاسوبك"
+
+#: ui/pages/settings.slint
+msgid "Liquify there shows a code: Settings → Account → Set up your phone. It brings the accounts signed in there, without a password."
+msgstr "يعرض Liquify هناك رمزًا: الإعدادات ← الحساب ← إعداد هاتفك. يجلب الحسابات المسجّلة هناك بلا كلمة مرور."
+
+#: ui/pages/settings.slint
+msgid "ListenBrainz · {}"
+msgstr "ListenBrainz · {}"
+
+#: ui/pages/settings.slint
+msgid "ListenBrainz doesn't take your token anymore. Copy it again from listenbrainz.org/settings."
+msgstr "لم يعد ListenBrainz يقبل رمزك. انسخه مجددًا من listenbrainz.org/settings."
+
+#: ui/pages/settings.slint
+msgid "Every song you hear at least half of is counted in your profile, without a connection later on."
+msgstr "كل أغنية تسمع نصفها على الأقل تُحسب في ملفك، وإن انقطع الاتصال فلاحقًا."
+
+#: ui/pages/settings.slint
+msgid "Counts what you play, from every service, in a free and open profile. Copy your token from listenbrainz.org/settings."
+msgstr "يحسب ما تشغّله من كل الخدمات في ملف مجاني ومفتوح. انسخ رمزك من listenbrainz.org/settings."
+
+#: ui/pages/settings.slint
+msgid "Get token"
+msgstr "الحصول على الرمز"
+
+#: ui/pages/settings.slint src/ui/actions/settings.rs
+msgid "Connect"
+msgstr "ربط"
+
+#: ui/pages/settings.slint
+msgid "Disconnect"
+msgstr "فصل"
+
+#: ui/pages/settings.slint
+msgid "Spotify's player"
+msgstr "مشغّل Spotify"
+
+#: ui/pages/settings.slint
+msgid "Spotify Free playback"
+msgstr "التشغيل مع Spotify Free"
+
+#: ui/pages/settings.slint
+msgid "Spotify's own player, hidden inside Liquify, plays your Spotify music and needs you to sign in once more."
+msgstr "مشغّل Spotify نفسه، مخفيًّا داخل Liquify، يشغّل موسيقاك من Spotify ويحتاج أن تسجّل الدخول مرة أخرى."
+
+#: ui/pages/settings.slint
+msgid "Built in: Spotify's own player runs hidden inside Liquify while you play Spotify music, with Spotify's ads and Free rules. It starts on the first play and stops when idle."
+msgstr "مدمج: يعمل مشغّل Spotify نفسه مخفيًّا داخل Liquify حين تشغّل موسيقى Spotify، بإعلانات Spotify وقواعد Free. يبدأ مع أول تشغيل ويتوقف حين لا يُستخدم."
+
+#: ui/pages/settings.slint
+msgid "Sign in to the player"
+msgstr "تسجيل الدخول إلى المشغّل"
+
+#: ui/pages/settings.slint
+msgid "Block ads"
+msgstr "حظر الإعلانات"
+
+#: ui/pages/settings.slint
+msgid "Blocks ad requests in Spotify's player; an ad that still gets through is muted and skipped. Song plays are still reported to Spotify, so artists are paid. Against Spotify's terms of use."
+msgstr "يحظر طلبات الإعلانات في مشغّل Spotify، وما يمرّ منها يُكتم ويُتخطّى. تبقى مرات التشغيل تُبلَّغ إلى Spotify، فيُدفع للفنانين. هذا يخالف شروط استخدام Spotify."
+
+#: ui/pages/settings.slint
+msgid "Stop Spotify's player when idle"
+msgstr "إيقاف مشغّل Spotify عند عدم الاستخدام"
+
+#: ui/pages/settings.slint
+msgid "Gives its memory (about 500 MB) back after this long without playback. Play then picks up where you were in a few seconds (0 = never)."
+msgstr "يعيد ذاكرته (نحو 500 م.ب) بعد هذه المدة بلا تشغيل. ثم يكمل التشغيل من حيث كنت خلال ثوانٍ قليلة (0 = أبدًا)."
+
+#: ui/pages/settings.slint
+msgid "Play everything from YouTube Music"
+msgstr "تشغيل كل شيء من YouTube Music"
+
+#: ui/pages/settings.slint
+msgid "Spotify's songs too: your playlists and likes stay Spotify's, and the sound comes from YouTube Music on Liquify's own player. Songs start faster, Spotify's hidden player never runs, and memory and battery use drop. Spotify doesn't count these plays."
+msgstr "أغاني Spotify أيضًا: تبقى قوائمك وإعجاباتك في Spotify، ويأتي الصوت من YouTube Music على مشغّل Liquify نفسه. تبدأ الأغاني أسرع، ولا يعمل مشغّل Spotify المخفي أبدًا، ويقل استهلاك الذاكرة والبطارية. لا يحسب Spotify مرات التشغيل هذه."
+
+#: ui/pages/settings.slint
+msgid "Crossfade"
+msgstr "تداخل الأغاني"
+
+#: ui/pages/settings.slint
+msgid "Each song blends into the next over {} s, as a DJ mixes them. Songs Liquify plays itself (YouTube Music, local files).\nAdded with help from ro7."
+msgstr "تمتزج كل أغنية بالتي تليها على مدى {} ث، كما يمزجها الـ DJ. للأغاني التي يشغّلها Liquify بنفسه (YouTube Music والملفات المحلية).\nأُضيفت بمساعدة ro7."
+
+#: ui/pages/settings.slint
+msgid "Songs follow each other without a gap.\nAdded with help from ro7."
+msgstr "تتوالى الأغاني بلا فراغ بينها.\nأُضيفت بمساعدة ro7."
+
+#: ui/pages/settings.slint
+msgid "Crossfade length"
+msgstr "مدة التداخل"
+
+#: ui/pages/settings.slint
+msgid "Keep playing after a list"
+msgstr "متابعة التشغيل بعد انتهاء القائمة"
+
+#: ui/pages/settings.slint
+msgid "When a list is over, YouTube Music's radio goes on with songs like its last one. Off: the music stops there. Shuffle never brings these songs into your list."
+msgstr "حين تنتهي القائمة، يكمل راديو YouTube Music بأغانٍ تشبه آخر أغنية فيها. عند الإيقاف: تتوقف الموسيقى هناك. لا يُدخل العشوائي هذه الأغاني في قائمتك أبدًا."
+
+#: ui/pages/settings.slint
+msgid "Show what you're playing on Discord"
+msgstr "عرض ما تشغّله على Discord"
+
+#: ui/pages/settings.slint
+msgid "\"Listening to\" with the song, its cover and how far along it is, while Discord is open.\nAdded with help from ro7."
+msgstr "«يستمع إلى» مع الأغنية وغلافها وموضعها، ما دام Discord مفتوحًا.\nأُضيفت بمساعدة ro7."
+
+#: ui/pages/settings.slint
+msgid "Output device"
+msgstr "جهاز الإخراج"
+
+#: ui/pages/settings.slint
+msgid "PipeWire sink for local files and Spotify Premium."
+msgstr "مخرج PipeWire للملفات المحلية وSpotify Premium."
+
+#: ui/pages/settings.slint src/ui/actions/settings.rs
+msgid "System default"
+msgstr "الافتراضي في النظام"
+
+#: ui/pages/settings.slint
+msgid "Spotify quality (Premium)"
+msgstr "جودة Spotify ‏(Premium)"
+
+#: ui/pages/settings.slint
+msgid "How good the sound is that Spotify streams to a Premium account."
+msgstr "جودة الصوت الذي يبثّه Spotify لحساب Premium."
+
+#: ui/pages/settings.slint
+msgid "Same loudness for every song"
+msgstr "مستوى صوت واحد لكل الأغاني"
+
+#: ui/pages/settings.slint
+msgid "Loud songs are turned down and quiet ones up, an album as a whole. For your own files, downloads, YouTube Music and Spotify Premium."
+msgstr "تُخفَض الأغاني العالية وتُرفَع الهادئة، والألبوم كوحدة واحدة. لملفاتك وتنزيلاتك وYouTube Music وSpotify Premium."
+
+#: ui/pages/settings.slint
+msgid "Bit-perfect sample rate (local files)"
+msgstr "معدّل عيّنات مطابق للأصل (الملفات المحلية)"
+
+#: ui/pages/settings.slint
+msgid "Reopen the output at each file's native rate instead of resampling."
+msgstr "إعادة فتح المخرج بمعدّل كل ملف الأصلي بدل إعادة تحويل العيّنات."
+
+#: ui/pages/settings.slint
+msgid "Songs Spotify doesn't have here"
+msgstr "أغانٍ ليست متاحة هنا على Spotify"
+
+#: ui/pages/settings.slint
+msgid "A song Spotify keeps from your country plays from another Spotify release of it, your own copy in Local Music or, with this on, YouTube Music (signed out, with its ads). Then your list goes on."
+msgstr "الأغنية التي يحجبها Spotify عن بلدك تعمل من إصدار آخر لها على Spotify، أو من نسختك في الموسيقى المحلية، أو من YouTube Music إن كان هذا مفعّلًا (بلا تسجيل دخول وبإعلاناته). ثم تكمل قائمتك."
+
+#: ui/pages/settings.slint
+msgid "Play songs Spotify doesn't have here from YouTube Music"
+msgstr "تشغيل الأغاني غير المتاحة هنا على Spotify من YouTube Music"
+
+#: ui/pages/settings.slint
+msgid "Block YouTube Music's ads"
+msgstr "حظر إعلانات YouTube Music"
+
+#: ui/pages/settings.slint
+msgid "Ads are taken out before YouTube's player sees them; one that still comes is muted and skipped. Against YouTube's terms of use."
+msgstr "تُزال الإعلانات قبل أن يراها مشغّل YouTube، وما يظهر منها يُكتم ويُتخطّى. هذا يخالف شروط استخدام YouTube."
+
+#: ui/pages/settings.slint
+msgid "Pause when the computer sleeps"
+msgstr "إيقاف مؤقت عند سكون الحاسوب"
+
+#: ui/pages/settings.slint
+msgid "Spotify audio cache"
+msgstr "ذاكرة Spotify الصوتية المؤقتة"
+
+#: ui/pages/settings.slint
+msgid "Room for songs Spotify Premium has streamed, so they don't load twice. 0 turns it off."
+msgstr "مساحة للأغاني التي بثّها Spotify Premium، حتى لا تُحمَّل مرتين. 0 يوقفها."
+
+#: ui/pages/settings.slint
+msgid "Sound effects"
+msgstr "المؤثرات الصوتية"
+
+#: ui/pages/settings.slint
+msgid "Bass boost, equaliser, stereo width and reverb for everything Liquify plays, and slowed + reverb."
+msgstr "تعزيز الجهير والمعادل وعرض الستيريو والصدى لكل ما يشغّله Liquify، وكذلك الإبطاء مع الصدى."
+
+#: ui/pages/settings.slint
+msgid "Preset"
+msgstr "إعداد جاهز"
+
+#: ui/pages/settings.slint
+msgid "Pick a starting point, then shape it below. Double-tap a band to reset it."
+msgstr "اختر نقطة بداية ثم عدّلها أدناه. المس نطاقًا مرتين لإعادته."
+
+#: ui/pages/settings.slint
+msgid "Pick a starting point, then shape it below. Double-click a band to reset it."
+msgstr "اختر نقطة بداية ثم عدّلها أدناه. انقر نطاقًا مرتين لإعادته."
+
+#: ui/pages/settings.slint
+msgid "Reset"
+msgstr "إعادة ضبط"
+
+#: ui/pages/settings.slint
+msgid "Bass boost"
+msgstr "تعزيز الجهير"
+
+#: ui/pages/settings.slint ui/skins.slint
+msgid "Off"
+msgstr "متوقف"
+
+#: ui/pages/settings.slint
+msgid "+{} dB below 90 Hz"
+msgstr "+{} dB تحت 90 Hz"
+
+#: ui/pages/settings.slint
+msgid "Stereo width"
+msgstr "عرض الستيريو"
+
+#: ui/pages/settings.slint
+msgid "Mono"
+msgstr "أحادي"
+
+#: ui/pages/settings.slint
+msgid " · as recorded"
+msgstr " · كما سُجّلت"
+
+#: ui/pages/settings.slint
+msgid " · wider"
+msgstr " · أوسع"
+
+#: ui/pages/settings.slint
+msgid " · narrower"
+msgstr " · أضيق"
+
+#: ui/pages/settings.slint
+msgid "Reverb"
+msgstr "الصدى"
+
+#: ui/pages/settings.slint
+msgid "A small room around the music."
+msgstr "غرفة صغيرة حول الموسيقى."
+
+#: ui/pages/settings.slint
+msgid "A concert hall around the music."
+msgstr "قاعة حفلات حول الموسيقى."
+
+#: ui/pages/settings.slint
+msgid "An arena around the music."
+msgstr "ساحة كبيرة حول الموسيقى."
+
+#: ui/pages/settings.slint
+msgid "Room"
+msgstr "غرفة"
+
+#: ui/pages/settings.slint
+msgid "Hall"
+msgstr "قاعة"
+
+#: ui/pages/settings.slint
+msgid "Arena"
+msgstr "ساحة"
+
+#: ui/pages/settings.slint
+msgid "Reverb level"
+msgstr "مستوى الصدى"
+
+#: ui/pages/settings.slint
+msgid "Slowed + reverb"
+msgstr "إبطاء مع صدى"
+
+#: ui/pages/settings.slint
+msgid "Turn on Sound effects above first."
+msgstr "شغّل المؤثرات الصوتية أعلاه أولًا."
+
+#: ui/pages/settings.slint
+msgid "{}× · {} semitones lower · songs Liquify plays itself"
+msgstr "{}× · أخفض بـ {} نصف نغمة · للأغاني التي يشغّلها Liquify بنفسه"
+
+#: ui/pages/settings.slint
+msgid "Songs go slower and lower, in a soft reverb that keeps the voice in front."
+msgstr "تصير الأغاني أبطأ وأخفض، في صدى ناعم يُبقي الصوت البشري في المقدمة."
+
+#: ui/pages/settings.slint
+msgid "Speed"
+msgstr "السرعة"
+
+#: ui/pages/settings.slint
+msgid " · tuned"
+msgstr " · مضبوطة"
+
+#: ui/pages/settings.slint
+msgid "Reverb amount"
+msgstr "مقدار الصدى"
+
+#: ui/pages/settings.slint
+msgid "Tail"
+msgstr "الذيل"
+
+#: ui/pages/settings.slint
+msgid "{} s to fade away"
+msgstr "{} ث حتى يتلاشى"
+
+#: ui/pages/settings.slint
+msgid "Pre-delay"
+msgstr "التأخير المسبق"
+
+#: ui/pages/settings.slint
+msgid "{} ms before the reverb starts"
+msgstr "{} م.ث قبل أن يبدأ الصدى"
+
+#: ui/pages/settings.slint
+msgid "Low cut"
+msgstr "قطع المنخفض"
+
+#: ui/pages/settings.slint
+msgid "No reverb below {} Hz (keeps the bass clean)"
+msgstr "لا صدى تحت {} Hz (يبقى الجهير نقيًّا)"
+
+#: ui/pages/settings.slint
+msgid "High cut"
+msgstr "قطع المرتفع"
+
+#: ui/pages/settings.slint
+msgid "No reverb above {} Hz (softer, less hiss)"
+msgstr "لا صدى فوق {} Hz (أنعم وأقل هسيسًا)"
+
+#: ui/pages/settings.slint
+msgid "Every like stays on this device. Your accounts don't change."
+msgstr "يبقى كل إعجاب على هذا الجهاز. ولا تتغيّر حساباتك."
+
+#: ui/pages/settings.slint
+msgid "Each song's like goes to the account it comes from (Spotify, YouTube Music, SoundCloud), and a copy of it stays on this device."
+msgstr "يذهب إعجاب كل أغنية إلى الحساب الذي جاءت منه (Spotify أو YouTube Music أو SoundCloud)، وتبقى نسخة منه على هذا الجهاز."
+
+#: ui/pages/settings.slint
+msgid "Each song's like goes to the account it comes from (Spotify, YouTube Music, SoundCloud), your own files' to this device. Signed out, this device keeps them."
+msgstr "يذهب إعجاب كل أغنية إلى الحساب الذي جاءت منه (Spotify أو YouTube Music أو SoundCloud)، وإعجاب ملفاتك إلى هذا الجهاز. وبلا تسجيل دخول يحتفظ بها هذا الجهاز."
+
+#: ui/pages/settings.slint
+msgid "Own account"
+msgstr "حسابها"
+
+#: ui/pages/settings.slint
+msgid "Both"
+msgstr "كلاهما"
+
+#: ui/pages/settings.slint
+msgid "On this phone · searched for music"
+msgstr "على هذا الهاتف · يُبحث فيها عن الموسيقى"
+
+#: ui/pages/settings.slint ui/phone-pages.slint src/ui/pages/home.rs
+msgid "On this phone"
+msgstr "على هذا الهاتف"
+
+#: ui/pages/settings.slint
+msgid "Scanned folders"
+msgstr "المجلدات المفحوصة"
+
+#: ui/pages/settings.slint ui/phone-pages.slint
+msgid "Look for new music"
+msgstr "البحث عن موسيقى جديدة"
+
+#: ui/pages/settings.slint
+msgid "No folders yet"
+msgstr "لا مجلدات بعد"
+
+#: ui/pages/settings.slint
+msgid "Add another folder"
+msgstr "إضافة مجلد آخر"
+
+#: ui/pages/settings.slint
+msgid "Add folder"
+msgstr "إضافة مجلد"
+
+#: ui/pages/settings.slint
+msgid "Import & organize into"
+msgstr "الاستيراد والترتيب في"
+
+#: ui/pages/settings.slint
+msgid "{}  ·  files are copied into Artist/Album/NN - Title, never overwritten."
+msgstr "{}  ·  تُنسخ الملفات إلى Artist/Album/NN - Title ولا يُستبدل أي ملف."
+
+#: ui/pages/settings.slint
+msgid "Change"
+msgstr "تغيير"
+
+#: ui/pages/settings.slint
+msgid "Backup"
+msgstr "نسخة احتياطية"
+
+#: ui/pages/settings.slint
+msgid "One file with your playlists, hearts, listening history and settings. Your sign-ins and the music itself stay out of it."
+msgstr "ملف واحد فيه قوائمك وقلوبك وسجل استماعك وإعداداتك. لا يحوي حساباتك ولا الموسيقى نفسها."
+
+#: ui/pages/settings.slint
+msgid "Back up"
+msgstr "إنشاء نسخة"
+
+#: ui/pages/settings.slint
+msgid "Adds what a backup holds to this phone. Nothing here is deleted."
+msgstr "يضيف ما في النسخة الاحتياطية إلى هذا الهاتف. لا يُحذف شيء هنا."
+
+#: ui/pages/settings.slint
+msgid "Adds what a backup holds to this computer. Nothing here is deleted."
+msgstr "يضيف ما في النسخة الاحتياطية إلى هذا الحاسوب. لا يُحذف شيء هنا."
+
+#: ui/pages/settings.slint
+msgid "Choose file"
+msgstr "اختيار ملف"
+
+#: ui/pages/settings.slint src/ui/actions/settings.rs
+msgid "Language"
+msgstr "اللغة"
+
+#: ui/pages/settings.slint
+msgid "For Liquify's own texts. Songs, artists and playlists keep their names."
+msgstr "لنصوص Liquify نفسه. تبقى أسماء الأغاني والفنانين والقوائم كما هي."
+
+#: ui/pages/settings.slint
+msgid "Appearance"
+msgstr "المظهر"
+
+#: ui/pages/settings.slint
+msgid "Follows the phone's light or dark setting."
+msgstr "يتبع إعداد الهاتف، فاتحًا أو داكنًا."
+
+#: ui/pages/settings.slint
+msgid "Dark is Liquify's default."
+msgstr "الداكن هو الافتراضي في Liquify."
+
+#: ui/pages/settings.slint
+msgid "Dark"
+msgstr "داكن"
+
+#: ui/pages/settings.slint
+msgid "Light"
+msgstr "فاتح"
+
+#: ui/pages/settings.slint src/ui/actions/settings.rs
+msgid "System"
+msgstr "النظام"
+
+#: ui/pages/settings.slint
+msgid "Follows the system's light or dark setting."
+msgstr "يتبع إعداد النظام، فاتحًا أو داكنًا."
+
+#: ui/pages/settings.slint
+msgid "Set by the theme"
+msgstr "تحدّده السمة"
+
+#: ui/pages/settings.slint
+msgid "Frozen look"
+msgstr "المظهر المتجمّد"
+
+#: ui/pages/settings.slint
+msgid "Winter: a winter-night backdrop, frost and snow on the glass, Christmas lights on Home."
+msgstr "الشتاء: خلفية ليلة شتوية، وصقيع وثلج على الزجاج، وأضواء عيد الميلاد في الرئيسية."
+
+#: ui/pages/settings.slint
+msgid "Part of Liquid Glass: it waits there as you left it."
+msgstr "جزء من Liquid Glass: ينتظرك هناك كما تركته."
+
+#: ui/pages/settings.slint
+msgid "Snowfall"
+msgstr "تساقط الثلج"
+
+#: ui/pages/settings.slint
+msgid "Off while Reduce motion is on."
+msgstr "متوقف ما دام تقليل الحركة مفعّلًا."
+
+#: ui/pages/settings.slint
+msgid "Snow falling behind the glass. It settles when you leave the screen alone, to save battery."
+msgstr "ثلج يتساقط خلف الزجاج. يستقر حين تترك الشاشة، لتوفير البطارية."
+
+#: ui/pages/settings.slint
+msgid "Snow falling behind the glass, and the Christmas lights twinkling."
+msgstr "ثلج يتساقط خلف الزجاج، وأضواء عيد الميلاد تتلألأ."
+
+#: ui/pages/settings.slint
+msgid "See-through glass"
+msgstr "زجاج شفّاف"
+
+#: ui/pages/settings.slint
+msgid "Part of Liquid Glass."
+msgstr "جزء من Liquid Glass."
+
+#: ui/pages/settings.slint
+msgid "Off: the graphics chip here is too slow for it to stay smooth. It can be turned on anyway."
+msgstr "متوقف: شريحة الرسوميات هنا أبطأ من أن يبقى سلسًا. يمكن تشغيله مع ذلك."
+
+#: ui/pages/settings.slint
+msgid "What lies under the glass bends through it. Off, it's lighter on the battery."
+msgstr "ينحني ما تحت الزجاج من خلاله. إيقافه أخفّ على البطارية."
+
+#: ui/pages/settings.slint
+msgid "Reduce transparency"
+msgstr "تقليل الشفافية"
+
+#: ui/pages/settings.slint
+msgid "Solid surfaces instead of glass. Easier to read, lighter on the battery."
+msgstr "أسطح مصمتة بدل الزجاج. أسهل قراءةً وأخفّ على البطارية."
+
+#: ui/pages/settings.slint
+msgid "Solid surfaces instead of glass. Easier to read, lighter on the GPU."
+msgstr "أسطح مصمتة بدل الزجاج. أسهل قراءةً وأخفّ على بطاقة الرسوميات."
+
+#: ui/pages/settings.slint
+msgid "{} has solid surfaces already."
+msgstr "أسطح {} مصمتة أصلًا."
+
+#: ui/pages/settings.slint
+msgid "Bass visualizer"
+msgstr "مرئيات الجهير"
+
+#: ui/pages/settings.slint
+msgid "What moves with the music in {}. Off, it stays still."
+msgstr "ما يتحرك مع الموسيقى في {}. عند إيقافه يبقى ساكنًا."
+
+#: ui/pages/settings.slint
+msgid "Nothing in {} moves with the music."
+msgstr "لا شيء في {} يتحرك مع الموسيقى."
+
+#: ui/pages/settings.slint
+msgid "The light behind Liquify and its glass pulse with the bass. Uses more battery: the screen redraws with every beat."
+msgstr "ينبض الضوء خلف Liquify وزجاجه مع الجهير. يستهلك بطارية أكثر: تُرسم الشاشة من جديد مع كل نبضة."
+
+#: ui/pages/settings.slint
+msgid "The light behind Liquify and its glass pulse with the music's bass."
+msgstr "ينبض الضوء خلف Liquify وزجاجه مع جهير الموسيقى."
+
+#: ui/pages/settings.slint
+msgid "Reduce motion"
+msgstr "تقليل الحركة"
+
+#: ui/pages/settings.slint
+msgid "{} never moves."
+msgstr "{} لا تتحرك أبدًا."
+
+#: ui/pages/settings.slint
+msgid "On because the phone's animations are off."
+msgstr "مفعّل لأن الحركات متوقفة في الهاتف."
+
+#: ui/pages/settings.slint
+msgid "On because the desktop has animations turned off."
+msgstr "مفعّل لأن الحركات متوقفة في سطح المكتب."
+
+#: ui/pages/settings.slint
+msgid "No springs, stretching or travel: changes happen at once."
+msgstr "بلا ارتداد ولا تمدّد ولا انتقال: تحدث التغييرات فورًا."
+
+#: ui/pages/settings.slint
+msgid "Keep running in the tray when closed"
+msgstr "البقاء في شريط النظام عند الإغلاق"
+
+#: ui/pages/settings.slint
+msgid "Notify on track change"
+msgstr "إشعار عند تغيّر الأغنية"
+
+#: ui/pages/settings.slint
+msgid "Only while Liquify's window isn't focused."
+msgstr "فقط حين لا تكون نافذة Liquify نشطة."
+
+#: ui/pages/settings.slint
+msgid "Translucent window (KDE blur)"
+msgstr "نافذة شبه شفافة (ضبابية KDE)"
+
+#: ui/pages/settings.slint
+msgid "Lets KWin blur your desktop behind Liquify. Applies after restart."
+msgstr "يتيح لـ KWin تضبيب سطح المكتب خلف Liquify. يسري بعد إعادة التشغيل."
+
+#: ui/pages/settings.slint
+msgid "In the mini player"
+msgstr "في المشغّل المصغّر"
+
+#: ui/pages/settings.slint
+msgid "Right-click for the next layout, double-click for the whole window, drag it anywhere."
+msgstr "انقر بالزر الأيمن للشكل التالي، ومرتين للنافذة الكاملة، واسحبه إلى أي مكان."
+
+#: ui/pages/settings.slint
+msgid "Space  ·  Ctrl ← →  ·  Shift ← →"
+msgstr "Space  ·  Ctrl ← →  ·  Shift ← →"
+
+#: ui/pages/settings.slint
+msgid "Play/pause · previous/next · seek 10 s"
+msgstr "تشغيل/إيقاف · السابق/التالي · تقديم 10 ث"
+
+#: ui/pages/settings.slint
+msgid "Enter  ·  Ctrl ↑ ↓  ·  M  ·  S  ·  R"
+msgstr "Enter  ·  Ctrl ↑ ↓  ·  M  ·  S  ·  R"
+
+#: ui/pages/settings.slint
+msgid "Play the selected song · volume · mute · shuffle · repeat"
+msgstr "تشغيل الأغنية المحددة · مستوى الصوت · كتم · عشوائي · تكرار"
+
+#: ui/pages/settings.slint
+msgid "Ctrl K or /  ·  Q  ·  L  ·  F"
+msgstr "Ctrl K or /  ·  Q  ·  L  ·  F"
+
+#: ui/pages/settings.slint
+msgid "Search · queue · lyrics · full-screen player"
+msgstr "بحث · قائمة الانتظار · الكلمات · المشغّل بملء الشاشة"
+
+#: ui/pages/settings.slint
+msgid "Alt ← →  ·  Ctrl ,  ·  Ctrl M  ·  Ctrl Q"
+msgstr "Alt ← →  ·  Ctrl ,  ·  Ctrl M  ·  Ctrl Q"
+
+#: ui/pages/settings.slint
+msgid "Back/forward · settings · mini player · quit"
+msgstr "رجوع/تقدّم · الإعدادات · المشغّل المصغّر · إنهاء"
+
+#: ui/pages/settings.slint
+msgid "Native Rust music player, in beta. Memory in use: {}"
+msgstr "مشغّل موسيقى أصلي بلغة Rust، في نسخة تجريبية. الذاكرة المستخدمة: {}"
+
+#: ui/pages/settings.slint
+msgid "Or press ? anywhere."
+msgstr "أو اضغط ? في أي مكان."
+
+#: ui/pages/settings.slint src/ui/actions/menus.rs src/ui/actions/settings.rs src/ui/jobs.rs
+msgid "Show"
+msgstr "عرض"
+
+#: ui/pages/settings.slint
+msgid "Made by AG"
+msgstr "من صنع AG"
+
+#: ui/pages/settings.slint src/ui/updates.rs
+msgid "Liquify {} is out"
+msgstr "صدر Liquify {}"
+
+#: ui/pages/settings.slint
+msgid "Updates"
+msgstr "التحديثات"
+
+#: ui/pages/settings.slint
+msgid "Looking for a newer Liquify…"
+msgstr "نبحث عن إصدار أحدث من Liquify…"
+
+#: ui/pages/settings.slint
+msgid "You have the latest Liquify."
+msgstr "لديك أحدث إصدار من Liquify."
+
+#: ui/pages/settings.slint
+msgid "Downloading… {} %"
+msgstr "جارٍ التنزيل… {} %"
+
+#: ui/pages/settings.slint
+msgid "Installing…"
+msgstr "جارٍ التثبيت…"
+
+#: ui/pages/settings.slint
+msgid "Installed. Restart Liquify to use it."
+msgstr "ثُبّت. أعد تشغيل Liquify لاستخدامه."
+
+#: ui/pages/settings.slint
+msgid "A new version is ready."
+msgstr "إصدار جديد جاهز."
+
+#: ui/pages/settings.slint
+msgid "This portable copy is updated by whatever installed it, or by hand."
+msgstr "هذه النسخة المحمولة يحدّثها ما ثبّتها، أو تُحدَّث يدويًا."
+
+#: ui/pages/settings.slint
+msgid "Liquify looks for new versions on GitHub."
+msgstr "يبحث Liquify عن الإصدارات الجديدة على GitHub."
+
+#: ui/pages/settings.slint src/ui/actions/settings.rs src/ui/updates.rs
+msgid "Restart"
+msgstr "إعادة التشغيل"
+
+#: ui/pages/settings.slint src/ui/updates.rs
+msgid "Update"
+msgstr "تحديث"
+
+#: ui/pages/settings.slint src/ui/updates.rs
+msgid "Get it"
+msgstr "الحصول عليه"
+
+#: ui/pages/settings.slint
+msgid "Check now"
+msgstr "فحص الآن"
+
+#: ui/pages/settings.slint
+msgid "Check automatically"
+msgstr "الفحص تلقائيًا"
+
+#: ui/pages/settings.slint
+msgid "About once a day, from Liquify's GitHub releases. Liquify offers a new version and installs it when you say so."
+msgstr "مرة في اليوم تقريبًا، من صفحة إصدارات Liquify على GitHub. يعرض Liquify الإصدار الجديد ويثبّته حين توافق."
+
+#: ui/pages/settings.slint
+msgid "Material ported from Glass-HQ's liquid-glass (MIT): refraction, frost, tone, rim light and specular, drawn by Liquify's renderer."
+msgstr "المادة الزجاجية منقولة من liquid-glass لـ Glass-HQ ‏(MIT): الانكسار والصقيع والنغمة وضوء الحافة واللمعان، يرسمها محرّك Liquify."
+
+#: ui/pages/settings.slint
+msgid "Spotify requests this session"
+msgstr "طلبات Spotify في هذه الجلسة"
+
+#: ui/pages/settings.slint
+msgid "Problem report"
+msgstr "تقرير مشكلة"
+
+#: ui/pages/settings.slint
+msgid "What Liquify did recently (its log, without your password or username), to send along with a bug report."
+msgstr "ما فعله Liquify مؤخرًا (سجلّه، بلا كلمة مرورك أو اسم المستخدم)، لإرساله مع تقرير عن خلل."
+
+#: ui/pages/settings.slint
+msgid "Saves what Liquify did recently (its log, without your password or username) to a file and opens it, to send along with a bug report."
+msgstr "يحفظ ما فعله Liquify مؤخرًا (سجلّه، بلا كلمة مرورك أو اسم المستخدم) في ملف ويفتحه، لإرساله مع تقرير عن خلل."
+
+#: ui/pages/settings.slint
+msgid "Send log"
+msgstr "إرسال السجل"
+
+#: ui/pages/settings.slint
+msgid "Save log"
+msgstr "حفظ السجل"
+
+#: ui/pages/wrapped.slint
+msgid "Jan"
+msgstr "يناير"
+
+#: ui/pages/wrapped.slint
+msgid "Feb"
+msgstr "فبراير"
+
+#: ui/pages/wrapped.slint
+msgid "Mar"
+msgstr "مارس"
+
+#: ui/pages/wrapped.slint
+msgid "Apr"
+msgstr "أبريل"
+
+#: ui/pages/wrapped.slint src/ui/clock.rs
+msgid "May"
+msgstr "مايو"
+
+#: ui/pages/wrapped.slint
+msgid "Jun"
+msgstr "يونيو"
+
+#: ui/pages/wrapped.slint
+msgid "Jul"
+msgstr "يوليو"
+
+#: ui/pages/wrapped.slint
+msgid "Aug"
+msgstr "أغسطس"
+
+#: ui/pages/wrapped.slint
+msgid "Sep"
+msgstr "سبتمبر"
+
+#: ui/pages/wrapped.slint
+msgid "Oct"
+msgstr "أكتوبر"
+
+#: ui/pages/wrapped.slint
+msgid "Nov"
+msgstr "نوفمبر"
+
+#: ui/pages/wrapped.slint
+msgid "Dec"
+msgstr "ديسمبر"
+
+#: ui/pages/wrapped.slint
+msgid "{} min"
+msgstr "{} د"
+
+#: ui/pages/wrapped.slint ui/phone-pages.slint ui/sidebar.slint src/ui/phone.rs
+msgid "Wrapped"
+msgstr "حصاد السنة"
+
+#: ui/pages/wrapped.slint
+msgid "Everything you played on Liquify"
+msgstr "كل ما شغّلته على Liquify"
+
+#: ui/pages/wrapped.slint ui/phone-pages.slint
+msgid "Play some music: every song counts here, whether it comes from Spotify, YouTube Music or your own files."
+msgstr "شغّل بعض الموسيقى: كل أغنية تُحسب هنا، سواء جاءت من Spotify أو YouTube Music أو من ملفاتك."
+
+#: ui/pages/wrapped.slint ui/phone-pages.slint
+msgid "minutes of music"
+msgstr "دقيقة من الموسيقى"
+
+#: ui/pages/wrapped.slint ui/phone-pages.slint
+msgid "Your top songs"
+msgstr "أكثر أغانيك"
+
+#: ui/pages/wrapped.slint
+msgid "Top 10"
+msgstr "أفضل 10"
+
+#: ui/pages/wrapped.slint
+msgid "Top {}"
+msgstr "أفضل {}"
+
+#: ui/pages/wrapped.slint
+msgid "First Notes, and a cover puzzle"
+msgstr "النغمات الأولى، وأحجية الغلاف"
+
+#: ui/pages/wrapped.slint
+msgid "Name a song you know from its first notes, or put its cover back together."
+msgstr "سمِّ أغنية تعرفها من نغماتها الأولى، أو أعد تركيب غلافها."
+
+#: ui/pages/wrapped.slint src/ui/actions/mod.rs
+msgid "Open"
+msgstr "فتح"
+
+#: ui/pages/wrapped.slint ui/phone-pages.slint src/core/catalog.rs
+msgid "Your top artists"
+msgstr "أكثر فنانيك"
+
+#: ui/pages/wrapped.slint ui/phone-pages.slint
+msgid "Your top albums"
+msgstr "أكثر ألبوماتك"
+
+#: ui/pages/wrapped.slint ui/phone-pages.slint
+msgid "Minutes by month"
+msgstr "الدقائق لكل شهر"
+
+#: ui/panels.slint
+msgid "Move {}"
+msgstr "نقل {}"
+
+#: ui/phone-pages.slint
+msgid "You: Settings, Wrapped, Jam and more"
+msgstr "أنت: الإعدادات وحصاد السنة وJam والمزيد"
+
+#: ui/phone-pages.slint
+msgid "This loads as soon as the connection is back. What's on this phone keeps playing."
+msgstr "يُحمَّل هذا فور عودة الاتصال. وما على هذا الهاتف يبقى يعمل."
+
+#: ui/phone-pages.slint
+msgid "Liquify asks again on its own."
+msgstr "يسأل Liquify مجددًا وحده."
+
+#: ui/phone-pages.slint
+msgid "Music on this phone"
+msgstr "الموسيقى على هذا الهاتف"
+
+#: ui/phone-pages.slint ui/sidebar.slint
+msgid "Connect Spotify"
+msgstr "ربط Spotify"
+
+#: ui/phone-pages.slint
+msgid "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done."
+msgstr "سجّل الدخول في صفحة Spotify في متصفّحك. يكمل Liquify وحده حين تنتهي."
+
+#: ui/phone-pages.slint
+msgid "Sign in on Spotify's page with your email there: Google's sign-in doesn't work inside apps."
+msgstr "سجّل الدخول في صفحة Spotify ببريدك الإلكتروني: تسجيل الدخول عبر Google لا يعمل داخل التطبيقات."
+
+#: ui/phone-pages.slint
+msgid "Your playlists and likes, here. Spotify's page opens in your browser: signed in there already, it takes one tap. Or scan the code Liquify shows on your computer (Settings, Account, Set up your phone)."
+msgstr "قوائمك وإعجاباتك هنا. تفتح صفحة Spotify في متصفّحك: إن كنت مسجّل الدخول هناك فتكفي لمسة واحدة. أو امسح الرمز الذي يعرضه Liquify على حاسوبك (الإعدادات، الحساب، إعداد هاتفك)."
+
+#: ui/phone-pages.slint
+msgid "Every song found"
+msgstr "كل الأغاني التي وُجدت"
+
+#: ui/phone-pages.slint
+msgid "Show all"
+msgstr "عرض الكل"
+
+#: ui/phone-pages.slint
+msgid "Songs, artists, albums"
+msgstr "أغانٍ، فنانون، ألبومات"
+
+#: ui/phone-pages.slint
+msgid "Recent"
+msgstr "الأخيرة"
+
+#: ui/phone-pages.slint
+msgid "Clear recent searches"
+msgstr "مسح عمليات البحث الأخيرة"
+
+#: ui/phone-pages.slint
+msgid "Forget {}"
+msgstr "نسيان {}"
+
+#: ui/phone-pages.slint
+msgid "Type a station, a country\nor a kind of music."
+msgstr "اكتب محطة أو بلدًا\nأو نوعًا من الموسيقى."
+
+#: ui/phone-pages.slint
+msgid "Type a song or an artist,\nor paste a SoundCloud link."
+msgstr "اكتب أغنية أو فنانًا،\nأو الصق رابطًا من SoundCloud."
+
+#: ui/phone-pages.slint
+msgid "Type a song, an artist or an album.\nWhat's yours comes first."
+msgstr "اكتب أغنية أو فنانًا أو ألبومًا.\nما هو لك يأتي أولًا."
+
+#: ui/phone-pages.slint
+msgid "Nothing found for “{}”"
+msgstr "لم نجد شيئًا عن “{}”"
+
+#: ui/phone-pages.slint
+msgid "Check the spelling, or try other words."
+msgstr "راجع الإملاء، أو جرّب كلمات أخرى."
+
+#: ui/phone-pages.slint
+msgid "Albums on this phone"
+msgstr "ألبومات على هذا الهاتف"
+
+#: ui/phone-pages.slint
+msgid "Your Spotify library"
+msgstr "مكتبتك في Spotify"
+
+#: ui/phone-pages.slint
+msgid "Sign in to see your playlists, albums and artists."
+msgstr "سجّل الدخول لترى قوائمك وألبوماتك وفنانيك."
+
+#: ui/phone-pages.slint
+msgid "No playlists here yet"
+msgstr "لا قوائم تشغيل هنا بعد"
+
+#: ui/phone-pages.slint
+msgid "No music files found"
+msgstr "لم نجد ملفات موسيقى"
+
+#: ui/phone-pages.slint
+msgid "Look again"
+msgstr "البحث مجددًا"
+
+#: ui/phone-pages.slint
+msgid "Choose Download in a song's menu, or on an album or a playlist, and it plays here without a connection."
+msgstr "اختر «تنزيل» من قائمة أي أغنية، أو في ألبوم أو قائمة تشغيل، فتعمل هنا بلا اتصال."
+
+#: ui/phone-pages.slint
+msgid "Sign in to {} and your playlists, albums and artists are here too. The code from Liquify on your computer brings every account signed in there."
+msgstr "سجّل الدخول إلى {} فتظهر قوائمك وألبوماتك وفنانوك هنا أيضًا. ويجلب الرمز من Liquify على حاسوبك كل حساب مسجّل هناك."
+
+#: ui/phone-pages.slint
+msgid "Sign in to Spotify and your playlists, albums and artists are here too."
+msgstr "سجّل الدخول إلى Spotify فتظهر قوائمك وألبوماتك وفنانوك هنا أيضًا."
+
+#: ui/phone-pages.slint
+msgid "Playlist on this phone"
+msgstr "قائمة تشغيل على هذا الهاتف"
+
+#: ui/phone-pages.slint
+msgid "Album on this phone"
+msgstr "ألبوم على هذا الهاتف"
+
+#: ui/phone-pages.slint
+msgid "No songs yet. Open any song's menu\nand choose “Add to playlist”."
+msgstr "لا أغانٍ بعد. افتح قائمة أي أغنية\nواختر «إضافة إلى قائمة تشغيل»."
+
+#: ui/phone-pages.slint
+msgid "No songs here."
+msgstr "لا أغانٍ هنا."
+
+#: ui/phone-pages.slint
+msgid "Shuffle · {}"
+msgstr "عشوائي · {}"
+
+#: ui/phone-pages.slint
+msgid "This phone"
+msgstr "هذا الهاتف"
+
+#: ui/phone-pages.slint
+msgid "Remove from your library"
+msgstr "إزالة من مكتبتك"
+
+#: ui/phone-pages.slint
+msgid "Save to your library"
+msgstr "حفظ في مكتبتك"
+
+#: ui/phone-pages.slint ui/phone.slint
+msgid "More"
+msgstr "المزيد"
+
+#: ui/phone-pages.slint
+msgid "Show five"
+msgstr "عرض خمس"
+
+#: ui/phone-pages.slint
+msgid "Show all {}"
+msgstr "عرض الكل ({})"
+
+#: ui/phone.slint
+msgid "Jam · {}"
+msgstr "Jam · {}"
+
+#: ui/phone.slint
+msgid "only you"
+msgstr "أنت وحدك"
+
+#: ui/phone.slint
+msgid "{n} person"
+msgid_plural "{n} people"
+msgstr[0] "{n} شخص"
+msgstr[1] "شخص واحد"
+msgstr[2] "شخصان"
+msgstr[3] "{n} أشخاص"
+msgstr[4] "{n} شخصًا"
+msgstr[5] "{n} شخص"
+
+#: ui/phone.slint
+msgid "Open the player: {}"
+msgstr "فتح المشغّل: {}"
+
+#: ui/phone.slint ui/sidebar.slint
+msgid "Home"
+msgstr "الرئيسية"
+
+#: ui/phone.slint
+msgid "Close the player"
+msgstr "إغلاق المشغّل"
+
+#: ui/phone.slint src/playback/webplayer.rs
+msgid "Advertisement"
+msgstr "إعلان"
+
+#: ui/phone.slint
+msgid "Repeat one"
+msgstr "تكرار الأغنية"
+
+#: ui/phone.slint
+msgid "Repeat (on)"
+msgstr "تكرار (يعمل)"
+
+#: ui/phone.slint
+msgid "Pauses at {}"
+msgstr "يتوقف عند {}"
+
+#: ui/player-bar.slint
+msgid "Open Now Playing"
+msgstr "فتح شاشة التشغيل"
+
+#: ui/player-bar.slint src/playback/controls.rs
+msgid "Pick something to play"
+msgstr "اختر شيئًا لتشغيله"
+
+#: ui/player-bar.slint
+msgid "Jam: listen together"
+msgstr "Jam: الاستماع معًا"
+
+#: ui/sidebar.slint
+msgid "Other Places"
+msgstr "أماكن أخرى"
+
+#: ui/sidebar.slint ui/skins.slint
+msgid "Forward"
+msgstr "تقدّم"
+
+#: ui/sidebar.slint
+msgid "Spotify {}"
+msgstr "Spotify {}"
+
+#: ui/sidebar.slint src/ui/nowplaying.rs
+msgid "Connecting…"
+msgstr "جارٍ الاتصال…"
+
+#: ui/sidebar.slint
+msgid "In the Spotify window"
+msgstr "في نافذة Spotify"
+
+#: ui/sidebar.slint
+msgid "In your browser"
+msgstr "في متصفّحك"
+
+#: ui/sidebar.slint
+msgid "One moment"
+msgstr "لحظة"
+
+#: ui/skins.slint
+msgid "ON"
+msgstr "ON"
+
+#: ui/skins.slint
+msgid "OFF"
+msgstr "OFF"
+
+#: ui/skins.slint
+msgid "On"
+msgstr "يعمل"
+
+#: ui/skins.slint
+msgid "Previous visualization"
+msgstr "المرئية السابقة"
+
+#: ui/skins.slint
+msgid "Next visualization"
+msgstr "المرئية التالية"
+
+#: ui/skins.slint
+msgid "MUSIC"
+msgstr "الموسيقى"
+
+#: ui/skins.slint
+msgid "Music"
+msgstr "الموسيقى"
+
+#: ui/state.slint
+msgid "Sign in with Spotify"
+msgstr "تسجيل الدخول بحساب Spotify"
+
+#: ui/state.slint
+msgid "Continue on Spotify's page"
+msgstr "أكمل في صفحة Spotify"
+
+#: ui/state.slint
+msgid "Continue in the Spotify window"
+msgstr "أكمل في نافذة Spotify"
+
+#: ui/state.slint
+msgid "Opening Spotify…"
+msgstr "نفتح Spotify…"
+
+#: ui/state.slint
+msgid "The radio directory didn't answer"
+msgstr "لم يُجب دليل الراديو"
+
+#: ui/state.slint
+msgid "{} didn't answer"
+msgstr "لم يُجب {}"
+
+#: ui/state.slint src/ui/actions/menus.rs
+msgid "Create"
+msgstr "إنشاء"
+
+#: src/ui/actions/accounts.rs
+msgid "Signed in to {}"
+msgstr "سُجّل الدخول إلى {}"
+
+#: src/ui/actions/accounts.rs
+msgid "Signed in to {} as {}"
+msgstr "سُجّل الدخول إلى {} باسم {}"
+
+#: src/ui/actions/accounts.rs
+msgid "{} sign-in: {}"
+msgstr "تسجيل الدخول إلى {}: {}"
+
+#: src/ui/actions/accounts.rs
+msgid "nobody signed in on the page in {}"
+msgstr "لم يسجّل أحد الدخول في الصفحة في {}"
+
+#: src/ui/actions/accounts.rs
+msgid "Which {} profile?"
+msgstr "أي ملف شخصي في {}؟"
+
+#: src/ui/actions/accounts.rs
+msgid "Signed out of {}"
+msgstr "سُجّل الخروج من {}"
+
+#: src/ui/actions/accounts.rs
+msgid "Your {} sign-in has ended."
+msgstr "انتهى تسجيل دخولك إلى {}."
+
+#: src/ui/actions/menus.rs
+msgid "Sort by"
+msgstr "الترتيب حسب"
+
+#: src/ui/actions/menus.rs
+msgid "Rename playlist"
+msgstr "إعادة تسمية القائمة"
+
+#: src/ui/actions/menus.rs
+msgid "Save"
+msgstr "حفظ"
+
+#: src/ui/actions/menus.rs
+msgid "Saved as {}"
+msgstr "حُفظ باسم {}"
+
+#: src/ui/actions/menus.rs
+msgid "Playlist deleted"
+msgstr "حُذفت القائمة"
+
+#: src/ui/actions/menus.rs src/ui/phone.rs
+msgid "Play next"
+msgstr "تشغيل تاليًا"
+
+#: src/ui/actions/menus.rs
+msgid "Add to Jam"
+msgstr "إضافة إلى الـ Jam"
+
+#: src/ui/actions/menus.rs src/ui/phone.rs
+msgid "Add to queue"
+msgstr "إضافة إلى قائمة الانتظار"
+
+#: src/ui/actions/menus.rs
+msgid "Remove from queue"
+msgstr "إزالة من قائمة الانتظار"
+
+#: src/ui/actions/menus.rs
+msgid "Go to album"
+msgstr "الانتقال إلى الألبوم"
+
+#: src/ui/actions/menus.rs
+msgid "Show in folder"
+msgstr "عرض في المجلد"
+
+#: src/ui/actions/menus.rs
+msgid "Start radio"
+msgstr "بدء راديو"
+
+#: src/ui/actions/menus.rs
+msgid "Go to artist"
+msgstr "الانتقال إلى الفنان"
+
+#: src/ui/actions/menus.rs
+msgid "Open in SoundCloud"
+msgstr "فتح في SoundCloud"
+
+#: src/ui/actions/menus.rs
+msgid "Open in YouTube Music"
+msgstr "فتح في YouTube Music"
+
+#: src/ui/actions/menus.rs
+msgid "Open in Spotify web"
+msgstr "فتح في Spotify على الويب"
+
+#: src/ui/actions/menus.rs
+msgid "Find on YouTube Music"
+msgstr "البحث في YouTube Music"
+
+#: src/ui/actions/menus.rs
+msgid "Add to playlist…"
+msgstr "إضافة إلى قائمة تشغيل…"
+
+#: src/ui/actions/menus.rs
+msgid "Add to local playlist…"
+msgstr "إضافة إلى قائمة محلية…"
+
+#: src/ui/actions/menus.rs
+msgid "Remove from this playlist"
+msgstr "إزالة من هذه القائمة"
+
+#: src/ui/actions/menus.rs
+msgid "Remove like"
+msgstr "إزالة القلب"
+
+#: src/ui/actions/menus.rs
+msgid "Like"
+msgstr "وضع قلب"
+
+#: src/ui/actions/menus.rs
+msgid "Where it's liked…"
+msgstr "أين وُضع القلب…"
+
+#: src/ui/actions/menus.rs src/ui/phone.rs
+msgid "Share…"
+msgstr "مشاركة…"
+
+#: src/ui/actions/menus.rs
+msgid "Save as MP3"
+msgstr "حفظ بصيغة MP3"
+
+#: src/ui/actions/menus.rs
+msgid "Remove download"
+msgstr "إزالة التنزيل"
+
+#: src/ui/actions/menus.rs
+msgid "Add to playlist"
+msgstr "إضافة إلى قائمة تشغيل"
+
+#: src/ui/actions/menus.rs
+msgid "New playlist on this phone…"
+msgstr "قائمة جديدة على هذا الهاتف…"
+
+#: src/ui/actions/menus.rs
+msgid "New playlist…"
+msgstr "قائمة تشغيل جديدة…"
+
+#: src/ui/actions/menus.rs src/ui/pages/library.rs
+msgid " · on this phone"
+msgstr " · على هذا الهاتف"
+
+#: src/ui/actions/menus.rs
+msgid "You don't have playlists of your own yet. Create one in Your Library."
+msgstr "ليست لديك قوائم تشغيل خاصة بك بعد. أنشئ واحدة في مكتبتك."
+
+#: src/ui/actions/menus.rs
+msgid "Added to playlist"
+msgstr "أُضيفت إلى القائمة"
+
+#: src/ui/actions/menus.rs src/ui/pages/reco.rs src/core/likes.rs
+msgid "Added to {}"
+msgstr "أُضيفت إلى {}"
+
+#: src/ui/actions/menus.rs src/ui/phone.rs
+msgid "Added to the queue"
+msgstr "أُضيفت إلى قائمة الانتظار"
+
+#: src/ui/actions/menus.rs src/ui/phone.rs
+msgid "Plays next"
+msgstr "تعمل تاليًا"
+
+#: src/ui/actions/menus.rs
+msgid "Removed from Downloads"
+msgstr "أُزيلت من التنزيلات"
+
+#: src/ui/actions/menus.rs
+msgid "This song is in the playlist {} times. Spotify would remove every copy, so remove it in Spotify's app to keep the others."
+msgstr "هذه الأغنية موجودة في القائمة {} مرات. سيزيل Spotify كل النسخ، فأزلها من تطبيق Spotify لتُبقي الأخرى."
+
+#: src/ui/actions/menus.rs
+msgid "Removed from playlist"
+msgstr "أُزيلت من القائمة"
+
+#: src/ui/actions/menus.rs
+msgid "New Spotify playlist"
+msgstr "قائمة جديدة في Spotify"
+
+#: src/ui/actions/menus.rs
+msgid "New playlist on this phone"
+msgstr "قائمة جديدة على هذا الهاتف"
+
+#: src/ui/actions/menus.rs
+msgid "New local playlist"
+msgstr "قائمة محلية جديدة"
+
+#: src/ui/actions/menus.rs
+msgid "ListenBrainz counts what you play from now on, as {}"
+msgstr "من الآن يحسب ListenBrainz ما تشغّله، باسم {}"
+
+#: src/ui/actions/menus.rs
+msgid "Playlist created, with the song in it"
+msgstr "أُنشئت القائمة وفيها الأغنية"
+
+#: src/ui/actions/menus.rs
+msgid "Playlist created"
+msgstr "أُنشئت القائمة"
+
+#: src/ui/actions/menus.rs
+msgid "Created “{}”"
+msgstr "أُنشئت “{}”"
+
+#: src/ui/actions/menus.rs
+msgid "Import playlists (M3U)"
+msgstr "استيراد قوائم تشغيل (M3U)"
+
+#: src/ui/actions/menus.rs
+msgid "; {} not found on this device"
+msgstr "؛ {} ليست على هذا الجهاز"
+
+#: src/ui/actions/menus.rs
+msgid "“{}” imported: {}{}"
+msgstr "استُوردت “{}”: {}{}"
+
+#: src/ui/actions/menus.rs
+msgid "{} playlists imported: {}{}"
+msgstr "استُوردت {} قوائم: {}{}"
+
+#: src/ui/actions/menus.rs
+msgid "Liquify can't play those files"
+msgstr "لا يستطيع Liquify تشغيل هذه الملفات"
+
+#: src/ui/actions/mod.rs src/ui/actions/settings.rs src/ui/jam.rs src/ui/nowplaying.rs src/ui/pages/home.rs src/ui/pages/wrapped.rs src/core/catalog.rs src/core/jam.rs src/core/likes.rs src/core/m3u.rs src/core/model.rs src/core/smart.rs src/core/wrapped.rs src/core/youtube/pages.rs src/core/youtube/parse.rs src/playback/mod.rs src/system/mpris.rs
+msgid ", "
+msgstr "، "
+
+#: src/ui/actions/mod.rs src/ui/phone.rs
+msgid "Liquify"
+msgstr ""
+
+#: src/ui/actions/mod.rs
+msgid "Problem report saved"
+msgstr "حُفظ تقرير المشكلة"
+
+#: src/ui/actions/mod.rs
+msgid "Couldn't save the log: {}"
+msgstr "تعذّر حفظ السجل: {}"
+
+#: src/ui/actions/pairing.rs
+msgid "Couldn't make the code."
+msgstr "تعذّر إنشاء الرمز."
+
+#: src/ui/actions/pairing.rs
+msgid "The code is hidden again. Show a new one when your phone is ready."
+msgstr "اختفى الرمز مجددًا. أظهر رمزًا جديدًا حين يكون هاتفك جاهزًا."
+
+#: src/ui/actions/pairing.rs
+msgid "Signing in with your computer. If Spotify asks, tap Continue."
+msgstr "نسجّل الدخول بحاسوبك. إن سأل Spotify فاضغط «متابعة»."
+
+#: src/ui/actions/play.rs
+msgid "Only this list"
+msgstr "هذه القائمة فقط"
+
+#: src/ui/actions/play.rs
+msgid "Spotify smart shuffle"
+msgstr "العشوائي الذكي من Spotify"
+
+#: src/ui/actions/play.rs
+msgid "YouTube mix"
+msgstr "مزيج YouTube"
+
+#: src/ui/actions/play.rs
+msgid "Spotify + YouTube mix"
+msgstr "مزيج Spotify وYouTube"
+
+#: src/ui/actions/play.rs
+msgid "With similar songs"
+msgstr "مع أغانٍ مشابهة"
+
+#: src/ui/actions/play.rs
+msgid "Smart shuffle"
+msgstr "عشوائي ذكي"
+
+#: src/ui/actions/play.rs
+msgid "Both mixes"
+msgstr "المزيجان"
+
+#: src/ui/actions/play.rs
+msgid "Shuffle mix"
+msgstr "مزيج عشوائي"
+
+#: src/ui/actions/play.rs
+msgid "Shuffle off"
+msgstr "أُوقف العشوائي"
+
+#: src/ui/actions/play.rs
+msgid "Shuffle this list"
+msgstr "خلط هذه القائمة"
+
+#: src/ui/actions/play.rs
+msgid "Getting the list's songs…"
+msgstr "نجلب أغاني القائمة…"
+
+#: src/ui/actions/play.rs
+msgid "Saved to your Spotify library"
+msgstr "حُفظت في مكتبتك في Spotify"
+
+#: src/ui/actions/play.rs
+msgid "Removed from your Spotify library"
+msgstr "أُزيلت من مكتبتك في Spotify"
+
+#: src/ui/actions/play.rs
+msgid "No translation"
+msgstr "بلا ترجمة"
+
+#: src/ui/actions/play.rs
+msgid "With Google Translate"
+msgstr "بواسطة ترجمة Google"
+
+#: src/ui/actions/settings.rs
+msgid "{n} playlist"
+msgid_plural "{n} playlists"
+msgstr[0] "لا قوائم"
+msgstr[1] "قائمة واحدة"
+msgstr[2] "قائمتان"
+msgstr[3] "{n} قوائم"
+msgstr[4] "{n} قائمة"
+msgstr[5] "{n} قائمة"
+
+#: src/ui/actions/settings.rs
+msgid "{n} heart"
+msgid_plural "{n} hearts"
+msgstr[0] "لا قلوب"
+msgstr[1] "قلب واحد"
+msgstr[2] "قلبان"
+msgstr[3] "{n} قلوب"
+msgstr[4] "{n} قلبًا"
+msgstr[5] "{n} قلب"
+
+#: src/ui/actions/settings.rs src/ui/pages/wrapped.rs
+msgid "{n} play"
+msgid_plural "{n} plays"
+msgstr[0] "لم تُشغَّل"
+msgstr[1] "مرة واحدة"
+msgstr[2] "مرتان"
+msgstr[3] "{n} مرات"
+msgstr[4] "{n} مرة"
+msgstr[5] "{n} مرة"
+
+#: src/ui/actions/settings.rs
+msgid "{n} file"
+msgid_plural "{n} files"
+msgstr[0] "لا ملفات"
+msgstr[1] "ملف واحد"
+msgstr[2] "ملفان"
+msgstr[3] "{n} ملفات"
+msgstr[4] "{n} ملفًا"
+msgstr[5] "{n} ملف"
+
+#: src/ui/actions/settings.rs
+msgid "The translucent window applies the next time Liquify starts"
+msgstr "تظهر النافذة شبه الشفافة في المرة القادمة التي يبدأ فيها Liquify"
+
+#: src/ui/actions/settings.rs
+msgid "Add music folder"
+msgstr "إضافة مجلد موسيقى"
+
+#: src/ui/actions/settings.rs
+msgid "Couldn't open the folder picker: {}"
+msgstr "تعذّر فتح نافذة اختيار المجلد: {}"
+
+#: src/ui/actions/settings.rs
+msgid "Your ListenBrainz token"
+msgstr "رمزك في ListenBrainz"
+
+#: src/ui/actions/settings.rs
+msgid "Saved as “{}”. Keep a copy on another device."
+msgstr "حُفظت باسم “{}”. احتفظ بنسخة على جهاز آخر."
+
+#: src/ui/actions/settings.rs
+msgid "Import music"
+msgstr "استيراد موسيقى"
+
+#: src/ui/actions/settings.rs
+msgid "Imported {} file(s){}"
+msgstr "ملفات مستوردة: {}{}"
+
+#: src/ui/actions/settings.rs
+msgid "Import destination"
+msgstr "وجهة الاستيراد"
+
+#: src/ui/actions/settings.rs
+msgid "Restore a Liquify backup"
+msgstr "استعادة نسخة احتياطية من Liquify"
+
+#: src/ui/actions/settings.rs
+msgid "Your settings are back; everything else was here already"
+msgstr "عادت إعداداتك، وكل شيء آخر كان هنا أصلًا"
+
+#: src/ui/actions/settings.rs
+msgid "Restored: {}"
+msgstr "استُعيد: {}"
+
+#: src/ui/actions/settings.rs
+msgid ". {} not on this device: copy the files over and restore again"
+msgstr ". {} ليست على هذا الجهاز: انسخ الملفات إليه ثم استعد مجددًا"
+
+#: src/ui/actions/settings.rs
+msgid "Play on"
+msgstr "التشغيل على"
+
+#: src/ui/actions/settings.rs
+msgid "The language changes the next time Liquify starts"
+msgstr "تتغيّر اللغة في المرة القادمة التي يبدأ فيها Liquify"
+
+#: src/ui/actions/settings.rs
+msgid "Custom"
+msgstr "مخصّص"
+
+#: src/ui/actions/settings.rs
+msgid "Couldn't start the effects: {}"
+msgstr "تعذّر تشغيل المؤثرات: {}"
+
+#: src/ui/actions/settings.rs
+msgid "Sound effects: {}"
+msgstr "المؤثرات الصوتية: {}"
+
+#: src/ui/actions/settings.rs
+msgid "Equalizer preset"
+msgstr "إعداد المعادل"
+
+#: src/ui/actions/settings.rs
+msgid "Sound quality"
+msgstr "جودة الصوت"
+
+#: src/ui/actions/settings.rs
+msgid "Scanning…"
+msgstr "جارٍ الفحص…"
+
+#: src/ui/actions/settings.rs
+msgid "{} new or changed"
+msgstr "{} جديدة أو معدّلة"
+
+#: src/ui/actions/settings.rs
+msgid "{} removed"
+msgstr "{} أُزيلت"
+
+#: src/ui/actions/settings.rs
+msgid "Scan failed: {}"
+msgstr "فشل الفحص: {}"
+
+#: src/ui/actions/settings.rs src/ui/pages/library.rs
+msgid "{} MB"
+msgstr "{} م.ب"
+
+#: src/ui/actions/settings.rs
+msgid "{} · animations render at up to this rate"
+msgstr "{} · تُرسم الحركات حتى هذا المعدّل"
+
+#: src/ui/actions/settings.rs
+msgid "Frames follow the compositor's pacing"
+msgstr "تتبع الإطارات إيقاع مدير النوافذ"
+
+#: src/ui/actions/settings.rs
+msgid "{} (default)"
+msgstr "{} (الافتراضي)"
+
+#: src/ui/actions/signin.rs
+msgid "Your plan: Spotify {}"
+msgstr "اشتراكك: Spotify {}"
+
+#: src/ui/actions/signin.rs
+msgid "Signing in to Spotify…"
+msgstr "نسجّل الدخول إلى Spotify…"
+
+#: src/ui/actions/signin.rs
+msgid "your browser didn't open. Choose a default browser in Windows' settings"
+msgstr "لم يُفتح متصفّحك. اختر متصفّحًا افتراضيًا من إعدادات Windows"
+
+#: src/ui/actions/signin.rs
+msgid "Sign-in cancelled"
+msgstr "أُلغي تسجيل الدخول"
+
+#: src/ui/actions/signin.rs
+msgid "Spotify's answer didn't arrive. Try again."
+msgstr "لم يصل رد Spotify. حاول مجددًا."
+
+#: src/ui/actions/signin.rs
+msgid "Spotify needs you to sign in"
+msgstr "يحتاج Spotify أن تسجّل الدخول"
+
+#: src/ui/actions/signin.rs
+msgid "Making way for your sign-in"
+msgstr "نفسح المجال لتسجيل دخولك"
+
+#: src/ui/actions/signin.rs
+msgid "Spotify's page didn't answer"
+msgstr "لم تستجب صفحة Spotify"
+
+#: src/ui/actions/signin.rs
+msgid "Signed in to Spotify"
+msgstr "سُجّل الدخول إلى Spotify"
+
+#: src/ui/actions/signin.rs
+msgid "Sign-in cancelled. Stuck on Spotify's check?"
+msgstr "أُلغي تسجيل الدخول. هل علقت عند فحص Spotify؟"
+
+#: src/ui/actions/signin.rs
+msgid "Use your browser"
+msgstr "استخدام متصفّحك"
+
+#: src/ui/actions/signin.rs
+msgid "Sign-in cancelled. Didn't work in your browser?"
+msgstr "أُلغي تسجيل الدخول. ألم ينجح في متصفّحك؟"
+
+#: src/ui/actions/signin.rs
+msgid "Sign in inside Liquify"
+msgstr "تسجيل الدخول داخل Liquify"
+
+#: src/ui/actions/signin.rs
+msgid "Spotify needs you to sign in again."
+msgstr "يحتاج Spotify أن تسجّل الدخول مجددًا."
+
+#: src/ui/actions/signin.rs
+msgid "Try again"
+msgstr "محاولة أخرى"
+
+#: src/ui/actions/signin.rs
+msgid "Sign-in didn't finish: {}"
+msgstr "لم يكتمل تسجيل الدخول: {}"
+
+#: src/ui/actions/signin.rs src/ui/hearts.rs
+msgid "Signed out"
+msgstr "سُجّل الخروج"
+
+#: src/ui/actions/sleep.rs src/ui/pages/wrapped.rs
+msgid "{n} hour"
+msgid_plural "{n} hours"
+msgstr[0] "{n} ساعة"
+msgstr[1] "ساعة واحدة"
+msgstr[2] "ساعتان"
+msgstr[3] "{n} ساعات"
+msgstr[4] "{n} ساعة"
+msgstr[5] "{n} ساعة"
+
+#: src/ui/actions/sleep.rs src/ui/pages/wrapped.rs
+msgid "{n} minute"
+msgid_plural "{n} minutes"
+msgstr[0] "{n} دقيقة"
+msgstr[1] "دقيقة واحدة"
+msgstr[2] "دقيقتان"
+msgstr[3] "{n} دقائق"
+msgstr[4] "{n} دقيقة"
+msgstr[5] "{n} دقيقة"
+
+#: src/ui/actions/sleep.rs
+msgid "Turn off the timer"
+msgstr "إيقاف المؤقّت"
+
+#: src/ui/actions/sleep.rs
+msgid "Pause the music in"
+msgstr "إيقاف الموسيقى بعد"
+
+#: src/ui/actions/sleep.rs
+msgid "Sleep timer off"
+msgstr "أُوقف مؤقّت النوم"
+
+#: src/ui/actions/sleep.rs
+msgid "The music pauses at {}"
+msgstr "تتوقف الموسيقى عند {}"
+
+#: src/ui/actions/window.rs
+msgid "This one doesn't go to 11."
+msgstr "هذا لا يصل إلى 11."
+
+#: src/ui/car.rs src/ui/liked.rs src/ui/pages/detail.rs
+msgid "Liked Songs"
+msgstr "الأغاني المفضّلة"
+
+#: src/ui/clock.rs
+msgid "January"
+msgstr "يناير"
+
+#: src/ui/clock.rs
+msgid "February"
+msgstr "فبراير"
+
+#: src/ui/clock.rs
+msgid "March"
+msgstr "مارس"
+
+#: src/ui/clock.rs
+msgid "April"
+msgstr "أبريل"
+
+#: src/ui/clock.rs
+msgid "June"
+msgstr "يونيو"
+
+#: src/ui/clock.rs
+msgid "July"
+msgstr "يوليو"
+
+#: src/ui/clock.rs
+msgid "August"
+msgstr "أغسطس"
+
+#: src/ui/clock.rs
+msgid "September"
+msgstr "سبتمبر"
+
+#: src/ui/clock.rs
+msgid "October"
+msgstr "أكتوبر"
+
+#: src/ui/clock.rs
+msgid "November"
+msgstr "نوفمبر"
+
+#: src/ui/clock.rs
+msgid "December"
+msgstr "ديسمبر"
+
+#: src/ui/clock.rs
+msgid "Sunday"
+msgstr "الأحد"
+
+#: src/ui/clock.rs
+msgid "Monday"
+msgstr "الاثنين"
+
+#: src/ui/clock.rs
+msgid "Tuesday"
+msgstr "الثلاثاء"
+
+#: src/ui/clock.rs
+msgid "Wednesday"
+msgstr "الأربعاء"
+
+#: src/ui/clock.rs
+msgid "Thursday"
+msgstr "الخميس"
+
+#: src/ui/clock.rs
+msgid "Friday"
+msgstr "الجمعة"
+
+#: src/ui/clock.rs
+msgid "Saturday"
+msgstr "السبت"
+
+#: src/ui/clock.rs
+msgid "{}, {} {}"
+msgstr "{}، {} {}"
+
+#: src/ui/games.rs
+msgid "Right, {n} point"
+msgid_plural "Right, {n} points"
+msgstr[0] "صحيح، {n} نقطة"
+msgstr[1] "صحيح، نقطة واحدة"
+msgstr[2] "صحيح، نقطتان"
+msgstr[3] "صحيح، {n} نقاط"
+msgstr[4] "صحيح، {n} نقطة"
+msgstr[5] "صحيح، {n} نقطة"
+
+#: src/ui/games.rs
+msgid "The Liked Songs cover"
+msgstr "غلاف الأغاني المفضّلة"
+
+#: src/ui/games.rs
+msgid "Couldn't get a song to play. Songs on this device work without a connection."
+msgstr "تعذّر تشغيل أغنية. الأغاني على هذا الجهاز تعمل بلا اتصال."
+
+#: src/ui/games.rs
+msgid "Not this time"
+msgstr "ليس هذه المرة"
+
+#: src/ui/games.rs
+msgid "Every song, from its first two seconds. There is nothing left to teach you."
+msgstr "كل الأغاني، من أول ثانيتين. لم يبقَ ما نعلّمك إياه."
+
+#: src/ui/games.rs
+msgid "{} of {} songs right.{}"
+msgstr "{} من {} أغانٍ صحيحة.{}"
+
+#: src/ui/games.rs
+msgid " Your best so far."
+msgstr " أفضل نتيجة لك حتى الآن."
+
+#: src/ui/games.rs
+msgid "No extra lives in here. Have every colour instead."
+msgstr "لا أرواح إضافية هنا. خذ كل الألوان بدلًا منها."
+
+#: src/ui/hearts.rs src/ui/nowplaying.rs src/ui/phone.rs src/core/youtube/pages.rs src/core/youtube/parse.rs src/playback/mod.rs src/playback/signin.rs src/playback/start.rs
+msgid "YouTube Music"
+msgstr ""
+
+#: src/ui/hearts.rs
+msgid "In {}, which is signed out. Sign in to change it"
+msgstr "في {}، وأنت غير مسجّل الدخول إليه. سجّل الدخول لتغييره"
+
+#: src/ui/hearts.rs
+msgid "Couldn't save that on this device: {}"
+msgstr "تعذّر حفظ ذلك على هذا الجهاز: {}"
+
+#: src/ui/hearts.rs
+msgid "Undo"
+msgstr "تراجع"
+
+#: src/ui/hearts.rs
+msgid "{} didn't take that change ({}). “{}” is as it was"
+msgstr "لم يقبل {} هذا التغيير ({}). بقيت “{}” كما كانت"
+
+#: src/ui/hearts.rs src/core/youtube/audio.rs src/core/youtube/mod.rs
+msgid "no answer"
+msgstr "لا رد"
+
+#: src/ui/hearts.rs
+msgid "{}. 1 like hadn't reached the account and is gone"
+msgstr "{}. لم يصل إعجاب واحد إلى الحساب، وقد ضاع"
+
+#: src/ui/hearts.rs
+msgid "{}. {} likes hadn't reached the account and are gone"
+msgstr "{}. لم تصل {} إعجابات إلى الحساب، وقد ضاعت"
+
+#: src/ui/hearts.rs
+msgid "The song's own account"
+msgstr "حساب الأغنية نفسها"
+
+#: src/ui/hearts.rs
+msgid "Its account and this device"
+msgstr "حسابها وهذا الجهاز"
+
+#: src/ui/hearts.rs
+msgid "This device only"
+msgstr "هذا الجهاز فقط"
+
+#: src/ui/hearts.rs
+msgid "Kept here, no account needed"
+msgstr "محفوظة هنا، بلا حاجة إلى حساب"
+
+#: src/ui/hearts.rs
+msgid "Not kept here"
+msgstr "ليست محفوظة هنا"
+
+#: src/ui/hearts.rs
+msgid "Looking for the same song there"
+msgstr "نبحث عن الأغنية نفسها هناك"
+
+#: src/ui/hearts.rs
+msgid "The same song isn't there"
+msgstr "الأغنية نفسها ليست هناك"
+
+#: src/ui/hearts.rs
+msgid "On its way"
+msgstr "في الطريق"
+
+#: src/ui/hearts.rs
+msgid "Being removed"
+msgstr "تجري إزالتها"
+
+#: src/ui/hearts.rs
+msgid "Liked there"
+msgstr "عليها قلب هناك"
+
+#: src/ui/hearts.rs
+msgid "Not liked. Looks it up there"
+msgstr "بلا قلب. نبحث عنها هناك"
+
+#: src/ui/hearts.rs
+msgid "Not liked there"
+msgstr "بلا قلب هناك"
+
+#: src/ui/hearts.rs
+msgid "“{}” isn't in {}'s catalogue"
+msgstr "ليست “{}” في فهرس {}"
+
+#: src/ui/hearts.rs src/ui/phone.rs
+msgid "Spotify"
+msgstr ""
+
+#: src/ui/jam.rs
+msgid "The connection to the Jam dropped. It comes back by itself: try again in a moment."
+msgstr "انقطع الاتصال بالـ Jam. سيعود وحده: حاول مجددًا بعد لحظة."
+
+#: src/ui/jam.rs
+msgid "That's not a Jam code. It has 8 letters and digits."
+msgstr "هذا ليس رمز Jam. الرمز من 8 حروف وأرقام."
+
+#: src/ui/jam.rs
+msgid "This link has no Jam code in it."
+msgstr "لا يحوي هذا الرابط رمز Jam."
+
+#: src/ui/jam.rs
+msgid "Guest"
+msgstr "ضيف"
+
+#: src/ui/jam.rs
+msgid "You're hosting a Jam. End it, then open the link again."
+msgstr "أنت تستضيف Jam. أنهِه ثم افتح الرابط مجددًا."
+
+#: src/ui/jam.rs
+msgid "the host"
+msgstr "المضيف"
+
+#: src/ui/jam.rs
+msgid "The Jam is over."
+msgstr "انتهى الـ Jam."
+
+#: src/ui/jam.rs
+msgid "You left the Jam. What plays now is only for you."
+msgstr "غادرت الـ Jam. ما يعمل الآن لك وحدك."
+
+#: src/ui/jam.rs
+msgid "This Jam is full."
+msgstr "هذا الـ Jam ممتلئ."
+
+#: src/ui/jam.rs
+msgid "Too many tries. Wait a minute, then try again."
+msgstr "محاولات كثيرة. انتظر دقيقة ثم حاول مجددًا."
+
+#: src/ui/jam.rs
+msgid "There's no Jam with this code. It may be over."
+msgstr "لا يوجد Jam بهذا الرمز. ربما انتهى."
+
+#: src/ui/jam.rs
+msgid "Couldn't start the Jam. Try again."
+msgstr "تعذّر بدء الـ Jam. حاول مجددًا."
+
+#: src/ui/jam.rs
+msgid "The connection to the Jam was lost."
+msgstr "انقطع الاتصال بالـ Jam."
+
+#: src/ui/jam.rs
+msgid "The Jam can't be reached. Check your connection, then try again."
+msgstr "تعذّر الوصول إلى الـ Jam. تحقق من اتصالك ثم حاول مجددًا."
+
+#: src/ui/jam.rs
+msgid "Someone"
+msgstr "شخص ما"
+
+#: src/ui/jam.rs
+msgid "{} ended the Jam."
+msgstr "أنهى {} الـ Jam."
+
+#: src/ui/jam.rs
+msgid "The host removed you from the Jam."
+msgstr "أخرجك المضيف من الـ Jam."
+
+#: src/ui/jam.rs
+msgid "The Jam plays on everyone's own device now."
+msgstr "يعمل الـ Jam الآن على جهاز كل شخص."
+
+#: src/ui/jam.rs
+msgid "The Jam plays only on {}'s speaker now."
+msgstr "يعمل الـ Jam الآن على مكبّر {} فقط."
+
+#: src/ui/jam.rs
+msgid "Radio stations can't be played in a Jam."
+msgstr "لا يمكن تشغيل محطات الراديو في Jam."
+
+#: src/ui/jam.rs
+msgid "Only {} adds songs to this Jam."
+msgstr "{} وحده يضيف الأغاني إلى هذا الـ Jam."
+
+#: src/ui/jam.rs
+msgid "Adding “{}” to the Jam"
+msgstr "نضيف “{}” إلى الـ Jam"
+
+#: src/ui/jam.rs
+msgid "“{}” is in the Jam"
+msgstr "أُضيفت “{}” إلى الـ Jam"
+
+#: src/ui/jam.rs
+msgid "No answer from {}'s Liquify about “{}”. It may not have been added."
+msgstr "لا رد من Liquify عند {} بشأن “{}”. ربما لم تُضف."
+
+#: src/ui/jam.rs
+msgid "{} added “{}”"
+msgstr "أضاف {} “{}”"
+
+#: src/ui/jam.rs
+msgid "“{}” couldn't be looked up on Spotify: {}"
+msgstr "تعذّر البحث عن “{}” في Spotify: {}"
+
+#: src/ui/jam.rs
+msgid "Spotify plays this Jam, and “{}” isn't there."
+msgstr "Spotify هو من يشغّل هذا الـ Jam، و“{}” ليست فيه."
+
+#: src/ui/jam.rs
+msgid "“{}” wasn't found on YouTube Music, which plays this Jam."
+msgstr "لم توجد “{}” في YouTube Music الذي يشغّل هذا الـ Jam."
+
+#: src/ui/jam.rs
+msgid "“{}” couldn't be looked up: {}"
+msgstr "تعذّر البحث عن “{}”: {}"
+
+#: src/ui/jam.rs
+msgid "Nothing found for “{}”."
+msgstr "لم نجد شيئًا عن “{}”."
+
+#: src/ui/jam.rs
+msgid "The search didn't answer. Check your connection, then try again."
+msgstr "لم يُجب البحث. تحقق من اتصالك ثم حاول مجددًا."
+
+#: src/ui/jam.rs
+msgid "{} skipped the song"
+msgstr "تخطّى {} الأغنية"
+
+#: src/ui/jam.rs
+msgid "This Jam plays on {}'s speaker."
+msgstr "يعمل هذا الـ Jam على مكبّر {}."
+
+#: src/ui/jam.rs
+msgid "{} paused the Jam."
+msgstr "أوقف {} الـ Jam مؤقتًا."
+
+#: src/ui/jam.rs
+msgid "Only {} can skip in this Jam."
+msgstr "{} وحده يستطيع التخطي في هذا الـ Jam."
+
+#: src/ui/jam.rs
+msgid "You're in {}. Leave it to play your own music."
+msgstr "أنت في {}. غادره لتشغّل موسيقاك."
+
+#: src/ui/jam.rs
+msgid "{} people joined the Jam"
+msgstr "انضم {} أشخاص إلى الـ Jam"
+
+#: src/ui/jam.rs
+msgid "{} joined the Jam"
+msgstr "انضم {} إلى الـ Jam"
+
+#: src/ui/jam.rs
+msgid "{} left the Jam"
+msgstr "غادر {} الـ Jam"
+
+#: src/ui/jam.rs
+msgid "{}'s Jam"
+msgstr "Jam ‏{}"
+
+#: src/ui/jam.rs
+msgid "The connection dropped. It comes back by itself."
+msgstr "انقطع الاتصال. سيعود وحده."
+
+#: src/ui/jam.rs
+msgid "{} lost the connection. The Jam waits up to 5 minutes for them."
+msgstr "انقطع اتصال {}. ينتظره الـ Jam حتى 5 دقائق."
+
+#: src/ui/jam.rs
+msgid "Paused"
+msgstr "متوقف مؤقتًا"
+
+#: src/ui/jam.rs
+msgid "Plays only on this device"
+msgstr "يعمل على هذا الجهاز فقط"
+
+#: src/ui/jam.rs
+msgid "Only you are here so far"
+msgstr "أنت وحدك هنا حتى الآن"
+
+#: src/ui/jam.rs
+msgid "Everyone hears this"
+msgstr "الجميع يسمع هذا"
+
+#: src/ui/jam.rs
+msgid "Plays on {}'s speaker"
+msgstr "يعمل على مكبّر {}"
+
+#: src/ui/jam.rs
+msgid "Can't play here. The next song brings you back in."
+msgstr "تعذّر التشغيل هنا. تعود مع الأغنية التالية."
+
+#: src/ui/jam.rs
+msgid "Paused only for you"
+msgstr "متوقف عندك فقط"
+
+#: src/ui/jam.rs
+msgid "In time with {}"
+msgstr "متزامن مع {}"
+
+#: src/ui/jam.rs
+msgid "Catching up"
+msgstr "نلحق بالبقية"
+
+#: src/ui/jam.rs
+msgid "it took too long"
+msgstr "استغرق وقتًا طويلًا"
+
+#: src/ui/jam.rs
+msgid "“{}” can't play here{}{}. The next song brings you back in."
+msgstr "تعذّر تشغيل “{}” هنا{}{}. تعود مع الأغنية التالية."
+
+#: src/ui/jam.rs
+msgid "nothing plays"
+msgstr "لا شيء يعمل"
+
+#: src/ui/jam.rs
+msgid "it's a file of the host's own, and YouTube Music doesn't have it"
+msgstr "إنه ملف يخص المضيف، وليس في YouTube Music"
+
+#: src/ui/jam.rs
+msgid "Sign in to Spotify first."
+msgstr "سجّل الدخول إلى Spotify أولًا."
+
+#: src/ui/jam.rs
+msgid "In it: {}"
+msgstr "فيه: {}"
+
+#: src/ui/jam.rs
+msgid "Send the link, or let them scan the code."
+msgstr "أرسل الرابط، أو دعهم يمسحون الرمز."
+
+#: src/ui/jam.rs
+msgid "Spotify didn't start a Jam. It only lets Premium accounts host one; a Liquify Jam works with any account."
+msgstr "لم يبدأ Spotify الـ Jam. لا يسمح إلا لحسابات Premium بالاستضافة، أما Jam في Liquify فيعمل مع أي حساب."
+
+#: src/ui/jam.rs
+msgid "Spotify didn't let you in. The Jam may be over, or the host is somewhere else: free accounts can only join where the host is."
+msgstr "لم يُدخلك Spotify. ربما انتهى الـ Jam، أو أن المضيف في مكان آخر: الحسابات المجانية تنضم فقط حيث يوجد المضيف."
+
+#: src/ui/jobs.rs
+msgid "Already downloaded"
+msgstr "منزّلة أصلًا"
+
+#: src/ui/jobs.rs
+msgid "Nothing here can be saved as MP3"
+msgstr "لا شيء هنا يمكن حفظه بصيغة MP3"
+
+#: src/ui/jobs.rs
+msgid "Stopped after {}"
+msgstr "توقف بعد {}"
+
+#: src/ui/jobs.rs
+msgid "“{}” has no download"
+msgstr "ليس لـ “{}” تنزيل"
+
+#: src/ui/jobs.rs
+msgid "Downloaded {}: ready to play offline"
+msgstr "نُزّلت {}: جاهزة للتشغيل بلا اتصال"
+
+#: src/ui/jobs.rs
+msgid "Saved {} as MP3 in {}"
+msgstr "حُفظت {} بصيغة MP3 في {}"
+
+#: src/ui/jobs.rs
+msgid "{} songs couldn't be (first: {})"
+msgstr "تعذّر ذلك لـ {} أغانٍ (الأولى: {})"
+
+#: src/ui/jobs.rs
+msgid "Saving as MP3"
+msgstr "جارٍ الحفظ بصيغة MP3"
+
+#: src/ui/jobs.rs
+msgid "Downloading"
+msgstr "جارٍ التنزيل"
+
+#: src/ui/jobs.rs
+msgid "{} {} of {} · {}"
+msgstr "{} {} من {} · {}"
+
+#: src/ui/liked.rs
+msgid "{} on Spotify"
+msgstr "{} على Spotify"
+
+#: src/ui/liked.rs
+msgid "{} on YouTube Music"
+msgstr "{} على YouTube Music"
+
+#: src/ui/liked.rs
+msgid "{} on SoundCloud"
+msgstr "{} على SoundCloud"
+
+#: src/ui/liked.rs
+msgid "{} on this device"
+msgstr "{} على هذا الجهاز"
+
+#: src/ui/liked.rs
+msgid "{} in more than one place"
+msgstr "{} في أكثر من مكان"
+
+#: src/ui/liked.rs
+msgid "Everything you've liked"
+msgstr "كل ما وضعت عليه قلبًا"
+
+#: src/ui/liked.rs
+msgid "Everything you've liked, wherever it's kept"
+msgstr "كل ما وضعت عليه قلبًا، أينما حُفظ"
+
+#: src/ui/liked.rs
+msgid "In your Spotify account{}"
+msgstr "في حسابك على Spotify{}"
+
+#: src/ui/liked.rs
+msgid "In your YouTube Music account{}"
+msgstr "في حسابك على YouTube Music{}"
+
+#: src/ui/liked.rs
+msgid "In your SoundCloud account{}"
+msgstr "في حسابك على SoundCloud{}"
+
+#: src/ui/liked.rs
+msgid "Kept in Liquify on this device, no account needed"
+msgstr "محفوظة في Liquify على هذا الجهاز، بلا حاجة إلى حساب"
+
+#: src/ui/liked.rs
+msgid "more than"
+msgstr "أكثر من"
+
+#: src/ui/liked.rs
+msgid " · {} more when Spotify answers"
+msgstr " · {} أخرى حين يجيب Spotify"
+
+#: src/ui/liked.rs
+msgid "Sign in with Spotify to see its liked songs"
+msgstr "سجّل الدخول بحساب Spotify لترى أغانيه المفضّلة"
+
+#: src/ui/liked.rs
+msgid "Sign in to YouTube Music in Settings to see its liked songs"
+msgstr "سجّل الدخول إلى YouTube Music من الإعدادات لترى أغانيه المفضّلة"
+
+#: src/ui/liked.rs
+msgid "Sign in to SoundCloud in Settings to see its liked songs"
+msgstr "سجّل الدخول إلى SoundCloud من الإعدادات لترى أغانيه المفضّلة"
+
+#: src/ui/liked.rs
+msgid "Songs whose heart goes to this device are kept here"
+msgstr "تُحفظ هنا الأغاني التي يذهب قلبها إلى هذا الجهاز"
+
+#: src/ui/liked.rs
+msgid "Press a song's heart to keep it here"
+msgstr "اضغط قلب أي أغنية لحفظها هنا"
+
+#: src/ui/lists.rs
+msgid "Unknown artist"
+msgstr "فنان غير معروف"
+
+#: src/ui/lists.rs
+msgid "Not available"
+msgstr "غير متاحة"
+
+#: src/ui/lists.rs
+msgid "Not available here"
+msgstr "غير متاحة هنا"
+
+#: src/ui/lists.rs
+msgid "File not found"
+msgstr "الملف غير موجود"
+
+#: src/ui/mod.rs
+msgid "Premium"
+msgstr "Premium"
+
+#: src/ui/mod.rs
+msgid "Free"
+msgstr "Free"
+
+#: src/ui/net.rs
+msgid "Spotify didn't accept that change ({})."
+msgstr "لم يقبل Spotify هذا التغيير ({})."
+
+#: src/ui/net.rs
+msgid " · 1 change waiting"
+msgstr " · تغيير واحد ينتظر"
+
+#: src/ui/net.rs
+msgid " · {} changes waiting"
+msgstr " · {} تغييرات تنتظر"
+
+#: src/ui/net.rs
+msgid "Offline{}"
+msgstr "بلا اتصال{}"
+
+#: src/ui/net.rs
+msgid "Offline · showing saved content{}"
+msgstr "بلا اتصال · نعرض المحتوى المحفوظ{}"
+
+#: src/ui/net.rs
+msgid "Spotify is busy{}"
+msgstr "Spotify مشغول{}"
+
+#: src/ui/net.rs
+msgid "Spotify is busy · checking{}"
+msgstr "Spotify مشغول · نتحقق{}"
+
+#: src/ui/nowplaying.rs
+msgid "Spotify needs you to sign in again"
+msgstr "يحتاج Spotify أن تسجّل الدخول مجددًا"
+
+#: src/ui/nowplaying.rs
+msgid "Playing through Spotify's player · signed in as {}"
+msgstr "يعمل عبر مشغّل Spotify · باسم {}"
+
+#: src/ui/nowplaying.rs
+msgid "Playing through Spotify's player"
+msgstr "يعمل عبر مشغّل Spotify"
+
+#: src/ui/nowplaying.rs
+msgid "Spotify's player starts when you play a Spotify song"
+msgstr "يبدأ مشغّل Spotify حين تشغّل أغنية من Spotify"
+
+#: src/ui/nowplaying.rs
+msgid "Playing in Liquify as “{}”"
+msgstr "يعمل في Liquify باسم “{}”"
+
+#: src/ui/nowplaying.rs
+msgid "Not connected"
+msgstr "غير متصل"
+
+#: src/ui/nowplaying.rs
+msgid "its songs play from YouTube Music"
+msgstr "أغانيه تعمل من YouTube Music"
+
+#: src/ui/nowplaying.rs
+msgid "One more step for Spotify Free: sign in to Spotify's player in the window."
+msgstr "خطوة أخيرة لـ Spotify Free: سجّل الدخول إلى مشغّل Spotify في النافذة."
+
+#: src/ui/nowplaying.rs
+msgid "Play something to see its lyrics."
+msgstr "شغّل شيئًا لترى كلماته."
+
+#: src/ui/nowplaying.rs
+msgid "No lyrics for radio stations."
+msgstr "لا كلمات لمحطات الراديو."
+
+#: src/ui/nowplaying.rs
+msgid "Looking for lyrics…"
+msgstr "نبحث عن الكلمات…"
+
+#: src/ui/nowplaying.rs
+msgid "Instrumental — no lyrics"
+msgstr "موسيقى فقط، بلا كلمات"
+
+#: src/ui/nowplaying.rs
+msgid "No lyrics found for this song."
+msgstr "لم نجد كلمات لهذه الأغنية."
+
+#: src/ui/nowplaying.rs
+msgid "Can't reach the lyrics service right now. Retrying…"
+msgstr "تعذّر الوصول إلى خدمة الكلمات الآن. نحاول مجددًا…"
+
+#: src/ui/nowplaying.rs
+msgid "These lyrics are in {} already"
+msgstr "هذه الكلمات باللغة {} أصلًا"
+
+#: src/ui/nowplaying.rs
+msgid "Couldn't translate the lyrics right now"
+msgstr "تعذّرت ترجمة الكلمات الآن"
+
+#: src/ui/nowplaying.rs
+msgid "From your music"
+msgstr "من موسيقاك"
+
+#: src/ui/nowplaying.rs
+msgid "Suggested"
+msgstr "مقترحة"
+
+#: src/ui/nowplaying.rs
+msgid "After this one, your list goes on with Spotify"
+msgstr "بعد هذه تكمل قائمتك مع Spotify"
+
+#: src/ui/nowplaying.rs
+msgid "The music stops after this song."
+msgstr "تتوقف الموسيقى بعد هذه الأغنية."
+
+#: src/ui/nowplaying.rs
+msgid "SoundCloud's radio goes on after this song."
+msgstr "يكمل راديو SoundCloud بعد هذه الأغنية."
+
+#: src/ui/nowplaying.rs
+msgid "YouTube Music's radio goes on after this song."
+msgstr "يكمل راديو YouTube Music بعد هذه الأغنية."
+
+#: src/ui/nowplaying.rs
+msgid "Nothing queued. Use “Add to queue” from a song's menu."
+msgstr "قائمة الانتظار فارغة. استخدم «إضافة إلى قائمة الانتظار» من قائمة أي أغنية."
+
+#: src/ui/nowplaying.rs
+msgid "Your list, with suggested songs mixed in. The Shuffle button changes that."
+msgstr "قائمتك ممزوجة بأغانٍ مقترحة. زر العشوائي يغيّر ذلك."
+
+#: src/ui/nowplaying.rs
+msgid "After your list, YouTube Music's radio goes on with songs like it."
+msgstr "بعد قائمتك يكمل راديو YouTube Music بأغانٍ تشبهها."
+
+#: src/ui/nowplaying.rs
+msgid "Your list is over. YouTube Music's radio goes on with songs like it."
+msgstr "انتهت قائمتك. يكمل راديو YouTube Music بأغانٍ تشبهها."
+
+#: src/ui/nowplaying.rs
+msgid "Spotify picks what plays next."
+msgstr "يختار Spotify ما يعمل تاليًا."
+
+#: src/ui/nowplaying.rs
+msgid "Next, in Spotify's shuffled order"
+msgstr "التالي بترتيب Spotify العشوائي"
+
+#: src/ui/nowplaying.rs
+msgid "Next from the list you started"
+msgstr "التالي من القائمة التي بدأتها"
+
+#: src/ui/nowplaying.rs
+msgid "Playing from YouTube Music"
+msgstr "يعمل من YouTube Music"
+
+#: src/ui/pages/detail.rs
+msgid "Popular"
+msgstr "الأكثر رواجًا"
+
+#: src/ui/pages/detail.rs
+msgid "Discography"
+msgstr "كل الإصدارات"
+
+#: src/ui/pages/detail.rs
+msgid "Local album"
+msgstr "ألبوم محلي"
+
+#: src/ui/pages/detail.rs
+msgid "Smart playlist"
+msgstr "قائمة ذكية"
+
+#: src/ui/pages/detail.rs
+msgid "Local playlist"
+msgstr "قائمة محلية"
+
+#: src/ui/pages/detail.rs
+msgid "No songs yet: add them with their + button"
+msgstr "لا أغانٍ بعد: أضفها بزر + بجانبها"
+
+#: src/ui/pages/detail.rs
+msgid "Nothing here yet: it fills as you listen"
+msgstr "لا شيء هنا بعد: تمتلئ كلما استمعت"
+
+#: src/ui/pages/home.rs
+msgid "Played on Liquify"
+msgstr "شُغّلت على Liquify"
+
+#: src/ui/pages/home.rs
+msgid "Because you played "
+msgstr "لأنك استمعت إلى "
+
+#: src/ui/pages/home.rs
+msgid "Because you played"
+msgstr "لأنك استمعت إلى"
+
+#: src/ui/pages/home.rs
+msgid "More like"
+msgstr "المزيد مثل"
+
+#: src/ui/pages/home.rs
+msgid "Trending now:"
+msgstr "الرائج الآن:"
+
+#: src/ui/pages/home.rs
+msgid "Your stations"
+msgstr "محطاتك"
+
+#: src/ui/pages/home.rs
+msgid "Your music"
+msgstr "موسيقاك"
+
+#: src/ui/pages/home.rs
+msgid "Made for you"
+msgstr "مختارة لك"
+
+#: src/ui/pages/home.rs
+msgid "Jump back in"
+msgstr "أكمل من حيث توقفت"
+
+#: src/ui/pages/home.rs
+msgid "Recently played"
+msgstr "شُغّلت مؤخرًا"
+
+#: src/ui/pages/home.rs
+msgid "Saved albums"
+msgstr "ألبومات محفوظة"
+
+#: src/ui/pages/library.rs
+msgid "Unknown album"
+msgstr "ألبوم غير معروف"
+
+#: src/ui/pages/library.rs
+msgid "No saved albums yet. Tap ♥ on an album to save it."
+msgstr "لا ألبومات محفوظة بعد. اضغط ♥ على ألبوم لحفظه."
+
+#: src/ui/pages/library.rs
+msgid "You don't follow any artists yet."
+msgstr "لا تتابع أي فنان بعد."
+
+#: src/ui/pages/library.rs
+msgid "No playlists yet."
+msgstr "لا قوائم تشغيل بعد."
+
+#: src/ui/pages/library.rs
+msgid "{} · updates itself"
+msgstr "{} · تتجدّد وحدها"
+
+#: src/ui/pages/library.rs
+msgid "Songs in this phone's Music and Download folders show up here (MP3, FLAC, Opus, M4A …)."
+msgstr "تظهر هنا الأغاني الموجودة في مجلدي Music وDownload على هذا الهاتف (MP3 وFLAC وOpus وM4A …)."
+
+#: src/ui/pages/library.rs
+msgid "No music found yet. Add the folders that hold your music (FLAC, MP3, WAV, Ogg, Opus, M4A …)."
+msgstr "لم نجد موسيقى بعد. أضف المجلدات التي فيها موسيقاك (FLAC وMP3 وWAV وOgg وOpus وM4A …)."
+
+#: src/ui/pages/library.rs
+msgid "Create one, then add songs to it from their menu."
+msgstr "أنشئ واحدة، ثم أضف إليها الأغاني من قوائمها."
+
+#: src/ui/pages/library.rs
+msgid "Create one, then add songs to it with their + button."
+msgstr "أنشئ واحدة، ثم أضف إليها الأغاني بزر +."
+
+#: src/ui/pages/library.rs
+msgid "song downloaded"
+msgstr "أغنية منزّلة"
+
+#: src/ui/pages/library.rs
+msgid "songs downloaded"
+msgstr "أغانٍ منزّلة"
+
+#: src/ui/pages/library.rs
+msgid "{} of music that plays without a connection"
+msgstr "{} من الموسيقى تعمل بلا اتصال"
+
+#: src/ui/pages/library.rs
+msgid "{} GB"
+msgstr "{} غ.ب"
+
+#: src/ui/pages/library.rs
+msgid "out of the cache's reach"
+msgstr "لا تمسّها الذاكرة المؤقتة"
+
+#: src/ui/pages/library.rs
+msgid "Saved as MP3"
+msgstr "محفوظة بصيغة MP3"
+
+#: src/ui/pages/library.rs
+msgid "From YouTube Music"
+msgstr "من YouTube Music"
+
+#: src/ui/pages/library.rs
+msgid "From Spotify"
+msgstr "من Spotify"
+
+#: src/ui/pages/library.rs
+msgid "From SoundCloud"
+msgstr "من SoundCloud"
+
+#: src/ui/pages/mod.rs
+msgid "Your plan is now Spotify {}"
+msgstr "اشتراكك الآن Spotify {}"
+
+#: src/ui/pages/mod.rs
+msgid "busy for every app"
+msgstr "مشغول لكل التطبيقات"
+
+#: src/ui/pages/mod.rs
+msgid "Can't reach"
+msgstr "تعذّر الوصول إلى"
+
+#: src/ui/pages/mod.rs src/core/youtube/mod.rs
+msgid "Couldn't reach"
+msgstr "تعذّر الوصول إلى"
+
+#: src/ui/pages/mod.rs src/core/youtube/mod.rs
+msgid "cut off"
+msgstr "انقطع"
+
+#: src/ui/pages/mod.rs
+msgid "Sign in with Spotify to open this."
+msgstr "سجّل الدخول بحساب Spotify لفتح هذا."
+
+#: src/ui/pages/mod.rs src/playback/fallbacks.rs src/playback/start.rs
+msgid "Nothing to play"
+msgstr "لا شيء لتشغيله"
+
+#: src/ui/pages/mod.rs
+msgid "Nothing liked yet"
+msgstr "لا إعجابات بعد"
+
+#: src/ui/pages/reco.rs
+msgid "Based on what's in this playlist"
+msgstr "بناءً على ما في هذه القائمة"
+
+#: src/ui/pages/reco.rs
+msgid "Based on your liked songs"
+msgstr "بناءً على أغانيك المفضّلة"
+
+#: src/ui/pages/reco.rs
+msgid "Based on this album"
+msgstr "بناءً على هذا الألبوم"
+
+#: src/ui/pages/reco.rs
+msgid "From your music, based on this album"
+msgstr "من موسيقاك، بناءً على هذا الألبوم"
+
+#: src/ui/pages/reco.rs
+msgid "From your music, based on this playlist"
+msgstr "من موسيقاك، بناءً على هذه القائمة"
+
+#: src/ui/pages/reco.rs
+msgid "Recommended songs"
+msgstr "أغانٍ موصى بها"
+
+#: src/ui/pages/reco.rs
+msgid "No other recommendations right now"
+msgstr "لا توصيات أخرى الآن"
+
+#: src/ui/pages/reco.rs
+msgid "Couldn't add the song: {}"
+msgstr "تعذّرت إضافة الأغنية: {}"
+
+#: src/ui/pages/search.rs
+msgid "You're offline. These are matches from your library and songs you've browsed."
+msgstr "لا يوجد اتصال. هذه نتائج من مكتبتك ومن أغانٍ تصفّحتها."
+
+#: src/ui/pages/search.rs
+msgid "You're offline, and nothing kept here matches. Liquify searches again when the connection is back."
+msgstr "لا يوجد اتصال، ولا شيء محفوظ هنا يطابق. يبحث Liquify مجددًا حين يعود الاتصال."
+
+#: src/ui/pages/search.rs
+msgid "YouTube Music didn't answer. Liquify searches again by itself."
+msgstr "لم يُجب YouTube Music. يبحث Liquify مجددًا وحده."
+
+#: src/ui/pages/search.rs
+msgid "Spotify's search is busy right now. Here are matches from your library and songs you've browsed; Spotify's results appear on their own when it answers."
+msgstr "البحث في Spotify مشغول الآن. هذه نتائج من مكتبتك ومن أغانٍ تصفّحتها، وتظهر نتائج Spotify وحدها حين يجيب."
+
+#: src/ui/pages/search.rs
+msgid "Spotify's search is busy right now. Its results appear on their own when it answers."
+msgstr "البحث في Spotify مشغول الآن. تظهر نتائجه وحدها حين يجيب."
+
+#: src/ui/pages/wrapped.rs
+msgid "{n} artist"
+msgid_plural "{n} artists"
+msgstr[0] "{n} فنان"
+msgstr[1] "فنان واحد"
+msgstr[2] "فنانان"
+msgstr[3] "{n} فنانين"
+msgstr[4] "{n} فنانًا"
+msgstr[5] "{n} فنان"
+
+#: src/ui/pages/wrapped.rs
+msgid "{n} day"
+msgid_plural "{n} days"
+msgstr[0] "{n} يوم"
+msgstr[1] "يوم واحد"
+msgstr[2] "يومان"
+msgstr[3] "{n} أيام"
+msgstr[4] "{n} يومًا"
+msgstr[5] "{n} يوم"
+
+#: src/ui/pages/wrapped.rs
+msgid "{} of {} by {}"
+msgstr "مرات التشغيل: {} · الأغاني: {} · الفنانون: {}"
+
+#: src/ui/pages/wrapped.rs
+msgid "Top artist"
+msgstr "الفنان الأول"
+
+#: src/ui/pages/wrapped.rs
+msgid "It started with"
+msgstr "بدأت السنة مع"
+
+#: src/ui/pages/wrapped.rs
+msgid "Longest streak"
+msgstr "أطول سلسلة"
+
+#: src/ui/pages/wrapped.rs
+msgid "with music every day"
+msgstr "مع موسيقى كل يوم"
+
+#: src/ui/pages/wrapped.rs
+msgid "Biggest day"
+msgstr "أكثر يوم"
+
+#: src/ui/pages/wrapped.rs
+msgid "You listen most at"
+msgstr "أكثر وقت تستمع فيه"
+
+#: src/ui/phone.rs
+msgid "Playing now"
+msgstr "يعمل الآن"
+
+#: src/ui/phone.rs
+msgid "Sleep timer…"
+msgstr "مؤقّت النوم…"
+
+#: src/ui/phone.rs
+msgid "Your Jam"
+msgstr "الـ Jam الخاص بك"
+
+#: src/ui/phone.rs
+msgid "Listen together (Jam)"
+msgstr "الاستماع معًا (Jam)"
+
+#: src/ui/phone.rs
+msgid "Equalizer and effects"
+msgstr "المعادل والمؤثرات"
+
+#: src/ui/phone.rs
+msgid "Shuffle with…"
+msgstr "عشوائي مع…"
+
+#: src/ui/phone.rs
+msgid "Sort…"
+msgstr "ترتيب…"
+
+#: src/ui/phone.rs
+msgid "Rename…"
+msgstr "إعادة تسمية…"
+
+#: src/ui/phone.rs
+msgid "Save as a playlist file"
+msgstr "حفظ كملف قائمة تشغيل"
+
+#: src/ui/phone.rs
+msgid "Delete…"
+msgstr "حذف…"
+
+#: src/ui/phone.rs
+msgid "Show music from"
+msgstr "عرض الموسيقى من"
+
+#: src/ui/phone.rs
+msgid "Songs join a Jam one by one: press + beside a song."
+msgstr "تُضاف الأغاني إلى الـ Jam واحدة واحدة: اضغط + بجانب الأغنية."
+
+#: src/ui/phone.rs
+msgid "{} songs play next"
+msgstr "أغانٍ تعمل تاليًا: {}"
+
+#: src/ui/phone.rs
+msgid "{} songs added to the queue"
+msgstr "أغانٍ أُضيفت إلى قائمة الانتظار: {}"
+
+#: src/ui/phone.rs
+msgid "Delete “{}”?"
+msgstr "حذف “{}”؟"
+
+#: src/ui/phone.rs
+msgid "This can't be undone"
+msgstr "لا يمكن التراجع عن هذا"
+
+#: src/ui/phone.rs
+msgid "Delete it"
+msgstr "حذف"
+
+#: src/ui/phone.rs
+msgid "Keep it"
+msgstr "إبقاء"
+
+#: src/ui/startup.rs
+msgid "Your library's file was damaged. Liquify saved what it could read of your playlists and history, and kept the old file."
+msgstr "كان ملف مكتبتك تالفًا. حفظ Liquify ما استطاع قراءته من قوائمك وسجلّك، واحتفظ بالملف القديم."
+
+#: src/ui/startup.rs
+msgid "Your library can't be saved: is the drive full? What you change now is gone when Liquify closes."
+msgstr "تعذّر حفظ مكتبتك: هل امتلأ القرص؟ ما تغيّره الآن يضيع حين يُغلق Liquify."
+
+#: src/ui/startup.rs
+msgid "Android closed Liquify while you were signing in. Your browser knows you now, so it takes one more tap."
+msgstr "أغلق Android تطبيق Liquify أثناء تسجيل دخولك. متصفّحك يعرفك الآن، فتكفي لمسة واحدة أخرى."
+
+#: src/ui/updates.rs
+msgid "You have the latest Liquify"
+msgstr "لديك أحدث إصدار من Liquify"
+
+#: src/ui/updates.rs
+msgid "Couldn't check for updates: {}"
+msgstr "تعذّر البحث عن تحديثات: {}"
+
+#: src/ui/updates.rs
+msgid "Downloading Liquify {}…"
+msgstr "ننزّل Liquify {}…"
+
+#: src/ui/updates.rs
+msgid "Liquify {}: tap Install on Android's screen"
+msgstr "Liquify {}: اضغط «تثبيت» على شاشة Android"
+
+#: src/ui/updates.rs
+msgid "Liquify {} is installed"
+msgstr "ثُبّت Liquify {}"
+
+#: src/ui/updates.rs
+msgid "The update didn't install: {}"
+msgstr "لم يُثبَّت التحديث: {}"
+
+#: src/ui/visuals.rs
+msgid "Album art"
+msgstr "غلاف الألبوم"
+
+#: src/ui/visuals.rs
+msgid "Bars"
+msgstr "أعمدة"
+
+#: src/ui/visuals.rs
+msgid "Sea mist"
+msgstr "ضباب البحر"
+
+#: src/ui/visuals.rs
+msgid "Bonfire"
+msgstr "نار المخيم"
+
+#: src/ui/visuals.rs
+msgid "Scope"
+msgstr "راسم الموجة"
+
+#: src/ui/visuals.rs
+msgid "Drift"
+msgstr "انسياب"
+
+#: src/ui/visuals.rs
+msgid "Kaleidoscope"
+msgstr "مشكال"
+
+#: src/core/backup.rs
+msgid "There are too many backups of today in {}"
+msgstr "النسخ الاحتياطية لهذا اليوم كثيرة جدًا في {}"
+
+#: src/core/backup.rs
+msgid "This file isn't a Liquify backup"
+msgstr "هذا الملف ليس نسخة احتياطية من Liquify"
+
+#: src/core/backup.rs
+msgid "This backup was made by a newer Liquify ({}). Update Liquify first."
+msgstr "أُنشئت هذه النسخة بإصدار أحدث من Liquify ‏({}). حدّث Liquify أولًا."
+
+#: src/core/browsers.rs
+msgid "it stayed locked"
+msgstr "بقي مقفلًا"
+
+#: src/core/browsers.rs
+msgid "{} keeps its sign-ins locked"
+msgstr "يُبقي {} تسجيلات الدخول مقفلة"
+
+#: src/core/catalog.rs
+msgid "On repeat"
+msgstr "على التكرار"
+
+#: src/core/catalog.rs
+msgid "Liquify can't play this link"
+msgstr "لا يستطيع Liquify تشغيل هذا الرابط"
+
+#: src/core/catalog.rs src/core/model.rs src/core/youtube/parse.rs
+msgid "Single"
+msgstr "أغنية منفردة"
+
+#: src/core/catalog.rs src/core/model.rs
+msgid "Compilation"
+msgstr "مجموعة مختارة"
+
+#: src/core/catalog.rs
+msgid "Spotify session unavailable"
+msgstr "جلسة Spotify غير متاحة"
+
+#: src/core/catalog.rs
+msgid "the playlist changed"
+msgstr "تغيّرت القائمة"
+
+#: src/core/catalog.rs src/core/soundcloud.rs
+msgid "{} followers"
+msgstr "{} متابع"
+
+#: src/core/catalog.rs src/core/native.rs
+msgid "Spotify didn't return the new playlist"
+msgstr "لم يُعد Spotify القائمة الجديدة"
+
+#: src/core/library.rs src/core/youtube/pages.rs
+msgid "Singles"
+msgstr "الأغاني المنفردة"
+
+#: src/core/library.rs
+msgid "playlist name is empty"
+msgstr "اسم القائمة فارغ"
+
+#: src/core/library.rs
+msgid "This file isn't in your library"
+msgstr "هذا الملف ليس في مكتبتك"
+
+#: src/core/likes.rs
+msgid "Spotify Liked Songs"
+msgstr "الأغاني المفضّلة في Spotify"
+
+#: src/core/likes.rs
+msgid "YouTube Music likes"
+msgstr "إعجابات YouTube Music"
+
+#: src/core/likes.rs
+msgid "SoundCloud likes"
+msgstr "إعجابات SoundCloud"
+
+#: src/core/likes.rs
+msgid "this device"
+msgstr "هذا الجهاز"
+
+#: src/core/likes.rs
+msgid "{} and {}"
+msgstr "{} و{}"
+
+#: src/core/likes.rs
+msgid "Like: stays on this device"
+msgstr "وضع قلب: يبقى على هذا الجهاز"
+
+#: src/core/likes.rs
+msgid "Like: goes to {}"
+msgstr "وضع قلب: يُحفظ في {}"
+
+#: src/core/likes.rs
+msgid "Being removed. The account hasn't confirmed it yet"
+msgstr "تجري الإزالة. لم يؤكدها الحساب بعد"
+
+#: src/core/likes.rs
+msgid "On its way to {}"
+msgstr "في الطريق إلى {}"
+
+#: src/core/likes.rs
+msgid "On this device. An account hasn't confirmed your change yet"
+msgstr "على هذا الجهاز. لم يؤكد الحساب تغييرك بعد"
+
+#: src/core/likes.rs
+msgid "remove from {} only"
+msgstr "إزالتها من {} فقط"
+
+#: src/core/likes.rs
+msgid "choose which to remove"
+msgstr "اختيار ما تُزال منه"
+
+#: src/core/likes.rs
+msgid "In {}. Press to {}"
+msgstr "في {}. اضغط لـ {}"
+
+#: src/core/likes.rs
+msgid "this device's likes"
+msgstr "إعجابات هذا الجهاز"
+
+#: src/core/likes.rs
+msgid "Liked on this device"
+msgstr "وُضع القلب على هذا الجهاز"
+
+#: src/core/likes.rs
+msgid "Removed from {}"
+msgstr "أُزيلت من {}"
+
+#: src/core/likes.rs
+msgid "when you're back online"
+msgstr "حين يعود اتصالك"
+
+#: src/core/likes.rs
+msgid "as soon as it answers"
+msgstr "حالما يجيب"
+
+#: src/core/likes.rs
+msgid "Not in {} yet. Liquify adds it {}"
+msgstr "ليست في {} بعد. يضيفها Liquify {}"
+
+#: src/core/likes.rs
+msgid "Still in {}. Liquify removes it {}"
+msgstr "ما زالت في {}. يزيلها Liquify {}"
+
+#: src/core/listens.rs
+msgid "That isn't a ListenBrainz token. Copy it from listenbrainz.org/settings"
+msgstr "هذا ليس رمز ListenBrainz. انسخه من listenbrainz.org/settings"
+
+#: src/core/listens.rs
+msgid "ListenBrainz can't be reached right now"
+msgstr "تعذّر الوصول إلى ListenBrainz الآن"
+
+#: src/core/listens.rs
+msgid "ListenBrainz gave no answer Liquify understands"
+msgstr "لم يعطِ ListenBrainz ردًّا يفهمه Liquify"
+
+#: src/core/listens.rs
+msgid "ListenBrainz doesn't know this token. Copy it again from listenbrainz.org/settings"
+msgstr "لا يعرف ListenBrainz هذا الرمز. انسخه مجددًا من listenbrainz.org/settings"
+
+#: src/core/listens.rs
+msgid "ListenBrainz answered {}"
+msgstr "أجاب ListenBrainz: {}"
+
+#: src/core/lyrics.rs
+msgid "Arabic"
+msgstr "العربية"
+
+#: src/core/lyrics.rs
+msgid "Bengali"
+msgstr "البنغالية"
+
+#: src/core/lyrics.rs
+msgid "Czech"
+msgstr "التشيكية"
+
+#: src/core/lyrics.rs
+msgid "Danish"
+msgstr "الدنماركية"
+
+#: src/core/lyrics.rs
+msgid "Dutch"
+msgstr "الهولندية"
+
+#: src/core/lyrics.rs
+msgid "English"
+msgstr "الإنجليزية"
+
+#: src/core/lyrics.rs
+msgid "Finnish"
+msgstr "الفنلندية"
+
+#: src/core/lyrics.rs
+msgid "French"
+msgstr "الفرنسية"
+
+#: src/core/lyrics.rs
+msgid "German"
+msgstr "الألمانية"
+
+#: src/core/lyrics.rs
+msgid "Greek"
+msgstr "اليونانية"
+
+#: src/core/lyrics.rs
+msgid "Hebrew"
+msgstr "العبرية"
+
+#: src/core/lyrics.rs
+msgid "Hindi"
+msgstr "الهندية"
+
+#: src/core/lyrics.rs
+msgid "Hungarian"
+msgstr "المجرية"
+
+#: src/core/lyrics.rs
+msgid "Indonesian"
+msgstr "الإندونيسية"
+
+#: src/core/lyrics.rs
+msgid "Italian"
+msgstr "الإيطالية"
+
+#: src/core/lyrics.rs
+msgid "Japanese"
+msgstr "اليابانية"
+
+#: src/core/lyrics.rs
+msgid "Korean"
+msgstr "الكورية"
+
+#: src/core/lyrics.rs
+msgid "Persian"
+msgstr "الفارسية"
+
+#: src/core/lyrics.rs
+msgid "Polish"
+msgstr "البولندية"
+
+#: src/core/lyrics.rs
+msgid "Portuguese"
+msgstr "البرتغالية"
+
+#: src/core/lyrics.rs
+msgid "Romanian"
+msgstr "الرومانية"
+
+#: src/core/lyrics.rs
+msgid "Russian"
+msgstr "الروسية"
+
+#: src/core/lyrics.rs
+msgid "Spanish"
+msgstr "الإسبانية"
+
+#: src/core/lyrics.rs
+msgid "Swedish"
+msgstr "السويدية"
+
+#: src/core/lyrics.rs
+msgid "Thai"
+msgstr "التايلاندية"
+
+#: src/core/lyrics.rs
+msgid "Turkish"
+msgstr "التركية"
+
+#: src/core/lyrics.rs
+msgid "Ukrainian"
+msgstr "الأوكرانية"
+
+#: src/core/lyrics.rs
+msgid "Urdu"
+msgstr "الأردية"
+
+#: src/core/lyrics.rs
+msgid "Vietnamese"
+msgstr "الفيتنامية"
+
+#: src/core/m3u.rs
+msgid "The playlist is gone"
+msgstr "لم تعد القائمة موجودة"
+
+#: src/core/m3u.rs
+msgid "This playlist is empty"
+msgstr "هذه القائمة فارغة"
+
+#: src/core/m3u.rs
+msgid "{} isn't a playlist Liquify can read (M3U or M3U8)"
+msgstr "{} ليس قائمة تشغيل يستطيع Liquify قراءتها (M3U أو M3U8)"
+
+#: src/core/m3u.rs
+msgid "This playlist only has web addresses, no songs on a drive"
+msgstr "في هذه القائمة عناوين ويب فقط، بلا أغانٍ على قرص"
+
+#: src/core/m3u.rs
+msgid "None of the {} in this playlist are on this device"
+msgstr "لا شيء من هذه القائمة ({}) موجود على هذا الجهاز"
+
+#: src/core/model.rs
+msgid "{} hr {} min"
+msgstr "{} س {} د"
+
+#: src/core/model.rs
+msgid "Merry Christmas"
+msgstr "عيد ميلاد مجيد"
+
+#: src/core/model.rs
+msgid "Happy New Year's Eve"
+msgstr "ليلة رأس سنة سعيدة"
+
+#: src/core/model.rs
+msgid "Happy New Year"
+msgstr "سنة جديدة سعيدة"
+
+#: src/core/model.rs
+msgid "Happy holidays"
+msgstr "أعياد سعيدة"
+
+#: src/core/model.rs
+msgid "Good morning"
+msgstr "صباح الخير"
+
+#: src/core/model.rs
+msgid "Good afternoon"
+msgstr "مساء الخير"
+
+#: src/core/model.rs
+msgid "Good evening"
+msgstr "مساء الخير"
+
+#: src/core/mp3.rs
+msgid "Untitled"
+msgstr "بلا عنوان"
+
+#: src/core/mp3.rs
+msgid "{} channels can't go in an MP3"
+msgstr "لا يتسع MP3 لـ {} قنوات"
+
+#: src/core/mp3.rs
+msgid "the MP3 encoder didn't start"
+msgstr "لم يبدأ مرمّز MP3"
+
+#: src/core/native.rs
+msgid "no Spotify login"
+msgstr "لا تسجيل دخول إلى Spotify"
+
+#: src/core/native.rs
+msgid "Spotify session: {}"
+msgstr "جلسة Spotify: {}"
+
+#: src/core/native.rs
+msgid "the account's country isn't known yet"
+msgstr "بلد الحساب غير معروف بعد"
+
+#: src/core/native.rs
+msgid "song not found"
+msgstr "الأغنية غير موجودة"
+
+#: src/core/native.rs
+msgid "Spotify doesn't know this song"
+msgstr "لا يعرف Spotify هذه الأغنية"
+
+#: src/core/native.rs
+msgid "that song isn't in the playlist any more"
+msgstr "لم تعد هذه الأغنية في القائمة"
+
+#: src/core/native.rs
+msgid "Recently liked"
+msgstr "قلوب حديثة"
+
+#: src/core/native.rs
+msgid "Artists you like"
+msgstr "فنانون تحبهم"
+
+#: src/core/native.rs
+msgid "album not found"
+msgstr "الألبوم غير موجود"
+
+#: src/core/native.rs
+msgid "artist not found"
+msgstr "الفنان غير موجود"
+
+#: src/core/native.rs
+msgid "Spotify returned no metadata"
+msgstr "لم يُعد Spotify أي بيانات"
+
+#: src/core/native.rs
+msgid "playlist changed while it was being read"
+msgstr "تغيّرت القائمة أثناء قراءتها"
+
+#: src/core/native.rs
+msgid "Podcast episode"
+msgstr "حلقة بودكاست"
+
+#: src/core/native.rs
+msgid "Unavailable song"
+msgstr "أغنية غير متاحة"
+
+#: src/core/native.rs
+msgid "isn't released yet"
+msgstr "لم تصدر بعد"
+
+#: src/core/native.rs
+msgid "isn't available in your country"
+msgstr "غير متاحة في بلدك"
+
+#: src/core/pairing.rs
+msgid "Liquify on this computer isn't signed in to an account yet"
+msgstr "لم يُسجَّل الدخول إلى أي حساب في Liquify على هذا الحاسوب بعد"
+
+#: src/core/pairing.rs
+msgid "not a Liquify pairing link"
+msgstr "ليس رابط ربط من Liquify"
+
+#: src/core/pairing.rs
+msgid "the pairing link carries no sign-in"
+msgstr "لا يحمل رابط الربط أي تسجيل دخول"
+
+#: src/core/pairing.rs
+msgid "the code didn't come through whole: scan it again"
+msgstr "لم يصل الرمز كاملًا: امسحه مجددًا"
+
+#: src/core/pairing.rs
+msgid "the code carries no sign-in"
+msgstr "لا يحمل الرمز أي تسجيل دخول"
+
+#: src/core/radio.rs
+msgid "The radio directory can't be reached right now"
+msgstr "تعذّر الوصول إلى دليل الراديو الآن"
+
+#: src/core/radio.rs
+msgid "Popular near you"
+msgstr "الرائج بالقرب منك"
+
+#: src/core/radio.rs
+msgid "Popular everywhere"
+msgstr "الرائج في كل مكان"
+
+#: src/core/radio.rs src/playback/effects.rs
+msgid "Pop"
+msgstr "بوب"
+
+#: src/core/radio.rs src/playback/effects.rs
+msgid "Jazz"
+msgstr "جاز"
+
+#: src/core/radio.rs src/playback/effects.rs
+msgid "Classical"
+msgstr "كلاسيكية"
+
+#: src/core/radio.rs src/playback/effects.rs
+msgid "Electronic"
+msgstr "إلكترونية"
+
+#: src/core/radio.rs
+msgid "News and talk"
+msgstr "أخبار وحوارات"
+
+#: src/core/radio.rs
+msgid "This station isn't in the directory anymore"
+msgstr "لم تعد هذه المحطة في الدليل"
+
+#: src/core/radio.rs
+msgid "This station's address isn't one Liquify can play"
+msgstr "عنوان هذه المحطة لا يستطيع Liquify تشغيله"
+
+#: src/core/radio.rs
+msgid "The station doesn't answer right now"
+msgstr "المحطة لا تجيب الآن"
+
+#: src/core/radio.rs
+msgid "The station answers {} right now"
+msgstr "تجيب المحطة بـ {} الآن"
+
+#: src/core/radio.rs
+msgid "Liquify can't play this station's kind of stream yet"
+msgstr "لا يستطيع Liquify تشغيل نوع بثّ هذه المحطة بعد"
+
+#: src/core/radio.rs
+msgid "This station's address leads nowhere"
+msgstr "عنوان هذه المحطة لا يؤدي إلى شيء"
+
+#: src/core/radio.rs
+msgid "The station sends nothing right now"
+msgstr "المحطة لا ترسل شيئًا الآن"
+
+#: src/core/scaccount.rs
+msgid "Your SoundCloud sign-in has ended. Sign in again in Settings → Account."
+msgstr "انتهى تسجيل دخولك إلى SoundCloud. سجّل الدخول مجددًا من الإعدادات ← الحساب."
+
+#: src/core/scaccount.rs src/core/soundcloud.rs
+msgid "SoundCloud answered {}"
+msgstr "أجاب SoundCloud: {}"
+
+#: src/core/scaccount.rs
+msgid "SoundCloud sent no sign-in"
+msgstr "لم يرسل SoundCloud تسجيل الدخول"
+
+#: src/core/scaccount.rs
+msgid "SoundCloud didn't let Liquify in"
+msgstr "لم يسمح SoundCloud لـ Liquify بالدخول"
+
+#: src/core/scaccount.rs
+msgid "SoundCloud didn't take the sign-in"
+msgstr "لم يقبل SoundCloud تسجيل الدخول"
+
+#: src/core/smart.rs
+msgid "Most played"
+msgstr "الأكثر تشغيلًا"
+
+#: src/core/smart.rs
+msgid "What you played most in the last twelve months"
+msgstr "أكثر ما شغّلته في آخر اثني عشر شهرًا"
+
+#: src/core/smart.rs
+msgid "Recently added"
+msgstr "أُضيفت مؤخرًا"
+
+#: src/core/smart.rs
+msgid "The newest songs on this device and in your likes"
+msgstr "أحدث الأغاني على هذا الجهاز وفي إعجاباتك"
+
+#: src/core/smart.rs
+msgid "Not heard for a while"
+msgstr "لم تُسمع منذ مدة"
+
+#: src/core/smart.rs
+msgid "Songs you used to play, two months or longer ago"
+msgstr "أغانٍ كنت تشغّلها، منذ شهرين أو أكثر"
+
+#: src/core/sorting.rs
+msgid "List order"
+msgstr "ترتيب القائمة"
+
+#: src/core/sorting.rs
+msgid "Last to first"
+msgstr "من الأخيرة إلى الأولى"
+
+#: src/core/sorting.rs
+msgid "Title"
+msgstr "العنوان"
+
+#: src/core/sorting.rs
+msgid "Shortest first"
+msgstr "الأقصر أولًا"
+
+#: src/core/soundcloud.rs
+msgid "Couldn't reach SoundCloud ({})"
+msgstr "تعذّر الوصول إلى SoundCloud ‏({})"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud's page has changed: Liquify can't read it"
+msgstr "تغيّرت صفحة SoundCloud: لا يستطيع Liquify قراءتها"
+
+#: src/core/soundcloud.rs
+msgid "Not signed in to SoundCloud"
+msgstr "لم تسجّل الدخول إلى SoundCloud"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud refused Liquify"
+msgstr "رفض SoundCloud طلب Liquify"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud won't play this here (it's gone)"
+msgstr "لا يشغّل SoundCloud هذه هنا (لم تعد موجودة)"
+
+#: src/core/soundcloud.rs
+msgid "More like {}"
+msgstr "المزيد مثل {}"
+
+#: src/core/soundcloud.rs
+msgid "Played lately on SoundCloud"
+msgstr "شُغّلت مؤخرًا على SoundCloud"
+
+#: src/core/soundcloud.rs
+msgid "New from people you follow"
+msgstr "جديد ممّن تتابعهم"
+
+#: src/core/soundcloud.rs
+msgid "Trending"
+msgstr "الرائج"
+
+#: src/core/soundcloud.rs
+msgid "Trending now: {}"
+msgstr "الرائج الآن: {}"
+
+#: src/core/soundcloud.rs
+msgid "Not a SoundCloud song"
+msgstr "ليست أغنية من SoundCloud"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud won't play this here (only a preview without SoundCloud Go)"
+msgstr "لا يشغّل SoundCloud هذه هنا (مقطع قصير فقط بلا SoundCloud Go)"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud won't play this here (only in its own player)"
+msgstr "لا يشغّل SoundCloud هذه هنا (في مشغّله فقط)"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud sent no audio address"
+msgstr "لم يرسل SoundCloud عنوان الصوت"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud's audio answered {}"
+msgstr "أجاب صوت SoundCloud: {}"
+
+#: src/core/soundcloud.rs
+msgid "SoundCloud sent audio Liquify can't read"
+msgstr "أرسل SoundCloud صوتًا لا يستطيع Liquify قراءته"
+
+#: src/core/spotify_api.rs
+msgid "Can't reach Spotify"
+msgstr "تعذّر الوصول إلى Spotify"
+
+#: src/core/spotify_api.rs
+msgid "not logged in"
+msgstr "لم يُسجَّل الدخول"
+
+#: src/core/spotify_api.rs
+msgid "Spotify ended Liquify's sign-in; signing in again"
+msgstr "أنهى Spotify تسجيل دخول Liquify، نسجّل الدخول مجددًا"
+
+#: src/core/spotify_api.rs
+msgid "Liquify can't receive Spotify's sign-in: port {} is in use (another Spotify app may be signing in). Close it and try again. ({})"
+msgstr "لا يستطيع Liquify استقبال تسجيل الدخول من Spotify: المنفذ {} مستخدم (ربما يسجّل تطبيق Spotify آخر الدخول). أغلقه ثم حاول مجددًا. ({})"
+
+#: src/core/spotify_api.rs
+msgid "{}. Check your internet connection — Liquify will keep trying."
+msgstr "{}. تحقق من اتصالك بالإنترنت، وسيواصل Liquify المحاولة."
+
+#: src/core/spotify_api.rs
+msgid "Spotify is busy for every app that uses its desktop login. Liquify will load this automatically in {}."
+msgstr "Spotify مشغول لكل تطبيق يستخدم تسجيل دخول الحاسوب. سيحمّل Liquify هذا تلقائيًا بعد {}."
+
+#: src/core/spotify_api.rs
+msgid "Spotify didn't say which plan this account has"
+msgstr "لم يذكر Spotify نوع اشتراك هذا الحساب"
+
+#: src/core/spotify_api.rs
+msgid "Spotify didn't say whose account this is"
+msgstr "لم يذكر Spotify صاحب هذا الحساب"
+
+#: src/core/spotify_api.rs
+msgid "Spotify's catalogue can't be reached right now"
+msgstr "تعذّر الوصول إلى فهرس Spotify الآن"
+
+#: src/core/spotify_api.rs
+msgid "{}. Check your internet connection and try again."
+msgstr "{}. تحقق من اتصالك بالإنترنت ثم حاول مجددًا."
+
+#: src/core/spotify_api.rs
+msgid "Network error talking to Spotify: {}"
+msgstr "خطأ في الشبكة أثناء الاتصال بـ Spotify: {}"
+
+#: src/core/spotify_api.rs
+msgid "This Spotify page belonged to an earlier sign-in"
+msgstr "كانت صفحة Spotify هذه لتسجيل دخول سابق"
+
+#: src/core/spotify_api.rs
+msgid "Login was cancelled or denied"
+msgstr "أُلغي تسجيل الدخول أو رُفض"
+
+#: src/core/spotify_api.rs
+msgid "Spotify returned: {}"
+msgstr "أجاب Spotify: {}"
+
+#: src/core/spotify_api.rs
+msgid "Signed in to Liquify"
+msgstr "سُجّل الدخول إلى Liquify"
+
+#: src/core/spotify_api.rs
+msgid "Login failed"
+msgstr "فشل تسجيل الدخول"
+
+#: src/core/spotify_api.rs
+msgid "Spotify's sign-in timed out; try again"
+msgstr "انتهت مهلة تسجيل الدخول إلى Spotify، حاول مجددًا"
+
+#: src/core/spotify_api.rs
+msgid "Spotify's sign-in ran out before Liquify could finish it. Please sign in again."
+msgstr "انتهى وقت تسجيل الدخول إلى Spotify قبل أن يكمله Liquify. سجّل الدخول مجددًا من فضلك."
+
+#: src/core/wrapped.rs
+msgid "All time"
+msgstr "كل الأوقات"
+
+#: src/core/youtube/audio.rs
+msgid "YouTube Music can't be reached from this network"
+msgstr "تعذّر الوصول إلى YouTube Music من هذه الشبكة"
+
+#: src/core/youtube/audio.rs
+msgid "Couldn't reach SoundCloud (no answer)"
+msgstr "تعذّر الوصول إلى SoundCloud (لا رد)"
+
+#: src/core/youtube/audio.rs
+msgid "Couldn't reach SoundCloud (the download stalled)"
+msgstr "تعذّر الوصول إلى SoundCloud (توقف التنزيل)"
+
+#: src/core/youtube/audio.rs
+msgid "Couldn't reach YouTube Music (no answer)"
+msgstr "تعذّر الوصول إلى YouTube Music (لا رد)"
+
+#: src/core/youtube/audio.rs
+msgid "Couldn't reach YouTube Music (the download stalled)"
+msgstr "تعذّر الوصول إلى YouTube Music (توقف التنزيل)"
+
+#: src/core/youtube/audio.rs
+msgid "YouTube Music won't play this here ({})"
+msgstr "لا يشغّل YouTube Music هذه هنا ({})"
+
+#: src/core/youtube/audio.rs
+msgid "YouTube Music sent no audio it can be played from"
+msgstr "لم يرسل YouTube Music صوتًا يمكن تشغيله"
+
+#: src/core/youtube/kept.rs
+msgid "“{}” isn't on YouTube Music or SoundCloud in a way that can be downloaded"
+msgstr "ليست “{}” على YouTube Music أو SoundCloud بصيغة يمكن تنزيلها"
+
+#: src/core/youtube/kept.rs
+msgid "no audio"
+msgstr "لا صوت"
+
+#: src/core/youtube/mod.rs
+msgid "Couldn't reach YouTube Music ({})"
+msgstr "تعذّر الوصول إلى YouTube Music ‏({})"
+
+#: src/core/youtube/mod.rs
+msgid "This device's storage is full"
+msgstr "امتلأت مساحة هذا الجهاز"
+
+#: src/core/youtube/mod.rs
+msgid "isn't answering searches right now"
+msgstr "لا يجيب على عمليات البحث الآن"
+
+#: src/core/youtube/mod.rs
+msgid "won't play this here"
+msgstr "لا يشغّل هذه هنا"
+
+#: src/core/youtube/mod.rs
+msgid "Your YouTube Music sign-in has ended. Sign in again in Settings → Account."
+msgstr "انتهى تسجيل دخولك إلى YouTube Music. سجّل الدخول مجددًا من الإعدادات ← الحساب."
+
+#: src/core/youtube/mod.rs
+msgid "YouTube Music {}"
+msgstr "YouTube Music {}"
+
+#: src/core/youtube/mod.rs
+msgid "YouTube Music's answer was cut off ({})"
+msgstr "انقطع رد YouTube Music ‏({})"
+
+#: src/core/youtube/mod.rs
+msgid "YouTube Music answered {}"
+msgstr "أجاب YouTube Music: {}"
+
+#: src/core/youtube/mod.rs
+msgid "YouTube Music didn't take the sign-in"
+msgstr "لم يقبل YouTube Music تسجيل الدخول"
+
+#: src/core/youtube/pages.rs src/core/ytaccount.rs
+msgid "Not signed in to YouTube Music"
+msgstr "لم تسجّل الدخول إلى YouTube Music"
+
+#: src/core/youtube/pages.rs
+msgid "Because you played {}"
+msgstr "لأنك استمعت إلى {}"
+
+#: src/core/youtube/pages.rs
+msgid "New albums"
+msgstr "ألبومات جديدة"
+
+#: src/core/youtube/pages.rs
+msgid "YouTube Music has no album here"
+msgstr "لا ألبوم هنا على YouTube Music"
+
+#: src/core/youtube/pages.rs
+msgid "{} subscribers"
+msgstr "{} مشترك"
+
+#: src/core/youtube/pages.rs
+msgid "Not a YouTube Music link"
+msgstr "ليس رابطًا من YouTube Music"
+
+#: src/core/youtube/parse.rs
+msgid "Song"
+msgstr "أغنية"
+
+#: src/core/youtube/parse.rs
+msgid "Video"
+msgstr "فيديو"
+
+#: src/core/youtube/parse.rs
+msgid "Episode"
+msgstr "حلقة"
+
+#: src/core/youtube/parse.rs
+msgid "Podcast"
+msgstr "بودكاست"
+
+#: src/core/youtube/parse.rs
+msgid "Station"
+msgstr "محطة"
+
+#: src/core/youtube/parse.rs
+msgid "Audiobook"
+msgstr "كتاب صوتي"
+
+#: src/core/youtube/parse.rs
+msgid "Community playlist"
+msgstr "قائمة من المجتمع"
+
+#: src/core/youtube/parse.rs
+msgid " monthly audience"
+msgstr " مستمع شهريًا"
+
+#: src/core/youtube/stream.rs
+msgid "the download stalled"
+msgstr "توقف التنزيل"
+
+#: src/core/ytaccount.rs
+msgid "Google's sign-in didn't finish"
+msgstr "لم يكتمل تسجيل الدخول عبر Google"
+
+#: src/playback/around.rs
+msgid "Sign in to Spotify first"
+msgstr "سجّل الدخول إلى Spotify أولًا"
+
+#: src/playback/around.rs
+msgid "Nothing to play here"
+msgstr "لا شيء لتشغيله هنا"
+
+#: src/playback/controls.rs
+msgid "YouTube Music didn't find the song again"
+msgstr "لم يجد YouTube Music الأغنية مجددًا"
+
+#: src/playback/effects.rs
+msgid "Flat"
+msgstr "مستوٍ"
+
+#: src/playback/effects.rs
+msgid "Bass Boost"
+msgstr "تعزيز الجهير"
+
+#: src/playback/effects.rs
+msgid "Deep Bass"
+msgstr "جهير عميق"
+
+#: src/playback/effects.rs
+msgid "Treble Boost"
+msgstr "تعزيز الحاد"
+
+#: src/playback/effects.rs
+msgid "Vocal"
+msgstr "الصوت البشري"
+
+#: src/playback/effects.rs
+msgid "Rock"
+msgstr "روك"
+
+#: src/playback/effects.rs
+msgid "Acoustic"
+msgstr "أكوستيك"
+
+#: src/playback/effects.rs
+msgid "Late Night"
+msgstr "آخر الليل"
+
+#: src/playback/effects.rs
+msgid "Loudness"
+msgstr "جهارة"
+
+#: src/playback/effects.rs
+msgid "couldn't start PipeWire's filter for the effects: {}"
+msgstr "تعذّر تشغيل مرشّح PipeWire للمؤثرات: {}"
+
+#: src/playback/effects.rs
+msgid "PipeWire's filter for the effects didn't start"
+msgstr "لم يبدأ مرشّح PipeWire للمؤثرات"
+
+#: src/playback/fallbacks.rs
+msgid "“{}” {}: Spotify's player plays this one"
+msgstr "“{}” {}: يشغّلها مشغّل Spotify"
+
+#: src/playback/fallbacks.rs
+msgid "doesn't come from YouTube Music right now"
+msgstr "لا تأتي من YouTube Music الآن"
+
+#: src/playback/fallbacks.rs
+msgid "is only a preview on SoundCloud"
+msgstr "ليست على SoundCloud إلا مقطعًا قصيرًا"
+
+#: src/playback/fallbacks.rs
+msgid "couldn't be played from SoundCloud"
+msgstr "تعذّر تشغيلها من SoundCloud"
+
+#: src/playback/fallbacks.rs
+msgid "couldn't be played from YouTube Music"
+msgstr "تعذّر تشغيلها من YouTube Music"
+
+#: src/playback/fallbacks.rs
+msgid "“{}” {}: skipped"
+msgstr "“{}” {}: تخطّيناها"
+
+#: src/playback/fallbacks.rs
+msgid "“{}” isn't on YouTube Music"
+msgstr "ليست “{}” على YouTube Music"
+
+#: src/playback/fallbacks.rs
+msgid "isn't on YouTube Music"
+msgstr "ليست على YouTube Music"
+
+#: src/playback/fallbacks.rs
+msgid "That song isn't available on Spotify here; skipping it."
+msgstr "هذه الأغنية غير متاحة هنا على Spotify، نتخطّاها."
+
+#: src/playback/fallbacks.rs
+msgid "“{}” plays from {}: Spotify couldn't play it here"
+msgstr "تعمل “{}” من {}: تعذّر على Spotify تشغيلها هنا"
+
+#: src/playback/fallbacks.rs
+msgid "isn't playable on Spotify here, nor on YouTube Music"
+msgstr "لا يمكن تشغيلها هنا على Spotify ولا على YouTube Music"
+
+#: src/playback/fallbacks.rs
+msgid "“{}” isn't playable on Spotify here, nor on YouTube Music: skipped"
+msgstr "لا يمكن تشغيل “{}” هنا على Spotify ولا على YouTube Music: تخطّيناها"
+
+#: src/playback/local.rs
+msgid "The station isn't on the air anymore"
+msgstr "لم تعد المحطة تبثّ"
+
+#: src/playback/local.rs
+msgid "Can't open {}: {}"
+msgstr "تعذّر فتح {}: {}"
+
+#: src/playback/local.rs
+msgid "Can't decode {}: the file is damaged"
+msgstr "تعذّر فك ترميز {}: الملف تالف"
+
+#: src/playback/local.rs
+msgid "Can't decode {}: {}"
+msgstr "تعذّر فك ترميز {}: {}"
+
+#: src/playback/local.rs
+msgid "There's no working sound output. Connect speakers or headphones, then press play"
+msgstr "لا يوجد مخرج صوت يعمل. صِل مكبّرات أو سماعات ثم اضغط تشغيل"
+
+#: src/playback/order.rs
+msgid "No suggestions for this list right now: only its own songs are shuffled"
+msgstr "لا اقتراحات لهذه القائمة الآن: تُخلط أغانيها فقط"
+
+#: src/playback/order.rs
+msgid "Play something first, then add songs to the queue"
+msgstr "شغّل شيئًا أولًا، ثم أضف الأغاني إلى قائمة الانتظار"
+
+#: src/playback/order.rs
+msgid "Spotify plays this song, so it can't join the queue playing now. Settings → Playback → Play everything from YouTube Music lets it"
+msgstr "يشغّل Spotify هذه الأغنية، فلا يمكن ضمّها إلى قائمة الانتظار الحالية. يتيح ذلك: الإعدادات ← التشغيل ← تشغيل كل شيء من YouTube Music"
+
+#: src/playback/output.rs
+msgid "No output device"
+msgstr "لا جهاز إخراج"
+
+#: src/playback/own.rs
+msgid "The connection is slow: “{}” plays as soon as it's here"
+msgstr "الاتصال بطيء: تعمل “{}” حالما تصل"
+
+#: src/playback/own.rs
+msgid "You're offline: “{}” isn't on this device yet, so “{}” plays"
+msgstr "لا يوجد اتصال: ليست “{}” على هذا الجهاز بعد، لذلك تعمل “{}”"
+
+#: src/playback/own.rs
+msgid "You're offline: “{}” plays as soon as the connection is back"
+msgstr "لا يوجد اتصال: تعمل “{}” حالما يعود"
+
+#: src/playback/own.rs
+msgid "You're offline, and “{}” isn't on this device yet"
+msgstr "لا يوجد اتصال، وليست “{}” على هذا الجهاز بعد"
+
+#: src/playback/own.rs
+msgid "{}, so songs may not play. Free up some space."
+msgstr "{}، فقد لا تعمل الأغاني. أخلِ بعض المساحة."
+
+#: src/playback/own.rs
+msgid "“{}” doesn't send anything right now"
+msgstr "لا ترسل “{}” شيئًا الآن"
+
+#: src/playback/own.rs
+msgid "YouTube Music doesn't have it"
+msgstr "ليست لدى YouTube Music"
+
+#: src/playback/own.rs
+msgid "The connection is away: “{}” goes on as soon as it's back"
+msgstr "انقطع الاتصال: تكمل “{}” حالما يعود"
+
+#: src/playback/own.rs
+msgid "stops before its end"
+msgstr "تتوقف قبل نهايتها"
+
+#: src/playback/own.rs
+msgid "There's no working sound output. “{}” starts once there is one"
+msgstr "لا يوجد مخرج صوت يعمل. تبدأ “{}” حالما يوجد واحد"
+
+#: src/playback/own.rs
+msgid "Can't open"
+msgstr "تعذّر الفتح"
+
+#: src/playback/own.rs
+msgid "Can't decode"
+msgstr "تعذّر فك الترميز"
+
+#: src/playback/signin.rs
+msgid "Google didn't let Liquify's sign-in page through"
+msgstr "لم تسمح Google لصفحة تسجيل الدخول في Liquify بالمرور"
+
+#: src/playback/signin.rs
+msgid "The sign-in window was closed"
+msgstr "أُغلقت نافذة تسجيل الدخول"
+
+#: src/playback/signin.rs
+msgid "Signing in to {} needs Microsoft Edge or Google Chrome"
+msgstr "يحتاج تسجيل الدخول إلى {} إلى Microsoft Edge أو Google Chrome"
+
+#: src/playback/signin.rs
+msgid "the browser didn't answer"
+msgstr "لم يستجب المتصفّح"
+
+#: src/playback/spotify_engine.rs
+msgid "Spotify's player on this computer isn't signed in"
+msgstr "لم يُسجَّل الدخول إلى مشغّل Spotify على هذا الحاسوب"
+
+#: src/playback/spotify_engine.rs
+msgid "Spotify's sign-in page failed"
+msgstr "فشلت صفحة تسجيل الدخول في Spotify"
+
+#: src/playback/spotify_engine.rs
+msgid "Spotify only lets this account play through its own player, so Liquify uses Spotify's web player (still Premium, no ads)."
+msgstr "لا يسمح Spotify لهذا الحساب بالتشغيل إلا عبر مشغّله، لذلك يستخدم Liquify مشغّل Spotify على الويب (يبقى Premium وبلا إعلانات)."
+
+#: src/playback/spotify_engine.rs
+msgid "Spotify only lets this account play through its own apps, so its songs play from YouTube Music here."
+msgstr "لا يسمح Spotify لهذا الحساب بالتشغيل إلا عبر تطبيقاته، لذلك تعمل أغانيه هنا من YouTube Music."
+
+#: src/playback/spotify_engine.rs
+msgid "Couldn't start the Spotify web player: {}"
+msgstr "تعذّر تشغيل مشغّل Spotify على الويب: {}"
+
+#: src/playback/spotify_engine.rs
+msgid "Spotify's web search runs only on the Free route"
+msgstr "لا يعمل بحث Spotify على الويب إلا مع Free"
+
+#: src/playback/spotify_engine.rs
+msgid "The Spotify web player didn't start"
+msgstr "لم يبدأ مشغّل Spotify على الويب"
+
+#: src/playback/spotify_engine.rs src/lib.rs
+msgid "Not logged in to Spotify"
+msgstr "لم تسجّل الدخول إلى Spotify"
+
+#: src/playback/spotify_engine.rs
+msgid "Spotify connection failed: {}"
+msgstr "فشل الاتصال بـ Spotify: {}"
+
+#: src/playback/spotify_engine.rs
+msgid "Disconnected from Spotify; reconnecting…"
+msgstr "انقطع الاتصال بـ Spotify، نعيد الاتصال…"
+
+#: src/playback/spotify_engine.rs
+msgid "Not connected to Spotify"
+msgstr "غير متصل بـ Spotify"
+
+#: src/playback/spotify_engine.rs
+msgid "Nothing to resume — pick something to play"
+msgstr "لا شيء لإكماله، اختر شيئًا لتشغيله"
+
+#: src/playback/spotify_engine.rs src/playback/webplayer.rs
+msgid "nothing to play"
+msgstr "لا شيء لتشغيله"
+
+#: src/playback/spotify_reports.rs
+msgid "No connection. The song starts when it's back."
+msgstr "لا يوجد اتصال. تبدأ الأغنية حين يعود."
+
+#: src/playback/spotify_reports.rs
+msgid "Spotify Premium"
+msgstr ""
+
+#: src/playback/spotify_reports.rs
+msgid "Spotify Free"
+msgstr ""
+
+#: src/playback/spotify_reports.rs
+msgid "Spotify · {} kbps Ogg Vorbis"
+msgstr "Spotify · {} kbps Ogg Vorbis"
+
+#: src/playback/spotify_reports.rs
+msgid "didn't start in Spotify's player"
+msgstr "لم تبدأ في مشغّل Spotify"
+
+#: src/playback/spotify_reports.rs
+msgid "Spotify's player didn't start “{}”: it plays from {}"
+msgstr "لم يبدأ مشغّل Spotify “{}”: تعمل من {}"
+
+#: src/playback/spotify_reports.rs
+msgid "Spotify's player didn't start “{}”: skipped"
+msgstr "لم يبدأ مشغّل Spotify “{}”: تخطّيناها"
+
+#: src/playback/spotify_reports.rs
+msgid "Spotify's player didn't start “{}”. Try again in a moment."
+msgstr "لم يبدأ مشغّل Spotify “{}”. حاول مجددًا بعد لحظة."
+
+#: src/playback/start.rs
+msgid "“{}” isn't available in your country"
+msgstr "“{}” غير متاحة في بلدك"
+
+#: src/playback/start.rs
+msgid "“{}” plays from another release: the same recording, available in your country"
+msgstr "تعمل “{}” من إصدار آخر: التسجيل نفسه، متاح في بلدك"
+
+#: src/playback/start.rs
+msgid "Playing your own copy of “{}”"
+msgstr "نشغّل نسختك من “{}”"
+
+#: src/playback/start.rs
+msgid "“{}” plays from YouTube Music: Spotify doesn't have it in your country"
+msgstr "تعمل “{}” من YouTube Music: ليست على Spotify في بلدك"
+
+#: src/playback/start.rs
+msgid "“{}” isn't on Spotify in your country, and YouTube Music has no match."
+msgstr "ليست “{}” على Spotify في بلدك، ولا ما يطابقها على YouTube Music."
+
+#: src/playback/start.rs
+msgid "Search YouTube Music"
+msgstr "البحث في YouTube Music"
+
+#: src/playback/start.rs
+msgid "“{}” isn't on Spotify in your country, on any release."
+msgstr "ليست “{}” على Spotify في بلدك، في أي إصدار."
+
+#: src/playback/webplayer.rs
+msgid "Spotify's player needs you to sign in before it plays."
+msgstr "يحتاج مشغّل Spotify أن تسجّل الدخول قبل أن يعمل."
+
+#: src/playback/webplayer.rs
+msgid "Spotify's player can't play protected songs here: the Widevine module didn't load. Restart Liquify; if it stays, send a problem report."
+msgstr "لا يستطيع مشغّل Spotify تشغيل الأغاني المحمية هنا: لم تُحمَّل وحدة Widevine. أعد تشغيل Liquify، وإن بقي الأمر فأرسل تقرير مشكلة."
+
+#: src/playback/webplayer.rs
+msgid "Liquify's web-player component (liquify-player) is missing; reinstall Liquify"
+msgstr "مكوّن مشغّل الويب في Liquify ‏(liquify-player) مفقود، أعد تثبيت Liquify"
+
+#: src/playback/webplayer.rs
+msgid "couldn't start the web player ({}): {}"
+msgstr "تعذّر تشغيل مشغّل الويب ({}): {}"
+
+#: src/playback/webplayer.rs
+msgid "Liquify's web-player component is missing"
+msgstr "مكوّن مشغّل الويب في Liquify مفقود"
+
+#: src/playback/webplayer.rs
+msgid "Spotify can't be reached. Check the connection and try again."
+msgstr "تعذّر الوصول إلى Spotify. تحقق من الاتصال ثم حاول مجددًا."
+
+#: src/playback/webplayer.rs
+msgid "The Spotify web player isn't running"
+msgstr "مشغّل Spotify على الويب لا يعمل"
+
+#: src/playback/webplayer.rs
+msgid "The Spotify web player stopped"
+msgstr "توقف مشغّل Spotify على الويب"
+
+#: src/playback/webplayer.rs
+msgid "can't open {} in the web player"
+msgstr "تعذّر فتح {} في مشغّل الويب"
+
+#: src/playback/webplayer.rs
+msgid "unknown page"
+msgstr "صفحة غير معروفة"
+
+#: src/playback/widevine.rs
+msgid "Can't reach the Widevine update service. Check your internet connection"
+msgstr "تعذّر الوصول إلى خدمة تحديث Widevine. تحقق من اتصالك بالإنترنت"
+
+#: src/playback/widevine.rs
+msgid "The Widevine update service didn't list a Linux module"
+msgstr "لم تعرض خدمة تحديث Widevine وحدة لنظام Linux"
+
+#: src/playback/widevine.rs
+msgid "Widevine download failed: HTTP {}"
+msgstr "فشل تنزيل Widevine: ‏HTTP {}"
+
+#: src/playback/widevine.rs
+msgid "Widevine download failed its integrity check (SHA-512 mismatch)"
+msgstr "لم يجتز تنزيل Widevine فحص السلامة (SHA-512 غير مطابق)"
+
+#: src/playback/widevine.rs
+msgid "couldn't unpack Widevine"
+msgstr "تعذّر فك ضغط Widevine"
+
+#: src/playback/widevine.rs
+msgid "Widevine package didn't contain the Linux module"
+msgstr "لا تحوي حزمة Widevine وحدة Linux"
+
+#: src/playback/ytmusic.rs
+msgid "YouTube Music's player stopped"
+msgstr "توقف مشغّل YouTube Music"
+
+#: src/system/android_portal.rs
+msgid "Choosing folders isn't available on Android yet: Liquify reads your Music folder"
+msgstr "اختيار المجلدات غير متاح على Android بعد: يقرأ Liquify مجلد Music لديك"
+
+#: src/system/tray.rs src/system/windows_shell.rs
+msgid "Show / Hide Liquify"
+msgstr "إظهار / إخفاء Liquify"
+
+#: src/system/tray.rs
+msgid "Show Spotify window"
+msgstr "إظهار نافذة Spotify"
+
+#: src/system/tray.rs src/system/windows_shell.rs
+msgid "Quit"
+msgstr "إنهاء"
+
+#: src/system/update.rs
+msgid "couldn't reach GitHub"
+msgstr "تعذّر الوصول إلى GitHub"
+
+#: src/system/update.rs
+msgid "GitHub answered {}"
+msgstr "أجاب GitHub: {}"
+
+#: src/system/update.rs
+msgid "couldn't download the update"
+msgstr "تعذّر تنزيل التحديث"
+
+#: src/system/update.rs
+msgid "the update download failed: HTTP {}"
+msgstr "فشل تنزيل التحديث: ‏HTTP {}"
+
+#: src/system/update.rs
+msgid "the update download was cut short"
+msgstr "انقطع تنزيل التحديث"
+
+#: src/system/update.rs
+msgid "the update arrived damaged; try again"
+msgstr "وصل التحديث تالفًا، حاول مجددًا"
+
+#: src/system/update.rs
+msgid "this release has nothing for this install"
+msgstr "لا يحوي هذا الإصدار ما يناسب هذا التثبيت"
+
+#: src/system/update.rs
+msgid "not running as a Flatpak"
+msgstr "لا يعمل كحزمة Flatpak"
+
+#: src/system/update.rs
+msgid "flatpak couldn't install the update (exit {})"
+msgstr "لم يستطع flatpak تثبيت التحديث (الرمز {})"
+
+#: src/system/update.rs
+msgid "the system didn't allow it (the password was cancelled)"
+msgstr "لم يسمح النظام بذلك (أُلغي إدخال كلمة المرور)"
+
+#: src/system/update.rs
+msgid "pacman couldn't install the update (exit {})"
+msgstr "لم يستطع pacman تثبيت التحديث (الرمز {})"
+
+#: src/system/update.rs
+msgid "this install updates from the release page"
+msgstr "يُحدَّث هذا التثبيت من صفحة الإصدارات"
+
+#: src/system/windows_install.rs
+msgid "Your music, Spotify and YouTube Music, in liquid glass"
+msgstr "موسيقاك وSpotify وYouTube Music، في زجاج سائل"
+
+#: src/system/windows_install.rs
+msgid "Play with Liquify"
+msgstr "تشغيل بواسطة Liquify"
+
+#: src/system/windows_install.rs
+msgid "Liquify was removed.\n\nYour library, settings and sign-ins are kept in {} (delete it to remove them too)."
+msgstr "أُزيل Liquify.\n\nبقيت مكتبتك وإعداداتك وتسجيلات دخولك في {} (احذفه لإزالتها أيضًا)."
+
+#: src/system/windows_shell.rs
+msgid "Liquify draws with OpenGL, and Windows has no graphics driver here that offers it.\n\nInstall the newest driver from the maker of your graphics card (Intel, AMD or NVIDIA), or \"OpenCL, OpenGL and Vulkan Compatibility Pack\" from the Microsoft Store. Then start Liquify again.\n\n({})"
+msgstr "يرسم Liquify باستخدام OpenGL، ولا يوجد هنا في Windows مشغّل رسوميات يقدّمه.\n\nثبّت أحدث مشغّل من صانع بطاقة الرسوميات (Intel أو AMD أو NVIDIA)، أو \"OpenCL, OpenGL and Vulkan Compatibility Pack\" من Microsoft Store. ثم شغّل Liquify مجددًا.\n\n({})"
+
+#: src/system/windows_shell.rs
+msgid "Liquify couldn't start.\n\n{}\n\nMore about it is in {}."
+msgstr "تعذّر تشغيل Liquify.\n\n{}\n\nالمزيد عن ذلك في {}."
+
+#: src/lib.rs
+msgid "Liquify can't use its folder, {}"
+msgstr "لا يستطيع Liquify استخدام مجلده، {}"
+
+#: src/android.rs
+msgid "Looking for Settings? Tap your picture."
+msgstr "تبحث عن الإعدادات؟ اضغط صورتك."
+
+#: src/android_web.rs
+msgid "couldn't hand the sign-in to Spotify's player"
+msgstr "تعذّر تسليم تسجيل الدخول إلى مشغّل Spotify"

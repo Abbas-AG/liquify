@@ -2,6 +2,23 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
+## Liquify 0.11.0 (beta)
+
+**New**
+
+- **Liquify speaks Arabic**, with the whole window mirrored as it should be. It follows your system's language, or choose one in Settings → Desktop → Language. Anyone can [add another one](docs/TRANSLATING.md) without building anything.
+- **Internet radio.** More than 50,000 stations from everywhere, by name, country or kind of music, and what's popular near you. Press the heart to keep one. It shows the song a station says it plays, and comes back by itself when the connection drops.
+- **Backup and restore.** One file with your playlists, hearts, history and settings (Settings → Library). Restoring adds to what's there and deletes nothing. Your sign-ins stay out of it.
+- **Smart playlists** that fill themselves: Most played, Recently added, Not heard for a while.
+- **Thirteen mini players**, from a single round cover to a tower with every button, one with the lyrics and one with what comes next. Right-click the mini player for the next one, or pick it in Settings.
+- **ListenBrainz** counts what you play from every service in a free, open profile (Settings → Account).
+- **On phones: a widget** for the home screen, and **Android Auto** with your playlists, downloads and liked songs.
+- **On Android, choosing a file works** (restoring a backup, importing a playlist).
+
+**Changed**
+
+- **Just "Liquify".** "Frozen" is now only the name of the winter look, which is off until you turn it on in Settings.
+
 ## Frozen 0.10.1 (beta)
 
 - **Lyrics in your language.** The globe in the lyrics panel translates them into one of 31 languages, each line right under its own, also in songs that mix languages. It stays on for the next songs. Asked for by Devusiks (issue 4).

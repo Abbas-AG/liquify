@@ -281,7 +281,10 @@ pub fn render_item_children(
             };
 
             if matches!(render_result, RenderingResult::ContinueRenderingChildren) {
-                render_item_children(renderer, component, index as isize, window_adapter);
+                // LIQUIFY-PATCH (see mirror.rs)
+                crate::mirror::drawing(&item_rc, || {
+                    render_item_children(renderer, component, index as isize, window_adapter)
+                });
             }
             renderer.restore_state();
             VisitChildrenResult::CONTINUE

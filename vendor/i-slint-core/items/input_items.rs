@@ -76,9 +76,11 @@ impl Item for TouchArea {
         self: Pin<&Self>,
         event: &MouseEvent,
         window_adapter: &Rc<dyn WindowAdapter>,
-        _self_rc: &ItemRc,
+        self_rc: &ItemRc,
         cursor: &mut MouseCursorInner,
     ) -> InputEventFilterResult {
+        // LIQUIFY-PATCH (see mirror.rs)
+        let event = &*crate::mirror::event(event, self_rc);
         if !self.enabled() {
             self.has_hover.set(false);
             if self.grabbed.replace(false) {
@@ -115,6 +117,8 @@ impl Item for TouchArea {
         self_rc: &ItemRc,
         cursor: &mut MouseCursorInner,
     ) -> InputEventResult {
+        // LIQUIFY-PATCH (see mirror.rs)
+        let event = &*crate::mirror::event(event, self_rc);
         if matches!(event, MouseEvent::Exit) {
             Self::FIELD_OFFSETS.has_hover().apply_pin(self).set(false);
         }

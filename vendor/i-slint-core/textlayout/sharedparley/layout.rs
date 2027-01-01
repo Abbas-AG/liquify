@@ -40,6 +40,7 @@ pub(super) struct LayoutOptions {
 impl LayoutOptions {
     pub(super) fn new_from_textinput(
         text_input: Pin<&crate::items::TextInput>,
+        item_rc: &crate::item_tree::ItemRc, // LIQUIFY-PATCH (see mirror.rs)
         max_width: Option<LogicalLength>,
         max_height: Option<LogicalLength>,
     ) -> Self {
@@ -47,7 +48,7 @@ impl LayoutOptions {
             max_width,
             max_height,
             max_lines: None,
-            horizontal_align: text_input.horizontal_alignment(),
+            horizontal_align: crate::mirror::alignment(Some(item_rc), text_input.horizontal_alignment()),
             vertical_align: text_input.vertical_alignment(),
             text_overflow: TextOverflow::Clip,
         }

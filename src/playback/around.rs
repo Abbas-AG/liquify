@@ -66,6 +66,7 @@ impl Player {
                 a => np.art = a.clone(),
             }
             np.target = t.uri.clone();
+            np.can_seek = !radio::is_radio(&t.uri);
             np.album_uri = t.album_uri.clone();
             np.artist_uri = artist_uri(t);
             np.duration_ms = t.duration_ms;
@@ -210,7 +211,7 @@ impl Player {
     /// `t` is likely played next (hovered, or first in what's shown): what it needs from
     /// YouTube Music is looked up now, so it starts sooner.
     pub fn warm(&self, t: &Track) {
-        if t.is_local() || !self.own(t) {
+        if t.is_local() || radio::is_radio(&t.uri) || !self.own(t) {
             return;
         }
         let (yt, t) = (self.youtube.clone(), t.clone());

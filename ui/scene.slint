@@ -1,5 +1,5 @@
 import { State } from "state.slint";
-import { Theme, Motion } from "theme.slint";
+import { Theme, Motion, Ltr } from "theme.slint";
 import { Skin, Face } from "looks.slint";
 import { SceneFace } from "skins.slint";
 
@@ -257,7 +257,9 @@ export component Backdrop inherits Rectangle {
     animate background { duration: Skin.glass ? Motion.slow-fade : 0ms; }
     in property <bool> stage;
     in property <length> taken;
-    if !Skin.glass: SceneFace { face: Skin.scene; tone: Skin.tone; stage: root.stage; taken: root.taken; }
+    if !Skin.glass: Ltr {
+        SceneFace { face: Skin.scene; tone: Skin.tone; stage: root.stage; taken: root.taken; }
+    }
     // default light when nothing is playing
     Rectangle {
         opacity: State.bg-has-art ? 0 : 1;

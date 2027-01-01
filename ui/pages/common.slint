@@ -47,16 +47,16 @@ export component PageHeader inherits HorizontalLayout {
     if !State.phone && (Skin.glass || State.net-visible): VerticalLayout { alignment: center; StatusPill { } }
 }
 
-// Where Home and Search take their music from: Spotify, YouTube Music or SoundCloud.
+// Where Home and Search take their music from: Spotify, YouTube Music, SoundCloud or radio stations.
 export component SourceSwitch inherits HorizontalLayout {
     // Beside a short title (Search): narrower, "YouTube" for short.
     in property <bool> compact;
     alignment: start;
     GlassTabs {
-        width: min(420px, root.width);
-        item-min: root.compact ? 96px : State.width-class == 0 ? 84px : 120px;
-        labels: ["Spotify", root.compact || State.width-class == 0 ? "YouTube" : "YouTube Music", "SoundCloud"];
-        values: ["spotify", "youtube", "soundcloud"];
+        width: min(520px, root.width);
+        item-min: root.compact ? 88px : State.width-class == 0 ? 76px : 120px;
+        labels: ["Spotify", root.compact || State.width-class == 0 ? "YouTube" : "YouTube Music", "SoundCloud", @tr("Radio")];
+        values: ["spotify", "youtube", "soundcloud", "radio"];
         current: State.music-source;
         picked(v) => { State.set-music-source(v); }
     }
@@ -66,14 +66,14 @@ export component SourceSwitch inherits HorizontalLayout {
 export component SpotifyUnavailable inherits EmptyState {
     in property <string> section: "home";
     icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
-    title: State.error-kind == "offline" ? "You're offline" : State.error-kind == "limited" ? "Spotify is busy right now" : "Couldn't load this";
+    title: State.error-kind == "offline" ? @tr("You're offline") : State.error-kind == "limited" ? @tr("Spotify is busy right now") : @tr("Couldn't load this");
     text: State.error-kind == "offline"
-        ? "Liquify will load this as soon as the connection is back. Your local music keeps working."
+        ? @tr("Liquify will load this as soon as the connection is back. Your local music keeps working.")
         : State.error-kind == "limited"
-            ? "Spotify is rate-limiting the desktop login that every third-party app shares. Liquify retries on its own and shows saved copies whenever it has them."
+            ? @tr("Spotify is rate-limiting the desktop login that every third-party app shares. Liquify retries on its own and shows saved copies whenever it has them.")
             : State.error;
-    action: State.free-plan ? "Open in Spotify" : "";
-    action2: "Local music";
+    action: State.free-plan ? @tr("Open in Spotify") : "";
+    action2: @tr("Local music");
     act => { State.open-in-spotify(root.section); }
     act2 => { State.navigate("local"); }
 }
@@ -155,7 +155,7 @@ export component PhoneSignIn inherits VerticalLayout {
     ConnectButton { height: 46px; }
     GlassButton {
         height: 46px;
-        text: "Scan the code on your computer";
+        text: @tr("Scan the code on your computer");
         enabled: !State.logging-in || State.login-stage == "silent";
         clicked => { State.scan-code(); }
     }
@@ -173,7 +173,7 @@ export component FindRow inherits Rectangle {
         width: min(root.width - 48px, 340px);
         height: 42px;
         icon: Icons.search;
-        placeholder: "Find in this list";
+        placeholder: @tr("Find in this list");
         text <=> State.find;
         edited(t) => { State.find-in-list(t); }
         cleared => { State.find-in-list(""); }
@@ -185,7 +185,7 @@ export component FindRow inherits Rectangle {
         y: 2px;
         size: 38px;
         icon-size: 18px;
-        label: State.sorted ? "Sort (not in list order)" : "Sort";
+        label: State.sorted ? @tr("Sort (not in list order)") : @tr("Sort");
         icon: Icons.sort;
         active: State.sorted;
         dot: State.sorted;
@@ -198,7 +198,7 @@ export component FindRow inherits Rectangle {
     if State.find != "" && root.found > 0 && root.width > 460px: Text {
         x: field.width + 62px;
         height: 42px;
-        text: root.found == 1 ? "1 song" : root.found + " songs";
+        text: @tr("{n} song" | "{n} songs" % root.found);
         color: Theme.text-3;
         font-size: 13px;
         vertical-alignment: center;
@@ -207,7 +207,7 @@ export component FindRow inherits Rectangle {
         x: 4px;
         y: 62px;
         width: root.width - 8px;
-        text: "No song here matches “" + State.find + "”.";
+        text: @tr("No song here matches “{}”.", State.find);
         color: Theme.text-2;
         font-size: 14.5px;
         overflow: elide;

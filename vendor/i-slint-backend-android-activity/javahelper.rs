@@ -979,6 +979,7 @@ fn callback_media_command<'local>(
         8 => crate::MediaCommand::Like,
         9 => crate::MediaCommand::Duck(arg != 0),
         10 => crate::MediaCommand::Yield,
+        11 => crate::MediaCommand::Chosen,
         _ => return Ok(()),
     };
     let _ = i_slint_core::api::invoke_from_event_loop(move || crate::call_media_hook(cmd));

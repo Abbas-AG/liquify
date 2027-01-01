@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) fn wire_window(ui: &AppWindow, s: &State) {
     s.on_toggle_mini(|| on(toggle_mini));
+    ui.global::<Minis>().on_pick(|i| on(move |c| pick_mini(c, i)));
     s.on_window_drag(|| on(window_drag));
     s.on_window_minimize(|| {
         on(|c| {
@@ -266,10 +267,117 @@ thread_local! {
     static MINI_PENDING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// The mini player's window: width, height, its glass's inset and corner radius. (Windows'
-/// glass is the window: the player is all of it. Wide enough for a volume slider of a useful
-/// length beside the transport.)
-pub(super) const MINI: (f32, f32, f32, f32) = if cfg!(windows) { (480.0, 130.0, 0.0, 8.0) } else { (500.0, 150.0, 10.0, 26.0) };
+thread_local! {
+    /// The mini player's next layout, waiting for the window's new size.
+    static LAYOUT_PENDING: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Room around the mini player's glass, for its shadow. (Windows' glass is the window: the
+/// player is all of it.)
+const MINI_INSET: f32 = if cfg!(windows) { 0.0 } else { 10.0 };
+
+/// The mini player's window in layout `index` (ui/mini-layouts.slint): width, height, and its
+/// glass's corner radius.
+fn mini_window(ui: &AppWindow, index: usize) -> (f32, f32, f32) {
+    let all = ui.global::<Minis>().get_all();
+    let Some(l) = all.row_data(index).or_else(|| all.row_data(0)) else { return (500.0, 150.0, 26.0) };
+    (l.w + 2.0 * MINI_INSET, l.h + 2.0 * MINI_INSET, if cfg!(windows) { 8.0 } else { l.r })
+}
+fn mini_now(ui: &AppWindow) -> (f32, f32, f32) {
+    mini_window(ui, ui.global::<Minis>().get_index().max(0) as usize)
+}
+
+/// Where layout `id` is in the table. One this Liquify doesn't have is the classic one.
+pub(crate) fn mini_index(ui: &AppWindow, id: &str) -> i32 {
+    ui.global::<Minis>().get_all().iter().position(|l| l.id == id).unwrap_or(0) as i32
+}
+
+/// Another layout of the mini player, kept for the next time; on screen, the window takes its
+/// size first, as in [`toggle_mini`].
+pub(crate) fn pick_mini(c: &mut Ctx, index: i32) {
+    if MINI_PENDING.get().is_some() || LAYOUT_PENDING.get().is_some() {
+        return;
+    }
+    let Some(ui) = c.ui() else { return };
+    let Some(look) = ui.global::<Minis>().get_all().row_data(index.max(0) as usize) else { return };
+    update_settings(c, |s| s.mini_layout = look.id.to_string());
+    let s = ui.global::<State>();
+    if !s.get_mini_mode() {
+        ui.global::<Minis>().set_index(index);
+        return;
+    }
+    let index = index as usize;
+    let (old, new) = (mini_now(&ui), mini_window(&ui, index));
+    LAYOUT_PENDING.set(Some(index));
+    s.set_mini_w(old.0.min(new.0));
+    s.set_mini_h(old.1.min(new.1));
+    // (The smallest size allowed follows a frame later.)
+    slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
+        on(move |c| {
+            #[cfg(target_os = "linux")]
+            c.spawn(async move { crate::system::kwin::resize_mini(new.0.round() as u32, new.1.round() as u32).await }, move |c, r| {
+                if let Err(e) = r {
+                    log::info!("KWin's window placement isn't here: {e}");
+                    if let Some(ui) = c.ui() {
+                        ui.window().set_size(slint::LogicalSize::new(new.0, new.1));
+                    }
+                    apply_layout(c);
+                }
+            });
+            #[cfg(all(not(target_os = "linux"), not(target_os = "android")))]
+            {
+                if let Some(ui) = c.ui() {
+                    use slint::winit_030::WinitWindowAccessor;
+                    let to = ui.window().with_winit_window(|w| {
+                        let (at, screen, scale) = (w.outer_position().ok()?, w.current_monitor()?, w.scale_factor());
+                        let (was, on, all) = (w.outer_size(), screen.position(), screen.size());
+                        let grown = |new: f32, was: u32| (new as f64 * scale).round() as i32 - was as i32;
+                        Some((
+                            kept_edge(at.x, was.width as i32, grown(new.0, was.width), on.x, all.width as i32),
+                            kept_edge(at.y, was.height as i32, grown(new.1, was.height), on.y, all.height as i32),
+                        ))
+                    });
+                    ui.window().set_size(slint::LogicalSize::new(new.0, new.1));
+                    if let Some(Some((x, y))) = to {
+                        ui.window().with_winit_window(|w| w.set_outer_position(winit::dpi::PhysicalPosition::new(x, y)));
+                    }
+                }
+                apply_layout(c);
+            }
+        })
+    });
+    slint::Timer::single_shot(std::time::Duration::from_millis(400), || on(apply_layout));
+}
+
+/// Where a window that grows by `by` starts: the edge nearer to the screen's stays in place,
+/// and all of it on the screen.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn kept_edge(at: i32, size: i32, by: i32, screen: i32, length: i32) -> i32 {
+    let far = at + size / 2 > screen + length / 2;
+    let to = if far { at - by } else { at };
+    to.min(screen + length - size - by).max(screen)
+}
+
+/// The layout waiting for the window's new size, if there's one.
+fn apply_layout(c: &mut Ctx) {
+    let Some(index) = LAYOUT_PENDING.take() else { return };
+    let Some(ui) = c.ui() else { return };
+    ui.global::<Minis>().set_index(index as i32);
+    mini_glass(c, true);
+    mini_loads(c);
+}
+
+/// What the layout on screen shows besides the song: its lyrics, or what comes next.
+pub(super) fn mini_loads(c: &mut Ctx) {
+    let Some(ui) = c.ui() else { return };
+    if nowplaying::shows(&ui, "lyrics") {
+        nowplaying::load_lyrics(c, false);
+    }
+    if nowplaying::shows(&ui, "queue") {
+        nowplaying::load_queue(c);
+    }
+    nowplaying::retick(c);
+}
 
 /// To or from the mini player. The window changes size first (from KWin, size and place in
 /// one step); the switch itself waits for the new size ([`mini_resized`]), so neither look
@@ -283,7 +391,8 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
     let s = ui.global::<State>();
     let w = ui.window();
     let mini = !s.get_mini_mode();
-    let (mini_w, mini_h, _, _) = MINI;
+    let (mini_w, mini_h, _) = mini_now(&ui);
+    LAYOUT_PENDING.set(None);
     MINI_PENDING.set(Some(mini));
     if mini {
         if w.is_maximized() {
@@ -298,6 +407,8 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
         }
         s.set_np_expanded(false);
         // The window can get that small once its minimum size has followed (a frame later).
+        s.set_mini_w(mini_w);
+        s.set_mini_h(mini_h);
         s.set_mini_size(true);
         slint::Timer::single_shot(std::time::Duration::from_millis(30), move || {
             on(move |c| {
@@ -349,8 +460,16 @@ pub(crate) fn toggle_mini(c: &mut Ctx) {
 /// The window has a new size (ui/input.rs, before Slint lays it out): the mini player switch
 /// waiting for it happens now, so the first frame at this size is already the new look.
 pub(crate) fn mini_resized(c: &mut Ctx, width: f32, height: f32) {
+    let Some(ui) = c.ui() else { return };
+    if let Some(i) = LAYOUT_PENDING.get() {
+        let (w, h, _) = mini_window(&ui, i);
+        if (width - w).abs() <= 2.0 && (height - h).abs() <= 2.0 {
+            apply_layout(c);
+        }
+    }
     let Some(mini) = MINI_PENDING.get() else { return };
-    let small = width <= MINI.0 + 2.0 && height <= MINI.1 + 2.0;
+    let (w, h, _) = mini_now(&ui);
+    let small = width <= w + 2.0 && height <= h + 2.0;
     if small == mini {
         apply_mini(c, mini);
     }
@@ -370,13 +489,34 @@ pub(super) fn apply_mini(c: &mut Ctx, mini: bool) {
     let s = ui.global::<State>();
     s.set_mini_mode(mini);
     s.set_mini_size(mini);
+    mini_glass(c, mini);
+    // Only the mini player stays in front (KWin; elsewhere `always-on-top` in app.slint; the
+    // way back, KWin's placement above already let go).
+    #[cfg(target_os = "linux")]
+    if mini {
+        c.svc.rt.spawn(async move {
+            if let Err(e) = crate::system::kwin::keep_above(true).await {
+                log::info!("KWin's keep-above isn't here: {e}");
+            }
+        });
+    }
+    mini_loads(c);
+}
+
+/// The system's glass behind the mini player in its shape and size now, or none.
+fn mini_glass(c: &mut Ctx, mini: bool) {
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let (mini_w, mini_h, radius) = mini_now(&ui);
+    s.set_mini_w(mini_w);
+    s.set_mini_h(mini_h);
     // The desktop softly through the mini player: the system blurs behind it, in its shape
     // (the whole window's blur, a setting on KWin, goes meanwhile: it would show the window).
     #[cfg(not(target_os = "android"))]
     {
         use slint::winit_030::WinitWindowAccessor;
         let w = ui.window();
-        let (mini_w, mini_h, inset, radius) = MINI;
+        let inset = MINI_INSET;
         let blur = config::load_settings().window_blur;
         let shape = mini.then_some((inset as f64, inset as f64, (mini_w - 2.0 * inset) as f64, (mini_h - 2.0 * inset) as f64, radius as f64));
         let on = w
@@ -391,20 +531,11 @@ pub(super) fn apply_mini(c: &mut Ctx, mini: bool) {
         #[cfg(target_os = "linux")]
         w.with_winit_window(|w| crate::ui::frame(w, mini, s.get_translucent()));
     }
-    // Only the mini player stays in front (KWin; elsewhere `always-on-top` in app.slint; the
-    // way back, KWin's placement above already let go).
-    #[cfg(target_os = "linux")]
-    if mini {
-        c.svc.rt.spawn(async move {
-            if let Err(e) = crate::system::kwin::keep_above(true).await {
-                log::info!("KWin's keep-above isn't here: {e}");
-            }
-        });
-    }
 }
 
 /// A press on the window's empty top edge (or the mini player's glass): the window follows
-/// the pointer; a second press right after maximizes it, or restores it.
+/// the pointer; a second press right after maximizes it, or restores it (the mini player: back
+/// to the whole window).
 pub(super) fn window_drag(c: &mut Ctx) {
     log::debug!("window drag");
     thread_local! {
@@ -412,9 +543,9 @@ pub(super) fn window_drag(c: &mut Ctx) {
     }
     let Some(ui) = c.ui() else { return };
     let again = LAST.with(|l| l.replace(Some(Instant::now())).is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(400)));
-    if again && !ui.global::<State>().get_mini_mode() {
+    if again {
         LAST.with(|l| l.set(None));
-        return toggle_maximized(c);
+        return if ui.global::<State>().get_mini_mode() { toggle_mini(c) } else { toggle_maximized(c) };
     }
     // The system moves the window from here, and keeps the button's release: Liquify is told
     // it now, or the edge stays held, and every click after it moved the window again (seen
@@ -510,4 +641,18 @@ pub(crate) fn update_tray(c: &mut Ctx, free: Option<bool>) {
         })
         .await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept_edge;
+
+    #[test]
+    fn a_mini_player_grows_away_from_the_nearest_edge() {
+        assert_eq!(kept_edge(20, 100, 300, 0, 1920), 20, "at the left it grows right");
+        assert_eq!(kept_edge(1800, 100, 300, 0, 1920), 1500, "at the right it grows left");
+        assert_eq!(kept_edge(1500, 300, -200, 0, 1920), 1700, "and back to where it was");
+        assert_eq!(kept_edge(2000, 100, 300, 1920, 1280), 2000, "on the second screen");
+        assert_eq!(kept_edge(850, 100, 1500, 0, 1920), 320, "all of it on the screen");
+    }
 }

@@ -1,15 +1,15 @@
 //! The sleep timer.
 
 use super::*;
+use crate::core::lang::count;
 
 /// The sleep timer's choices, at (x, y).
 pub(crate) fn open_sleep_picker(c: &mut Ctx, x: f32, y: f32) {
     let Some(ui) = c.ui() else { return };
     let ic = icons(&ui);
     let label = |m: u64| match m {
-        60 => "1 hour".to_string(),
-        120 => "2 hours".to_string(),
-        m => format!("{m} minutes"),
+        60 | 120 => count(m / 60, "{n} hour", "{n} hours"),
+        m => count(m, "{n} minute", "{n} minutes"),
     };
     let mut entries: Vec<_> = [15, 30, 45, 60, 120].into_iter().map(|m| menu_entry(&format!("sleep:{m}"), &label(m), ic.get_clock(), false)).collect();
     if c.sleep.is_some() {

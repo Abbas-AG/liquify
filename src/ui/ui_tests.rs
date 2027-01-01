@@ -1659,3 +1659,64 @@ fn ending_a_jam_with_others_in_it_is_asked_once_more() {
     click(&ui, x, y, 60);
     assert_eq!(left.get(), 1);
 }
+
+/// Every layout of the mini player: its buttons are all inside the glass, none over another,
+/// and play plays.
+#[test]
+fn every_mini_player_layout_keeps_its_buttons_inside() {
+    use i_slint_backend_testing::AccessibleRole as R;
+    use slint::Model;
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_np_active(true);
+    s.set_np_playing(false);
+    s.set_np_title("A song with a name that goes on for longer than most".into());
+    s.set_np_artist("Somebody, Somebody Else and the Others".into());
+    s.set_np_can_like(true);
+    s.set_np_places(1);
+    s.set_np_duration_ms(215_000);
+    s.set_mini_size(true);
+    s.set_mini_mode(true);
+    let minis = ui.global::<super::slint_ui::Minis>();
+    let all: Vec<_> = minis.get_all().iter().collect();
+    assert!(all.len() >= 10);
+    let mut ids: Vec<_> = all.iter().map(|l| l.id.to_string()).collect();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), all.len(), "two layouts with one id");
+    let inset = if cfg!(windows) { 0.0 } else { 10.0 };
+    for (i, l) in all.iter().enumerate() {
+        let (w, h) = (l.w + 2.0 * inset, l.h + 2.0 * inset);
+        s.set_mini_w(w);
+        s.set_mini_h(h);
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+        minis.set_index(i as i32);
+        ui.window().dispatch_event(WindowEvent::PointerMoved { position: LogicalPosition::new(w / 2.0, h / 2.0) });
+        settle();
+        let seen = |label: &str| -> Vec<(f32, f32, f32, f32)> {
+            ElementHandle::find_by_accessible_label(&ui, label)
+                .filter(|e| e.accessible_role() == Some(R::Button) && visible(e))
+                .map(|e| rect(&e))
+                .filter(|r| r.0 < w && r.1 < h)
+                .collect()
+        };
+        let mut found: Vec<(&str, (f32, f32, f32, f32))> = vec![];
+        for label in ["Play", "Previous", "Next", "Mute", "Shuffle", "Repeat", "Like: goes to Spotify Liked Songs"] {
+            let at = seen(label);
+            assert!(at.len() <= 1, "{}: {label} {} times", l.name, at.len());
+            found.extend(at.into_iter().map(|r| (label, r)));
+        }
+        for (n, (label, a)) in found.iter().enumerate() {
+            assert!(a.0 >= inset - 0.5 && a.1 >= inset - 0.5 && a.0 + a.2 <= w - inset + 0.5 && a.1 + a.3 <= h - inset + 0.5, "{}: {label} at {a:?} of {w}x{h}", l.name);
+            for (other, b) in &found[n + 1..] {
+                let apart = a.0 + a.2 <= b.0 + 0.5 || b.0 + b.2 <= a.0 + 0.5 || a.1 + a.3 <= b.1 + 0.5 || b.1 + b.3 <= a.1 + 0.5;
+                assert!(apart, "{}: {label} {a:?} over {other} {b:?}", l.name);
+            }
+        }
+        let play = found.iter().find(|(l, _)| *l == "Play").unwrap_or_else(|| panic!("{}: no play button", l.name)).1;
+        taken(&log);
+        click(&ui, play.0 + play.2 / 2.0, play.1 + play.3 / 2.0, 60);
+        assert_eq!(taken(&log), ["toggle-play"], "{}", l.name);
+        settle();
+    }
+}

@@ -46,6 +46,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
     }
     let yt = streamed_source(c);
     let sc = soundcloud_source(c) || crate::core::soundcloud::is_link(&q);
+    let radio = radio_source(c) && !sc;
     let yt = yt || sc;
     s.set_search_busy(true);
     let sp = c.svc.spotify.clone();
@@ -127,7 +128,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                 }
             }
             if remote_ok && yt {
-                remote = Some(if sc { ytm.search_soundcloud(&q).await } else { ytm.search(&q).await });
+                remote = Some(if radio { crate::core::radio::search(&q).await } else if sc { ytm.search_soundcloud(&q).await } else { ytm.search(&q).await });
             } else if remote_ok && remote.is_none() {
                 let spotify = catalog::search(&sp, &q);
                 remote = Some(if tube { first_found(spotify, ytm.search(&q)).await } else { spotify.await });
@@ -221,7 +222,7 @@ pub(crate) fn search(c: &mut Ctx, q: String) {
                     s.set_search_playlists(c.set_cards("search:playlists", vec![]));
                     let found = ["search:browsed", "search:tracks", "search:library-tracks", "search:local-tracks"].iter().any(|l| c.rows(l).is_some_and(|(r, _)| !r.is_empty()))
                         || ["search:local", "search:library-albums", "search:library-artists"].iter().any(|l| c.card(l, 0).is_some());
-                    s.set_search_note(ss(match (kind, found) {
+                    s.set_search_note(ts(match (kind, found) {
                         ("offline", true) => "You're offline. These are matches from your library and songs you've browsed.",
                         ("offline", false) => "You're offline, and nothing kept here matches. Liquify searches again when the connection is back.",
                         _ if yt => "YouTube Music didn't answer. Liquify searches again by itself.",

@@ -2,6 +2,7 @@
 //! searched in, and kept up to date (playing, liked, downloaded).
 
 use super::*;
+use crate::core::lang;
 
 /// The lists "Find in this list" works on (one is on screen at a time).
 pub(super) const FIND_LISTS: [&str; 3] = ["detail", "downloads", "grid-rows"];
@@ -188,8 +189,9 @@ impl Ctx {
             kind: ss(c.kind.as_str()),
             id: ss(&c.id),
             uri: ss(&c.uri),
-            title: ss(&c.title),
-            subtitle: ss(&c.subtitle),
+            // (Liked Songs and the smart playlists: Liquify's own names.)
+            title: if c.kind == CardKind::Liked || c.id.starts_with('-') { ts(&c.title) } else { ss(&c.title) },
+            subtitle: ts(&c.subtitle),
             has_image: img.is_some(),
             image: img.unwrap_or_default(),
             round: c.kind == CardKind::Artist,
@@ -214,10 +216,10 @@ impl Ctx {
             index: i as i32,
             title: ss(&t.title),
             subtitle: ss(match (unavailable, artists.is_empty()) {
-                (true, true) => "Not available".to_string(),
-                (true, false) => format!("Not available here · {artists}"),
-                _ if missing => format!("File not found · {artists}"),
-                _ if let Some(from) = self.queue_from.get(t.target()).filter(|_| list == "queue") => format!("{from} · {artists}"),
+                (true, true) => lang::t("Not available"),
+                (true, false) => format!("{} · {artists}", lang::t("Not available here")),
+                _ if missing => format!("{} · {artists}", lang::t("File not found")),
+                _ if let Some(from) = self.queue_from.get(t.target()).filter(|_| list == "queue") => format!("{} · {artists}", lang::t(from)),
                 _ => artists,
             }),
             album: ss(&t.album),
@@ -246,7 +248,7 @@ impl Ctx {
     pub fn sync_np_liked(&mut self) {
         // (Any song: one whose account isn't signed in is liked on this device.)
         let t = &self.np.target;
-        let can = self.np.active() && !self.np.ad && (t.starts_with("spotify:track:") || crate::core::youtube::is_streamed(t) || t.starts_with('/') || std::path::Path::new(t).is_absolute());
+        let can = self.np.active() && !self.np.ad && (t.starts_with("spotify:track:") || crate::core::youtube::is_streamed(t) || crate::core::radio::is_radio(t) || t.starts_with('/') || std::path::Path::new(t).is_absolute());
         let (liked, places, waiting) = if can { self.heart_of("", t, hearts::signed(self)) } else { (false, 0, false) };
         if let Some(ui) = self.ui() {
             let s = ui.global::<State>();

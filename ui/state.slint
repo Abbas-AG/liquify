@@ -65,6 +65,13 @@ export struct MenuEntry { id: string, label: string, icon: image, danger: bool, 
 
 export struct Choice { value: string, label: string }
 
+/// The app's language (texts that come from Rust in English and are also compared here).
+export global Lang {
+    in property <bool> rtl;     // written from the right
+    pure callback t(string) -> string;
+    t(s) => { s }
+}
+
 export global State {
     // ------------------------------------------------------------ appearance & input
     // Dark is the default; Settings → Desktop → Appearance switches it.
@@ -135,12 +142,12 @@ export global State {
     // browser) | finishing | silent (recovering a saved session)
     in property <string> login-stage;
     // What every Sign in button says, following the sign-in.
-    out property <string> login-label: !logging-in ? "Sign in with Spotify"
-        : login-stage == "window" ? (phone ? "Continue on Spotify's page" : "Continue in the Spotify window")
-        : login-stage == "browser" ? "Open the page again"
-        : login-stage == "opening" ? "Opening Spotify…"
-        : login-stage == "silent" ? "Sign in with Spotify"
-        : "Signing in…";
+    out property <string> login-label: !logging-in ? @tr("Sign in with Spotify")
+        : login-stage == "window" ? (phone ? @tr("Continue on Spotify's page") : @tr("Continue in the Spotify window"))
+        : login-stage == "browser" ? @tr("Open the page again")
+        : login-stage == "opening" ? @tr("Opening Spotify…")
+        : login-stage == "silent" ? @tr("Sign in with Spotify")
+        : @tr("Signing in…");
     in property <string> user-name;
     // The account's profile picture, next to its name (sidebar, Settings).
     in property <image> user-avatar;
@@ -168,6 +175,8 @@ export global State {
     in property <bool> sc-ended;
     in property <string> sc-stage;
     in property <string> sc-name;
+    in property <string> listens-name;      // the ListenBrainz profile plays are counted in ("": none)
+    in property <bool> listens-ended;       // ... which took its token no more
     // The browser their sign-in is taken from ("": it can't be read, a window opens).
     in property <string> signin-browser;
     // Each with "youtube" or "soundcloud".
@@ -217,6 +226,9 @@ export global State {
     in-out property <string> search-filter: "all";   // all|songs|artists|albums|playlists|local
     // What Home and Search show: "spotify", "youtube" (YouTube Music) or "soundcloud".
     in-out property <string> music-source: "spotify";
+    out property <string> source-name: root.music-source == "soundcloud" ? "SoundCloud" : root.music-source == "youtube" ? "YouTube Music" : root.music-source == "radio" ? @tr("Radio") : "Spotify";
+    // What couldn't be reached, as a sentence.
+    out property <string> source-silent: root.music-source == "radio" ? @tr("The radio directory didn't answer") : @tr("{} didn't answer", root.source-name);
     callback search-recent(string);
     callback search-forget(string);
     callback search-clear-recent();
@@ -264,7 +276,7 @@ export global State {
     // The open list can start in Smart Shuffle.
     // Shuffle can mix in suggested songs here, and what it does now (chosen last).
     in property <bool> d-mixes;
-    in property <string> d-mix-name: "Shuffle";
+    in property <string> d-mix-name: @tr("Shuffle");
     in property <string> d-mix-label;       // ... in the menu's words
     in property <color> d-tint: #3a3f6a;
     // Light from the page's artwork: a glow behind the cover.
@@ -309,6 +321,8 @@ export global State {
     in property <bool> np-can-next: true;
     in property <bool> np-can-prev: true;
     in property <bool> np-can-seek: true;
+    // A radio station: no end, no places to jump to.
+    in property <bool> np-live;
     in property <bool> np-has-album;
     in property <bool> np-has-artist;
     // The song playing is YouTube Music's (saved in Liquify; no playlists).
@@ -388,6 +402,8 @@ export global State {
     // The window may be the mini player's size (set before the mini player shows: the window
     // gets small first, see src/ui/actions/window.rs toggle_mini).
     in-out property <bool> mini-size;
+    in property <length> mini-w: 500px;   // ... and its size
+    in property <length> mini-h: 150px;
     // The pages' width is moving (the sidebar opening or closing): what keeps itself as a
     // layer stops meanwhile (a layer of a new size each frame was most of a 20 ms frame).
     in-out property <bool> settling;
@@ -461,13 +477,14 @@ export global State {
     in-out property <bool> prompt-open;
     in property <string> prompt-title;
     in-out property <string> prompt-text;
-    in property <string> prompt-action: "Create";
+    in property <string> prompt-action: @tr("Create");
 
     // ------------------------------------------------------------ settings
     in property <[string]> device-labels;
     in property <int> device-index;
     in property <[string]> bitrate-labels;
     in property <int> bitrate-index;
+    in property <string> language-name;
     in property <bool> s-normalisation;
     in property <bool> s-bass-viz;
     in property <bool> s-close-to-tray;
@@ -622,12 +639,18 @@ export global State {
     callback prompt-accept(string);
     callback prompt-cancel();
     callback new-playlist();
+    callback listens-token();            // opens the page it stands on
+    callback listens-sign-in();
+    callback listens-sign-out();
+    callback backup();                   // everything of this device into one file
+    callback restore();                  // ... and from one
     callback import-playlist();          // an M3U file as a local playlist
 
     callback set-device(int);
     callback set-bitrate(int);
     callback pick-device(length, length);   // opens the device picker menu at x, y
     callback pick-bitrate(length, length);
+    callback pick-language(length, length);
     callback set-appearance(int);
     // The theme (looks.slint `Looks.all`): pick one, the picture of the window as it was
     // while the new one is uncovered, and from where.

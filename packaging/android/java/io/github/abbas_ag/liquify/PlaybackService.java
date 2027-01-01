@@ -52,6 +52,7 @@ public final class PlaybackService extends Service {
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         WebPlayerHost.closeAll();
+        MusicWidget.rest(this);
         if (Build.VERSION.SDK_INT >= 24) stopForeground(STOP_FOREGROUND_REMOVE);
         else stopForeground(true);
         stopSelf();

@@ -119,15 +119,15 @@ export component HomePage inherits Rectangle {
                         VerticalLayout { alignment: start; Icon { source: Icons.sparkle; width: 30px; height: 30px; tint: Theme.accent; } }
                         VerticalLayout {
                             spacing: 6px;
-                            Text { text: "Connect your Spotify account"; font-size: 18px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+                            Text { text: @tr("Connect your Spotify account"); font-size: 18px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
                             Text {
                                 text: State.login-stage == "browser"
-                                    ? "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done (the button opens the page again)."
+                                    ? @tr("Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done (the button opens the page again).")
                                     : State.login-stage == "window"
-                                    ? "Sign in on Spotify's page in the small window that opened."
+                                    ? @tr("Sign in on Spotify's page in the small window that opened.")
                                     : State.windows
-                                    ? "Sign in once with your Spotify account, in your browser: your playlists and likes are then here, played from YouTube Music. Local music and YouTube Music work without an account."
-                                    : "Sign in once with your Spotify account, in Liquify's window: that's all Liquify and its player need. Premium and Free both play inside Liquify. Local music works without an account.";
+                                    ? @tr("Sign in once with your Spotify account, in your browser: your playlists and likes are then here, played from YouTube Music. Local music and YouTube Music work without an account.")
+                                    : @tr("Sign in once with your Spotify account, in Liquify's window: that's all Liquify and its player need. Premium and Free both play inside Liquify. Local music works without an account.");
                                 font-size: 13.5px; color: Theme.text-2; wrap: word-wrap;
                             }
                         }
@@ -146,9 +146,9 @@ export component HomePage inherits Rectangle {
             if !State.spotify-loading && State.logged-in && State.music-source == "spotify" && State.error-kind != "": SpotifyUnavailable { section: "home"; }
             if !State.spotify-loading && State.music-source != "spotify" && State.error-kind != "": EmptyState {
                 icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
-                title: State.error-kind == "offline" ? "You're offline" : State.music-source == "soundcloud" ? "SoundCloud didn't answer" : "YouTube Music didn't answer";
-                text: State.error-kind == "offline" ? "Liquify will load this as soon as the connection is back. Your local music keeps working." : State.error;
-                action2: "Local music";
+                title: State.error-kind == "offline" ? @tr("You're offline") : State.source-silent;
+                text: State.error-kind == "offline" ? @tr("Liquify will load this as soon as the connection is back. Your local music keeps working.") : State.error;
+                action2: @tr("Local music");
                 act2 => { State.navigate("local"); }
             }
             // Each section is kept as a layer while nothing in it changes (nothing here is

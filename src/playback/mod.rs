@@ -37,7 +37,7 @@ mod start;
 use crate::core::config;
 use crate::core::library::Library;
 use crate::core::model::{Art, Track};
-use crate::core::soundcloud;
+use crate::core::{radio, soundcloud};
 use crate::core::youtube::{self, YouTube};
 use anyhow::{Result, anyhow};
 use local::{LocalAudio, LocalEvent};
@@ -321,7 +321,8 @@ fn show_own(inner: &mut Inner, t: &Track, duration_ms: u64) {
     np.duration_ms = if duration_ms > 0 { duration_ms } else { t.duration_ms };
     np.position_ms = 0;
     np.position_at = Instant::now();
-    np.quality = if yt { "YouTube Music".into() } else { t.quality.clone() };
+    np.can_seek = !radio::is_radio(&t.uri);
+    np.quality = if radio::is_radio(&t.uri) { format!("Live · {}", t.quality) } else if yt { "YouTube Music".into() } else { t.quality.clone() };
     np.shuffle = inner.queue.shuffle;
     np.smart = inner.queue.smart;
     np.smart_ok = Some(true);
@@ -466,7 +467,8 @@ impl Player {
         if let Some(at) = g.playing_since.take() {
             g.heard += at.elapsed();
         }
-        if g.np.playing && !g.np.buffering && !g.np.ad {
+        // (The history's last entry is a song: time with a station isn't its.)
+        if g.np.playing && !g.np.buffering && !g.np.ad && !radio::is_radio(&g.np.target) {
             g.playing_since = Some(Instant::now());
         }
         g.heard
@@ -545,10 +547,16 @@ impl Player {
             },
             duration_ms: np.duration_ms,
         };
-        tokio::task::spawn_blocking(move || {
-            let lib = lib.lock();
-            if let Err(e) = lib.history_heard(before).and_then(|_| lib.history_add(&p)) {
-                log::warn!("history: {e}");
+        tokio::spawn(async move {
+            let (l, play) = (lib.clone(), p.clone());
+            let wrote = tokio::task::spawn_blocking(move || {
+                let lib = l.lock();
+                lib.history_heard(before).and_then(|_| lib.history_add(&play))
+            });
+            match wrote.await {
+                Ok(Ok(())) => crate::core::listens::tell(lib, Some(p)).await,
+                Ok(Err(e)) => log::warn!("history: {e}"),
+                Err(_) => {}
             }
         });
     }

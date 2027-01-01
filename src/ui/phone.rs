@@ -8,7 +8,7 @@ use super::{Ctx, Page, icons, menu_choice, menu_entry, ss};
 use crate::core::model::share_link;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-pub(super) const SOURCES: [(&str, &str); 3] = [("spotify", "Spotify"), ("youtube", "YouTube Music"), ("soundcloud", "SoundCloud")];
+pub(super) const SOURCES: [(&str, &str); 4] = [("spotify", "Spotify"), ("youtube", "YouTube Music"), ("soundcloud", "SoundCloud"), ("radio", "Radio")];
 
 /// The playing song's: what a row offers for it, then the player's own.
 pub(super) fn playing(c: &mut Ctx) {

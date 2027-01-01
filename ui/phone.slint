@@ -1,5 +1,5 @@
-import { State, Row, Card, LyricLine, MenuEntry } from "state.slint";
-import { Theme, Icons, Motion } from "theme.slint";
+import { State, Lang, Row, Card, LyricLine, MenuEntry } from "state.slint";
+import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { PlateView, PageFace, VisualPicture, VisualStrip, Bow } from "skins.slint";
 import { GlassSurface, ToolbarButton, GlassTabs, GlassSlider, Tap, BusyRing } from "glass.slint";
@@ -17,7 +17,7 @@ import { Phone, PhoneHome, PhoneSearch, PhoneLibrary, PhoneDetail, PhoneWrapped 
 component PlayKey inherits Tap {
     in property <length> size: 24px;
     in property <color> ink: Theme.text;
-    accessible-label: State.np-playing ? "Pause" : "Play";
+    accessible-label: State.np-playing ? @tr("Pause") : @tr("Play");
     clicked => { State.haptic(2); State.toggle-play(); }
     transform-scale: self.pressed ? 0.86 : 1;
     animate transform-scale { duration: self.pressed ? Motion.press : Motion.release; easing: spring(0.4); }
@@ -81,7 +81,8 @@ component Dock inherits Rectangle {
             clip: true;
             for t in State.covers: Rectangle {
                 property <float> off: t.at - Rail.pos;
-                x: self.off * strip.step;
+                // (The songs go by as the covers do, in every language.)
+                x: self.off * strip.step * (Lang.rtl ? -1 : 1);
                 visible: abs(self.off) < 1;
                 Text { x: 0; y: 11px; width: parent.width; height: 20px; text: t.title; font-size: 14.5px; font-weight: 600; color: Theme.text; vertical-alignment: center; overflow: elide; }
                 Text {
@@ -89,7 +90,7 @@ component Dock inherits Rectangle {
                     y: 31px;
                     width: parent.width;
                     height: 17px;
-                    text: Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : t.artist;
+                    text: Jam.stage != "" ? @tr("Jam · {}", (Jam.people.length == 1 ? @tr("only you") : @tr("{n} person" | "{n} people" % Jam.people.length))) : t.artist;
                     font-size: 12.5px;
                     color: Jam.stage != "" ? Theme.accent : Theme.text-2;
                     vertical-alignment: center;
@@ -97,15 +98,17 @@ component Dock inherits Rectangle {
                 }
             }
         }
-        CoverSwipe {
-            accessible-role: button;
-            accessible-label: "Open the player: " + State.np-title;
-            accessible-action-default => { State.np-expanded = true; }
+        Ltr {
             width: keys.x;
-            pitch: strip.step;
-            down: false;
-            up: true;
-            tapped => { State.haptic(0); State.np-expanded = true; }
+            CoverSwipe {
+                accessible-role: button;
+                accessible-label: @tr("Open the player: {}", State.np-title);
+                accessible-action-default => { State.np-expanded = true; }
+                pitch: strip.step;
+                down: false;
+                up: true;
+                tapped => { State.haptic(0); State.np-expanded = true; }
+            }
         }
         keys := HorizontalLayout {
             x: parent.width - self.width - 6px;
@@ -113,11 +116,14 @@ component Dock inherits Rectangle {
             width: self.preferred-width;
             height: 60px;
             PlayKey { width: 48px; }
-            StepKey { width: 44px; accessible-label: "Next"; icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+            StepKey { width: 44px; accessible-label: @tr("Next"); icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
         }
         // How far the song is: the line between it and the places.
-        Rectangle { x: 16px; y: 58px; width: parent.width - 32px; height: 2px; border-radius: 1px; background: Theme.text.with-alpha(0.1); init => { State.bar-progress-width = self.width; } changed width => { State.bar-progress-width = self.width; } }
-        Rectangle { x: 16px; y: 58px; width: (parent.width - 32px) * clamp(State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0, 0, 1); height: 2px; border-radius: 1px; background: Skin.glass ? Theme.text.with-alpha(0.75) : Skin.tone.spot; }
+        Ltr {
+            x: 16px; y: 58px; width: parent.width - 32px; height: 2px;
+            Rectangle { x: 0; width: parent.width; height: 2px; border-radius: 1px; background: Theme.text.with-alpha(0.1); init => { State.bar-progress-width = self.width; } changed width => { State.bar-progress-width = self.width; } }
+            Rectangle { x: 0; width: parent.width * clamp(State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0, 0, 1); height: 2px; border-radius: 1px; background: Skin.glass ? Theme.text.with-alpha(0.75) : Skin.tone.spot; }
+        }
     }
     GlassTabs {
         x: root.flat ? 0px : 4px;
@@ -127,7 +133,7 @@ component Dock inherits Rectangle {
         bare: true;
         captions: true;
         icon-size: 23px;
-        labels: ["Home", "Search", "Library"];
+        labels: [@tr("Home"), @tr("Search"), @tr("Library")];
         values: ["home", "search", "library"];
         icons: [Icons.home, Icons.search, Icons.library];
         current: root.place;
@@ -153,7 +159,7 @@ component Sheet inherits Rectangle {
     property <length> h: min(root.head + root.all + root.foot, root.height * 0.8);
     function close() { State.menu-open = false; }
     Rectangle { background: #000000.with-alpha(0.55 * root.up); }
-    TouchArea { accessible-role: button; accessible-label: "Close"; clicked => { root.close(); } }
+    TouchArea { accessible-role: button; accessible-label: @tr("Close"); clicked => { root.close(); } }
     panel := Rectangle {
         y: root.height - root.h * root.up + max(0px, root.pull);
         height: root.h + 30px;
@@ -269,20 +275,22 @@ component Player inherits Rectangle {
     Backdrop { stage: true; }
     BassLight { cx: parent.width / 2; cy: root.art-y + root.art / 2; size: root.art * 2.2; strength: 1.1; }
     // Anywhere on the page: sideways for the next song, down to close.
-    CoverSwipe {
-        height: root.panel ? root.top + 112px : root.bar-y;
-        pitch: rail.pitch;
-        sideways: !root.panel;
-        tapped => { if root.panel && self.mouse-y > root.top + 48px { State.np-panel = ""; } }
+    Ltr {
+        CoverSwipe {
+            height: root.panel ? root.top + 112px : root.bar-y;
+            pitch: rail.pitch;
+            sideways: !root.panel;
+            tapped => { if root.panel && self.mouse-y > root.top + 48px { State.np-panel = ""; } }
+        }
     }
 
-    RoundIcon { x: 12px; y: root.top + 2px; label: "Close the player"; icon: Icons.chevron-down; size: 24px; tint: Skin.glass ? Theme.text : Skin.stage-ink; clicked => { State.haptic(0); State.np-expanded = false; } }
+    RoundIcon { x: 12px; y: root.top + 2px; label: @tr("Close the player"); icon: Icons.chevron-down; size: 24px; tint: Skin.glass ? Theme.text : Skin.stage-ink; clicked => { State.haptic(0); State.np-expanded = false; } }
     from := Text {
         x: 66px;
         y: root.top + 2px;
         width: parent.width - 132px;
         height: 44px;
-        text: State.np-ad ? "Advertisement" : State.np-album != "" ? State.np-album : State.np-youtube ? State.np-service : "";
+        text: State.np-ad ? @tr("Advertisement") : State.np-album != "" ? State.np-album : State.np-youtube ? State.np-service : "";
         font-size: 13.5px;
         font-weight: 600;
         color: Skin.glass ? Theme.text-2 : Skin.stage-ink;
@@ -290,7 +298,7 @@ component Player inherits Rectangle {
         vertical-alignment: center;
         overflow: elide;
     }
-    RoundIcon { x: parent.width - self.width - 12px; y: root.top + 2px; label: "More"; icon: Icons.more; tint: Skin.glass ? Theme.text : Skin.stage-ink; clicked => { State.haptic(0); State.np-menu(); } }
+    RoundIcon { x: parent.width - self.width - 12px; y: root.top + 2px; label: @tr("More"); icon: Icons.more; tint: Skin.glass ? Theme.text : Skin.stage-ink; clicked => { State.haptic(0); State.np-menu(); } }
 
     // Another theme's controls lie on a body of their own.
     if !Skin.glass: GlassSurface { x: 12px; y: root.name-y - 8px + (root.bar-y - root.name-y) * root.q; width: parent.width - 24px; height: root.foot-y + 54px - self.y; part: Part.deck; }
@@ -313,7 +321,7 @@ component Player inherits Rectangle {
         width: min(heart.x - root.side - 8px, 260px);
         height: 28px;
         active: State.np-has-artist && !root.panel;
-        accessible-label: "Go to " + State.np-artist;
+        accessible-label: @tr("Go to {}", State.np-artist);
         clicked => { State.np-expanded = false; State.open-np-artist(); }
     }
     heart := Rectangle {
@@ -367,36 +375,42 @@ component Player inherits Rectangle {
         fill: Theme.text;
         changed(v) => { State.seek(v * State.np-duration-ms); }
     }
-    Text { x: root.side; y: root.bar-y + 28px; height: 16px; font-family: Theme.digit-font; text: Fmt.time(pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.digit-ink; font-size: 12px; }
-    Text { x: parent.width - self.width - root.side; y: root.bar-y + 28px; height: 16px; font-family: Theme.digit-font; text: "-" + Fmt.time(State.np-duration-ms - (pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000)); color: Theme.digit-ink; font-size: 12px; }
-
-    HorizontalLayout {
-        x: root.side - 14px;
-        y: root.keys-y;
-        width: parent.width - 2 * self.x;
-        height: 78px;
-        alignment: space-between;
-        Mode { label: State.smart-shuffle ? "Shuffle (on, with suggested songs)" : State.shuffle ? "Shuffle (on)" : "Shuffle"; icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; on: State.shuffle; active: State.np-active; clicked => { State.haptic(0); State.pick-shuffle(0px, 0px); } }
-        StepKey { width: 64px; size: 32px; accessible-label: "Previous"; icon: Icons.prev; active: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
-        VerticalLayout { alignment: center; PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
-        StepKey { width: 64px; size: 32px; accessible-label: "Next"; icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
-        Mode { label: State.repeat == "one" ? "Repeat one" : State.repeat == "all" ? "Repeat (on)" : "Repeat"; icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; on: State.repeat != "off"; active: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
+    Ltr {
+        Text { x: root.side; y: root.bar-y + 28px; height: 16px; font-family: Theme.digit-font; text: Fmt.time(pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000); color: Theme.digit-ink; font-size: 12px; }
+    }
+    Ltr {
+        Text { x: parent.width - self.width - root.side; y: root.bar-y + 28px; height: 16px; font-family: Theme.digit-font; text: State.np-live ? @tr("Live") : "-" + Fmt.time(State.np-duration-ms - (pbar.dragging ? pbar.preview * State.np-duration-ms : State.np-position-s * 1000)); color: Theme.digit-ink; font-size: 12px; }
     }
 
-    Mode { x: root.side - 14px; y: root.foot-y; height: 52px; label: "Lyrics"; icon: Icons.lyrics; on: State.np-panel == "lyrics"; clicked => { State.haptic(0); State.set-panel("lyrics"); } }
+    Ltr {
+        HorizontalLayout {
+            x: root.side - 14px;
+            y: root.keys-y;
+            width: parent.width - 2 * self.x;
+            height: 78px;
+            alignment: space-between;
+            Mode { label: State.smart-shuffle ? @tr("Shuffle (on, with suggested songs)") : State.shuffle ? @tr("Shuffle (on)") : @tr("Shuffle"); icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; on: State.shuffle; active: State.np-active; clicked => { State.haptic(0); State.pick-shuffle(0px, 0px); } }
+            StepKey { width: 64px; size: 32px; accessible-label: @tr("Previous"); icon: Icons.prev; active: State.np-can-prev; clicked => { State.haptic(0); State.prev(); } }
+            VerticalLayout { alignment: center; PlayButton { size: 72px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.haptic(2); State.toggle-play(); } } }
+            StepKey { width: 64px; size: 32px; accessible-label: @tr("Next"); icon: Icons.next; active: State.np-can-next; clicked => { State.haptic(0); State.next(); } }
+            Mode { label: State.repeat == "one" ? @tr("Repeat one") : State.repeat == "all" ? @tr("Repeat (on)") : @tr("Repeat"); icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat; on: State.repeat != "off"; active: State.np-active; clicked => { State.haptic(0); State.cycle-repeat(); } }
+        }
+    }
+
+    Mode { x: root.side - 14px; y: root.foot-y; height: 52px; label: @tr("Lyrics"); icon: Icons.lyrics; on: State.np-panel == "lyrics"; clicked => { State.haptic(0); State.set-panel("lyrics"); } }
     Text {
         x: 80px;
         y: root.foot-y;
         width: parent.width - 160px;
         height: 52px;
-        text: Jam.stage != "" ? "Jam · " + (Jam.people.length == 1 ? "only you" : Jam.people.length + " people") : State.sleep-at != "" ? "Pauses at " + State.sleep-at : State.np-quality == from.text ? "" : State.np-quality;
+        text: Jam.stage != "" ? @tr("Jam · {}", (Jam.people.length == 1 ? @tr("only you") : @tr("{n} person" | "{n} people" % Jam.people.length))) : State.sleep-at != "" ? @tr("Pauses at {}", State.sleep-at) : State.np-quality == from.text ? "" : State.np-quality;
         font-size: 12.5px;
         color: Jam.stage != "" || State.sleep-at != "" ? Theme.accent : Theme.text-3;
         horizontal-alignment: center;
         vertical-alignment: center;
         overflow: elide;
     }
-    Mode { x: parent.width - self.width - root.side + 14px; y: root.foot-y; height: 52px; label: "Queue"; icon: Icons.queue; on: State.np-panel == "queue"; clicked => { State.haptic(0); State.set-panel("queue"); } }
+    Mode { x: parent.width - self.width - root.side + 14px; y: root.foot-y; height: 52px; label: @tr("Queue"); icon: Icons.queue; on: State.np-panel == "queue"; clicked => { State.haptic(0); State.set-panel("queue"); } }
 
     // Last, over the page and the dock: the cover on its way between them.
     rail := CoverRail {
@@ -458,7 +472,7 @@ component Pill inherits Rectangle {
         spacing: 9px;
         Icon { y: (parent.height - self.height) / 2; source: root.icon; width: 16px; height: 16px; tint: Theme.accent; }
         Text { text: root.text; font-size: 13px; color: Skin.glass ? Theme.text-2 : Theme.note-ink; vertical-alignment: center; overflow: elide; }
-        if root.stop: Tap { width: 40px; accessible-label: "Stop"; clicked => { root.stopped(); } Icon { source: Icons.close; width: 12px; height: 12px; tint: Theme.text-2; } }
+        if root.stop: Tap { width: 40px; accessible-label: @tr("Stop"); clicked => { root.stopped(); } Icon { source: Icons.close; width: 12px; height: 12px; tint: Theme.text-2; } }
     }
     if root.done >= 0: Rectangle { x: 14px; y: parent.height - 3px; height: 2px; width: (parent.width - 28px) * root.done; border-radius: 1px; background: Theme.accent; }
 }
@@ -497,7 +511,7 @@ component Notes inherits Rectangle {
         close := RoundIcon {
             x: parent.width - self.width - 6px;
             y: parent.under ? 3px : (parent.height - self.height) / 2;
-            label: "Close"; icon: Icons.close; size: 13px; tint: Skin.glass ? Theme.text-2 : Theme.note-ink;
+            label: @tr("Close"); icon: Icons.close; size: 13px; tint: Skin.glass ? Theme.text-2 : Theme.note-ink;
             clicked => { State.dismiss-toast(); }
         }
     }

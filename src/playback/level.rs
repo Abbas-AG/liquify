@@ -144,6 +144,10 @@ impl Leveller {
 
     /// How loud `path` (part of `album`, or on its own) is; None: it's being measured.
     fn find(&self, path: &Path, album: &[PathBuf]) -> Option<Loudness> {
+        // (A station can't be read twice; they're nearly all this loud.)
+        if crate::core::radio::is_path(path) {
+            return Some(Loudness { lufs: -11.0, peak: 1.0, secs: 0.0 });
+        }
         let own = self.known(path, true);
         if album.is_empty() {
             return match own {

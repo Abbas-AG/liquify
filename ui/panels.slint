@@ -6,171 +6,7 @@ import { Icon, ActionButton, TrackRow } from "components.slint";
 import { HeartButton } from "hearts.slint";
 import { Songs, SongRow } from "phone-pages.slint";
 
-export global Fmt {
-    public pure function time(ms: int) -> string {
-        if ms < 0 { return "0:00"; }
-        let s = floor(ms / 1000);
-        let m = floor(s / 60);
-        let r = mod(s, 60);
-        // (As the lists write it: 1:21:05.)
-        let h = floor(m / 60);
-        let n = mod(m, 60);
-        return (h > 0 ? h + ":" + (n < 10 ? "0" : "") : "") + n + ":" + (r < 10 ? "0" : "") + r;
-    }
-}
-
-// The song playing: its heart.
-export component NowHeart inherits HeartButton {
-    liked: State.np-liked;
-    places: State.np-places;
-    waiting: State.np-like-waiting;
-    clicked => { State.like-current(); }
-}
-
-// Lyrics in another language: opens the list of them.
-export component TranslateButton inherits ToolbarButton {
-    label: State.lyrics-into == "" ? "Translate lyrics" : "Translate lyrics (" + State.lyrics-into + ")";
-    icon: Icons.globe;
-    active: State.lyrics-into != "";
-    dot: State.lyrics-into != "";
-    clicked => { State.haptic(0); State.pick-lyrics-language(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
-}
-
-// ------------------------------------------------------------------ Lyrics & queue
-export component LyricsPanel inherits Rectangle {
-    property <length> line-h: State.lyrics-translated ? 104px : 64px;
-    clip: true;
-    if State.lyrics.length == 0: VerticalLayout {
-        alignment: center;
-        spacing: 10px;
-        HorizontalLayout { alignment: center; Icon { source: Icons.lyrics; width: 36px; height: 36px; tint: Theme.text-3; } }
-        Text { text: State.lyrics-status; color: Theme.text-2; font-size: 15px; horizontal-alignment: center; wrap: word-wrap; }
-    }
-    // synced: the column follows the song on a soft spring
-    if State.lyrics.length > 0 && State.lyrics-synced && !State.touch: Rectangle {
-        property <length> target: parent.height * 0.36 - max(0, State.lyric-index) * root.line-h;
-        y: target;
-        animate y { duration: Motion.full ? 700ms : 0ms; easing: spring(0.12); }
-        height: State.lyrics.length * root.line-h;
-        for l[i] in State.lyrics: Tap {
-            y: i * root.line-h;
-            height: root.line-h;
-            clicked => { State.lyric-seek(l.ms); }
-            Rectangle {
-                x: 6px;
-                width: parent.width - 12px;
-                opacity: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.28 : 0.45;
-                transform-scale: i == State.lyric-index ? 1.0 : 0.94;
-                transform-origin: { x: State.lyrics-rtl ? self.width : 0px, y: self.height / 2 };
-                animate opacity { duration: 380ms; }
-                animate transform-scale { duration: Motion.full ? 520ms : 0ms; easing: spring(0.2); }
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 2px;
-                    Text {
-                        max-height: 62px;
-                        text: l.text == "" ? "♪" : l.text;
-                        font-family: Theme.display-font;
-                        font-size: Skin.now.face == Face.llama ? 20px : 22px;
-                        font-weight: Skin.glass ? 750 : Skin.type.section-weight;
-                        wrap: word-wrap;
-                        overflow: elide;
-                        horizontal-alignment: State.lyrics-rtl ? right : left;
-                        color: Theme.text;
-                    }
-                    if l.also != "": Text {
-                        max-height: 38px;
-                        text: l.also;
-                        font-size: 14.5px;
-                        font-weight: 550;
-                        wrap: word-wrap;
-                        overflow: elide;
-                        horizontal-alignment: State.lyrics-rtl ? right : left;
-                        color: Theme.text.with-alpha(0.78);
-                    }
-                }
-            }
-        }
-    }
-    // ... under a finger they scroll, and find the song again a few seconds after it's gone.
-    if State.lyrics.length > 0 && State.lyrics-synced && State.touch: words := Flickable {
-        property <length> above: self.height * 0.3;
-        property <length> sung;     // where the line being sung is
-        property <bool> own;        // the finger's now, not the song's
-        // Lines are as tall as their words need, and say where they are once they're laid out:
-        // anew for another song's, or in another space.
-        property <bool> laid;
-        property <bool> settled;
-        property <[LyricLine]> all: State.lyrics;
-        changed all => { self.own = false; self.settled = false; self.laid = false; }
-        changed height => { self.settled = false; self.laid = false; }
-        function follow(how: ScrollBehavior) { self.scroll-to({ x: 0px, y: self.sung }, how); }
-        function sing(at: length) {
-            self.sung = at - self.above;
-            if !self.own { self.follow(self.settled && Motion.full ? ScrollBehavior.smooth : ScrollBehavior.instant); }
-            self.settled = true;
-        }
-        content-height: lines.preferred-height;
-        // (`restart` alone does nothing for a timer that isn't running.)
-        flicked => { self.own = true; back.running = true; back.restart(); }
-        Timer { interval: 1ms; running: !words.laid; triggered => { words.laid = true; } }
-        back := Timer {
-            interval: 3.5s;
-            running: false;
-            triggered => { self.running = false; words.own = false; words.follow(ScrollBehavior.smooth); }
-        }
-        lines := VerticalLayout {
-            visible: words.settled;
-            padding-top: words.above;
-            padding-bottom: words.height - words.above;
-            for l[i] in State.lyrics: Tap {
-                property <bool> now: words.laid && i == max(0, State.lyric-index);
-                changed now => { if self.now { words.sing(self.y); } }
-                height: said.preferred-height + (l.also == "" ? 0px : also.preferred-height + 3px) + 20px;
-                clicked => { State.haptic(0); words.own = false; back.running = false; State.lyric-seek(l.ms); }
-                said := Text {
-                    y: 10px;
-                    width: parent.width;
-                    text: l.text == "" ? "♪" : l.text;
-                    font-family: Theme.display-font;
-                    font-size: Skin.now.face == Face.llama ? 20px : 23px;
-                    font-weight: Skin.glass ? 740 : Skin.type.section-weight;
-                    wrap: word-wrap;
-                    horizontal-alignment: State.lyrics-rtl ? right : left;
-                    property <float> k: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.32 : 0.5;
-                    animate k { duration: 300ms; }
-                    // (Out softly at the panel's edges.)
-                    property <length> y0: parent.y + words.content-y;
-                    property <float> shown: self.k * clamp(min(self.y0 + parent.height, words.height - self.y0) / 56px, 0, 1);
-                    color: Theme.text.with-alpha(self.shown);
-                }
-                also := Text {
-                    y: said.y + said.preferred-height + 3px;
-                    width: parent.width;
-                    visible: l.also != "";
-                    text: l.also;
-                    font-size: 15px;
-                    font-weight: 550;
-                    wrap: word-wrap;
-                    horizontal-alignment: State.lyrics-rtl ? right : left;
-                    color: Theme.text.with-alpha(0.78 * said.shown);
-                }
-            }
-        }
-    }
-    // plain lyrics: scrollable
-    if State.lyrics.length > 0 && !State.lyrics-synced: Flickable {
-        content-height: plain.preferred-height + 40px;
-        plain := VerticalLayout {
-            spacing: 10px;
-            for l in State.lyrics: VerticalLayout {
-                spacing: 2px;
-                Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
-                if l.also != "": Text { text: l.also; color: Theme.text-3; font-size: 14.5px; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
-            }
-        }
-    }
-}
+export { Fmt, NowHeart, TranslateButton, LyricsPanel } from "lyrics.slint";
 
 export component QueuePanel inherits Rectangle {
     // Dragging a song to another place, by the grip at its end: the row follows the pointer
@@ -192,8 +28,8 @@ export component QueuePanel inherits Rectangle {
             padding-left: root.side;
             padding-right: root.side;
             spacing: 8px;
-            Text { text: "Up next"; color: Theme.text; font-size: 19px; font-weight: 750; font-family: Theme.display-font; horizontal-stretch: 1; vertical-alignment: center; }
-            if State.queue-rows.length > 0 && State.queue-own: ActionButton { text: "Clear"; height: 34px; clicked => { State.queue-clear(); } }
+            Text { text: @tr("Up next"); color: Theme.text; font-size: 19px; font-weight: 750; font-family: Theme.display-font; horizontal-stretch: 1; vertical-alignment: center; }
+            if State.queue-rows.length > 0 && State.queue-own: ActionButton { text: @tr("Clear"); height: 34px; clicked => { State.queue-clear(); } }
         }
         if State.queue-note != "": HorizontalLayout { padding-left: root.side; padding-right: root.side; Text { text: State.queue-note; color: Theme.text-3; font-size: 13px; wrap: word-wrap; } }
         list := Flickable {
@@ -225,7 +61,7 @@ export component QueuePanel inherits Rectangle {
                         width: State.touch ? 44px : 34px;
                         mouse-cursor: self.pressed ? grabbing : grab;
                         accessible-role: button;
-                        accessible-label: "Move " + r.title;
+                        accessible-label: @tr("Move {}", r.title);
                         // (By keyboard or a screen reader: a step down or up.)
                         accessible-action-increment => { if i < State.queue-rows.length - 1 { State.queue-move(i, i + 1); } }
                         accessible-action-decrement => { if i > 0 { State.queue-move(i, i - 1); } }

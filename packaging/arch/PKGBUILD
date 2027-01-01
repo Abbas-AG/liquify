@@ -2,12 +2,12 @@
 # Build the binary first:  cargo build --release
 # Then:                    cd packaging/arch && makepkg -f && sudo pacman -U liquify-*.pkg.tar.zst
 pkgname=liquify
-# Liquify Frozen: a new line that starts again at 0.1.0 (beta); the epoch keeps it
+# A new line that started again at 0.1.0 (beta); the epoch keeps it
 # ahead of the classic 6.x packages it replaces in place.
 epoch=1
 pkgver=0.10.1_beta
 pkgrel=1
-pkgdesc="Liquify Frozen (beta): native Rust music player for your own files, Spotify (Premium and Free), YouTube Music and SoundCloud, which can play your Spotify library too"
+pkgdesc="Native Rust music player for your own files, Spotify (Premium and Free), YouTube Music and SoundCloud, which can play your Spotify library too"
 arch=('x86_64')
 license=('MIT')
 # Riffle is Liquify's old name: installing Liquify takes its place (and

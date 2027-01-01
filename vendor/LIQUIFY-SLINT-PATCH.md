@@ -263,3 +263,24 @@ loop and Liquify was gone, at start or in the middle of a song.
 - `SlintAndroidJavaHelper.java`, `setText`: text the app changed by itself (a field cleared with
   its ×) starts the keyboard's input anew. It went on with the word it was on, and a suggestion
   brought the deleted text back. `mTyped` tells such a change from a late echo of fast typing.
+
+## Liquify 0.11: other languages, and those written from the right
+
+- `i-slint-core/translations.rs`, `TRANSLATOR`: a function of the app's that gives the
+  translation of an `@tr` text, with its `{}` still in it. Slint's own ways are gettext (a C
+  library, no Windows or Android without more) or translations built into the program, where a
+  listener can't add one.
+- `i-slint-core/mirror.rs` (new): Slint lays everything out from the left. After `mirror::set`,
+  `ItemRc::geometry` (`item_tree.rs`) gives each item's place mirrored in its parent, and that's
+  what the renderer, the pointer and the focus ask, so the whole window turns around with no word
+  of it in the `.slint` files. To their bindings nothing changes: `x`, a `TouchArea`'s `mouse-x`,
+  a `Flickable`'s `content-x` and `absolute-position` count from the right edge then
+  (`items/input_items.rs`, `items/flickable.rs`, `i-slint-common/builtin_functions.rs`).
+- Text aligned to the left is aligned to the right there, and the other way round
+  (`textlayout/sharedparley.rs`, `textlayout/sharedparley/layout.rs`, femtovg's
+  `itemrenderer.rs`); the places inside a glass surface (its glow, what it merges with) turn
+  around in `blur_backdrop`.
+- What keeps its direction is inside a `SwipeGestureHandler { enabled: false; handle-swipe-up: true; }`
+  (`Ltr` in `ui/theme.slint`): Slint has no element for it, and the app uses that one for nothing else.
+- Drawing remembers whether it's inside one (`item_rendering.rs`, `mirror::drawing`), so a frame
+  doesn't climb the tree for every item. From the left, `geometry` costs one look at a flag.

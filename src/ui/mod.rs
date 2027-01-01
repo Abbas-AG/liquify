@@ -7,6 +7,8 @@ mod slint_ui {
 }
 mod actions;
 mod artwork;
+#[cfg(target_os = "android")]
+pub(crate) mod car;
 mod clock;
 mod covers;
 mod games;
@@ -173,6 +175,8 @@ pub(crate) struct DetailCtx {
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum PromptFor {
+    /// The token from listenbrainz.org/settings.
+    ListenBrainz,
     SpotifyPlaylist,
     /// ... starting with this song.
     LocalPlaylist(Option<Track>),
@@ -315,6 +319,11 @@ pub(crate) fn ss(s: impl AsRef<str>) -> SharedString {
     SharedString::from(s.as_ref())
 }
 
+/// A text of Liquify's own, in the listener's language.
+pub(crate) fn ts(s: impl AsRef<str>) -> SharedString {
+    SharedString::from(crate::core::lang::t(s.as_ref()))
+}
+
 impl Ctx {
     pub fn ui(&self) -> Option<AppWindow> {
         self.ui.upgrade()
@@ -346,7 +355,7 @@ impl Ctx {
         if self.toast_link.is_none() {
             s.set_toast_action(ss(""));
         }
-        s.set_toast(ss(msg.into()));
+        s.set_toast(ts(msg.into()));
         s.set_toast_error(error);
         s.set_toast_visible(true);
         self.toast_gen += 1;
@@ -369,7 +378,7 @@ impl Ctx {
         self.toast_link = Some(link);
         self.toast(msg, false);
         if let Some(ui) = self.ui() {
-            ui.global::<State>().set_toast_action(ss(action));
+            ui.global::<State>().set_toast_action(ts(action));
         }
     }
 
@@ -452,11 +461,16 @@ pub(crate) fn icons(ui: &AppWindow) -> Icons<'_> {
 }
 
 pub(crate) fn menu_entry(id: &str, label: &str, icon: slint::Image, danger: bool) -> MenuEntry {
-    MenuEntry { id: ss(id), label: ss(label), icon, danger, checked: false }
+    MenuEntry { id: ss(id), label: ts(label), icon, danger, checked: false }
 }
 
 pub(crate) fn menu_choice(id: &str, label: &str, icon: slint::Image, checked: bool) -> MenuEntry {
-    MenuEntry { id: ss(id), label: ss(label), icon, danger: false, checked }
+    MenuEntry { id: ss(id), label: ts(label), icon, danger: false, checked }
+}
+
+/// An entry with a name of someone's own (a playlist).
+pub(crate) fn menu_named(id: &str, name: &str, icon: slint::Image) -> MenuEntry {
+    MenuEntry { id: ss(id), label: ss(name), icon, danger: false, checked: false }
 }
 
 thread_local! {
@@ -484,6 +498,18 @@ pub fn take_pair_link() {
         if let Some(link) = crate::android_web::take_pair_link() {
             if link.starts_with("liquify://jam?") {
                 return jam::open_link(c, &link);
+            }
+            // (From the widget, or the car.)
+            let asked = |what: &str| {
+                let u = reqwest::Url::parse(&link).ok().filter(|u| u.host_str() == Some(what))?;
+                u.query_pairs().find(|(k, _)| k == "q").map(|(_, v)| v.into_owned())
+            };
+            if link == "liquify://play" {
+                return sys_command(c, crate::system::SysCmd::Play);
+            } else if let Some(id) = asked("car") {
+                return car::play(c, &id);
+            } else if let Some(what) = asked("find") {
+                return car::find(c, what);
             }
             log::info!("opened by the computer's \"Set up your phone\" code");
             actions::pair_from_link(c, link);

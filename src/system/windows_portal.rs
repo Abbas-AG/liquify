@@ -7,7 +7,7 @@ use windows::core::HSTRING;
 
 /// Ask for folders (`directory = true`) or files: their paths, none when cancelled.
 pub async fn choose(title: &str, directory: bool, multiple: bool) -> Result<Vec<String>> {
-    let title = title.to_string();
+    let title = crate::core::lang::t(title);
     // A thread of its own: the dialog needs one set up for windows' COM.
     let (tx, rx) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {

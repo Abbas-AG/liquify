@@ -38,7 +38,7 @@ impl Tray for LiquifyTray {
     fn menu(&self) -> Vec<MenuItem<Self>> {
         let item = |label: &str, icon: &str, cmd: SysCmd| -> MenuItem<Self> {
             StandardItem {
-                label: label.into(),
+                label: crate::core::lang::t(label),
                 icon_name: icon.into(),
                 activate: Box::new(move |t: &mut Self| {
                     let _ = t.tx.send(cmd.clone());

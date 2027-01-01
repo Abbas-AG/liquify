@@ -1,4 +1,4 @@
-import { State, Card, Row, Section } from "state.slint";
+import { State, Lang, Card, Row, Section } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { PlateView, Tile } from "skins.slint";
@@ -90,7 +90,7 @@ export component Chips inherits Rectangle {
 component Avatar inherits Tap {
     width: 44px;
     height: 44px;
-    accessible-label: "You: Settings, Wrapped, Jam and more";
+    accessible-label: @tr("You: Settings, Wrapped, Jam and more");
     clicked => { State.haptic(0); State.me-menu(); }
     Rectangle {
         x: parent.width - self.width;
@@ -310,13 +310,13 @@ export component SongRow inherits Rectangle {
         }
         if !root.add-button && !root.plain: RowIcon {
             width: 36px;
-            accessible-label: "More for " + root.data.title;
+            accessible-label: @tr("More for {}", root.data.title);
             icon: Icons.more;
             clicked => { root.menu(); }
         }
         if root.add-button: RowIcon {
             width: 48px;
-            accessible-label: "Add " + root.data.title + " to this list";
+            accessible-label: @tr("Add {} to this list", root.data.title);
             icon: Icons.plus;
             size: 21px;
             tint: Theme.text;
@@ -524,12 +524,12 @@ component PhTop inherits Rectangle {
             x: Phone.side + 88px;
             y: 49px;
             width: play.x - self.x - 10px;
-            text: (root.card.kind == "artist" ? "Artist" : root.card.kind == "playlist" ? "Playlist" : "Album") + (root.card.subtitle != "" ? " · " + root.card.subtitle : "");
+            text: (root.card.kind == "artist" ? @tr("Artist") : root.card.kind == "playlist" ? @tr("Playlist") : @tr("Album")) + (root.card.subtitle != "" ? " · " + root.card.subtitle : "");
             font-size: 13.5px;
             color: Theme.text-3;
             overflow: elide;
         }
-        play := GlassButton { x: parent.width - self.width - Phone.side; y: (parent.height - self.height) / 2; width: 44px; height: 44px; icon: Icons.play; has-icon: true; icon-size: 17px; label: "Play " + root.card.title; clicked => { State.haptic(1); State.play-card(root.card); } }
+        play := GlassButton { x: parent.width - self.width - Phone.side; y: (parent.height - self.height) / 2; width: 44px; height: 44px; icon: Icons.play; has-icon: true; icon-size: 17px; label: @tr("Play {}", root.card.title); clicked => { State.haptic(1); State.play-card(root.card); } }
     }
 }
 
@@ -550,14 +550,13 @@ export component HeadShade inherits Rectangle {
 // Nothing came: why, and what still works.
 component PhProblem inherits EmptyState {
     icon: State.error-kind == "offline" ? Icons.cloud-off : Icons.hourglass;
-    title: State.error-kind == "offline" ? "You're offline"
-        : State.music-source == "soundcloud" ? "SoundCloud didn't answer"
-        : State.music-source == "youtube" ? "YouTube Music didn't answer"
-        : State.error-kind == "limited" ? "Spotify is busy right now" : "Couldn't load this";
-    text: State.error-kind == "offline" ? "This loads as soon as the connection is back. What's on this phone keeps playing."
-        : State.error-kind == "limited" ? "Liquify asks again on its own."
+    title: State.error-kind == "offline" ? @tr("You're offline")
+        : State.music-source != "spotify" ? State.source-silent
+        : State.error-kind == "limited" ? @tr("Spotify is busy right now") : @tr("Couldn't load this");
+    text: State.error-kind == "offline" ? @tr("This loads as soon as the connection is back. What's on this phone keeps playing.")
+        : State.error-kind == "limited" ? @tr("Liquify asks again on its own.")
         : State.error;
-    action2: "Music on this phone";
+    action2: @tr("Music on this phone");
     act2 => { State.navigate("downloads"); }
 }
 
@@ -580,8 +579,8 @@ export component PhoneHome inherits Rectangle {
                 spacing: 12px;
                 PhoneHead { title: State.greeting; }
                 Chips {
-                    labels: ["Spotify", "YouTube Music", "SoundCloud"];
-                    values: ["spotify", "youtube", "soundcloud"];
+                    labels: ["Spotify", "YouTube Music", "SoundCloud", @tr("Radio")];
+                    values: ["spotify", "youtube", "soundcloud", "radio"];
                     current: State.music-source;
                     picked(v) => { State.set-music-source(v); }
                 }
@@ -590,11 +589,11 @@ export component PhoneHome inherits Rectangle {
                 padding-left: Phone.side;
                 padding-right: Phone.side;
                 spacing: 8px;
-                Text { text: "Connect Spotify"; font-family: Theme.display-font; font-size: 22px; font-weight: 720; color: Theme.text; }
+                Text { text: @tr("Connect Spotify"); font-family: Theme.display-font; font-size: 22px; font-weight: 720; color: Theme.text; }
                 Text {
-                    text: State.login-stage == "browser" ? "Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done."
-                        : State.login-stage == "window" ? "Sign in on Spotify's page with your email there: Google's sign-in doesn't work inside apps."
-                        : "Your playlists and likes, here. Spotify's page opens in your browser: signed in there already, it takes one tap. Or scan the code Liquify shows on your computer (Settings, Account, Set up your phone).";
+                    text: State.login-stage == "browser" ? @tr("Sign in on Spotify's page in your browser. Liquify carries on by itself when you're done.")
+                        : State.login-stage == "window" ? @tr("Sign in on Spotify's page with your email there: Google's sign-in doesn't work inside apps.")
+                        : @tr("Your playlists and likes, here. Spotify's page opens in your browser: signed in there already, it takes one tap. Or scan the code Liquify shows on your computer (Settings, Account, Set up your phone).");
                     font-size: 14.5px;
                     color: Theme.text-2;
                     wrap: word-wrap;
@@ -656,9 +655,9 @@ component PhSongs inherits VerticalLayout {
     }
     if !root.all && root.rows.length > 5: more := Tap {
         height: 44px;
-        accessible-label: "Every song found";
+        accessible-label: @tr("Every song found");
         clicked => { State.haptic(0); State.search-filter = "songs"; }
-        Text { x: Phone.side; height: parent.height; text: "Show all"; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
+        Text { x: Phone.side; height: parent.height; text: @tr("Show all"); font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
     }
 }
 
@@ -681,21 +680,21 @@ export component PhoneSearch inherits Rectangle {
     property <bool> answered: State.search-top.length + State.search-tracks.length + State.search-artists.length + State.search-albums.length + State.search-playlists.length > 0;
     property <bool> any: root.answered || State.search-local-tracks.length + State.search-library-tracks.length + State.search-local.length
         + State.search-library-albums.length + State.search-library-artists.length + State.search-browsed.length > 0;
-    property <string> of: State.music-source == "soundcloud" ? "SoundCloud" : State.music-source == "youtube" ? "YouTube Music" : "Spotify";
+    property <string> of: State.source-name;
     // Search tapped again: straight to typing.
     property <int> wanted: State.search-wanted;
     changed wanted => { fl.content-y = 0px; field.focus-input(); field.select-all(); }
     // Another search or kind starts at its top.
     property <string> showing: State.search-text + root.f;
     changed showing => { fl.content-y = 0px; }
-    PhoneHead { y: State.safe-top + 8px; title: "Search"; }
+    PhoneHead { y: State.safe-top + 8px; title: @tr("Search"); }
     field := GlassField {
         x: Phone.side;
         y: State.safe-top + 62px;
         width: parent.width - 2 * Phone.side;
         height: 48px;
         icon: Icons.search;
-        placeholder: "Songs, artists, albums";
+        placeholder: @tr("Songs, artists, albums");
         text: State.search-text;
         edited(t) => { State.search-text = t; State.search(t); }
         accepted(t) => { field.let-go(); State.search(t); }
@@ -705,8 +704,8 @@ export component PhoneSearch inherits Rectangle {
         y: State.safe-top + 122px;
         lead: root.asked ? root.of : "";
         lead-picked => { State.source-menu(); }
-        labels: root.asked ? ["All", "Songs", "Artists", "Albums", "Playlists", "On this phone"] : ["Spotify", "YouTube Music", "SoundCloud"];
-        values: root.asked ? ["all", "songs", "artists", "albums", "playlists", "local"] : ["spotify", "youtube", "soundcloud"];
+        labels: root.asked ? [@tr("All"), @tr("Songs"), @tr("Artists"), @tr("Albums"), @tr("Playlists"), @tr("On this phone")] : ["Spotify", "YouTube Music", "SoundCloud", @tr("Radio")];
+        values: root.asked ? ["all", "songs", "artists", "albums", "playlists", "local"] : ["spotify", "youtube", "soundcloud", "radio"];
         current: root.asked ? State.search-filter : State.music-source;
         picked(v) => { if root.asked { State.search-filter = v; } else { State.set-music-source(v); } }
     }
@@ -725,13 +724,13 @@ export component PhoneSearch inherits Rectangle {
             if !root.asked && State.recent-searches.length > 0: VerticalLayout {
                 Rectangle {
                     height: 40px;
-                    ShelfTitle { text: "Recent"; }
+                    ShelfTitle { text: @tr("Recent"); }
                     Tap {
                         x: parent.width - self.width;
                         width: clear.preferred-width + 2 * Phone.side;
-                        accessible-label: "Clear recent searches";
+                        accessible-label: @tr("Clear recent searches");
                         clicked => { State.search-clear-recent(); }
-                        clear := Text { text: "Clear"; font-size: 14px; font-weight: 600; color: Theme.text-2; vertical-alignment: center; }
+                        clear := Text { text: @tr("Clear"); font-size: 14px; font-weight: 600; color: Theme.text-2; vertical-alignment: center; }
                     }
                 }
                 for q in State.recent-searches: again := Tap {
@@ -742,12 +741,12 @@ export component PhoneSearch inherits Rectangle {
                     Rectangle { background: Theme.fill-2; visible: again.pressed; }
                     Icon { x: Phone.side; source: Icons.clock; width: 18px; height: 18px; tint: Theme.text-3; }
                     Text { x: Phone.side + 34px; width: parent.width - self.x - Phone.side - 34px; text: q; font-size: 15.5px; color: Theme.text; vertical-alignment: center; overflow: elide; }
-                    RowIcon { x: parent.width - self.width - Phone.side + 11px; accessible-label: "Forget " + q; icon: Icons.close; size: 13px; clicked => { State.search-forget(q); } }
+                    RowIcon { x: parent.width - self.width - Phone.side + 11px; accessible-label: @tr("Forget {}", q); icon: Icons.close; size: 13px; clicked => { State.search-forget(q); } }
                 }
             }
             if !root.asked && State.recent-searches.length == 0: Text {
                 height: 120px;
-                text: State.music-source == "soundcloud" ? "Type a song or an artist,\nor paste a SoundCloud link." : "Type a song, an artist or an album.\nWhat's yours comes first.";
+                text: State.music-source == "radio" ? @tr("Type a station, a country\nor a kind of music.") : State.music-source == "soundcloud" ? @tr("Type a song or an artist,\nor paste a SoundCloud link.") : @tr("Type a song, an artist or an album.\nWhat's yours comes first.");
                 font-size: 15px;
                 color: Theme.text-3;
                 horizontal-alignment: center;
@@ -756,23 +755,23 @@ export component PhoneSearch inherits Rectangle {
             if root.asked && State.search-busy && !root.any: SkeletonRows { padding-left: 6px; count: 6; }
             if root.asked && !State.search-busy && !root.any && State.search-note == "" && State.error-kind == "": EmptyState {
                 icon: Icons.search;
-                title: "Nothing found for “" + State.search-text + "”";
-                text: "Check the spelling, or try other words.";
+                title: @tr("Nothing found for “{}”", State.search-text);
+                text: @tr("Check the spelling, or try other words.");
             }
             if root.asked && State.search-note != "": VerticalLayout { padding-left: Phone.side; padding-right: Phone.side; Notice { text: State.search-note; } }
             if root.asked && State.search-note == "" && State.error-kind != "": VerticalLayout { padding-left: Phone.side; padding-right: Phone.side; Notice { text: State.error; } }
             if f == "all" && State.search-top.length > 0: PhTop { card: State.search-top[0]; }
-            if root.asked && (f == "all" || f == "songs") && State.search-library-tracks.length > 0: PhSongs { title: "In your library"; rows: State.search-library-tracks; all: f != "all"; }
+            if root.asked && (f == "all" || f == "songs") && State.search-library-tracks.length > 0: PhSongs { title: @tr("In your library"); rows: State.search-library-tracks; all: f != "all"; }
             if root.asked && State.search-busy && root.any && !root.answered && f != "local": SkeletonRows { padding-left: 6px; count: 3; }
-            if root.asked && (f == "all" || f == "songs") && State.search-tracks.length > 0: PhSongs { title: "Songs"; rows: State.search-tracks; all: f != "all"; }
-            if root.asked && (f == "all" || f == "artists") && State.search-library-artists.length > 0: PhFound { title: "Artists you follow"; cards: State.search-library-artists; art: 116px; }
-            if root.asked && (f == "all" || f == "artists") && State.search-artists.length > 0: PhFound { title: "Artists"; cards: State.search-artists; art: 116px; }
-            if root.asked && (f == "all" || f == "albums") && State.search-library-albums.length > 0: PhFound { title: "Your albums"; cards: State.search-library-albums; }
-            if root.asked && (f == "all" || f == "albums") && State.search-albums.length > 0: PhFound { title: "Albums"; cards: State.search-albums; }
-            if root.asked && (f == "all" || f == "playlists") && State.search-playlists.length > 0: PhFound { title: "Playlists"; cards: State.search-playlists; }
-            if root.asked && (f == "all" || f == "local" || f == "songs") && State.search-local-tracks.length > 0: PhSongs { title: "On this phone"; rows: State.search-local-tracks; all: f != "all"; }
-            if root.asked && (f == "all" || f == "local" || f == "albums") && State.search-local.length > 0: PhFound { title: "Albums on this phone"; cards: State.search-local; }
-            if root.asked && (f == "all" || f == "songs") && State.search-browsed.length > 0: PhSongs { title: "Songs you've browsed"; rows: State.search-browsed; all: f != "all"; }
+            if root.asked && (f == "all" || f == "songs") && State.search-tracks.length > 0: PhSongs { title: @tr("Songs"); rows: State.search-tracks; all: f != "all"; }
+            if root.asked && (f == "all" || f == "artists") && State.search-library-artists.length > 0: PhFound { title: @tr("Artists you follow"); cards: State.search-library-artists; art: 116px; }
+            if root.asked && (f == "all" || f == "artists") && State.search-artists.length > 0: PhFound { title: @tr("Artists"); cards: State.search-artists; art: 116px; }
+            if root.asked && (f == "all" || f == "albums") && State.search-library-albums.length > 0: PhFound { title: @tr("Your albums"); cards: State.search-library-albums; }
+            if root.asked && (f == "all" || f == "albums") && State.search-albums.length > 0: PhFound { title: @tr("Albums"); cards: State.search-albums; }
+            if root.asked && (f == "all" || f == "playlists") && State.search-playlists.length > 0: PhFound { title: @tr("Playlists"); cards: State.search-playlists; }
+            if root.asked && (f == "all" || f == "local" || f == "songs") && State.search-local-tracks.length > 0: PhSongs { title: @tr("On this phone"); rows: State.search-local-tracks; all: f != "all"; }
+            if root.asked && (f == "all" || f == "local" || f == "albums") && State.search-local.length > 0: PhFound { title: @tr("Albums on this phone"); cards: State.search-local; }
+            if root.asked && (f == "all" || f == "songs") && State.search-browsed.length > 0: PhSongs { title: @tr("Songs you've browsed"); rows: State.search-browsed; all: f != "all"; }
         }
     }
     HeadShade { y: fl.y; solid: 0px; scrolled: -fl.content-y; }
@@ -787,7 +786,7 @@ component Running inherits Rectangle {
     Text { x: 14px; y: 12px; width: root.line; text: State.dl-text; font-size: 14px; font-weight: 560; color: Theme.text; overflow: elide; }
     Rectangle { x: 14px; y: 38px; width: root.line; height: 4px; border-radius: 2px; background: Theme.fill-3; }
     Rectangle { x: 14px; y: 38px; width: root.line * State.dl-progress; height: 4px; border-radius: 2px; background: Theme.accent; }
-    stop := ActionButton { x: parent.width - self.width - 10px; y: 10px; width: self.min-width; text: "Stop"; clicked => { State.dl-stop(); } }
+    stop := ActionButton { x: parent.width - self.width - 10px; y: 10px; width: self.min-width; text: @tr("Stop"); clicked => { State.dl-stop(); } }
 }
 
 // Play, and beside it Shuffle: the two things a list is opened for.
@@ -799,8 +798,8 @@ component PlayPair inherits HorizontalLayout {
     callback shuffle();
     height: 48px;
     spacing: 10px;
-    GlassButton { horizontal-stretch: 1; preferred-width: 100px; height: 48px; text: "Play"; font-size: 15.5px; icon: Icons.play; has-icon: true; icon-size: 16px; tint: Theme.accent; foreground: Theme.lit-ink; spinning: root.starting == "play"; success: State.d-play-ok; clicked => { State.haptic(1); root.play(); } }
-    if root.can-shuffle: GlassButton { horizontal-stretch: 1; preferred-width: 100px; height: 48px; text: "Shuffle"; font-size: 15.5px; icon: root.mixed ? Icons.shuffle-smart : Icons.shuffle; has-icon: true; icon-size: 17px; spinning: root.starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.haptic(1); root.shuffle(); } }
+    GlassButton { horizontal-stretch: 1; preferred-width: 100px; height: 48px; text: @tr("Play"); font-size: 15.5px; icon: Icons.play; has-icon: true; icon-size: 16px; tint: Theme.accent; foreground: Theme.lit-ink; spinning: root.starting == "play"; success: State.d-play-ok; clicked => { State.haptic(1); root.play(); } }
+    if root.can-shuffle: GlassButton { horizontal-stretch: 1; preferred-width: 100px; height: 48px; text: @tr("Shuffle"); font-size: 15.5px; icon: root.mixed ? Icons.shuffle-smart : Icons.shuffle; has-icon: true; icon-size: 17px; spinning: root.starting == "shuffle"; success: State.d-shuffle-ok; clicked => { State.haptic(1); root.shuffle(); } }
 }
 
 // A long list's own search, and its order.
@@ -817,7 +816,7 @@ component FindLine inherits Rectangle {
         width: parent.width - 2 * Phone.side - (root.mp3 ? 84px : 42px);
         height: 42px;
         icon: Icons.search;
-        placeholder: "Find in this list";
+        placeholder: @tr("Find in this list");
         text <=> State.find;
         edited(t) => { State.find-in-list(t); }
         cleared => { State.find-in-list(""); }
@@ -833,10 +832,10 @@ component FindLine inherits Rectangle {
         y: 4px;
         width: self.preferred-width;
         height: 42px;
-        if root.mp3: RowIcon { accessible-label: "Save every downloaded song as an MP3 file in Music/Liquify"; icon: Icons.import; tint: Theme.text-2; clicked => { State.haptic(0); State.downloads-export(); } }
-        RowIcon { accessible-label: State.sorted ? "Sort (not in list order)" : "Sort"; icon: Icons.sort; tint: State.sorted ? Theme.accent : Theme.text-2; clicked => { State.haptic(0); State.sort-menu(0px, 0px); } }
+        if root.mp3: RowIcon { accessible-label: @tr("Save every downloaded song as an MP3 file in Music/Liquify"); icon: Icons.import; tint: Theme.text-2; clicked => { State.haptic(0); State.downloads-export(); } }
+        RowIcon { accessible-label: State.sorted ? @tr("Sort (not in list order)") : @tr("Sort"); icon: Icons.sort; tint: State.sorted ? Theme.accent : Theme.text-2; clicked => { State.haptic(0); State.sort-menu(0px, 0px); } }
     }
-    if root.none: Text { x: Phone.side; y: 72px; width: parent.width - 2 * Phone.side; text: "No song here matches “" + State.find + "”."; font-size: 14.5px; color: Theme.text-2; overflow: elide; }
+    if root.none: Text { x: Phone.side; y: 72px; width: parent.width - 2 * Phone.side; text: @tr("No song here matches “{}”.", State.find); font-size: 14.5px; color: Theme.text-2; overflow: elide; }
 }
 
 // ================================================================== Library
@@ -845,7 +844,7 @@ component FindLine inherits Rectangle {
 export component PhoneLibrary inherits Rectangle {
     // (YouTube Music's or SoundCloud's.)
     property <bool> other: State.music-source != "spotify";
-    property <bool> signed-in: State.music-source == "youtube" ? State.yt-signed-in : root.other ? State.sc-signed-in : State.logged-in;
+    property <bool> signed-in: State.music-source == "radio" || (State.music-source == "youtube" ? State.yt-signed-in : root.other ? State.sc-signed-in : State.logged-in);
     property <string> tab: State.page == "local" ? "local" : State.page == "downloads" ? "downloads" : State.library-tab;
     // (It keeps its place while another page is over it.)
     property <string> shown;
@@ -867,15 +866,15 @@ export component PhoneLibrary inherits Rectangle {
     property <[Row]> rows: root.shown == "downloads" ? State.dl-songs : State.grid-rows;
     PhoneHead {
         y: State.safe-top + 8px;
-        title: "Library";
-        if root.shown == "playlists" || (root.shown == "local" && State.local-tab == "playlists"): RowIcon { width: 44px; accessible-label: "New playlist"; icon: Icons.plus; size: 22px; tint: Theme.text; clicked => { State.haptic(0); State.new-playlist(); } }
-        if root.shown == "local" && State.local-tab != "playlists": RowIcon { width: 44px; accessible-label: "Look for new music"; icon: Icons.refresh; size: 20px; tint: Theme.text; clicked => { State.haptic(0); State.rescan(); } }
+        title: @tr("Library");
+        if root.shown == "playlists" || (root.shown == "local" && State.local-tab == "playlists"): RowIcon { width: 44px; accessible-label: @tr("New playlist"); icon: Icons.plus; size: 22px; tint: Theme.text; clicked => { State.haptic(0); State.new-playlist(); } }
+        if root.shown == "local" && State.local-tab != "playlists": RowIcon { width: 44px; accessible-label: @tr("Look for new music"); icon: Icons.refresh; size: 20px; tint: Theme.text; clicked => { State.haptic(0); State.rescan(); } }
     }
     Chips {
         y: State.safe-top + 62px;
-        lead: root.own ? (State.music-source == "youtube" ? "YouTube Music" : root.other ? "SoundCloud" : "Spotify") : "";
+        lead: root.own ? State.source-name : "";
         lead-picked => { State.source-menu(); }
-        labels: ["Playlists", "Albums", "Artists", "Downloads", "On this phone"];
+        labels: [@tr("Playlists"), @tr("Albums"), @tr("Artists"), @tr("Downloads"), @tr("On this phone")];
         values: ["playlists", "albums", "artists", "downloads", "local"];
         current: root.shown;
         picked(v) => {
@@ -888,7 +887,7 @@ export component PhoneLibrary inherits Rectangle {
     }
     if root.shown == "local": Chips {
         y: State.safe-top + 108px;
-        labels: ["Albums", "Songs", "Playlists"];
+        labels: [@tr("Albums"), @tr("Songs"), @tr("Playlists")];
         values: ["albums", "tracks", "playlists"];
         current: State.local-tab;
         picked(v) => { State.set-local-tab(v); }
@@ -901,25 +900,25 @@ export component PhoneLibrary inherits Rectangle {
         if root.own && !root.other && !State.logged-in && State.grid-cards.length == 0: EmptyState {
             height: parent.height - State.dock;
             icon: Icons.library;
-            title: "Your Spotify library";
-            text: "Sign in to see your playlists, albums and artists.";
+            title: @tr("Your Spotify library");
+            text: @tr("Sign in to see your playlists, albums and artists.");
             PhoneSignIn { padding-top: 8px; }
         }
         if root.own && !State.loading && State.grid-cards.length == 0 && State.error-kind != "" && root.signed-in: PhProblem { height: parent.height - State.dock; }
-        if root.own && root.signed-in && !State.loading && State.grid-cards.length == 0 && State.error-kind == "" && State.grid-empty != "": EmptyState { height: parent.height - State.dock; icon: Icons.library; title: "Nothing here yet"; text: State.grid-empty; }
+        if root.own && root.signed-in && !State.loading && State.grid-cards.length == 0 && State.error-kind == "" && State.grid-empty != "": EmptyState { height: parent.height - State.dock; icon: Icons.library; title: @tr("Nothing here yet"); text: State.grid-empty; }
         if root.shown == "local" && State.grid-empty != "" && State.grid-cards.length == 0 && State.grid-rows.length == 0: EmptyState {
             height: parent.height - State.dock;
             icon: State.local-tab == "playlists" ? Icons.playlist : Icons.folder;
-            title: State.local-tab == "playlists" ? "No playlists here yet" : "No music files found";
+            title: State.local-tab == "playlists" ? @tr("No playlists here yet") : @tr("No music files found");
             text: State.grid-empty;
-            action: State.local-tab == "playlists" ? "New playlist" : "Look again";
+            action: State.local-tab == "playlists" ? @tr("New playlist") : @tr("Look again");
             act => { if State.local-tab == "playlists" { State.new-playlist(); } else { State.rescan(); } }
         }
         if root.shown == "downloads" && State.dl-empty: EmptyState {
             height: parent.height - State.dock;
             icon: Icons.import;
-            title: "Nothing downloaded yet";
-            text: "Choose Download in a song's menu, or on an album or a playlist, and it plays here without a connection.";
+            title: @tr("Nothing downloaded yet");
+            text: @tr("Choose Download in a song's menu, or on an album or a playlist, and it plays here without a connection.");
         }
         if ((root.own && root.signed-in) || root.shown == "local") && State.loading && State.grid-cards.length == 0 && State.grid-rows.length == 0 && State.find == "": SkeletonRows { padding-left: 6px; count: 8; }
         fl := Flickable {
@@ -950,13 +949,13 @@ export component PhoneLibrary inherits Rectangle {
                 padding-left: Phone.side;
                 padding-right: Phone.side;
                 spacing: 14px;
-                if root.guest: Text { text: root.other ? "Sign in to " + (State.music-source == "youtube" ? "YouTube Music" : "SoundCloud") + " and your playlists, albums and artists are here too. The code from Liquify on your computer brings every account signed in there." : "Sign in to Spotify and your playlists, albums and artists are here too."; font-size: 14.5px; color: Theme.text-2; wrap: word-wrap; }
+                if root.guest: Text { text: root.other ? @tr("Sign in to {} and your playlists, albums and artists are here too. The code from Liquify on your computer brings every account signed in there.", (State.music-source == "youtube" ? "YouTube Music" : "SoundCloud")) : @tr("Sign in to Spotify and your playlists, albums and artists are here too."); font-size: 14.5px; color: Theme.text-2; wrap: word-wrap; }
                 if root.guest && root.other: HorizontalLayout {
                     alignment: start;
                     spacing: 10px;
                     property <string> stage: State.music-source == "youtube" ? State.yt-stage : State.sc-stage;
-                    ActionButton { height: 42px; text: parent.stage == "" ? "Sign in" : "Signing in…"; primary: true; enabled: parent.stage == ""; clicked => { State.account-login(State.music-source); } }
-                    ActionButton { height: 42px; text: "Scan code"; clicked => { State.scan-code(); } }
+                    ActionButton { height: 42px; text: parent.stage == "" ? @tr("Sign in") : @tr("Signing in…"); primary: true; enabled: parent.stage == ""; clicked => { State.account-login(State.music-source); } }
+                    ActionButton { height: 42px; text: @tr("Scan code"); clicked => { State.scan-code(); } }
                 }
                 if root.guest && !root.other: PhoneSignIn { }
             }
@@ -1052,7 +1051,7 @@ export component PhoneDetail inherits Rectangle {
             }
             Text {
                 height: 20px;
-                text: State.d-title == "" ? "" : (State.d-kind == "Local playlist" ? "Playlist on this phone" : State.d-kind == "Local album" ? "Album on this phone" : State.d-kind) + (State.d-subtitle != "" ? " · " + State.d-subtitle : "");
+                text: State.d-title == "" ? "" : (State.d-kind == "Local playlist" ? @tr("Playlist on this phone") : State.d-kind == "Local album" ? @tr("Album on this phone") : Lang.t(State.d-kind)) + (State.d-subtitle != "" ? " · " + State.d-subtitle : "");
                 font-size: 14px;
                 color: Theme.text-2;
                 horizontal-alignment: center;
@@ -1061,7 +1060,7 @@ export component PhoneDetail inherits Rectangle {
             }
             if (State.d-meta != "" || (State.loading && State.d-kind != "Artist")) && !root.empty: Text { height: 20px; text: State.d-meta; font-size: 13px; color: Theme.text-3; horizontal-alignment: center; vertical-alignment: center; overflow: elide; }
             Rectangle { height: 16px; }
-            if root.empty: Text { text: State.d-can-rename ? "No songs yet. Open any song's menu\nand choose “Add to playlist”." : "No songs here."; font-size: 15px; color: Theme.text-2; horizontal-alignment: center; }
+            if root.empty: Text { text: State.d-can-rename ? @tr("No songs yet. Open any song's menu\nand choose “Add to playlist”.") : @tr("No songs here."); font-size: 15px; color: Theme.text-2; horizontal-alignment: center; }
             if !root.empty: HorizontalLayout {
                 padding-left: Phone.side;
                 padding-right: Phone.side;
@@ -1076,12 +1075,12 @@ export component PhoneDetail inherits Rectangle {
             // What Shuffle plays, in words: a tap offers the others.
             if !root.empty && State.d-can-shuffle && State.d-mixes: mix := Tap {
                 height: 44px;
-                accessible-label: "Choose what Shuffle plays";
+                accessible-label: @tr("Choose what Shuffle plays");
                 clicked => { State.haptic(0); State.pick-detail-shuffle(0px, 0px); }
                 HorizontalLayout {
                     alignment: center;
                     spacing: 5px;
-                    Text { text: "Shuffle · " + State.d-mix-label; font-size: 14px; color: mix.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
+                    Text { text: @tr("Shuffle · {}", State.d-mix-label); font-size: 14px; color: mix.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
                     Icon { y: (parent.height - self.height) / 2 + 1px; width: 13px; height: 13px; source: Icons.chevron-down; tint: Theme.text-3; }
                 }
             }
@@ -1089,7 +1088,7 @@ export component PhoneDetail inherits Rectangle {
             if State.d-liked != "": VerticalLayout {
                 padding-bottom: 10px;
                 Chips {
-                    labels: ["All", "Spotify", "YouTube Music", "SoundCloud", "This phone"];
+                    labels: [@tr("All"), "Spotify", "YouTube Music", "SoundCloud", @tr("This phone")];
                     values: ["all", "spotify", "youtube", "soundcloud", "device"];
                     current: State.d-liked;
                     picked(v) => { State.set-liked-tab(v); }
@@ -1112,9 +1111,9 @@ export component PhoneDetail inherits Rectangle {
             y: songs.y + songs.height;
             height: root.five ? 44px : 0px;
             visible: root.five;
-            accessible-label: "Show more";
+            accessible-label: @tr("Show more");
             clicked => { State.haptic(0); State.d-every = true; }
-            Text { x: Phone.side; height: parent.height; text: "Show more"; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
+            Text { x: Phone.side; height: parent.height; text: @tr("Show more"); font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
         }
         reco := Rectangle {
             y: more.y + more.height;
@@ -1124,7 +1123,7 @@ export component PhoneDetail inherits Rectangle {
                 height: 84px;
                 ShelfTitle { x: 0; y: 22px; width: parent.width - 80px; text: State.d-reco-title; }
                 Text { x: Phone.side; y: 50px; width: parent.width - 90px; text: State.d-reco-sub; font-size: 13px; color: Theme.text-3; overflow: elide; }
-                RowIcon { x: parent.width - self.width - Phone.side + 11px; accessible-label: "Other recommendations"; icon: Icons.refresh; tint: State.d-reco-loading ? Theme.text-4 : Theme.text-2; clicked => { State.haptic(0); State.reco-refresh(); } }
+                RowIcon { x: parent.width - self.width - Phone.side + 11px; accessible-label: @tr("Other recommendations"); icon: Icons.refresh; tint: State.d-reco-loading ? Theme.text-4 : Theme.text-2; clicked => { State.haptic(0); State.reco-refresh(); } }
             }
             if root.reco: VerticalLayout {
                 y: 84px;
@@ -1147,16 +1146,16 @@ export component PhoneDetail inherits Rectangle {
         y: 0;
         height: root.bar-h;
         TouchArea { enabled: root.gone > 0.5; clicked => { fl.scroll-to({ x: 0px, y: 0px }, ScrollBehavior.smooth); } }
-        RoundIcon { x: 8px; y: State.safe-top + 6px; label: "Back"; icon: Icons.back; clicked => { State.haptic(0); State.back(); } }
+        RoundIcon { x: 8px; y: State.safe-top + 6px; label: @tr("Back"); icon: Icons.back; clicked => { State.haptic(0); State.back(); } }
         Text { x: 60px; y: State.safe-top; width: tools.x - self.x - 6px; height: 56px; text: State.d-title; font-size: 16.5px; font-weight: 660; color: Theme.text.with-alpha(root.gone); vertical-alignment: center; overflow: elide; }
         tools := HorizontalLayout {
             x: parent.width - self.width - 8px;
             y: State.safe-top + 6px;
             width: self.preferred-width;
             height: 44px;
-            if State.d-can-save: RoundIcon { label: State.d-saved ? "Remove from your library" : "Save to your library"; icon: State.d-saved ? Icons.heart-fill : Icons.heart; tint: State.d-saved ? Theme.accent : Theme.text; clicked => { State.haptic(1); State.detail-save(); } }
-            if State.d-can-download: RoundIcon { label: "Download every song of this list"; icon: Icons.import; clicked => { State.haptic(0); State.detail-download(); } }
-            RoundIcon { label: "More"; icon: Icons.more; clicked => { State.haptic(0); State.detail-menu(); } }
+            if State.d-can-save: RoundIcon { label: State.d-saved ? @tr("Remove from your library") : @tr("Save to your library"); icon: State.d-saved ? Icons.heart-fill : Icons.heart; tint: State.d-saved ? Theme.accent : Theme.text; clicked => { State.haptic(1); State.detail-save(); } }
+            if State.d-can-download: RoundIcon { label: @tr("Download every song of this list"); icon: Icons.import; clicked => { State.haptic(0); State.detail-download(); } }
+            RoundIcon { label: @tr("More"); icon: Icons.more; clicked => { State.haptic(0); State.detail-menu(); } }
         }
     }
 }
@@ -1177,14 +1176,14 @@ export component PhoneWrapped inherits Rectangle {
             if State.w-periods.length > 0: Chips { labels: State.w-period-labels; values: State.w-periods; current: State.w-period; picked(v) => { State.set-wrapped-period(v); } }
             if State.w-empty && !State.loading: EmptyState {
                 icon: Icons.bars;
-                title: "Nothing here yet";
-                text: "Play some music: every song counts here, whether it comes from Spotify, YouTube Music or your own files.";
+                title: @tr("Nothing here yet");
+                text: @tr("Play some music: every song counts here, whether it comes from Spotify, YouTube Music or your own files.");
             }
             if root.any: VerticalLayout {
                 padding-left: Phone.side;
                 padding-right: Phone.side;
                 Text { text: State.w-minutes; font-family: Theme.display-font; font-size: 72px; font-weight: Skin.glass ? 820 : Skin.type.title-weight; letter-spacing: Skin.glass ? -2.5px : 0px; color: Theme.accent; overflow: elide; }
-                Text { text: "minutes of music"; font-size: 20px; font-weight: 700; color: Theme.text; }
+                Text { text: @tr("minutes of music"); font-size: 20px; font-weight: 700; color: Theme.text; }
                 Text { text: State.w-summary; font-size: 14px; color: Theme.text-3; wrap: word-wrap; }
             }
             if root.any && State.w-facts.length > 0: facts := Rectangle {
@@ -1203,7 +1202,7 @@ export component PhoneWrapped inherits Rectangle {
                 }
             }
             if root.any && State.w-songs.length > 0: VerticalLayout {
-                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Your top songs"; } }
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: @tr("Your top songs"); } }
                 for r[i] in State.w-songs: Rectangle {
                     property <bool> shown: root.all-songs || i < 5;
                     height: self.shown ? 64px : 0px;
@@ -1212,24 +1211,24 @@ export component PhoneWrapped inherits Rectangle {
                 }
                 if State.w-songs.length > 5: more := Tap {
                     height: 44px;
-                    accessible-label: root.all-songs ? "Show five" : "Show all";
+                    accessible-label: root.all-songs ? @tr("Show five") : @tr("Show all");
                     clicked => { State.haptic(0); root.all-songs = !root.all-songs; }
-                    Text { x: Phone.side; height: parent.height; text: root.all-songs ? "Show five" : "Show all " + State.w-songs.length; font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
+                    Text { x: Phone.side; height: parent.height; text: root.all-songs ? @tr("Show five") : @tr("Show all {}", State.w-songs.length); font-size: 14px; font-weight: 600; color: more.pressed ? Theme.text : Theme.text-2; vertical-alignment: center; }
                 }
             }
             if root.any && State.w-artists.length > 0: VerticalLayout {
-                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Your top artists"; } }
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: @tr("Your top artists"); } }
                 PhCards { cards: State.w-artists; art: 116px; }
             }
             if root.any && State.w-albums.length > 0: VerticalLayout {
-                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Your top albums"; } }
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: @tr("Your top albums"); } }
                 PhCards { cards: State.w-albums; }
             }
             if root.any && State.w-months.length > 0: VerticalLayout {
-                Rectangle { height: 36px; ShelfTitle { y: 0; text: "Minutes by month"; } }
+                Rectangle { height: 36px; ShelfTitle { y: 0; text: @tr("Minutes by month"); } }
                 HorizontalLayout { padding-left: Phone.side; padding-right: Phone.side; MonthBars { } }
             }
         }
     }
-    PhoneBar { title: "Wrapped"; scrolled: -fl.content-y; back => { State.back(); } }
+    PhoneBar { title: @tr("Wrapped"); scrolled: -fl.content-y; back => { State.back(); } }
 }

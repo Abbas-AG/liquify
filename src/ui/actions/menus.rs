@@ -59,9 +59,9 @@ pub(super) fn wire_menus(s: &State) {
             c.prompt = Some(if local { PromptFor::RenameLocal } else { PromptFor::RenameSpotify });
             if let Some(ui) = c.ui() {
                 let s = ui.global::<State>();
-                s.set_prompt_title(ss("Rename playlist"));
+                s.set_prompt_title(ts("Rename playlist"));
                 s.set_prompt_text(s.get_d_title());
-                s.set_prompt_action(ss("Save"));
+                s.set_prompt_action(ts("Save"));
                 s.set_prompt_open(true);
             }
         })
@@ -164,7 +164,7 @@ pub(crate) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
         } else {
             e.push(menu_entry("open-youtube", "Open in YouTube Music", ic.get_globe(), false));
         }
-    } else {
+    } else if !crate::core::radio::is_radio(&t.uri) {
         if !t.album_id.is_empty() && !on_album {
             e.push(menu_entry("album", "Go to album", ic.get_album(), false));
         }
@@ -240,8 +240,8 @@ pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, accoun
             let mut entries = vec![menu_entry("lpl:new", new, ic.get_plus(), false)];
             // (A phone has the account's in the same list.)
             let mut cards = if account { account_playlists(c) } else { vec![] };
-            entries.extend(cards.iter().map(|p| menu_entry(&format!("pl:{}", p.id), &p.title, ic.get_playlist(), false)));
-            entries.extend(kept.iter().map(|p| menu_entry(&format!("lpl:{}", p.id), &p.title, ic.get_playlist(), false)));
+            entries.extend(cards.iter().map(|p| menu_named(&format!("pl:{}", p.id), &p.title, ic.get_playlist())));
+            entries.extend(kept.iter().map(|p| menu_named(&format!("lpl:{}", p.id), &p.title, ic.get_playlist())));
             let head = song_head(c, &list, idx, &t, TITLE);
             show_menu(c, head, entries, x, y);
             if phone {
@@ -257,7 +257,7 @@ pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, accoun
         return;
     }
     let icon = icons(&ui).get_playlist();
-    let entries: Vec<_> = account_playlists(c).iter().map(|p| menu_entry(&format!("pl:{}", p.id), &p.title, icon.clone(), false)).collect();
+    let entries: Vec<_> = account_playlists(c).iter().map(|p| menu_named(&format!("pl:{}", p.id), &p.title, icon.clone())).collect();
     if entries.is_empty() {
         c.toast("You don't have playlists of your own yet. Create one in Your Library.", true);
         return;
@@ -282,7 +282,7 @@ pub(crate) struct Head {
 
 impl From<&str> for Head {
     fn from(title: &str) -> Self {
-        Head { title: title.into(), ..Default::default() }
+        Head { title: crate::core::lang::t(title), ..Default::default() }
     }
 }
 
@@ -290,7 +290,7 @@ impl From<&str> for Head {
 pub(super) fn song_head(c: &Ctx, list: &str, idx: usize, t: &crate::core::model::Track, title: Option<&str>) -> Head {
     let artist = t.artist_names();
     let (title, sub) = match title {
-        Some(what) => (what.to_string(), if artist.is_empty() { t.title.clone() } else { format!("{} · {artist}", t.title) }),
+        Some(what) => (crate::core::lang::t(what), if artist.is_empty() { t.title.clone() } else { format!("{} · {artist}", t.title) }),
         None => (t.title.clone(), artist),
     };
     // (An album's songs carry its cover, which stands at the head of its page.)
@@ -306,7 +306,7 @@ pub(crate) fn show_menu(c: &mut Ctx, head: Head, entries: Vec<crate::ui::slint_u
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     s.set_menu_title(ss(head.title));
-    s.set_menu_sub(ss(head.sub));
+    s.set_menu_sub(ts(head.sub));
     s.set_menu_has_image(head.image.is_some());
     s.set_menu_image(head.image.unwrap_or_default());
     let size = ui.window().size().to_logical(ui.window().scale_factor());
@@ -356,6 +356,9 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
             ui.global::<State>().invoke_set_device(i);
         }
         return;
+    }
+    if let Some(code) = id.strip_prefix("language:") {
+        return super::settings::set_language(c, code);
     }
     if let Some(i) = id.strip_prefix("bitrate:").and_then(|i| i.parse::<i32>().ok()) {
         if let Some(ui) = c.ui() {
@@ -512,14 +515,14 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
 pub(super) fn ask_playlist_name(c: &mut Ctx, which: PromptFor) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
-    s.set_prompt_title(ss(match which {
+    s.set_prompt_title(ts(match which {
         PromptFor::SpotifyPlaylist => "New Spotify playlist",
         _ if s.get_phone() => "New playlist on this phone",
         _ => "New local playlist",
     }));
     c.prompt = Some(which);
     s.set_prompt_text(ss(""));
-    s.set_prompt_action(ss("Create"));
+    s.set_prompt_action(ts("Create"));
     s.set_prompt_open(true);
 }
 
@@ -533,6 +536,16 @@ pub(super) fn prompt_accept(c: &mut Ctx, name: String) {
         return;
     }
     match which {
+        Some(PromptFor::ListenBrainz) => {
+            let lib = c.svc.library.clone();
+            c.spawn(async move { crate::core::listens::sign_in(lib, &name).await }, |c, r| {
+                match r {
+                    Ok(name) => c.toast(format!("ListenBrainz counts what you play from now on, as {name}"), false),
+                    Err(e) => c.error(e),
+                }
+                super::settings::load_settings_into_ui_ctx(c);
+            });
+        }
         Some(PromptFor::LocalPlaylist(song)) => {
             let lib = c.svc.library.clone();
             let with = song.is_some();

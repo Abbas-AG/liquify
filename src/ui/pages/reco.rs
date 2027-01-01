@@ -20,7 +20,7 @@ pub(crate) fn load_reco(c: &mut Ctx, refresh: bool) {
         return;
     }
     let local = rows.iter().all(|t| t.is_local());
-    if !local && (not_logged_in(c) || c.detail.local_playlist.is_some()) {
+    if !local && (not_logged_in(c) || matches!(c.page, super::super::Page::LocalPlaylist(_))) {
         return;
     }
     c.detail.reco_key = key.clone();
@@ -38,8 +38,8 @@ pub(crate) fn load_reco(c: &mut Ctx, refresh: bool) {
         "local-album" => "From your music, based on this album",
         _ => "From your music, based on this playlist",
     };
-    s.set_d_reco_title(ss("Recommended songs"));
-    s.set_d_reco_sub(ss(sub));
+    s.set_d_reco_title(ts("Recommended songs"));
+    s.set_d_reco_sub(ts(sub));
     s.set_d_reco_add(c.detail.editable && (c.detail.local_playlist.is_some() || !c.detail.playlist_id.is_empty()));
     s.set_d_reco_loading(true);
     let n = RECO_SHOWN * 2;

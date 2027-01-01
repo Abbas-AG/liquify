@@ -2,7 +2,7 @@
 // sheet of keyboard shortcuts.
 
 import { State, Row } from "state.slint";
-import { Theme, Icons, Motion } from "theme.slint";
+import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Part } from "looks.slint";
 import { PlateView } from "skins.slint";
 import { GlassSurface, GlassButton, GlassTabs, Tap, BusyRing } from "glass.slint";
@@ -128,8 +128,8 @@ component TuneGame inherits VerticalLayout {
     alignment: start;
     HorizontalLayout {
         spacing: 12px;
-        Text { text: "Song " + Games.round + " of " + Games.rounds; color: Theme.text-2; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
-        Text { text: Games.score + (Games.score == 1 ? " point" : " points"); color: Theme.text; font-size: 14px; font-weight: 700; vertical-alignment: center; }
+        Text { text: @tr("Song {} of {}", Games.round, Games.rounds); color: Theme.text-2; font-size: 14px; font-weight: 600; horizontal-stretch: 1; vertical-alignment: center; }
+        Text { text: @tr("{n} point" | "{n} points" % Games.score); color: Theme.text; font-size: 14px; font-weight: 700; vertical-alignment: center; }
     }
     ContentCard {
         height: State.width-class == 0 ? 136px : 168px;
@@ -138,7 +138,7 @@ component TuneGame inherits VerticalLayout {
             alignment: center;
             spacing: 12px;
             HorizontalLayout { alignment: center; BusyRing { ink: Theme.text-2; } }
-            Words { text: "Finding a song"; horizontal-alignment: center; }
+            Words { text: @tr("Finding a song"); horizontal-alignment: center; }
         }
         if Games.stage != "getting": VerticalLayout {
             alignment: center;
@@ -147,8 +147,8 @@ component TuneGame inherits VerticalLayout {
             HorizontalLayout {
                 alignment: center;
                 spacing: 10px;
-                if !root.answered: ActionButton { text: Games.sounding ? "Listening" : "Play it again"; icon: Icons.play; has-icon: true; enabled: !Games.sounding; clicked => { Games.tune-play(); } }
-                if !root.answered && Games.hint < 2: ActionButton { text: "Hear more, −1 point"; clicked => { Games.tune-more(); } }
+                if !root.answered: ActionButton { text: Games.sounding ? @tr("Listening") : @tr("Play it again"); icon: Icons.play; has-icon: true; enabled: !Games.sounding; clicked => { Games.tune-play(); } }
+                if !root.answered && Games.hint < 2: ActionButton { text: @tr("Hear more, −1 point"); clicked => { Games.tune-more(); } }
                 if root.answered: Text { text: Games.verdict; color: Theme.text; font-size: 17px; font-weight: 700; }
             }
         }
@@ -178,8 +178,8 @@ component TuneGame inherits VerticalLayout {
     HorizontalLayout {
         alignment: start;
         spacing: 10px;
-        if root.answered: GlassButton { height: 44px; text: Games.round >= Games.rounds ? "See the result" : "Next song"; tint: Theme.accent; foreground: Skin.glass ? Theme.on-accent : Theme.lit-ink; clicked => { Games.tune-next(); } }
-        ActionButton { height: 44px; text: "Stop"; clicked => { Games.leave(); } }
+        if root.answered: GlassButton { height: 44px; text: Games.round >= Games.rounds ? @tr("See the result") : @tr("Next song"); tint: Theme.accent; foreground: Skin.glass ? Theme.on-accent : Theme.lit-ink; clicked => { Games.tune-next(); } }
+        ActionButton { height: 44px; text: @tr("Stop"); clicked => { Games.leave(); } }
     }
     if root.answered: VerticalLayout {
         for r in Games.songs: Rectangle { height: 56px; TrackRow { data: r; } }
@@ -201,7 +201,7 @@ component PuzzleGame inherits VerticalLayout {
             current: Games.side == 3 ? "3" : "4";
             picked(v) => { Games.puzzle-start(v == "3" ? 3 : 4); }
         }
-        Text { text: Games.moves + (Games.moves == 1 ? " move" : " moves"); color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; }
+        Text { text: @tr("{n} move" | "{n} moves" % Games.moves); color: Theme.text; font-size: 14px; font-weight: 650; vertical-alignment: center; }
     }
     HorizontalLayout {
         alignment: start;
@@ -210,55 +210,57 @@ component PuzzleGame inherits VerticalLayout {
             width: root.board-w;
             height: root.board-w;
             // Each square of the cover, wherever it is now: it slides there.
-            for at[t] in Games.tiles: square := Tap {
-                property <int> across: mod(at, Games.side);
-                property <int> down: floor(at / Games.side);
-                property <bool> gap: t == Games.side * Games.side - 1;
-                x: 6px + self.across * board.cell;
-                y: 6px + self.down * board.cell;
-                width: board.cell;
-                height: board.cell;
-                animate x, y { duration: Motion.full ? 170ms : 0ms; easing: ease-out; }
-                active: !Games.solved && !self.gap;
-                accessible-label: "Square " + (t + 1);
-                clicked => { State.haptic(0); Games.puzzle-slide(at); }
-                Image {
-                    // (A video's picture is wide: the square in its middle.)
-                    property <int> of: min(self.source.width, self.source.height);
-                    x: Games.solved ? 0px : 1.5px;
-                    y: self.x;
-                    width: parent.width - 2 * self.x;
-                    height: parent.height - 2 * self.x;
-                    animate x { duration: Motion.fade; }
-                    source: Games.cover;
-                    source-clip-x: (self.source.width - self.of) / 2 + mod(t, Games.side) * self.of / Games.side;
-                    source-clip-y: (self.source.height - self.of) / 2 + floor(t / Games.side) * self.of / Games.side;
-                    source-clip-width: self.of / Games.side;
-                    source-clip-height: self.of / Games.side;
-                    image-fit: fill;
-                    // The last one drops in when the rest are in place.
-                    opacity: square.gap && !Games.solved ? 0 : square.pressed ? 0.82 : 1;
-                    animate opacity { duration: Motion.slow-fade; }
-                }
-                if Games.numbers && !Games.solved && !square.gap: Rectangle {
-                    x: 8px;
-                    y: 8px;
-                    width: 22px;
-                    height: 22px;
-                    border-radius: Skin.glass ? 11px : Skin.corner(Part.ctl, self.width);
-                    background: #000000b3;
-                    Text { text: t + 1; color: white; font-size: 12px; font-weight: 700; }
+            Ltr {
+                for at[t] in Games.tiles: square := Tap {
+                    property <int> across: mod(at, Games.side);
+                    property <int> down: floor(at / Games.side);
+                    property <bool> gap: t == Games.side * Games.side - 1;
+                    x: 6px + self.across * board.cell;
+                    y: 6px + self.down * board.cell;
+                    width: board.cell;
+                    height: board.cell;
+                    animate x, y { duration: Motion.full ? 170ms : 0ms; easing: ease-out; }
+                    active: !Games.solved && !self.gap;
+                    accessible-label: @tr("Square {}", (t + 1));
+                    clicked => { State.haptic(0); Games.puzzle-slide(at); }
+                    Image {
+                        // (A video's picture is wide: the square in its middle.)
+                        property <int> of: min(self.source.width, self.source.height);
+                        x: Games.solved ? 0px : 1.5px;
+                        y: self.x;
+                        width: parent.width - 2 * self.x;
+                        height: parent.height - 2 * self.x;
+                        animate x { duration: Motion.fade; }
+                        source: Games.cover;
+                        source-clip-x: (self.source.width - self.of) / 2 + mod(t, Games.side) * self.of / Games.side;
+                        source-clip-y: (self.source.height - self.of) / 2 + floor(t / Games.side) * self.of / Games.side;
+                        source-clip-width: self.of / Games.side;
+                        source-clip-height: self.of / Games.side;
+                        image-fit: fill;
+                        // The last one drops in when the rest are in place.
+                        opacity: square.gap && !Games.solved ? 0 : square.pressed ? 0.82 : 1;
+                        animate opacity { duration: Motion.slow-fade; }
+                    }
+                    if Games.numbers && !Games.solved && !square.gap: Rectangle {
+                        x: 8px;
+                        y: 8px;
+                        width: 22px;
+                        height: 22px;
+                        border-radius: Skin.glass ? 11px : Skin.corner(Part.ctl, self.width);
+                        background: #000000b3;
+                        Text { text: t + 1; color: white; font-size: 12px; font-weight: 700; }
+                    }
                 }
             }
         }
     }
-    Words { text: Games.solved ? "Done in " + Games.moves + (Games.moves == 1 ? " move." : " moves.") : State.touch ? "Slide the squares until the cover is whole." : "Slide the squares until the cover is whole. The arrow keys work too."; }
+    Words { text: Games.solved ? @tr("Done in {n} move." | "Done in {n} moves." % Games.moves) : State.touch ? @tr("Slide the squares until the cover is whole.") : @tr("Slide the squares until the cover is whole. The arrow keys work too."); }
     HorizontalLayout {
         alignment: start;
         spacing: 10px;
-        GlassButton { height: 44px; text: Games.solved ? "Another one" : "Mix it again"; clicked => { Games.puzzle-start(Games.side); } }
-        if !Games.solved: ActionButton { height: 44px; text: Games.numbers ? "Hide numbers" : "Numbers"; clicked => { Games.numbers = !Games.numbers; } }
-        ActionButton { height: 44px; text: "Stop"; clicked => { Games.leave(); } }
+        GlassButton { height: 44px; text: Games.solved ? @tr("Another one") : @tr("Mix it again"); clicked => { Games.puzzle-start(Games.side); } }
+        if !Games.solved: ActionButton { height: 44px; text: Games.numbers ? @tr("Hide numbers") : @tr("Numbers"); clicked => { Games.numbers = !Games.numbers; } }
+        ActionButton { height: 44px; text: @tr("Stop"); clicked => { Games.leave(); } }
     }
 }
 
@@ -287,7 +289,7 @@ component GameCard inherits ContentCard {
 export component GamesPage inherits Rectangle {
     property <length> side: State.width-class == 0 ? 22px : 34px;
     property <string> stage: Games.stage;
-    property <string> name: Games.stage == "" || Games.stage == "few" ? "Games" : Games.stage == "puzzle" ? "Cover puzzle" : "First Notes";
+    property <string> name: Games.stage == "" || Games.stage == "few" ? @tr("Games") : Games.stage == "puzzle" ? @tr("Cover puzzle") : @tr("First Notes");
     changed stage => { fl.content-y = 0; }
     fl := Flickable {
         content-height: lay.preferred-height;
@@ -306,7 +308,7 @@ export component GamesPage inherits Rectangle {
                     if !State.phone: Title { text: Skin.type.caps ? root.name.to-uppercase() : root.name; }
                     if Games.stage == "" || Games.stage == "few": VerticalLayout {
                         spacing: 14px;
-                        if Games.stage == "few": Words { text: "First Notes needs at least 12 different songs to ask about. Like a few, or add your music folder in Settings, Library."; color: Theme.text; }
+                        if Games.stage == "few": Words { text: @tr("First Notes needs at least 12 different songs to ask about. Like a few, or add your music folder in Settings, Library."); color: Theme.text; }
                         cards := Rectangle {
                             property <bool> two: self.width > 560px;
                             property <length> w: self.two ? (self.width - 14px) / 2 : self.width;
@@ -318,10 +320,10 @@ export component GamesPage inherits Rectangle {
                                 width: cards.w;
                                 height: cards.two ? cards.h : self.preferred-height;
                                 icon: Icons.note;
-                                title: "First Notes";
-                                text: "A song you know starts to play. Name it from its first two seconds, out of four.";
-                                note: Games.best > 0 ? "Best: " + Games.best + " of " + Games.most : "8 songs";
-                                go: "Play";
+                                title: @tr("First Notes");
+                                text: @tr("A song you know starts to play. Name it from its first two seconds, out of four.");
+                                note: Games.best > 0 ? @tr("Best: {} of {}", Games.best, Games.most) : @tr("8 songs");
+                                go: @tr("Play");
                                 clicked => { Games.tune-start(); }
                             }
                             b := GameCard {
@@ -330,10 +332,10 @@ export component GamesPage inherits Rectangle {
                                 width: cards.w;
                                 height: cards.two ? cards.h : self.preferred-height;
                                 icon: Icons.album;
-                                title: "Cover puzzle";
-                                text: "The cover of the song playing, cut into squares and mixed up. Slide it back together.";
+                                title: @tr("Cover puzzle");
+                                text: @tr("The cover of the song playing, cut into squares and mixed up. Slide it back together.");
                                 note: Games.cover-name;
-                                go: "Play";
+                                go: @tr("Play");
                                 clicked => { Games.puzzle-start(3); }
                             }
                         }
@@ -346,14 +348,14 @@ export component GamesPage inherits Rectangle {
                             alignment: start;
                             spacing: 12px;
                             Text { text: Games.score; color: Theme.text; font-family: Theme.display-font; font-size: 84px; font-weight: Skin.glass ? 850 : Skin.type.title-weight; letter-spacing: Skin.glass ? -2px : 0px; }
-                            Text { text: "of " + Games.most + " points"; color: Theme.text-2; font-size: 18px; font-weight: 600; vertical-alignment: bottom; }
+                            Text { text: @tr("of {n} point" | "of {n} points" % Games.most); color: Theme.text-2; font-size: 18px; font-weight: 600; vertical-alignment: bottom; }
                         }
                         Words { text: Games.verdict; color: Theme.text; font-size: 16px; }
                         HorizontalLayout {
                             alignment: start;
                             spacing: 10px;
-                            GlassButton { height: 44px; text: "Play again"; tint: Theme.accent; foreground: Skin.glass ? Theme.on-accent : Theme.lit-ink; clicked => { Games.tune-start(); } }
-                            ActionButton { height: 44px; text: "Done"; clicked => { Games.leave(); } }
+                            GlassButton { height: 44px; text: @tr("Play again"); tint: Theme.accent; foreground: Skin.glass ? Theme.on-accent : Theme.lit-ink; clicked => { Games.tune-start(); } }
+                            ActionButton { height: 44px; text: @tr("Done"); clicked => { Games.leave(); } }
                         }
                         VerticalLayout {
                             for r in Games.songs: Rectangle { height: 56px; TrackRow { data: r; } }
@@ -403,29 +405,29 @@ export component KeysSheet inherits Rectangle {
                 width: parent.width;
                 padding: 24px;
                 spacing: 9px;
-                Text { text: "Keyboard shortcuts"; color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: Skin.glass ? 750 : Skin.type.section-weight; }
+                Text { text: @tr("Keyboard shortcuts"); color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: Skin.glass ? 750 : Skin.type.section-weight; }
                 Rectangle { height: 4px; }
                 for k in [
-                    { does: "Play or pause", keys: ["Space"] },
-                    { does: "Previous, next", keys: ["Ctrl", "←", "→"] },
-                    { does: "Back or forward 10 seconds", keys: ["Shift", "←", "→"] },
-                    { does: "Volume", keys: ["Ctrl", "↑", "↓"] },
-                    { does: "Mute", keys: ["M"] },
-                    { does: "Shuffle, repeat", keys: ["S", "R"] },
-                    { does: "Search", keys: ["Ctrl", "K"] },
-                    { does: "Find in the open list", keys: ["Ctrl", "F"] },
-                    { does: "Queue, lyrics, full player", keys: ["Q", "L", "F"] },
-                    { does: "Like the song playing", keys: ["Ctrl", "L"] },
-                    { does: "Mini player", keys: ["Ctrl", "M"] },
-                    { does: "Settings", keys: ["Ctrl", ","] },
-                    { does: "This sheet", keys: ["?"] },
+                    { does: @tr("Play or pause"), keys: [@tr("Space")] },
+                    { does: @tr("Previous, next"), keys: ["Ctrl", "←", "→"] },
+                    { does: @tr("Back or forward 10 seconds"), keys: [@tr("Shift"), "←", "→"] },
+                    { does: @tr("Volume"), keys: ["Ctrl", "↑", "↓"] },
+                    { does: @tr("Mute"), keys: ["M"] },
+                    { does: @tr("Shuffle, repeat"), keys: ["S", "R"] },
+                    { does: @tr("Search"), keys: ["Ctrl", "K"] },
+                    { does: @tr("Find in the open list"), keys: ["Ctrl", "F"] },
+                    { does: @tr("Queue, lyrics, full player"), keys: ["Q", "L", "F"] },
+                    { does: @tr("Like the song playing"), keys: ["Ctrl", "L"] },
+                    { does: @tr("Mini player"), keys: ["Ctrl", "M"] },
+                    { does: @tr("Settings"), keys: ["Ctrl", ","] },
+                    { does: @tr("This sheet"), keys: ["?"] },
                 ]: HorizontalLayout {
                     spacing: 6px;
                     Text { text: k.does; color: Theme.text; font-size: 14px; vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide; }
                     for key in k.keys: Key { text: key; }
                 }
                 Rectangle { height: 2px; }
-                Text { text: "One or two more aren't on the list."; color: Theme.text-2; font-size: 12.5px; }
+                Text { text: @tr("One or two more aren't on the list."); color: Theme.text-2; font-size: 12.5px; }
             }
         }
     }

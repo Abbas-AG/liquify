@@ -867,7 +867,12 @@ public class SlintAndroidJavaHelper {
 
     private android.media.session.MediaSession mediaSession() {
         if (mSession == null) {
-            mSession = new android.media.session.MediaSession(mActivity, "Liquify");
+            // The app's own (io.github.abbas_ag.liquify.CarService), which the car has too.
+            try {
+                mSession = (android.media.session.MediaSession) carService().getMethod("session", Context.class).invoke(null, mActivity);
+            } catch (ReflectiveOperationException e) {
+                mSession = new android.media.session.MediaSession(mActivity, "Liquify");
+            }
             mSession.setCallback(new android.media.session.MediaSession.Callback() {
                 @Override public void onPlay() { mediaCommand(1, 0); }
                 @Override public void onPause() { mediaCommand(2, 0); }
@@ -875,6 +880,8 @@ public class SlintAndroidJavaHelper {
                 @Override public void onSkipToPrevious() { mediaCommand(5, 0); }
                 @Override public void onStop() { mediaCommand(6, 0); }
                 @Override public void onSeekTo(long position) { mediaCommand(7, position); }
+                @Override public void onPlayFromMediaId(String id, android.os.Bundle extras) { chosen("car", id); }
+                @Override public void onPlayFromSearch(String query, android.os.Bundle extras) { chosen("find", query); }
                 @Override public void onCustomAction(String action, android.os.Bundle extras) {
                     if (LIKE_ACTION.equals(action)) mediaCommand(8, 0);
                 }
@@ -888,6 +895,25 @@ public class SlintAndroidJavaHelper {
         }
         return mSession;
     }
+
+    private Class<?> carService() throws ClassNotFoundException {
+        return mActivity.getClassLoader().loadClass(mActivity.getPackageName() + ".CarService");
+    }
+
+    /** Liquify patch: a song or list chosen in the car, or asked for by voice: kept as a link
+     *  for the app, which is told to take it (command 11). */
+    private void chosen(String what, String value) {
+        try {
+            String link = (String) carService().getMethod("link", String.class, String.class).invoke(null, what, value);
+            mActivity.getClassLoader().loadClass(mActivity.getPackageName() + ".PairActivity").getMethod("offer", String.class).invoke(null, link);
+            mediaCommand(11, 0);
+        } catch (ReflectiveOperationException e) {
+            android.util.Log.w("liquify", "from the car: " + e);
+        }
+    }
+
+    private static final long FROM_CAR = android.media.session.PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
+            | android.media.session.PlaybackState.ACTION_PLAY_FROM_SEARCH;
 
     private android.app.Notification mediaNotification(android.media.session.MediaSession s, String title,
             String artist, boolean playing) {
@@ -1091,7 +1117,7 @@ public class SlintAndroidJavaHelper {
             if (!active) {
                 // (A headset's play button goes on with the song from last time.)
                 s.setPlaybackState(new android.media.session.PlaybackState.Builder()
-                        .setActions(android.media.session.PlaybackState.ACTION_PLAY)
+                        .setActions(android.media.session.PlaybackState.ACTION_PLAY | FROM_CAR)
                         .setState(android.media.session.PlaybackState.STATE_STOPPED, 0, 0f).build());
                 s.setActive(false);
                 if (mForeground) {
@@ -1116,7 +1142,7 @@ public class SlintAndroidJavaHelper {
                 m.putBitmap(android.media.MediaMetadata.METADATA_KEY_ALBUM_ART, mArt);
             }
             s.setMetadata(m.build());
-            long actions = android.media.session.PlaybackState.ACTION_PLAY
+            long actions = FROM_CAR | android.media.session.PlaybackState.ACTION_PLAY
                     | android.media.session.PlaybackState.ACTION_PAUSE
                     | android.media.session.PlaybackState.ACTION_PLAY_PAUSE
                     | android.media.session.PlaybackState.ACTION_STOP;

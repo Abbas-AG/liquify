@@ -81,7 +81,7 @@ pub struct HistoryEntry {
 }
 
 pub struct Library {
-    conn: Connection,
+    pub(super) conn: Connection,
     /// Its file was damaged: this is a new one, with what could be read of the old.
     pub rescued: bool,
     /// Its file can't be written: this is a copy in memory.
@@ -463,6 +463,9 @@ impl Library {
     /// A playlist's songs in order: files as the library has them now, and the songs of
     /// YouTube Music, SoundCloud and Spotify as they were when they came in.
     pub fn playlist(&self, id: i64) -> Result<Vec<Track>> {
+        if id < 0 {
+            return super::smart::songs(self, id);
+        }
         let mut st = self.conn.prepare("SELECT t.*, pt.pos FROM playlist_tracks pt JOIN tracks t ON t.id=pt.track_id WHERE pt.playlist_id=?1")?;
         let files = st.query_map([id], |r| Ok((r.get("pos")?, row_to_track(r)?.to_track())))?;
         let mut st = self.conn.prepare("SELECT json, pos FROM playlist_songs WHERE playlist_id=?1")?;

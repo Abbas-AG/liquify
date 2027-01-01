@@ -36,6 +36,19 @@ pub async fn back_from_mini(width: u32, height: u32) -> Result<()> {
     .await
 }
 
+/// Another size for the mini player: the corner nearest to a corner of its screen stays where
+/// it is, and all of it on the screen.
+pub async fn resize_mini(width: u32, height: u32) -> Result<()> {
+    run(&format!(
+        "const a = workspace.clientArea(KWin.PlacementArea, w); const g = w.frameGeometry; \
+         const x = g.x + g.width / 2 > a.x + a.width / 2 ? g.x + g.width - {width} : g.x; \
+         const y = g.y + g.height / 2 > a.y + a.height / 2 ? g.y + g.height - {height} : g.y; \
+         w.frameGeometry = {{x: Math.round(Math.max(a.x, Math.min(x, a.x + a.width - {width}))), \
+         y: Math.round(Math.max(a.y, Math.min(y, a.y + a.height - {height}))), width: {width}, height: {height}}};"
+    ))
+    .await
+}
+
 async fn run(body: &str) -> Result<()> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR").map(std::path::PathBuf::from).unwrap_or_else(std::env::temp_dir);
     let file = dir.join(format!("{NAME}.js"));

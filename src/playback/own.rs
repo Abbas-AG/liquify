@@ -24,7 +24,7 @@ pub(super) fn inner_retry(t: &Track) -> bool {
 
 /// The file `t` plays from on Liquify's own engine.
 pub(super) fn media_path(t: &Track) -> PathBuf {
-    if t.is_local() { PathBuf::from(&t.path) } else { youtube::id_of(t).map(|id| youtube::audio_path(&id)).unwrap_or_default() }
+    if t.is_local() { PathBuf::from(&t.path) } else if radio::is_radio(&t.uri) { radio::path_of(&t.uri) } else { youtube::id_of(t).map(|id| youtube::audio_path(&id)).unwrap_or_default() }
 }
 
 /// `path` is `t`'s file: a YouTube Music song's by its video, wherever it is (a download made
@@ -38,7 +38,7 @@ impl Player {
     /// songs (their audio is downloaded first, see core/youtube/), and Spotify's when
     /// everything plays from YouTube Music.
     pub(crate) fn own(&self, t: &Track) -> bool {
-        t.is_local() || youtube::is_streamed(&t.uri) || (self.youtube_all() && is_spotify_song(&t.uri))
+        t.is_local() || radio::is_radio(&t.uri) || youtube::is_streamed(&t.uri) || (self.youtube_all() && is_spotify_song(&t.uri))
     }
 
     /// A song Spotify keeps from this country that plays all the same: from YouTube Music,
@@ -81,6 +81,10 @@ impl Player {
         }
         if t.is_local() {
             return self.local.load(PathBuf::from(&t.path), from, true);
+        }
+        if radio::is_radio(&t.uri) {
+            self.inner.lock().cuts = (0, 0);
+            return self.tune(t, turn);
         }
         let path = media_path(t);
         if path.exists() {
@@ -174,6 +178,77 @@ impl Player {
         });
     }
 
+    /// Connects to the station `t` and plays it; what it says is on shows as its artist.
+    fn tune(&self, t: &Track, turn: u64) {
+        self.local.hold();
+        // (The song before gets its time before the station takes its place.)
+        Self::count_heard(&mut self.inner.lock());
+        self.save_heard();
+        self.show_now(t, PENDING_WAKE);
+        let (me, t) = (self.clone(), t.clone());
+        tokio::spawn(async move {
+            let quick = me.inner.lock().last_load.replace(Instant::now()).is_some_and(|a| a.elapsed() < std::time::Duration::from_millis(400));
+            if quick {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+            }
+            if !me.wanted(turn, &t) {
+                return;
+            }
+            let mut names = radio::titles();
+            let path = match radio::tune(&t.uri).await {
+                _ if !me.wanted(turn, &t) => return,
+                Ok(p) => p,
+                // (It was on the air a moment ago: the network may take longer to come back.)
+                Err(e) => {
+                    log::info!("“{}”: {e:#}", t.title);
+                    let again = me.inner.lock().cuts.0 > 0;
+                    return if again { me.station_over(t) } else { me.stop_here(format!("“{}”: {e}", t.title)) };
+                }
+            };
+            if me.passed_by() || !me.inner.lock().np.playing {
+                return; // (Paused meanwhile: Play tunes in anew.)
+            }
+            me.local.load(path.clone(), 0, true);
+            while names.changed().await.is_ok() {
+                let (of, name) = names.borrow_and_update().clone();
+                if !me.wanted(turn, &t) {
+                    return;
+                }
+                if of == path {
+                    me.inner.lock().np.artist = if name.is_empty() { t.artist_names() } else { name };
+                    me.publish();
+                }
+            }
+        });
+    }
+
+    /// The station stopped sending (or the network went): it's tuned in again, a few times.
+    fn station_over(&self, t: Track) {
+        let n = {
+            let mut g = self.inner.lock();
+            // (It played for a while: this is a new hitch.)
+            let fresh = g.cuts.1 != 0 && g.np.position_now() > 60_000;
+            g.cuts = (if fresh { 1 } else { g.cuts.0 + 1 }, 1);
+            g.np.buffering = true;
+            g.cuts.0
+        };
+        self.publish();
+        if n > 6 {
+            self.inner.lock().cuts = (0, 0);
+            return self.stop_here(format!("“{}” doesn't send anything right now", t.title));
+        }
+        log::info!("“{}” went quiet: tuning in again ({n})", t.title);
+        let (me, turn) = (self.clone(), self.turn.load(std::sync::atomic::Ordering::Relaxed));
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(1 << n.min(4))).await;
+            if me.wanted(turn, &t) && me.inner.lock().np.playing {
+                let turn = me.next_turn();
+                me.inner.lock().loading = true;
+                me.tune(&t, turn);
+            }
+        });
+    }
+
     /// Something was asked to play: what was on its way before doesn't start anymore.
     pub(super) fn next_turn(&self) -> u64 {
         self.turn.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
@@ -188,7 +263,8 @@ impl Player {
     /// Tells the engine what follows (for gapless): a YouTube Music song once its audio is
     /// in the cache (it's downloaded now, while this one plays).
     pub(super) fn set_next_own(&self, next: Option<&Track>) {
-        let Some(t) = next else { return self.local.set_next(None) };
+        // (A station is tuned in to when it's its turn.)
+        let Some(t) = next.filter(|t| !radio::is_radio(&t.uri)) else { return self.local.set_next(None) };
         let path = media_path(t);
         if t.is_local() || path.exists() {
             return self.local.set_next(Some(path));
@@ -236,7 +312,7 @@ impl Player {
     /// so the music goes on without a gap and a quick Next has a song to go to. `over`: the
     /// list stands at its end already (`at_end`), and the radio starts as soon as it's there.
     pub(super) fn radio_after(&self, last: Track, over: bool) {
-        if last.is_local() || !config::load_settings().keep_playing {
+        if last.is_local() || radio::is_radio(&last.uri) || !config::load_settings().keep_playing {
             return;
         }
         if over {
@@ -393,7 +469,7 @@ impl Player {
                     });
                     show_own(inner, &t, duration_ms);
                     inner.np.restored = false;
-                    if !inner.resuming {
+                    if !inner.resuming && !radio::is_radio(&t.uri) {
                         inner.cuts = (0, 0);
                     }
                     let next = inner.queue.peek_next().cloned();
@@ -444,6 +520,11 @@ impl Player {
                     }
                 }
                 LocalEvent::Ended => {
+                    if let Some(t) = inner.queue.current().cloned().filter(|t| radio::is_radio(&t.uri)) {
+                        let on = inner.np.playing;
+                        drop(g);
+                        return if on { self.station_over(t) };
+                    }
                     drop(g);
                     return self.own_over();
                 }
@@ -467,6 +548,13 @@ impl Player {
                     return self.notice(Notice::Info(format!("There's no working sound output. “{title}” starts once there is one")));
                 }
                 LocalEvent::Error(msg) => {
+                    // (Another output was chosen: its sound can't be opened twice, only anew.)
+                    if let Some(t) = inner.queue.current().cloned().filter(|t| radio::is_radio(&t.uri)) {
+                        let on = inner.np.playing;
+                        drop(g);
+                        log::info!("“{}”: {msg}", t.title);
+                        return if on { self.station_over(t) };
+                    }
                     // A file that can't be read (not the audio device): a YouTube Music
                     // download is fetched again once, other files are skipped.
                     let file = msg.starts_with("Can't open") || msg.starts_with("Can't decode");
@@ -499,7 +587,8 @@ impl Player {
             let np = self.now();
             let resumed = std::mem::take(&mut self.inner.lock().resuming);
             let source = if soundcloud::is_soundcloud(&np.target) { "soundcloud" } else if youtube::is_youtube(&np.target) { "youtube" } else if np.target.starts_with("spotify:") { "spotify" } else { "local" };
-            if !resumed {
+            // (A station isn't a song: no play of it is counted.)
+            if !resumed && !radio::is_radio(&np.target) {
                 self.record_history(source, &np);
             }
             self.publish();

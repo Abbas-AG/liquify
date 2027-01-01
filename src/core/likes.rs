@@ -7,6 +7,7 @@
 //!
 //! A song's key is [`Track::target`]: its Spotify or YouTube Music URI, or a file's path.
 
+use super::lang;
 use super::model::Track;
 use super::youtube;
 use std::collections::{HashMap, HashSet};
@@ -78,10 +79,14 @@ impl Places {
     }
     /// "Spotify Liked Songs, YouTube Music likes and this device".
     pub fn names(self) -> String {
-        let n: Vec<&str> = self.iter().map(Place::name).collect();
+        self.listed("this device")
+    }
+
+    fn listed(self, device: &str) -> String {
+        let n: Vec<String> = self.iter().map(|p| lang::t(if p == Place::Device { device } else { p.name() })).collect();
         match n.split_last() {
-            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-            Some((last, _)) => last.to_string(),
+            Some((last, rest)) if !rest.is_empty() => lang::with("{} and {}", &[&rest.join(&lang::t(", ")), last]),
+            Some((last, _)) => last.clone(),
             None => String::new(),
         }
     }
@@ -104,7 +109,7 @@ pub fn describe(places: Places, liked: bool, waiting: bool, only: Option<Place>)
                 None if several => "choose which to remove".into(),
                 _ => "remove".into(),
             };
-            format!("In {}. Press to {press}", places.names().replace("this device", "this device's likes"))
+            format!("In {}. Press to {press}", places.listed("this device's likes"))
         }
     }
 }
@@ -113,10 +118,10 @@ pub fn describe(places: Places, liked: bool, waiting: bool, only: Option<Place>)
 pub fn done(added: Places, removed: Places) -> String {
     let mut out = vec![];
     if added.any() {
-        out.push(if added == Places::of(&[Place::Device]) { "Liked on this device".into() } else { format!("Added to {}", added.names()) });
+        out.push(if added == Places::of(&[Place::Device]) { lang::t("Liked on this device") } else { lang::t(&format!("Added to {}", added.names())) });
     }
     if removed.any() {
-        out.push(format!("Removed from {}", removed.names()));
+        out.push(lang::t(&format!("Removed from {}", removed.names())));
     }
     out.join(". ")
 }

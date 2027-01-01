@@ -4,6 +4,7 @@ import { Theme, Icons, Motion } from "../theme.slint";
 import { Looks, Skin, Part, Face } from "../looks.slint";
 import { Preview, PhonePreview } from "../skins.slint";
 import { ToolbarButton, Tap } from "../glass.slint";
+import { Minis, MiniFace } from "../mini-layouts.slint";
 import { ContentCard, Icon, Artwork, SectionTitle, Notice } from "../components.slint";
 
 // ------------------------------------------------------------------ Settings
@@ -224,7 +225,7 @@ export component EqCurve inherits Rectangle {
                 height: 24px;
                 border-radius: 12px;
                 background: Theme.accent;
-                Text { text: (band.v >= 0 ? "+" : "") + round(band.v * 10) / 10 + " dB"; color: Theme.on-accent; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+                Text { text: @tr("{}{} dB", (band.v >= 0 ? "+" : ""), round(band.v * 10) / 10); color: Theme.on-accent; font-size: 11px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
             }
             Text {
                 y: root.height - 18px;
@@ -267,7 +268,7 @@ export component ThemePicker inherits VerticalLayout {
     property <length> w: (self.width + 14px) / self.cols - 14px;
     property <length> pic: self.w * (State.phone ? 1.62 : 0.64);
     property <length> step: self.pic + (State.phone ? 48px : 72px);
-    SectionTitle { text: "Theme"; }
+    SectionTitle { text: @tr("Theme"); }
     Rectangle {
         height: ceil(Looks.all.length / root.cols) * root.step;
         for l[i] in Looks.all: card := Rectangle {
@@ -316,12 +317,73 @@ export component ThemePicker inherits VerticalLayout {
         }
     }
     if !Skin.glass: Notice {
-        text: Skin.now.name + " brings its own shapes, type" + (Skin.icons > 0 ? ", icons" : "")
-            + (Skin.scene == Face.tonal ? " and movement, in the colours of what's playing. " : ", movement and colours. ")
-            + (Skin.now.appearance == 1 ? "It is always dark. " : Skin.now.appearance == 2 ? "It is always light. " : "")
-            + "The settings it decides say so below, and are as you left them in Liquid Glass.";
-        action: "Liquid Glass";
+        text: @tr("{}{}The settings it decides say so below, and are as you left them in Liquid Glass.", (Skin.scene == Face.tonal ? @tr("{} brings its own shapes, type and movement, in the colours of what's playing. ", Skin.now.name)
+                : @tr("{} brings its own shapes, type, movement and colours. ", Skin.now.name)), (Skin.now.appearance == 1 ? @tr("It is always dark. ") : Skin.now.appearance == 2 ? @tr("It is always light. ") : ""));
+        action: @tr("Liquid Glass");
         act => { State.set-theme(0, self.absolute-position.x + self.width - 70px, self.absolute-position.y + self.height / 2); }
+    }
+}
+
+// The mini player's layouts, each drawn by the layout itself, smaller.
+export component MiniPicker inherits VerticalLayout {
+    spacing: 14px;
+    property <int> cols: max(2, floor((self.width + 14px) / 214px));
+    property <length> w: (self.width + 14px) / self.cols - 14px;
+    property <length> pic: 132px;
+    property <length> step: self.pic + 58px;
+    SectionTitle { text: @tr("Mini player"); }
+    Rectangle {
+        height: ceil(Minis.all.length / root.cols) * root.step;
+        for l[i] in Minis.all: card := Rectangle {
+            property <bool> on: Minis.index == i;
+            x: mod(i, root.cols) * (root.w + 14px);
+            y: floor(i / root.cols) * root.step;
+            width: root.w;
+            height: root.step - 14px;
+            Rectangle {
+                width: root.w;
+                height: root.pic;
+                y: 0;
+                clip: true;
+                border-radius: 12px;
+                background: Theme.dark ? #ffffff0a : #0d0e120a;
+                face := Rectangle {
+                    property <float> k: min(0.62, min((root.w - 20px) / l.w, (root.pic - 20px) / l.h));
+                    width: l.w;
+                    height: l.h;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    transform-scale: self.k;
+                    cache-rendering-hint: true;
+                    border-radius: Skin.glass || l.id == "dot" ? l.r : Skin.shape.panel;
+                    background: !Skin.glass ? Theme.base : Theme.dark ? #1b1e28 : #ffffff;
+                    border-width: 1px;
+                    border-color: Theme.separator;
+                    MiniFace { kind: l.id; live: false; hot: l.id == "cover" || l.id == "dot"; border-radius: parent.border-radius; }
+                }
+            }
+            // (Over the picture: its buttons are only drawn.)
+            ta := Tap {
+                accessible-role: radio-button;
+                accessible-label: @tr("Mini player: {}. {}", l.name, l.note);
+                accessible-checked: card.on;
+                clicked => { Minis.pick(i); }
+                Rectangle {
+                    x: -4px;
+                    y: -4px;
+                    width: root.w + 8px;
+                    height: root.pic + 8px;
+                    border-radius: 16px;
+                    border-width: 2px;
+                    border-color: card.on ? Theme.text : Theme.text-3;
+                    opacity: card.on ? 1 : ta.has-hover ? 0.7 : 0;
+                    animate opacity { duration: Motion.fade; }
+                }
+                Text { x: 0; y: root.pic + 9px; width: parent.width - (card.on ? 22px : 0px); text: l.name; color: Theme.text; font-size: 13.5px; font-weight: 600; overflow: elide; }
+                if card.on: Icon { x: parent.width - 18px; y: root.pic + 10px; width: 15px; height: 15px; source: Icons.check; tint: Theme.text; }
+                Text { x: 0; y: root.pic + 27px; width: parent.width; text: l.note; color: Theme.text-3; font-size: 11.5px; overflow: elide; }
+            }
+        }
     }
 }
 

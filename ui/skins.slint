@@ -613,8 +613,8 @@ export component SwitchFace inherits Rectangle {
             x: -48px * (1 - root.pos); width: 122px;
             Rectangle { x: 0; width: 61px; background: @linear-gradient(180deg, #1c4f9f 0%, #4d8fe6 55%, #79b2f5 100%); }
             Rectangle { x: 61px; width: 61px; background: @linear-gradient(180deg, #c9ccd1 0%, #f7f8f9 55%, #ffffff 100%); }
-            Text { x: 0; width: 46px; text: "ON"; color: #ffffff; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
-            Text { x: 76px; width: 46px; text: "OFF"; color: #6d747e; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            Text { x: 0; width: 46px; text: @tr("ON"); color: #ffffff; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+            Text { x: 76px; width: 46px; text: @tr("OFF"); color: #6d747e; font-size: 14px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
             Rectangle {
                 x: 47px; width: 28px;
                 border-radius: 5px;
@@ -639,7 +639,7 @@ export component SwitchFace inherits Rectangle {
         plate: root.tone.ctl; x: 2px; y: 2px; width: 52px; height: 20px; flat: true;
         down: root.on || root.down;
         Rectangle { x: 6px; y: 7px; width: 6px; height: 6px; background: root.on ? #28e828 : #0f3a10; drop-shadow-blur: root.on ? 5px : 0px; drop-shadow-color: #28e828; }
-        Text { x: 17px; width: 32px; text: root.on ? "ON" : "OFF"; font-family: "Liquify Pixels"; font-size: 10px; color: root.on ? #ffffff : #10111c; horizontal-alignment: center; vertical-alignment: center; }
+        Text { x: 17px; width: 32px; text: root.on ? @tr("ON") : @tr("OFF"); font-family: "Liquify Pixels"; font-size: 10px; color: root.on ? #ffffff : #10111c; horizontal-alignment: center; vertical-alignment: center; }
     }
     if root.face == Face.tube: Rectangle {
         background: root.hot ? root.tone.text : #00000000;
@@ -716,7 +716,7 @@ export component SwitchFace inherits Rectangle {
             Rectangle { width: 8px; height: 5px; border-radius: 2.5px; background: #ffd21f; border-width: 1px; border-color: root.tone.text; }
         }
     }
-    if root.face == Face.bare: Text { x: 0; width: 54px; text: root.on ? "On" : "Off"; font-size: 15px; font-weight: root.on ? 600 : 300; color: root.on ? root.tone.text : root.hot ? root.tone.text-2 : root.tone.text-3; horizontal-alignment: right; vertical-alignment: center; }
+    if root.face == Face.bare: Text { x: 0; width: 54px; text: root.on ? @tr("On") : @tr("Off"); font-size: 15px; font-weight: root.on ? 600 : 300; color: root.on ? root.tone.text : root.hot ? root.tone.text-2 : root.tone.text-3; horizontal-alignment: right; vertical-alignment: center; }
 }
 
 // ------------------------------------------------------------------ Tabs
@@ -857,7 +857,7 @@ export component RoundArrow inherits TouchArea {
     in property <length> size: 32px;
     width: root.size; height: root.size;
     accessible-role: button;
-    accessible-label: root.back ? "Back" : "Forward";
+    accessible-label: root.back ? @tr("Back") : @tr("Forward");
     accessible-enabled: root.enabled;
     accessible-action-default => { if root.enabled { root.clicked(); } }
     Rectangle {
@@ -1360,7 +1360,7 @@ component VisualArrow inherits TouchArea {
     width: self.height * 1.3;
     mouse-cursor: pointer;
     accessible-role: button;
-    accessible-label: root.back ? "Previous visualization" : "Next visualization";
+    accessible-label: root.back ? @tr("Previous visualization") : @tr("Next visualization");
     accessible-action-default => { self.clicked(); }
     clicked => { Visual.turn(root.back ? -1 : 1); }
     Path {
@@ -1424,7 +1424,7 @@ export component Preview inherits Rectangle {
     Rectangle {
         x: root.edge + root.side + 2 * root.gap + 5 * root.k; y: root.top + 3 * root.k; width: parent.width - self.x - root.gap - root.edge - 4 * root.k; height: parent.height - self.y - root.foot - root.gap - root.edge;
         clip: true;
-        Text { x: 0; y: 0; text: root.look.type.caps ? "MUSIC" : "Music"; font-family: root.look.type.display; font-size: root.look.type.display == "Liquify Pixels" ? 20px : 10 * root.k; font-weight: root.look.type.title-weight; color: root.t.text; }
+        Text { x: 0; y: 0; text: root.look.type.caps ? @tr("MUSIC") : @tr("Music"); font-family: root.look.type.display; font-size: root.look.type.display == "Liquify Pixels" ? 20px : 10 * root.k; font-weight: root.look.type.title-weight; color: root.t.text; }
         for i in 3: Rectangle {
             x: i * 22 * root.k; y: 14.5 * root.k; width: 19 * root.k; height: self.width; border-radius: root.look.shape.art / 3;
             clip: true;
@@ -1470,7 +1470,7 @@ export component PhonePreview inherits Rectangle {
         if root.glass: Rectangle { background: root.dark ? @linear-gradient(180deg, #1b2f50 0%, #0b121f 70%) : @linear-gradient(180deg, #d3dff2 0%, #f2f4f8 70%); }
         if !root.glass: SceneFace { face: root.look.scene; tone: root.t; }
         if !root.glass: PageFace { x: -28px; y: -28px; width: parent.width + 56px; height: parent.height + 56px; face: root.look.scene; tone: root.t; }
-        Text { x: 16px; y: 28px; text: root.look.type.caps ? "MUSIC" : "Music"; font-family: root.look.type.display; font-size: 30px; font-weight: root.look.type.title-weight; color: root.t.text; }
+        Text { x: 16px; y: 28px; text: root.look.type.caps ? @tr("MUSIC") : @tr("Music"); font-family: root.look.type.display; font-size: 30px; font-weight: root.look.type.title-weight; color: root.t.text; }
         for w[i] in [58px, 74px, 52px]: PlateView {
             plate: i == 0 ? root.t.lit : root.t.ctl;
             flat: true;

@@ -33,6 +33,8 @@ pub mod accessibility;
 pub mod animations;
 pub mod api;
 pub mod builtin_functions;
+#[cfg(feature = "std")]
+pub mod mirror; // LIQUIFY-PATCH
 pub mod callbacks;
 pub mod component_factory;
 pub mod context;

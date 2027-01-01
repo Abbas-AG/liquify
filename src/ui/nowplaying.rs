@@ -4,7 +4,7 @@
 
 use super::covers::{Side, Song};
 use super::slint_ui::State;
-use super::{AppWindow, Ctx, on, ss, with};
+use super::{AppWindow, Ctx, on, ss, ts, with};
 use crate::core::catalog;
 use crate::core::lyrics;
 use crate::core::art::{Palette, Pixels, may_come};
@@ -40,6 +40,12 @@ pub(crate) fn start(ui: &AppWindow, mut np_rx: tokio::sync::watch::Receiver<NowP
     });
 }
 
+/// Lyrics or the queue (`panel`) are open: in the full player, or as the mini player's layout.
+pub(crate) fn shows(ui: &super::AppWindow, panel: &str) -> bool {
+    let s = ui.global::<State>();
+    if s.get_mini_mode() { ui.global::<super::slint_ui::Minis>().get_now().id == panel } else { s.get_np_panel() == panel }
+}
+
 fn on_notice(c: &mut Ctx, n: Notice) {
     match n {
         Notice::Error(e) => c.error(e),
@@ -54,7 +60,7 @@ fn on_notice(c: &mut Ctx, n: Notice) {
         Notice::ShowWindow => super::actions::raise(c),
         Notice::QueueChanged => {
             if let Some(ui) = c.ui()
-                && ui.global::<State>().get_np_panel() == "queue"
+                && shows(&ui, "queue")
             {
                 load_queue(c);
             }
@@ -62,7 +68,7 @@ fn on_notice(c: &mut Ctx, n: Notice) {
         Notice::TrackStarted(np) => {
             notify(c, *np);
             if let Some(ui) = c.ui()
-                && ui.global::<State>().get_np_panel() == "lyrics"
+                && shows(&ui, "lyrics")
             {
                 load_lyrics(c, false);
             }
@@ -101,7 +107,7 @@ fn on_notice(c: &mut Ctx, n: Notice) {
                 "Not connected".into()
             };
             let state = if cfg!(windows) && free { "its songs play from YouTube Music".to_string() } else { state };
-            s.set_engine_state(ss(state));
+            s.set_engine_state(ts(state));
             // Liquify just started with its window in front, and Spotify
             // plays through its web player: that starts now, ahead of the
             // first song (see Engine::prewarm). Once per run: later ones
@@ -200,7 +206,7 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_title(ss(&np.title));
     s.set_np_artist(ss(&artists_once(&np.artist)));
     s.set_np_album(ss(&np.album));
-    s.set_np_quality(ss(&np.quality));
+    s.set_np_quality(ts(&np.quality));
     s.set_np_duration_ms(np.duration_ms.min(i32::MAX as u64) as i32);
     let at = c.intents.position(np.position_now(), playing, now);
     set_position(c, &s, at);
@@ -217,6 +223,8 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
     s.set_np_can_next(np.can_next);
     s.set_np_can_prev(np.can_prev);
     s.set_np_can_seek(np.can_seek);
+    let station = crate::core::radio::is_radio(&np.target);
+    s.set_np_live(station);
     let spotify_track = np.target.starts_with("spotify:track:");
     s.set_np_has_album(!np.album_uri.is_empty());
     // (Without an id, the artist is looked up by name: see actions::open_artist.)
@@ -374,7 +382,7 @@ fn tick() {
         }
         // Follows the bar in view (a resize, Now Playing opened).
         if shown_playing {
-            let lyrics = s.get_lyrics_synced() && s.get_np_expanded() && s.get_np_panel() == "lyrics";
+            let lyrics = s.get_lyrics_synced() && (s.get_np_expanded() || s.get_mini_mode()) && shows(&ui, "lyrics");
             let line = c.lyrics.get((s.get_lyric_index() + 1) as usize).filter(|_| lyrics).map(|l| l.ms.saturating_sub(LINE_AHEAD));
             let delay = next_tick(pos, current_interval(c, &ui), !only_a_line(&s), line);
             POS_TIMER.with(|t| t.start(TimerMode::SingleShot, delay, tick));
@@ -677,14 +685,19 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     if !np.active() {
-        s.set_lyrics_status(ss("Play something to see its lyrics."));
+        s.set_lyrics_status(ts("Play something to see its lyrics."));
+        return;
+    }
+    // shortcut: no lyrics for what a station plays; look up its "Artist - Song" when asked for.
+    if crate::core::radio::is_radio(&np.target) {
+        s.set_lyrics_status(ts("No lyrics for radio stations."));
         return;
     }
     if !force && c.lyrics_for == np.target && (!c.lyrics.is_empty() || !s.get_lyrics_status().is_empty()) {
         return;
     }
     c.lyrics_for = np.target.clone();
-    s.set_lyrics_status(ss("Looking for lyrics…"));
+    s.set_lyrics_status(ts("Looking for lyrics…"));
     s.set_lyrics_translated(false);
     s.set_lyrics(super::lyric_lines(&[], &Default::default()));
     let lib = c.svc.library.clone();
@@ -758,7 +771,7 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
             match r {
                 Ok(l) if l.instrumental => {
                     c.lyrics.clear();
-                    s.set_lyrics_status(ss("Instrumental — no lyrics"));
+                    s.set_lyrics_status(ts("Instrumental — no lyrics"));
                 }
                 Ok(l) if l.synced.is_some() => {
                     c.lyrics = lyrics::parse_lrc(l.synced.as_deref().unwrap_or(""));
@@ -782,18 +795,18 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
                 }
                 Ok(_) => {
                     c.lyrics.clear();
-                    s.set_lyrics_status(ss("No lyrics found for this song."));
+                    s.set_lyrics_status(ts("No lyrics found for this song."));
                 }
                 Err(e) => {
                     log::info!("lyrics: {e:#}");
                     c.lyrics.clear();
                     c.lyrics_for.clear();
-                    s.set_lyrics_status(ss("Can't reach the lyrics service right now. Retrying…"));
+                    s.set_lyrics_status(ts("Can't reach the lyrics service right now. Retrying…"));
                     // Retry while the panel stays open on the same song.
                     let target = c.np.target.clone();
                     slint::Timer::single_shot(Duration::from_secs(15), move || {
                         super::on(move |c| {
-                            let open = c.ui().is_some_and(|ui| ui.global::<State>().get_np_panel() == "lyrics");
+                            let open = c.ui().is_some_and(|ui| shows(&ui, "lyrics"));
                             if open && c.np.target == target && c.lyrics.is_empty() {
                                 load_lyrics(c, false);
                             }
@@ -812,7 +825,7 @@ pub(crate) fn translate_lyrics(c: &mut Ctx, asked: bool) {
     let Some(ui) = c.ui() else { return };
     let s = ui.global::<State>();
     let name = lyrics::LANGUAGES.iter().find(|l| l.0 == to).map(|l| l.1);
-    s.set_lyrics_into(ss(name.unwrap_or_default()));
+    s.set_lyrics_into(ts(name.unwrap_or_default()));
     let Some(name) = name.filter(|_| !c.lyrics.is_empty()) else {
         s.set_lyrics_translated(false);
         return s.set_lyrics(super::lyric_lines(&c.lyrics, &Default::default()));
@@ -899,7 +912,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
             };
             s.set_queue_can_move(!spotify_after && up.len() > 1);
             let youtube = crate::core::youtube::is_streamed(&c.np.target) || c.np.target.starts_with("spotify:");
-            s.set_queue_note(ss(if spotify_after {
+            s.set_queue_note(ts(if spotify_after {
                 "After this one, your list goes on with Spotify"
             } else if up.is_empty() && youtube && !goes_on {
                 "The music stops after this song."
@@ -925,7 +938,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
             // Spotify's own picks can come in between). Known here, so no Web API call.
             let up = c.svc.player.list_upcoming(200);
             s.set_queue_can_move(false);
-            s.set_queue_note(ss(if up.is_empty() { "Spotify picks what plays next." } else if c.np.shuffle { "Next, in Spotify's shuffled order" } else { "Next from the list you started" }));
+            s.set_queue_note(ts(if up.is_empty() { "Spotify picks what plays next." } else if c.np.shuffle { "Next, in Spotify's shuffled order" } else { "Next from the list you started" }));
             let m = c.set_rows("queue", up, None);
             s.set_queue_rows(m);
             c.load_liked_flags("queue", None);
@@ -935,7 +948,7 @@ pub(crate) fn load_queue(c: &mut Ctx) {
         Source::YouTube => {
             let up = c.svc.player.list_upcoming(200);
             s.set_queue_can_move(false);
-            s.set_queue_note(ss(if up.is_empty() { "Playing from YouTube Music" } else { "After this one, your list goes on with Spotify" }));
+            s.set_queue_note(ts(if up.is_empty() { "Playing from YouTube Music" } else { "After this one, your list goes on with Spotify" }));
             let m = c.set_rows("queue", up, None);
             s.set_queue_rows(m);
             c.load_liked_flags("queue", None);

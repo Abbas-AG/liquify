@@ -18,7 +18,8 @@ public final class PairActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Uri data = getIntent() == null ? null : getIntent().getData();
-        if (data != null && "liquify".equals(data.getScheme()) && ("pair".equals(data.getHost()) || "jam".equals(data.getHost()))) pending = data.toString();
+        // (play, car and find are Liquify's own, from its widget and the car.)
+        if (data != null && "liquify".equals(data.getScheme()) && java.util.List.of("pair", "jam", "play", "car", "find").contains(String.valueOf(data.getHost()))) pending = data.toString();
         Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
         if (launch != null) {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
@@ -27,8 +28,8 @@ public final class PairActivity extends Activity {
         finish();
     }
 
-    /** A link from Liquify's own scanner (ScanActivity). */
-    static void offer(String link) {
+    /** A link from Liquify's own scanner (ScanActivity), or a choice made in the car. */
+    public static void offer(String link) {
         pending = link;
     }
 

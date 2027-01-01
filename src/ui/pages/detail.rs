@@ -110,12 +110,12 @@ pub(super) fn youtube_page(c: &mut Ctx, uri: String) {
                 Ok((h, tracks, cards)) => {
                     s.set_d_kind(ss(&h.kind));
                     s.set_d_title(ss(&h.title));
-                    s.set_d_subtitle(ss(&h.subtitle));
-                    s.set_d_meta(ss(&h.meta));
+                    s.set_d_subtitle(ts(&h.subtitle));
+                    s.set_d_meta(ts(&h.meta));
                     s.set_d_can_save(false);
                     if kind == "artist" {
-                        s.set_d_rows_title(ss(if tracks.is_empty() { "" } else { "Popular" }));
-                        s.set_d_cards_title(ss(if cards.is_empty() { "" } else { "Discography" }));
+                        s.set_d_rows_title(ts(if tracks.is_empty() { "" } else { "Popular" }));
+                        s.set_d_cards_title(ts(if cards.is_empty() { "" } else { "Discography" }));
                     }
                     c.detail.uri = h.uri.clone();
                     if h.uri == youtube::LIKED_MUSIC {
@@ -156,8 +156,8 @@ pub(super) fn album(c: &mut Ctx, id: String) {
             Ok((h, tracks)) => {
                 s.set_d_kind(ss(&h.kind));
                 s.set_d_title(ss(&h.title));
-                s.set_d_subtitle(ss(&h.subtitle));
-                s.set_d_meta(ss(&h.meta));
+                s.set_d_subtitle(ts(&h.subtitle));
+                s.set_d_meta(ts(&h.meta));
                 s.set_d_can_save(true);
                 c.detail.uri = h.uri.clone();
                 let m = c.set_rows("detail", tracks, Some(h.uri.clone()));
@@ -231,8 +231,8 @@ pub(super) fn playlist_header(c: &mut Ctx, h: &catalog::Header, id: &str) {
     if let Some(ui) = c.ui() {
         let s = ui.global::<State>();
         s.set_d_title(ss(&h.title));
-        s.set_d_subtitle(ss(&h.subtitle));
-        s.set_d_meta(ss(&h.meta));
+        s.set_d_subtitle(ts(&h.subtitle));
+        s.set_d_meta(ts(&h.meta));
         s.set_d_can_save(!h.own);
         s.set_d_editable(h.own);
         s.set_d_can_rename(h.own);
@@ -365,10 +365,10 @@ pub(super) fn artist(c: &mut Ctx, id: String) {
         match r {
             Ok((h, top, albums)) => {
                 s.set_d_title(ss(&h.title));
-                s.set_d_subtitle(ss(&h.subtitle));
-                s.set_d_meta(ss(&h.meta));
-                s.set_d_rows_title(ss(if top.is_empty() { "" } else { "Popular" }));
-                s.set_d_cards_title(ss("Discography"));
+                s.set_d_subtitle(ts(&h.subtitle));
+                s.set_d_meta(ts(&h.meta));
+                s.set_d_rows_title(ts(if top.is_empty() { "" } else { "Popular" }));
+                s.set_d_cards_title(ts("Discography"));
                 s.set_d_can_save(false);
                 c.detail.uri = h.uri.clone();
                 let m = c.set_rows("detail", top, None);
@@ -403,7 +403,7 @@ pub(super) fn local_album(c: &mut Ctx, key: String) {
             s.set_loading(false);
             let total: u64 = tracks.iter().map(|t| t.duration_ms).sum();
             let year = tracks.iter().find_map(|t| t.year);
-            s.set_d_subtitle(ss(match year {
+            s.set_d_subtitle(ts(match year {
                 Some(y) => format!("{artist} · {y}"),
                 None => artist.clone(),
             }));
@@ -420,8 +420,9 @@ pub(super) fn local_album(c: &mut Ctx, key: String) {
 }
 
 pub(super) fn local_playlist(c: &mut Ctx, id: i64) {
-    clear_detail(c, "Local playlist", "");
-    c.detail.local_playlist = Some(id);
+    let smart = crate::core::smart::LISTS.iter().find(|(n, ..)| *n == id).copied();
+    clear_detail(c, if smart.is_some() { "Smart playlist" } else { "Local playlist" }, "");
+    c.detail.local_playlist = smart.is_none().then_some(id);
     let lib = c.svc.library.clone();
     c.spawn_page(
         async move {
@@ -433,18 +434,20 @@ pub(super) fn local_playlist(c: &mut Ctx, id: i64) {
             .await
             .unwrap_or_default()
         },
-        |c, (name, rows)| {
+        move |c, (name, rows)| {
             let Some(ui) = c.ui() else { return };
             let s = ui.global::<State>();
             s.set_loading(false);
-            s.set_d_title(ss(&name));
-            s.set_d_editable(true);
-            s.set_d_can_rename(true);
-            s.set_d_can_delete(true);
-            s.set_d_can_export(cfg!(not(target_os = "android")));
-            c.detail.editable = true;
+            s.set_d_title(smart.map_or_else(|| ss(&name), |(_, name, _)| ts(name)));
+            // (What keeps itself isn't edited.)
+            let own = smart.is_none();
+            s.set_d_editable(own);
+            s.set_d_can_rename(own);
+            s.set_d_can_delete(own);
+            s.set_d_can_export(own && cfg!(not(target_os = "android")));
+            c.detail.editable = own;
             let total: u64 = rows.iter().map(|t| t.duration_ms).sum();
-            s.set_d_meta(ss(if rows.is_empty() { "No songs yet: add them with their + button".into() } else { format!("{} · {}", crate::core::model::songs(rows.len()), model::fmt_total(total)) }));
+            s.set_d_meta(ts(if rows.is_empty() { if own { "No songs yet: add them with their + button".into() } else { "Nothing here yet: it fills as you listen".into() } } else { format!("{}{} · {}", smart.map_or(String::new(), |(_, _, what)| format!("{what} · ")), crate::core::model::songs(rows.len()), model::fmt_total(total)) }));
             s.set_d_can_shuffle(!rows.is_empty());
             s.set_d_can_download(rows.iter().any(youtube::can_download));
             let art = rows.first().map(|t| t.art.clone()).unwrap_or_default();

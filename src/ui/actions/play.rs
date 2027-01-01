@@ -162,7 +162,7 @@ pub(crate) fn show_detail_mix(c: &Ctx, rows: &[crate::core::model::Track]) {
     let (s, mix) = (ui.global::<State>(), chosen_mix(&mixes));
     s.set_d_mixes(mixes.len() > 1);
     s.set_d_mix_name(ss(mix_name(mix)));
-    s.set_d_mix_label(ss(mix_label(mix)));
+    s.set_d_mix_label(ts(mix_label(mix)));
 }
 
 /// Shuffle's choices, for what plays (`playing`) or the open list. With one there's nothing
@@ -555,7 +555,7 @@ fn open_lyrics_picker(c: &mut Ctx, x: f32, y: f32) {
     let entries = std::iter::once(("", "No translation")).chain(all).map(|(code, name)| menu_choice(&format!("lyrics:{code}"), name, globe.clone(), code == now)).collect();
     c.menu_target = None;
     c.menu_mode = "picker".into();
-    show_menu(c, Head { title: "Translate lyrics".into(), sub: "With Google Translate".into(), ..Default::default() }, entries, x, y);
+    show_menu(c, Head { title: crate::core::lang::t("Translate lyrics"), sub: "With Google Translate".into(), ..Default::default() }, entries, x, y);
 }
 
 pub(crate) fn set_panel(c: &mut Ctx, p: &str) {

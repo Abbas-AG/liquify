@@ -3,7 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.abbas_ag.liquify"
     android:versionCode="32"
-    android:versionName="0.10.1-beta (Frozen)">
+    android:versionName="0.10.1-beta">
 
     <!-- Spotify, artwork, lyrics, update checks -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -25,7 +25,7 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
     <application
-        android:label="Liquify Frozen"
+        android:label="Liquify"
         android:icon="@mipmap/ic_launcher"
         android:hasCode="true"
         android:extractNativeLibs="false"
@@ -84,6 +84,31 @@
             android:name=".PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- The song and its buttons on the home screen -->
+        <receiver
+            android:name=".MusicWidget"
+            android:exported="false"
+            android:label="Liquify">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget" />
+        </receiver>
+        <!-- Android Auto -->
+        <service
+            android:name=".CarService"
+            android:exported="true"
+            android:label="Liquify">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/car" />
+        <!-- Android's file chooser for one file (a backup) -->
+        <activity
+            android:name=".PickActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- Awake while the browser is in front for a sign-in: it answers to Liquify -->
         <service
             android:name=".SignInService"

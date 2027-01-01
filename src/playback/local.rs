@@ -189,7 +189,7 @@ impl<S: Source> Source for Guard<S> {
 fn stream(path: &Path, mut o: Opened, ms: u64) -> (super::dsp::FxSource<Ahead>, u64) {
     let first = crate::core::youtube::begins_at(path);
     let ms = if ms > first && o.dec.try_seek(Duration::from_millis(ms - first)).is_ok() { ms } else { first };
-    let song = Ahead::new(o.dec, crate::core::youtube::is_audio_file(path));
+    let song = Ahead::new(o.dec, crate::core::youtube::is_audio_file(path) || crate::core::radio::is_path(path));
     let silent = song.silent();
     (super::dsp::FxSource::new(song).from(ms, silent), ms)
 }
@@ -204,8 +204,14 @@ struct Opened {
 fn open_file(path: &Path) -> Result<Opened, String> {
     // A YouTube Music song still downloading plays from what's in, as it comes in (it can
     // only jump ahead, and right after it's opened: see `stream`).
+    let mut kind = None;
     let (media, len, seekable): (Box<dyn Media>, u64, bool) = match crate::core::youtube::growing(path) {
         Some((g, len)) => (Box::new(g), len, false),
+        None if crate::core::radio::is_path(path) => {
+            let (station, k) = crate::core::radio::open(path).ok_or("The station isn't on the air anymore")?;
+            kind = Some(k);
+            (Box::new(station), 0, false)
+        }
         None => {
             // (Its download was made or removed meanwhile: the same song's other place.)
             let id = path.file_stem().and_then(|s| s.to_str()).filter(|_| !path.exists() && crate::core::youtube::is_audio_file(path));
@@ -220,7 +226,7 @@ fn open_file(path: &Path) -> Result<Opened, String> {
         let o = guarded(|| opusfile::OpusFile::open(media)).ok_or_else(|| format!("Can't decode {}: the file is damaged", name()))?;
         Box::new(o.map_err(|e| format!("Can't decode {}: {e}", name()))?)
     } else {
-        Box::new(symphonia(path, media, len, seekable)?)
+        Box::new(symphonia(path, media, len, seekable, kind)?)
     };
     Ok(Opened {
         rate: dec.sample_rate().get(),
@@ -231,9 +237,13 @@ fn open_file(path: &Path) -> Result<Opened, String> {
 }
 
 /// Everything but Opus.
-fn symphonia(path: &Path, media: BufReader<Box<dyn Media>>, len: u64, seekable: bool) -> Result<Decoder<BufReader<Box<dyn Media>>>, String> {
-    let mut b = Decoder::builder().with_data(media).with_byte_len(len).with_seekable(seekable).with_gapless(true);
-    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+fn symphonia(path: &Path, media: BufReader<Box<dyn Media>>, len: u64, seekable: bool, kind: Option<&str>) -> Result<Decoder<BufReader<Box<dyn Media>>>, String> {
+    let mut b = Decoder::builder().with_data(media).with_seekable(seekable).with_gapless(true);
+    // (A station has no end.)
+    if kind.is_none() {
+        b = b.with_byte_len(len);
+    }
+    if let Some(ext) = kind.or_else(|| path.extension().and_then(|e| e.to_str())) {
         b = b.with_hint(ext);
     }
     let name = || path.file_name().unwrap_or_default().to_string_lossy();

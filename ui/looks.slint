@@ -161,7 +161,7 @@ export global Looks {
         // The default. Its material, colours and layout are Theme's and glass.slint's own
         // (`Skin.glass`): what's here only paints its picture in the picker.
         {
-            id: "liquid-glass", name: "Liquid Glass", note: "Clear glass that bends the light of your music",
+            id: "liquid-glass", name: @tr("Liquid Glass"), note: @tr("Clear glass that bends the light of your music"),
             appearance: 0, face: Face.glass, slider: Face.glass, switch: Face.glass, tabs: Face.glass, nav: Face.glass, play: Face.glass, row: Face.glass, caption: Face.glass, scene: Face.glass, meter: Face.glass,
             pace: 1, jelly: true, lift: true,
             shape: { frame: 36px, panel: 30px, ctl: -1px, card: 22px, row: 12px, nav: 13px, menu: 18px, art: 16px },
@@ -184,7 +184,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Eleven Panes
         {
-            id: "eleven-panes", name: "Eleven Panes", note: "Mica, acrylic and one small accent line",
+            id: "eleven-panes", name: @tr("Eleven Panes"), note: @tr("Mica, acrylic and one small accent line"),
             appearance: 0, face: Face.panes, slider: Face.panes, switch: Face.panes, tabs: Face.panes, nav: Face.panes, play: Face.panes, row: Face.panes, caption: Face.panes, scene: Face.panes, meter: Face.panes,
             icons: 1, curve: 1, pace: 0.62, bar-kind: 1, on: 1,
             shape: { frame: 8px, panel: 8px, ctl: 4px, card: 8px, row: 4px, nav: 4px, menu: 8px, art: 6px },
@@ -223,7 +223,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Googol
         {
-            id: "googol", name: "Googol", note: "Soft shapes, dressed in the colours of the cover",
+            id: "googol", name: @tr("Googol"), note: @tr("Soft shapes, dressed in the colours of the cover"),
             appearance: 0, face: Face.tonal, slider: Face.tonal, switch: Face.tonal, tabs: Face.tonal, nav: Face.tonal, play: Face.tonal, row: Face.tonal, caption: Face.tonal, scene: Face.tonal, meter: Face.tonal,
             icons: 2, curve: 0, pace: 0.9, jelly: true, bar-kind: 4, on: 1, wave: true,
             shape: { frame: 28px, panel: 28px, ctl: 20px, card: 24px, row: 16px, nav: 28px, menu: 16px, art: 24px },
@@ -250,7 +250,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Slide to Unlock
         {
-            id: "slide-to-unlock", name: "Slide to Unlock", note: "Leather, linen, brushed metal and real gloss",
+            id: "slide-to-unlock", name: @tr("Slide to Unlock"), note: @tr("Leather, linen, brushed metal and real gloss"),
             appearance: 2, face: Face.gloss, slider: Face.gloss, switch: Face.gloss, tabs: Face.gloss, nav: Face.gloss, play: Face.gloss, row: Face.gloss, caption: Face.gloss, scene: Face.gloss, meter: Face.gloss,
             curve: 2, pace: 0.75, bar-kind: 4,
             shape: { frame: 10px, panel: 10px, ctl: 6px, card: 10px, row: 0px, nav: 6px, menu: 10px, art: 4px },
@@ -274,7 +274,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Rolling Hills
         {
-            id: "rolling-hills", name: "Rolling Hills", note: "A blue title bar, a green button and a clear sky",
+            id: "rolling-hills", name: @tr("Rolling Hills"), note: @tr("A blue title bar, a green button and a clear sky"),
             appearance: 0, face: Face.hills, slider: Face.hills, switch: Face.hills, tabs: Face.hills, nav: Face.hills, play: Face.hills, row: Face.hills, caption: Face.hills, scene: Face.hills, meter: Face.hills,
             curve: 3, pace: 0.4, bar-kind: 2, raised: 1, on: 2, wave: true,
             shape: { frame: 8px, panel: 4px, ctl: 3px, card: 4px, row: 0px, nav: 0px, menu: 0px, art: 2px },
@@ -313,7 +313,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Llama
         {
-            id: "llama", name: "Llama", note: "Bevels, an LCD and a spectrum, very much 1998",
+            id: "llama", name: @tr("Llama"), note: @tr("Bevels, an LCD and a spectrum, very much 1998"),
             appearance: 1, face: Face.llama, slider: Face.llama, switch: Face.llama, tabs: Face.llama, nav: Face.llama, play: Face.llama, row: Face.llama, caption: Face.llama, scene: Face.llama, meter: Face.llama,
             icons: 3, curve: 3, pace: 0.2, bar-kind: 2, raised: 2, on: 2, wave: true,
             shape: { frame: 0px, panel: 0px, ctl: 0px, card: 0px, row: 0px, nav: 0px, menu: 0px, art: 0px },
@@ -338,7 +338,7 @@ export global Looks {
         // ------------------------------------------------------------ Phosphor
         // Drawn in greys; the tube (filter 7) gives them its one colour. "Light" is amber.
         {
-            id: "phosphor", name: "Phosphor", note: "A green screen at night. Light is amber",
+            id: "phosphor", name: @tr("Phosphor"), note: @tr("A green screen at night. Light is amber"),
             appearance: 0, face: Face.tube, slider: Face.tube, switch: Face.tube, tabs: Face.tube, nav: Face.tube, play: Face.tube, row: Face.tube, caption: Face.tube, scene: Face.tube, meter: Face.tube,
             icons: 3, filter: 7, curve: 3, pace: 0.12, bar-kind: 2, on: 1, wave: true,
             shape: { frame: 14px, panel: 0px, ctl: 0px, card: 0px, row: 0px, nav: 0px, menu: 0px, art: 0px },
@@ -362,7 +362,7 @@ export global Looks {
         // ------------------------------------------------------------ Inkpaper
         // Greys at multiples of 0x11, which the paper filter (6) leaves without a pattern.
         {
-            id: "inkpaper", name: "Inkpaper", note: "Ink on paper. Nothing moves until you turn the page",
+            id: "inkpaper", name: @tr("Inkpaper"), note: @tr("Ink on paper. Nothing moves until you turn the page"),
             appearance: 0, face: Face.ink, slider: Face.ink, switch: Face.ink, tabs: Face.ink, nav: Face.ink, play: Face.ink, row: Face.ink, caption: Face.ink, scene: Face.ink, meter: Face.ink,
             icons: 1, filter: 6, curve: 3, pace: 0, bar-kind: 3, on: 1,
             shape: { frame: 12px, panel: 0px, ctl: 4px, card: 0px, row: 0px, nav: 0px, menu: 4px, art: 0px },
@@ -385,7 +385,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Walnut
         {
-            id: "walnut", name: "Walnut", note: "An amplifier by the window, needles moving",
+            id: "walnut", name: @tr("Walnut"), note: @tr("An amplifier by the window, needles moving"),
             appearance: 0, face: Face.wood, slider: Face.wood, switch: Face.wood, tabs: Face.wood, nav: Face.wood, play: Face.wood, row: Face.wood, caption: Face.wood, scene: Face.wood, meter: Face.wood,
             curve: 4, pace: 0.9, bar-kind: 3, raised: 2, on: 2, wave: true,
             shape: { frame: 10px, panel: 3px, ctl: 3px, card: 4px, row: 2px, nav: 2px, menu: 4px, art: 3px },
@@ -424,7 +424,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Ulm
         {
-            id: "ulm", name: "Ulm", note: "As little as possible, and one orange dot",
+            id: "ulm", name: @tr("Ulm"), note: @tr("As little as possible, and one orange dot"),
             appearance: 0, face: Face.ulm, slider: Face.ulm, switch: Face.ulm, tabs: Face.ulm, nav: Face.ulm, play: Face.ulm, row: Face.ulm, caption: Face.ulm, scene: Face.ulm, meter: Face.ulm,
             icons: 1, curve: 1, pace: 0.7, bar-kind: 3,
             shape: { frame: 16px, panel: 10px, ctl: -1px, card: 8px, row: 6px, nav: 6px, menu: 8px, art: 2px },
@@ -463,7 +463,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Dot Matrix
         {
-            id: "dot-matrix", name: "Dot Matrix", note: "Black, white, and red where it matters",
+            id: "dot-matrix", name: @tr("Dot Matrix"), note: @tr("Black, white, and red where it matters"),
             appearance: 0, face: Face.dots, slider: Face.dots, switch: Face.dots, tabs: Face.dots, nav: Face.dots, play: Face.dots, row: Face.dots, caption: Face.dots, scene: Face.dots, meter: Face.dots,
             icons: 1, filter: 8, curve: 1, pace: 0.55, bar-kind: 3, on: 1, wave: true,
             shape: { frame: 24px, panel: 20px, ctl: -1px, card: 18px, row: 14px, nav: -1px, menu: 18px, art: 12px },
@@ -486,7 +486,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Baghdad Nights
         {
-            id: "baghdad-nights", name: "Baghdad Nights", note: "Blue tilework and brass, after sunset",
+            id: "baghdad-nights", name: @tr("Baghdad Nights"), note: @tr("Blue tilework and brass, after sunset"),
             appearance: 1, face: Face.tiles, slider: Face.tiles, switch: Face.tiles, tabs: Face.tiles, nav: Face.tiles, play: Face.tiles, row: Face.tiles, caption: Face.tiles, scene: Face.tiles, meter: Face.tiles,
             curve: 2, pace: 1.1, bar-kind: 3,
             shape: { frame: 18px, panel: 12px, ctl: 8px, card: 10px, row: 6px, nav: 6px, menu: 10px, art: 6px },
@@ -510,7 +510,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Lights Out
         {
-            id: "lights-out", name: "Lights Out", note: "Black. Then type",
+            id: "lights-out", name: @tr("Lights Out"), note: @tr("Black. Then type"),
             appearance: 1, face: Face.bare, slider: Face.bare, switch: Face.bare, tabs: Face.bare, nav: Face.bare, play: Face.bare, row: Face.bare, caption: Face.bare, scene: Face.bare, meter: Face.bare,
             icons: 1, curve: 1, pace: 0.8, bar-kind: 3,
             shape: { frame: 20px, panel: 0px, ctl: -1px, card: 0px, row: 0px, nav: 0px, menu: 12px, art: 0px },
@@ -526,7 +526,7 @@ export global Looks {
         },
         // ------------------------------------------------------------ Five Apples
         {
-            id: "apples", name: "Five Apples", note: "Pink gingham, a red bow and thick outlines",
+            id: "apples", name: @tr("Five Apples"), note: @tr("Pink gingham, a red bow and thick outlines"),
             appearance: 2, face: Face.apples, slider: Face.apples, switch: Face.apples, tabs: Face.apples, nav: Face.apples, play: Face.apples, row: Face.apples, caption: Face.apples, scene: Face.apples, meter: Face.apples,
             icons: 2, pace: 1, jelly: true, lift: true, raised: 1, bar-kind: 4,
             shape: { frame: 28px, panel: 24px, ctl: -1px, card: 20px, row: 14px, nav: -1px, menu: 18px, art: 18px },

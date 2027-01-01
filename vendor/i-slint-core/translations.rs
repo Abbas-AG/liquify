@@ -182,6 +182,12 @@ impl<T: FormatArgs + ?Sized> FormatArgs for WithPlural<'_, T> {
     }
 }
 
+/// LIQUIFY-PATCH: looks a text up (the text, the number, the plural) in the app's own
+/// translations; what it gives back still has its `{}`.
+pub static TRANSLATOR: std::sync::OnceLock<
+    fn(&str, i32, &str) -> Option<alloc::string::String>,
+> = std::sync::OnceLock::new();
+
 /// Do the translation and formatting with the thread's context.
 ///
 /// For callers that have no component to get a context from.
@@ -447,6 +453,14 @@ impl crate::SlintContext {
             translated = Some(alloc::borrow::Cow::Owned(translate_gettext(
                 original, contextid, domain, n, plural,
             )));
+        }
+
+        // LIQUIFY-PATCH: the app's own translations.
+        if translated.is_none()
+            && let Some(hook) = TRANSLATOR.get()
+        {
+            self.language_index();
+            translated = hook(original, n, plural).map(alloc::borrow::Cow::Owned);
         }
 
         let translated = translated.unwrap_or_else(|| untranslated(original, n, plural).into());

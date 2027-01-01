@@ -369,6 +369,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
         _cache: &CachedRenderingData,
     ) {
         let (horizontal, vertical) = text.alignment();
+        let horizontal = i_slint_core::mirror::alignment(Some(self_rc), horizontal); // LIQUIFY-PATCH
         let anchor = i_slint_core::item_rendering::text_alignment_anchor(
             size * self.scale_factor,
             horizontal,
@@ -389,7 +390,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
     ) {
         let anchor = i_slint_core::item_rendering::text_alignment_anchor(
             size * self.scale_factor,
-            text_input.horizontal_alignment(),
+            i_slint_core::mirror::alignment(Some(self_rc), text_input.horizontal_alignment()), // LIQUIFY-PATCH
             text_input.vertical_alignment(),
         );
         let restore = Self::pixel_align_origin(&mut self.canvas.borrow_mut(), anchor);
@@ -710,7 +711,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> ItemRenderer for GLItemRenderer
     ) {
         if !i_slint_core::properties::evaluate_no_tracking(|| is_drawn_by_wrapping_opacity(self_rc))
         {
-            self.blur_backdrop(backdrop_blur, size);
+            self.blur_backdrop(backdrop_blur, size, i_slint_core::mirror::flips(self_rc));
         }
     }
 
@@ -1397,7 +1398,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
             self.translate(geometry.origin.to_vector());
             let item = item_rc.borrow();
             if let Some(blur) = items::ItemRef::downcast_pin::<items::BackdropBlur>(item) {
-                self.blur_backdrop(blur, geometry.size);
+                self.blur_backdrop(blur, geometry.size, i_slint_core::mirror::flips(&item_rc));
                 return;
             }
             if !passes_to_wrapped_backdrop_blur(item) {
@@ -1421,6 +1422,8 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
         &mut self,
         backdrop_blur: Pin<&i_slint_core::items::BackdropBlur>,
         size: LogicalSize,
+        // Right to left: the places in it count from its right edge.
+        flip: bool,
     ) {
         // LIQUIFY-PATCH: Liquid Glass (vendor/femtovg/src/glass.rs).
         let material = match backdrop_blur.glass_material() {
@@ -1438,6 +1441,7 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
             let scale = self.scale_factor.get();
             let physical = size * self.scale_factor;
             let tint = backdrop_blur.glass_tint();
+            let left = |x: f32, width: f32| if flip { physical.width - x * scale - width * scale } else { x * scale };
             let glass = femtovg::Glass {
                 material,
                 dark: backdrop_blur.glass_dark(),
@@ -1452,19 +1456,19 @@ impl<'a, R: femtovg::Renderer + TextureImporter> GLItemRenderer<'a, R> {
                 blur: backdrop_blur.blur().get().max(0.0) * scale,
                 glow: backdrop_blur.glass_glow().clamp(0.0, 1.0),
                 glow_at: [
-                    backdrop_blur.glass_glow_x().get() * scale,
+                    left(backdrop_blur.glass_glow_x().get(), 0.0),
                     backdrop_blur.glass_glow_y().get() * scale,
                 ],
                 union: [
                     [
-                        backdrop_blur.glass_join_a_x().get() * scale,
+                        left(backdrop_blur.glass_join_a_x().get(), backdrop_blur.glass_join_a_width().get()),
                         backdrop_blur.glass_join_a_y().get() * scale,
                         backdrop_blur.glass_join_a_width().get().max(0.0) * scale,
                         backdrop_blur.glass_join_a_height().get().max(0.0) * scale,
                         backdrop_blur.glass_join_a_radius().get().max(0.0) * scale,
                     ],
                     [
-                        backdrop_blur.glass_join_b_x().get() * scale,
+                        left(backdrop_blur.glass_join_b_x().get(), backdrop_blur.glass_join_b_width().get()),
                         backdrop_blur.glass_join_b_y().get() * scale,
                         backdrop_blur.glass_join_b_width().get().max(0.0) * scale,
                         backdrop_blur.glass_join_b_height().get().max(0.0) * scale,

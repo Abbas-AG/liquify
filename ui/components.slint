@@ -59,7 +59,7 @@ export component PhoneBar inherits Rectangle {
     height: 54px;
     property <float> k: clamp(root.scrolled / 20px, 0, 1);
     background: (Skin.glass ? Ground.top : Theme.paper).with-alpha(root.k);
-    RoundIcon { x: 8px; y: 5px; label: "Back"; icon: Icons.back; clicked => { State.haptic(0); root.back(); } }
+    RoundIcon { x: 8px; y: 5px; label: @tr("Back"); icon: Icons.back; clicked => { State.haptic(0); root.back(); } }
     Text {
         x: 60px;
         width: parent.width - 80px;
@@ -322,7 +322,7 @@ export component PlayButton inherits GlassButton {
     // turning ring of dots in place of the glyph.
     in property <bool> busy;
     in property <length> size: 52px;
-    label: root.playing ? "Pause" : "Play";
+    label: root.playing ? @tr("Pause") : @tr("Play");
     width: size;
     height: size;
     material: 1;
@@ -727,7 +727,7 @@ export component TrackRow inherits Rectangle {
                     ink: root.ink-on;
                 }
                 ToolbarButton {
-                    label: "Play " + root.data.title;
+                    label: @tr("Play {}", root.data.title);
                     size: 30px;
                     icon-size: 13px;
                     icon: root.data.active && State.np-playing ? Icons.pause : Icons.play;
@@ -790,7 +790,7 @@ export component TrackRow inherits Rectangle {
                         horizontal-stretch: 1;
                         height: artist-t.preferred-height;
                         active: !State.touch && root.data.subtitle != "";
-                        accessible-label: "Go to " + root.data.subtitle;
+                        accessible-label: @tr("Go to {}", root.data.subtitle);
                         clicked => { State.open-row-artist(root.data.list, root.data.index); }
                         artist-t := Text {
                             width: parent.width;
@@ -818,7 +818,7 @@ export component TrackRow inherits Rectangle {
             // Add to a playlist: the song's playlist picker, right under the button. (Rows
             // that already offer "Add" to the list on screen don't need a second one.)
             if !root.add-button && root.show-album: ToolbarButton {
-                label: "Add " + root.data.title + (State.in-jam ? " to the Jam" : " to a playlist");
+                label: State.in-jam ? @tr("Add {} to the Jam", root.data.title) : @tr("Add {} to a playlist", root.data.title);
                 y: (parent.height - self.height) / 2;
                 size: Motion.touch ? 40px : 32px;
                 icon-size: Motion.touch ? 18px : 16px;
@@ -847,8 +847,8 @@ export component TrackRow inherits Rectangle {
             }
             if root.add-button: ToolbarButton {
                 y: (parent.height - self.height) / 2;
-                label: "Add " + root.data.title + " to this list";
-                text: "Add";
+                label: @tr("Add {} to this list", root.data.title);
+                text: @tr("Add");
                 icon: Icons.plus;
                 size: 32px;
                 icon-size: 14px;
@@ -872,7 +872,7 @@ export component TrackRow inherits Rectangle {
                 size: 32px;
                 icon-size: 16px;
                 icon: Icons.more;
-                label: "More for " + root.data.title;
+                label: @tr("More for {}", root.data.title);
                 tint: root.ink-2;
                 opacity: root.hot ? 1 : 0;
                 animate opacity { duration: Motion.fade; }
@@ -1063,7 +1063,7 @@ export component StatusPill inherits GlassSurface {
         }
         Text {
             // (A narrow window has no room for more beside its buttons.)
-            text: State.width-class < 2 && State.net-kind == "offline" ? "Offline" : State.net-text + (State.net-countdown > 0 ? " · retrying in " + State.net-countdown + " s" : "");
+            text: State.width-class < 2 && State.net-kind == "offline" ? @tr("Offline") : State.net-text + (State.net-countdown > 0 ? @tr(" · retrying in {} s", State.net-countdown) : "");
             color: Theme.text-2;
             font-size: 12.5px;
             vertical-alignment: center;

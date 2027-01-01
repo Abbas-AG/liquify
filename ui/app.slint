@@ -1,5 +1,5 @@
 // The window: the desktop's shell (sidebar, page, player bar), the menu, and what lies over them.
-import { State } from "state.slint";
+import { State, Lang } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { ScrollBarLook } from "std-widgets.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
@@ -17,7 +17,8 @@ import { Sidebar } from "sidebar.slint";
 import { PlayerBar } from "player-bar.slint";
 import { NowPlaying } from "now-playing.slint";
 import { WindowControls, MiniPlayer } from "mini-player.slint";
-export { State, Theme, Icons, Looks, Skin, Face, Visual, Hearts, Games, Jam, JamPerson }
+import { Minis } from "mini-layouts.slint";
+export { State, Lang, Theme, Icons, Looks, Skin, Face, Visual, Hearts, Games, Jam, JamPerson, Minis }
 
 // ------------------------------------------------------------------ Context menu
 // Regular glass that grows out of where it was asked for. There is no
@@ -236,7 +237,7 @@ component DesktopShell inherits Rectangle {
             spacing: 8px;
             Icon { y: (parent.height - self.height) / 2; source: Icons.import; width: 15px; height: 15px; tint: Theme.accent; }
             Text { text: State.dl-text; color: Theme.text-2; font-size: 12.5px; vertical-alignment: center; overflow: elide; }
-            ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; label: "Stop"; size: 28px; icon-size: 11px; clicked => { State.dl-stop(); } }
+            ToolbarButton { y: (parent.height - self.height) / 2; icon: Icons.close; label: @tr("Stop"); size: 28px; icon-size: 11px; clicked => { State.dl-stop(); } }
         }
         Rectangle {
             x: 16px;
@@ -300,12 +301,12 @@ component DesktopShell inherits Rectangle {
 
 // ------------------------------------------------------------------ Window
 export component AppWindow inherits Window {
-    title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Liquify Frozen";
+    title: State.np-active && State.np-playing ? State.np-title + " · " + State.np-artist : "Liquify";
     icon: @image-url("../assets/128x128.png");
     preferred-width: 1280px;
     preferred-height: 820px;
-    min-width: State.mini-size ? 340px : 420px;
-    min-height: State.mini-size ? 130px : 520px;
+    min-width: State.mini-size ? State.mini-w : 420px;
+    min-height: State.mini-size ? State.mini-h : 520px;
     // A computer: Liquify's own title bar (WindowButtons, the drag strip), the edges still
     // resize it. The mini player is only its glass, always in front.
     no-frame: !State.touch;
@@ -528,7 +529,7 @@ export component AppWindow inherits Window {
                     pair-col := VerticalLayout {
                         padding: 24px;
                         spacing: 14px;
-                        Text { text: "Set up Liquify on your phone"; color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; }
+                        Text { text: @tr("Set up Liquify on your phone"); color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; }
                         HorizontalLayout {
                             alignment: center;
                             Rectangle {
@@ -551,13 +552,13 @@ export component AppWindow inherits Window {
                             wrap: word-wrap;
                             color: Theme.text-2;
                             font-size: 14px;
-                            text: State.pair-stage == "making" ? "Getting your sign-ins ready…"
+                            text: State.pair-stage == "making" ? @tr("Getting your sign-ins ready…")
                                 : State.pair-stage == "error" ? State.pair-error
-                                : "On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code signs in to your accounts: anyone who scans it signs in as you, so only your phone. It hides itself in " + State.pair-seconds + " s.";
+                                : @tr("On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code signs in to your accounts: anyone who scans it signs in as you, so only your phone. It hides itself in {} s.", State.pair-seconds);
                         }
                         HorizontalLayout {
                             alignment: end;
-                            ActionButton { text: "Done"; primary: true; height: 40px; clicked => { State.pair-close(); } }
+                            ActionButton { text: @tr("Done"); primary: true; height: 40px; clicked => { State.pair-close(); } }
                         }
                     }
                 }
@@ -588,14 +589,14 @@ export component AppWindow inherits Window {
                         f := GlassField {
                             icon: Icons.playlist;
                             text <=> State.prompt-text;
-                            placeholder: "Name";
+                            placeholder: @tr("Name");
                             init => { self.focus-input(); self.to-end(); }
                             accepted(t) => { State.prompt-accept(t); }
                         }
                         HorizontalLayout {
                             spacing: 10px;
                             alignment: end;
-                            ActionButton { text: "Cancel"; height: 40px; clicked => { State.prompt-cancel(); } }
+                            ActionButton { text: @tr("Cancel"); height: 40px; clicked => { State.prompt-cancel(); } }
                             ActionButton { text: State.prompt-action; primary: true; height: 40px; clicked => { State.prompt-accept(State.prompt-text); } }
                         }
                     }

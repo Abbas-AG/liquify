@@ -23,7 +23,7 @@
 // inside it moves.
 
 import { State } from "state.slint";
-import { Theme, Motion, Icons } from "theme.slint";
+import { Theme, Motion, Icons, Ltr } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { PlateView, SliderFace, SwitchFace, TabsFace } from "skins.slint";
 
@@ -904,110 +904,115 @@ export component GlassSlider inherits Rectangle {
     property <length> fill-end: root.at(root.shown);
     animate fill-end { duration: ((ta.pressed && !Motion.touch) || root.glide) && Motion.full ? 240ms : 0ms; easing: spring(0.42); }
     property <length> track-left: min(0px, root.over);
-    if !Skin.glass: SliderFace {
-        face: Skin.slider; tone: Skin.tone; end: root.at(root.shown); at: root.at(root.shown); value: root.shown;
-        thumb: root.show-thumb; hot: ta.has-hover; down: ta.pressed; seek: root.song;
-    }
-    if Skin.glass: Rectangle {
-        x: root.track-left;
-        width: root.width + abs(root.over);
-        y: (parent.height - root.th) / 2;
-        height: root.th;
-        border-radius: root.th / 2;
-        background: Theme.dark ? #80808059 : #8080804d;
-        clip: true;
-        Rectangle {
-            x: 0px;
-            width: max(0px, root.fill-end + root.over - root.track-left);
+    // (A song's time runs from the left in every language; less and more go with the writing.)
+    in property <bool> time: root.progress-slot > 0;
+    Ltr {
+        on: root.time;
+        if !Skin.glass: SliderFace {
+            face: Skin.slider; tone: Skin.tone; end: root.at(root.shown); at: root.at(root.shown); value: root.shown;
+            thumb: root.show-thumb; hot: ta.has-hover; down: ta.pressed; seek: root.song;
+        }
+        if Skin.glass: Rectangle {
+            x: root.track-left;
+            width: root.width + abs(root.over);
+            y: (parent.height - root.th) / 2;
+            height: root.th;
             border-radius: root.th / 2;
-            background: root.fill;
+            background: Theme.dark ? #80808059 : #8080804d;
+            clip: true;
+            Rectangle {
+                x: 0px;
+                width: max(0px, root.fill-end + root.over - root.track-left);
+                border-radius: root.th / 2;
+                background: root.fill;
+            }
         }
-    }
-    if Skin.glass: Rectangle {
-        property <length> gx: 3px * root.lift;
-        property <length> gy: 2.5px * root.lift;
-        width: (20px + 2 * gx) * (1 + 0.42 * root.stretch);
-        height: (16px + 2 * gy) * (1 - 0.16 * root.stretch);
-        x: root.at(root.shown) + root.over - self.width / 2;
-        y: (parent.height - self.height) / 2;
-        opacity: root.show-thumb ? 1 : 0;
-        animate opacity { duration: Motion.fade; }
-        visible: self.opacity > 0;
-        // the face: white with a soft shadow, fading out as the lens lifts
-        Rectangle {
-            border-radius: self.height / 2;
-            background: white;
-            drop-shadow-blur: 8px;
-            drop-shadow-offset-y: 2px;
-            drop-shadow-color: #0000002e;
-            opacity: 1 - root.lift;
-            visible: self.opacity > 0.001;
+        if Skin.glass: Rectangle {
+            property <length> gx: 3px * root.lift;
+            property <length> gy: 2.5px * root.lift;
+            width: (20px + 2 * gx) * (1 + 0.42 * root.stretch);
+            height: (16px + 2 * gy) * (1 - 0.16 * root.stretch);
+            x: root.at(root.shown) + root.over - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            opacity: root.show-thumb ? 1 : 0;
+            animate opacity { duration: Motion.fade; }
+            visible: self.opacity > 0;
+            // the face: white with a soft shadow, fading out as the lens lifts
+            Rectangle {
+                border-radius: self.height / 2;
+                background: white;
+                drop-shadow-blur: 8px;
+                drop-shadow-offset-y: 2px;
+                drop-shadow-color: #0000002e;
+                opacity: 1 - root.lift;
+                visible: self.opacity > 0.001;
+            }
+            GlassMaterial {
+                material: 1;
+                radius: self.height / 2;
+                refraction: 5px;
+                specular: true;
+                opacity: root.lift;
+            }
         }
-        GlassMaterial {
-            material: 1;
-            radius: self.height / 2;
-            refraction: 5px;
-            specular: true;
-            opacity: root.lift;
+        if root.bubble-text != "": GlassSurface {
+            property <bool> show: ta.pressed;
+            width: 60px;
+            height: 30px;
+            // At the finger (drag-pos), not the value: hidden, it would follow
+            // the playing position, and its glass light (which depends on where
+            // it is) would restart an animation and cost a frame on every tick.
+            x: clamp(root.at(root.drag-pos) - self.width / 2, -10px, parent.width - self.width + 10px);
+            y: show ? -38px : -26px;
+            animate y { duration: show ? Motion.press : Motion.release; easing: spring(0.3); }
+            fade: show ? 1 : 0;
+            animate fade { duration: Motion.fade; }
+            material: 2;
+            part: Part.note;
+            radius: 15px;
+            elevated: true;
+            Text { text: root.bubble-text; color: Theme.note-ink; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
         }
-    }
-    if root.bubble-text != "": GlassSurface {
-        property <bool> show: ta.pressed;
-        width: 60px;
-        height: 30px;
-        // At the finger (drag-pos), not the value: hidden, it would follow
-        // the playing position, and its glass light (which depends on where
-        // it is) would restart an animation and cost a frame on every tick.
-        x: clamp(root.at(root.drag-pos) - self.width / 2, -10px, parent.width - self.width + 10px);
-        y: show ? -38px : -26px;
-        animate y { duration: show ? Motion.press : Motion.release; easing: spring(0.3); }
-        fade: show ? 1 : 0;
-        animate fade { duration: Motion.fade; }
-        material: 2;
-        part: Part.note;
-        radius: 15px;
-        elevated: true;
-        Text { text: root.bubble-text; color: Theme.note-ink; font-size: 12px; font-weight: 650; horizontal-alignment: center; vertical-alignment: center; }
-    }
-    ta := Tap {
-        active: root.interactive;
-        accessible-role: slider;
-        accessible-label: root.label;
-        accessible-value: round(root.value * 100) + "%";
-        moved => {
-            if self.pressed { root.follow(self.mouse-x); }
-        }
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
-                root.held = true;
-                // On the thumb: it's held where it was grabbed (no jump).
-                // On the track: it glides there.
-                let c = root.at(root.value);
-                if abs(self.mouse-x - c) <= 14px {
-                    root.grab = c - self.mouse-x;
-                    root.glide = false;
-                } else {
-                    root.grab = 0px;
-                    root.glide = true;
-                    glide-end.running = false;
-                    glide-end.running = true;
+        ta := Tap {
+            active: root.interactive;
+            accessible-role: slider;
+            accessible-label: root.label;
+            accessible-value: round(root.value * 100) + "%";
+            moved => {
+                if self.pressed { root.follow(self.mouse-x); }
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    root.held = true;
+                    // On the thumb: it's held where it was grabbed (no jump).
+                    // On the track: it glides there.
+                    let c = root.at(root.value);
+                    if abs(self.mouse-x - c) <= 14px {
+                        root.grab = c - self.mouse-x;
+                        root.glide = false;
+                    } else {
+                        root.grab = 0px;
+                        root.glide = true;
+                        glide-end.running = false;
+                        glide-end.running = true;
+                    }
+                    root.drag-pos = root.value-at(self.mouse-x + root.grab);
+                    root.moved(root.drag-pos);
                 }
-                root.drag-pos = root.value-at(self.mouse-x + root.grab);
-                root.moved(root.drag-pos);
+                if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
+                    root.held = false;
+                    root.over = 0px;
+                    root.changed(root.drag-pos);
+                }
             }
-            if e.kind == PointerEventKind.up && e.button == PointerEventButton.left {
-                root.held = false;
-                root.over = 0px;
-                root.changed(root.drag-pos);
+            scroll-event(e) => {
+                if !root.interactive { return reject; }
+                root.glide = true;
+                glide-end.running = false;
+                glide-end.running = true;
+                root.changed(clamp(root.value + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
+                accept
             }
-        }
-        scroll-event(e) => {
-            if !root.interactive { return reject; }
-            root.glide = true;
-            glide-end.running = false;
-            glide-end.running = true;
-            root.changed(clamp(root.value + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
-            accept
         }
     }
 }

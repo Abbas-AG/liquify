@@ -154,6 +154,8 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                         // The phone's layout on a computer, and a YouTube Music account without one.
                         Some(("state", "touch")) => s.set_touch(true),
                         Some(("state", "mini")) => actions::toggle_mini(c),
+                        // mini:<layout's id>
+                        Some(("mini", id)) => actions::pick_mini(c, actions::mini_index(&ui, id)),
                         Some(("state", "settings-section")) => s.set_settings_list(false),
                         // The card of the heart under the pointer (after hover:), as a right click.
                         Some(("state", "heart-card")) => hearts::open_hot(&ui),
@@ -230,6 +232,7 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                             s.set_np_panel(ss(panel));
                             s.set_np_expanded(true);
                         }
+                        Some(("restore", file)) => actions::restore_backup(c, Some(file.to_string())),
                         Some(("m3u", file)) => actions::import_playlists(c, Some(vec![file.to_string()])),
                         Some(("queue-move", p)) => {
                             if let Some((a, b)) = p.split_once(':') {

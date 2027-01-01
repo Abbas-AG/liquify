@@ -2,7 +2,7 @@
 //! the player bar (on every page) saying how far it got, and a stop button.
 
 use super::slint_ui::State;
-use super::{Ctx, Page, ss};
+use super::{Ctx, Page, ts};
 use crate::core::model::Track;
 use crate::core::{config, mp3, youtube};
 use slint::ComponentHandle;
@@ -190,8 +190,9 @@ fn finished(c: &mut Ctx, batch: u64, job: Job, r: anyhow::Result<()>) {
             format!("Saved {} as MP3 in {}", crate::core::model::songs(n), dir.strip_prefix("/storage/emulated/0").unwrap_or(&dir).display())
         }
     };
+    msg = crate::core::lang::t(&msg);
     if failed > 0 {
-        let why = if failed == 1 { err.unwrap_or_default() } else { format!("{failed} songs couldn't be (first: {})", err.unwrap_or_default()) };
+        let why = crate::core::lang::t(&if failed == 1 { err.unwrap_or_default() } else { format!("{failed} songs couldn't be (first: {})", err.unwrap_or_default()) });
         msg = if msg.is_empty() { why } else { format!("{msg} · {why}") };
     }
     #[cfg(not(target_os = "android"))]
@@ -214,7 +215,7 @@ fn show(c: &mut Ctx) {
     }
     let verb = if j.current.0 == Some(Job::Mp3) { "Saving as MP3" } else { "Downloading" };
     let at = (j.done + j.failed + 1).min(j.total);
-    s.set_dl_text(ss(if j.total > 1 { format!("{verb} {at} of {} · {}", j.total, j.current.1) } else { format!("{verb} · {}", j.current.1) }));
+    s.set_dl_text(ts(if j.total > 1 { format!("{verb} {at} of {} · {}", j.total, j.current.1) } else { format!("{verb} · {}", j.current.1) }));
     s.set_dl_progress((j.done + j.failed) as f32 / j.total.max(1) as f32);
 }
 

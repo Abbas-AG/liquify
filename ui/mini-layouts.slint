@@ -1,0 +1,411 @@
+// The mini player's layouts: one table, and the small pieces every layout is made of.
+// A new one is an entry in `Minis.all` and a few lines in `MiniFace`; the window takes its
+// size from the table (src/ui/actions/window.rs), and Settings shows the layout itself.
+import { State } from "state.slint";
+import { Theme, Icons, Motion, Ltr } from "theme.slint";
+import { Skin, Face } from "looks.slint";
+import { Bow } from "skins.slint";
+import { ToolbarButton, GlassSlider, Tap } from "glass.slint";
+import { NowHeart, LyricsPanel, Fmt } from "lyrics.slint";
+import { CoverNow } from "covers.slint";
+import { Icon, PlayButton, TickerText, Artwork } from "components.slint";
+
+// `r`: its corners. `caps`: room in its top right corner for the window's own buttons; the
+// small ones show them over the player while the pointer is on it.
+export struct MiniLook { id: string, name: string, note: string, w: length, h: length, r: length, caps: bool }
+
+export global Minis {
+    out property <[MiniLook]> all: [
+        { id: "", name: @tr("Classic"), note: @tr("Cover, progress, volume and heart"), w: 480px, h: 130px, r: 26px, caps: true },
+        { id: "dot", name: @tr("Dot"), note: @tr("Only the cover, play under the pointer"), w: 92px, h: 92px, r: 46px },
+        { id: "buttons", name: @tr("Buttons"), note: @tr("Previous, play, next and heart"), w: 236px, h: 56px, r: 28px },
+        { id: "pill", name: @tr("Pill"), note: @tr("Cover, title and play"), w: 240px, h: 56px, r: 28px },
+        { id: "slim", name: @tr("Slim"), note: @tr("One line with previous and next"), w: 380px, h: 68px, r: 24px },
+        { id: "strip", name: @tr("Strip"), note: @tr("Everything in one long line"), w: 780px, h: 64px, r: 26px },
+        { id: "column", name: @tr("Column"), note: @tr("Stands at the screen's side"), w: 76px, h: 316px, r: 26px },
+        { id: "cover", name: @tr("Cover"), note: @tr("The picture, buttons under the pointer"), w: 220px, h: 220px, r: 28px },
+        { id: "card", name: @tr("Card"), note: @tr("Large cover with the main buttons"), w: 264px, h: 392px, r: 28px },
+        { id: "large", name: @tr("Large"), note: @tr("Shuffle, repeat and times as well"), w: 540px, h: 176px, r: 28px, caps: true },
+        { id: "tower", name: @tr("Tower"), note: @tr("Every button under a big cover"), w: 340px, h: 520px, r: 32px },
+        { id: "lyrics", name: @tr("Lyrics"), note: @tr("The lines as they're sung"), w: 420px, h: 300px, r: 28px, caps: true },
+        { id: "queue", name: @tr("Up next"), note: @tr("The player over what comes next"), w: 380px, h: 480px, r: 28px, caps: true },
+    ];
+    // Which of them is on.
+    in-out property <int> index;
+    out property <MiniLook> now: self.all[self.index];
+    callback pick(int);
+    // The next one in the table (the last is followed by the first).
+    public function step() { self.pick(Math.mod(self.index + 1, self.all.length)); }
+}
+
+// (`live: false`: a picture of it in Settings.)
+component Cover inherits Rectangle {
+    in property <length> radius: 18px;
+    in property <bool> flat;
+    border-radius: Skin.glass ? root.radius : min(Skin.r-art, root.radius);
+    drop-shadow-blur: root.flat ? 0px : 16px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: !root.flat && (Skin.glass || Skin.solid) ? #00000070 : #00000000;
+    background: Theme.base;
+    CoverNow { radius: root.radius; }
+}
+
+component Title inherits TickerText {
+    text: State.np-active ? State.np-title : @tr("Not playing");
+    previous: State.np-title-prev;
+    entering: State.np-text-entering;
+    dir: State.np-dir;
+    fg: Theme.text;
+    font-size: 15px;
+    font-weight: 700;
+}
+
+component Artist inherits Tap {
+    in property <length> size: 12.5px;
+    height: t.preferred-height;
+    active: State.np-has-artist;
+    accessible-label: @tr("Go to {}", State.np-artist);
+    // (Their page is in the whole window.)
+    clicked => { State.toggle-mini(); State.open-np-artist(); }
+    t := TickerText { width: parent.width; text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: root.has-hover && root.active ? Theme.text : Theme.text-2; font-size: root.size; }
+}
+
+component Words inherits VerticalLayout {
+    horizontal-stretch: 1;
+    in property <length> size: 15px;
+    alignment: center;
+    spacing: 1px;
+    Title { font-size: root.size; }
+    Artist { size: root.size - 2.5px; }
+}
+
+component Prev inherits ToolbarButton { label: @tr("Previous"); icon: Icons.prev; size: 32px; icon-size: 17px; enabled: State.np-can-prev; clicked => { State.prev(); } }
+component Next inherits ToolbarButton { label: @tr("Next"); icon: Icons.next; size: 32px; icon-size: 17px; enabled: State.np-can-next; clicked => { State.next(); } }
+component Play inherits PlayButton { size: 38px; playing: State.np-playing; busy: State.np-buffering; clicked => { State.toggle-play(); } }
+component Shuffle inherits ToolbarButton {
+    label: State.smart-shuffle ? @tr("Shuffle (on, with suggested songs)") : State.shuffle ? @tr("Shuffle (on)") : @tr("Shuffle");
+    icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle;
+    size: 32px;
+    icon-size: 16px;
+    active: State.shuffle;
+    dot: State.shuffle;
+    enabled: State.np-active;
+    clicked => { State.toggle-shuffle(); }
+}
+component Repeat inherits ToolbarButton {
+    label: @tr("Repeat");
+    icon: State.repeat == "one" ? Icons.repeat-one : Icons.repeat;
+    size: 32px;
+    icon-size: 16px;
+    active: State.repeat != "off";
+    dot: State.repeat != "off";
+    enabled: State.np-active;
+    clicked => { State.cycle-repeat(); }
+}
+component Mute inherits ToolbarButton { label: @tr("Mute"); icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 28px; icon-size: 15px; tint: Theme.text-2; clicked => { State.toggle-mute(); } }
+
+component Volume inherits HorizontalLayout {
+    Rectangle { width: 28px; Mute { y: (parent.height - self.height) / 2; } }
+    Rectangle {
+        GlassSlider {
+            label: @tr("Volume");
+            y: (parent.height - self.height) / 2;
+            height: 26px;
+            value: State.volume / 100;
+            fill: Theme.text;
+            track-height: 5px;
+            moved(v) => { State.set-volume(round(v * 100)); }
+            changed(v) => { State.set-volume(round(v * 100)); }
+        }
+    }
+}
+
+component Seek inherits GlassSlider {
+    in property <bool> live: true;
+    label: @tr("Position");
+    progress-slot: root.live ? 3 : 0;
+    time: true;
+    height: 18px;
+    value: State.np-duration-ms > 0 ? State.np-position-ms / State.np-duration-ms : 0;
+    track-height: 4px;
+    fill: Theme.text;
+    thumb-always: false;
+    interactive: State.np-active && State.np-can-seek;
+    changed(v) => { State.seek(v * State.np-duration-ms); }
+}
+
+component Time inherits Text { font-family: Theme.digit-font; color: Theme.digit-ink; font-size: 11px; vertical-alignment: center; }
+
+component SeekTimes inherits Ltr {
+    in property <bool> live: true;
+    property <length> w: State.np-duration-ms < 3600000 ? 34px : 48px;
+    HorizontalLayout {
+        spacing: 8px;
+        Time { width: root.w; horizontal-alignment: right; text: Fmt.time(seek.dragging ? seek.preview * State.np-duration-ms : State.np-position-s * 1000); }
+        Rectangle { seek := Seek { y: (parent.height - self.height) / 2; live: root.live; } }
+        Time { width: root.w; text: State.np-live ? @tr("Live") : Fmt.time(State.np-duration-ms); }
+    }
+}
+
+// The buttons in the middle of a line, each in the middle of its height.
+component Transport inherits Ltr {
+    in property <bool> all;
+    in property <length> play: 38px;
+    in property <length> side: 32px;
+    // (As wide as its buttons: what's beside it takes the room, unless it says otherwise.)
+    horizontal-stretch: 0;
+    HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        if root.all: Rectangle { width: 32px; Shuffle { y: (parent.height - self.height) / 2; } }
+        Rectangle { width: root.side; Prev { size: root.side; y: (parent.height - self.height) / 2; } }
+        Rectangle { width: root.play; Play { size: root.play; y: (parent.height - self.height) / 2; } }
+        Rectangle { width: root.side; Next { size: root.side; y: (parent.height - self.height) / 2; } }
+        if root.all: Rectangle { width: 32px; Repeat { y: (parent.height - self.height) / 2; } }
+    }
+}
+
+// The window's own buttons: another layout, back to the whole window, close.
+export component MiniCaps inherits HorizontalLayout {
+    in property <length> size: 28px;
+    alignment: center;
+    ToolbarButton { label: @tr("Another layout"); icon: Icons.mini; size: root.size; icon-size: 14px; tint: Theme.text.with-alpha(0.85); clicked => { Minis.step(); } }
+    ToolbarButton { label: @tr("Back to the full window"); icon: Icons.expand; size: root.size; icon-size: 14px; tint: Theme.text.with-alpha(0.85); clicked => { State.toggle-mini(); } }
+    ToolbarButton { label: @tr("Close"); icon: Icons.close; size: root.size; icon-size: 12px; tint: Theme.text.with-alpha(0.85); clicked => { State.window-close(); } }
+}
+
+// What's on the glass. `hot`: the pointer is on the player.
+export component MiniFace inherits Rectangle {
+    in property <string> kind;
+    in property <bool> hot;
+    in property <bool> live: true;
+    // Buttons over the picture want a dark ground in every look.
+    property <bool> over: root.kind == "dot" || root.kind == "cover";
+
+    // Cover; beside it the song, its progress and the transport, centred.
+    if root.kind == "": HorizontalLayout {
+        padding: 12px;
+        spacing: 16px;
+        Rectangle {
+            width: 106px;
+            Cover { width: 106px; height: 106px; y: (parent.height - self.height) / 2; }
+            if Skin.now.face == Face.apples && State.np-active: Bow { width: 34px; x: parent.width - 23px; y: -9px; pen: 1.5px; transform-rotation: 20deg; }
+        }
+        VerticalLayout {
+            alignment: space-between;
+            padding-top: 2px;
+            // (Clear of the corner's capsule.)
+            HorizontalLayout { padding-right: 98px; Words { } }
+            Seek { live: root.live; }
+            HorizontalLayout {
+                height: 40px;
+                // Volume on the left, the heart on the right in a box as wide, so the
+                // transport sits in the middle.
+                Volume { width: 100px; }
+                Transport { horizontal-stretch: 1; }
+                HorizontalLayout {
+                    width: 100px;
+                    alignment: end;
+                    if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 32px; icon-size: 16px; }
+                }
+            }
+        }
+    }
+
+    if root.kind == "buttons": HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 4px;
+        Transport { horizontal-stretch: 1; play: 40px; side: 36px; }
+        if State.np-can-like: Rectangle { width: 34px; NowHeart { y: (parent.height - self.height) / 2; size: 34px; icon-size: 17px; } }
+        // (No cover the window's buttons could come over.)
+        Rectangle { width: 28px; ToolbarButton { y: (parent.height - self.height) / 2; label: @tr("Back to the full window"); icon: Icons.expand; size: 28px; icon-size: 14px; tint: Theme.text-2; clicked => { State.toggle-mini(); } } }
+    }
+
+    if root.kind == "pill": HorizontalLayout {
+        padding: 8px;
+        padding-right: 9px;
+        spacing: 10px;
+        Cover { width: 40px; radius: 20px; flat: true; }
+        Words { size: 13.5px; }
+        Rectangle { width: 38px; Play { y: (parent.height - self.height) / 2; } }
+    }
+
+    if root.kind == "slim": HorizontalLayout {
+        padding: 10px;
+        padding-right: 12px;
+        spacing: 12px;
+        Cover { width: 48px; radius: 14px; }
+        Words { size: 14px; }
+        Transport { }
+    }
+
+    if root.kind == "strip": HorizontalLayout {
+        padding: 9px;
+        padding-right: 14px;
+        spacing: 12px;
+        Cover { width: 46px; radius: 17px; }
+        Rectangle { width: 176px; Words { width: parent.width; height: parent.height; size: 14px; } }
+        Transport { }
+        Rectangle { horizontal-stretch: 1; SeekTimes { width: parent.width; height: parent.height; live: root.live; } }
+        if State.np-can-like: Rectangle { width: 32px; NowHeart { y: (parent.height - self.height) / 2; size: 32px; icon-size: 16px; } }
+        Volume { width: 104px; }
+    }
+
+    if root.kind == "column": VerticalLayout {
+        padding: 10px;
+        spacing: 8px;
+        Cover { height: 56px; radius: 16px; }
+        VerticalLayout {
+            alignment: space-around;
+            vertical-stretch: 1;
+            for i in State.np-can-like ? 5 : 4: Rectangle {
+                height: i == 1 ? 42px : 36px;
+                if i == 0: Prev { x: (parent.width - self.width) / 2; size: 36px; }
+                if i == 1: Play { x: (parent.width - self.width) / 2; size: 42px; }
+                if i == 2: Next { x: (parent.width - self.width) / 2; size: 36px; }
+                if i == 3: Mute { x: (parent.width - self.width) / 2; size: 36px; icon-size: 17px; }
+                if i == 4: NowHeart { x: (parent.width - self.width) / 2; size: 36px; icon-size: 17px; }
+            }
+        }
+    }
+
+    if root.kind == "card": VerticalLayout {
+        padding: 14px;
+        spacing: 8px;
+        Cover { height: 236px; radius: 18px; }
+        Words { }
+        Seek { live: root.live; }
+        HorizontalLayout {
+            height: 42px;
+            Rectangle { width: 34px; Mute { y: (parent.height - self.height) / 2; } }
+            Transport { horizontal-stretch: 1; play: 42px; side: 36px; }
+            Rectangle { width: 34px; if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 34px; icon-size: 17px; } }
+        }
+    }
+
+    if root.kind == "large": HorizontalLayout {
+        padding: 14px;
+        spacing: 18px;
+        Cover { width: 148px; }
+        VerticalLayout {
+            alignment: space-between;
+            padding-top: 4px;
+            HorizontalLayout { padding-right: 98px; Words { size: 17px; } }
+            SeekTimes { live: root.live; }
+            HorizontalLayout {
+                height: 46px;
+                Volume { width: 92px; }
+                Transport { horizontal-stretch: 1; all: true; play: 46px; side: 36px; }
+                Rectangle { width: 34px; if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 34px; icon-size: 17px; } }
+            }
+        }
+    }
+
+    if root.kind == "tower": VerticalLayout {
+        padding: 18px;
+        spacing: 10px;
+        Cover { height: 304px; radius: 20px; }
+        HorizontalLayout {
+            spacing: 8px;
+            Words { size: 17px; }
+            if State.np-can-like: Rectangle { width: 36px; NowHeart { y: (parent.height - self.height) / 2; size: 36px; icon-size: 18px; } }
+        }
+        SeekTimes { live: root.live; }
+        Transport { height: 52px; all: true; play: 52px; side: 40px; }
+        Volume { }
+    }
+
+    if root.kind == "lyrics" || root.kind == "queue": VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            height: 48px;
+            spacing: 12px;
+            padding-right: 98px;
+            Cover { width: 48px; radius: 14px; }
+            Words { size: 14px; }
+        }
+        if root.kind == "lyrics": Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            if root.live: LyricsPanel { }
+            if !root.live: VerticalLayout {
+                alignment: space-around;
+                for w[i] in [0.5, 0.86, 0.64]: Rectangle { x: 0; width: root.width * w; height: 16px; border-radius: 8px; background: Theme.text.with-alpha(i == 1 ? 0.85 : 0.28); }
+            }
+        }
+        if root.kind == "queue" && State.queue-rows.length == 0: Text { vertical-stretch: 1; text: @tr("Nothing comes next yet"); color: Theme.text-3; font-size: 13px; horizontal-alignment: center; vertical-alignment: center; }
+        if root.kind == "queue" && State.queue-rows.length > 0: Flickable {
+            vertical-stretch: 1;
+            content-height: State.queue-rows.length * 48px;
+            for r[i] in State.queue-rows: row := Tap {
+                y: i * 48px;
+                height: 48px;
+                // (Hundreds of them: only those on screen are built.)
+                property <bool> seen: self.y + self.height > -parent.content-y && self.y < 320px - parent.content-y;
+                accessible-label: @tr("Play {}", r.title);
+                clicked => { State.queue-play(i); }
+                if row.seen: Rectangle {
+                    property <string> song: r.list + r.index + r.title + r.subtitle;
+                    init => { if !r.has-image { State.row-art(r.list, r.index); } }
+                    changed song => { if !r.has-image { State.row-art(r.list, r.index); } }
+                    border-radius: Skin.glass ? 12px : Skin.r-row;
+                    background: row.has-hover ? Theme.text.with-alpha(0.08) : transparent;
+                    Artwork { x: 6px; y: 6px; width: 36px; height: 36px; radius: 8px; shimmer: false; source: r.image; has-image: r.has-image; }
+                    VerticalLayout {
+                        x: 54px;
+                        width: parent.width - 62px;
+                        alignment: center;
+                        Text { text: r.title; color: Theme.text; font-size: 13px; font-weight: 600; overflow: elide; }
+                        Text { text: r.subtitle; color: Theme.text-2; font-size: 11.5px; overflow: elide; }
+                    }
+                }
+            }
+        }
+        Seek { live: root.live; }
+        HorizontalLayout {
+            height: 40px;
+            Volume { width: 92px; }
+            Transport { horizontal-stretch: 1; }
+            HorizontalLayout {
+                width: 92px;
+                alignment: end;
+                if State.np-can-like: NowHeart { y: (parent.height - self.height) / 2; size: 32px; icon-size: 16px; }
+            }
+        }
+    }
+
+    // The picture is the player; the buttons come up under the pointer.
+    if root.over: Rectangle {
+        property <length> edge: root.kind == "dot" ? 5px : 8px;
+        property <float> shade: root.hot || !State.np-active ? 1 : 0;
+        animate shade { duration: Motion.fade; }
+        Cover { x: parent.edge; y: parent.edge; width: parent.width - 2 * parent.edge; height: parent.height - 2 * parent.edge; radius: root.border-radius - parent.edge; flat: true; }
+        Rectangle {
+            x: parent.edge;
+            y: parent.edge;
+            width: parent.width - 2 * parent.edge;
+            height: parent.height - 2 * parent.edge;
+            border-radius: Skin.glass ? root.border-radius - parent.edge : min(Skin.r-art, root.border-radius);
+            background: root.kind == "dot" ? #00000066 : @linear-gradient(180deg, #00000080 0%, #00000033 40%, #000000b3 100%);
+            opacity: parent.shade;
+        }
+        if root.kind == "dot": Play { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; size: 44px; opacity: parent.shade; }
+        if root.kind == "cover": VerticalLayout {
+            padding: 18px;
+            alignment: end;
+            spacing: 8px;
+            opacity: parent.shade;
+            Title { fg: #ffffff; }
+            TickerText { text: State.np-artist; previous: State.np-artist-prev; entering: State.np-text-entering; dir: State.np-dir; fg: #ffffffc0; font-size: 12.5px; }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                Prev { ground: #ffffff; y: 4px; size: 36px; }
+                Play { size: 44px; }
+                Next { ground: #ffffff; y: 4px; size: 36px; }
+            }
+        }
+    }
+}

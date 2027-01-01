@@ -11,7 +11,7 @@ impl Player {
     pub async fn play(&self) -> Result<()> {
         self.inner.lock().paused_at = None;
         match self.source() {
-            Source::Local if self.inner.lock().np.restored || self.gone() => {
+            Source::Local if self.inner.lock().np.restored || self.gone() || (radio::is_radio(&self.now().target) && !self.now().playing) => {
                 // The song shown since the start: it goes on where it stopped.
                 let (t, pos) = {
                     let mut g = self.inner.lock();
@@ -120,6 +120,8 @@ impl Player {
                 }
                 self.publish();
                 self.local.pause();
+                // (Play goes on with what's on the air then.)
+                radio::leave();
                 self.save_queue();
                 Ok(())
             }
@@ -274,6 +276,9 @@ impl Player {
     }
 
     pub async fn seek(&self, ms: u64) -> Result<()> {
+        if radio::is_radio(&self.now().target) {
+            return Ok(()); // (a media key: what's on the air has no places)
+        }
         let ms = {
             let mut g = self.inner.lock();
             // (A media key or another program can ask for a place past the end.)

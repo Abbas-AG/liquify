@@ -2,7 +2,7 @@
 //! host's, and Spotify's own. What is sent and how a guest keeps up is core/jam.rs.
 
 use super::slint_ui::{Jam as UiJam, JamPerson, State};
-use super::{Ctx, on, pages, ss, to_image};
+use super::{Ctx, on, pages, ss, to_image, ts};
 use crate::core::jam::{self, Answer, Ask, Clock, Follower, Own, Person, Playing, Step};
 use crate::core::model::{Art, Track};
 use crate::core::{catalog, likes, scaccount, youtube};
@@ -196,7 +196,7 @@ fn say(c: &mut Ctx, error: &str) {
         return c.toast(error, true);
     }
     if let Some(ui) = c.ui() {
-        ui.global::<UiJam>().set_error(ss(error));
+        ui.global::<UiJam>().set_error(ts(error));
     }
 }
 
@@ -289,7 +289,7 @@ fn enter(c: &mut Ctx, join: Option<String>) {
         j.set_can_add(true);
         j.set_can_control(false);
         j.set_speaker(false);
-        j.set_name(ss("Jam"));
+        j.set_name(ts("Jam"));
         j.set_rows(ModelRc::default());
         j.set_by(ModelRc::default());
         j.set_status(ss(""));
@@ -336,7 +336,7 @@ fn leave(c: &mut Ctx, why: Option<String>) {
         None => c.toast("You left the Jam. What plays now is only for you.", false),
         Some(why) => {
             // (On the start page, and for someone who has the panel closed.)
-            j.set_error(ss(&why));
+            j.set_error(ts(&why));
             if !j.get_open() {
                 c.toast(why, false);
             }
@@ -595,6 +595,10 @@ pub(crate) fn add(c: &mut Ctx, t: &Track) -> bool {
 }
 
 fn offer(c: &mut Ctx, t: &Track, mark: Mark) -> bool {
+    if crate::core::radio::is_radio(&t.uri) {
+        c.toast("Radio stations can't be played in a Jam.", true);
+        return true;
+    }
     let Some((host, up, may, h)) = room(|r| (r.host, r.up, r.now.can_add, r.host_name.clone())) else { return false };
     if host {
         let me = room(|r| r.called(&r.id).unwrap_or_else(|| r.me.0.clone())).unwrap_or_default();
@@ -774,7 +778,7 @@ fn search(c: &mut Ctx, q: String) {
             if let Some(ui) = c.ui() {
                 let j = ui.global::<UiJam>();
                 j.set_searching(false);
-                j.set_found_note(ss(note));
+                j.set_found_note(ts(note));
             }
             show_found(c, songs);
         },
@@ -1031,7 +1035,7 @@ fn show_people(c: &mut Ctx) {
     };
     let j = ui.global::<UiJam>();
     if let Some(h) = rows.iter().find(|p| p.host) {
-        j.set_name(ss(if h.name == "Host" { "Jam".to_string() } else { format!("{}'s Jam", h.name) }));
+        j.set_name(ts(if h.name == "Host" { "Jam".to_string() } else { format!("{}'s Jam", h.name) }));
     }
     j.set_people(ModelRc::new(VecModel::from(rows)));
     j.set_by(ModelRc::new(VecModel::from(by)));
@@ -1124,10 +1128,10 @@ fn show_status(c: &mut Ctx) {
     }) else {
         return;
     };
-    j.set_status(ss(status));
+    j.set_status(ts(status));
     j.set_good(good);
     j.set_playing(playing);
-    j.set_notice(ss(notice));
+    j.set_notice(ts(notice));
 }
 
 /// What's heard here now (ms), and how long after it's played sound comes out.
@@ -1153,7 +1157,8 @@ fn host_tick(c: &mut Ctx) {
     let p = &c.svc.player;
     let np = p.now();
     let own = np.source == Source::Local;
-    let track = (np.active() && !np.ad).then(|| Track {
+    // (A station isn't for a Jam: its guests would search for a song called that.)
+    let track = (np.active() && !np.ad && !crate::core::radio::is_radio(&np.target)).then(|| Track {
         uri: if own && !youtube::is_streamed(&np.target) && !np.target.starts_with("spotify:") { String::new() } else { np.target.clone() },
         title: np.title.clone(),
         artists: vec![(np.artist.clone(), String::new())],
@@ -1365,7 +1370,7 @@ fn spotify_set(c: &Ctx, stage: &str, link: &str, note: &str) {
         j.set_spotify_stage(ss(stage));
         j.set_spotify_qr(if link.is_empty() { Default::default() } else { super::actions::qr_image(link).unwrap_or_default() });
         j.set_spotify_link(ss(link));
-        j.set_spotify_note(ss(note));
+        j.set_spotify_note(ts(note));
     }
 }
 

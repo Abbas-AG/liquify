@@ -9,10 +9,10 @@ mod signin;
 mod sleep;
 mod window;
 
-use super::slint_ui::{Card as UiCard, State};
+use super::slint_ui::{Card as UiCard, Minis, State};
 use super::nowplaying;
 use super::pages;
-use super::{AppWindow, Ctx, Page, PromptFor, icons, interaction, menu_choice, menu_entry, on, ss, with};
+use super::{AppWindow, Ctx, Page, PromptFor, icons, interaction, menu_choice, menu_entry, menu_named, on, ss, ts, with};
 use crate::core::jam::Ask;
 use crate::playback::{Mix, Repeat};
 use std::time::Instant;

@@ -710,6 +710,12 @@ impl ItemRc {
     }
 
     pub fn geometry(&self) -> LogicalRect {
+        // LIQUIFY-PATCH (see mirror.rs)
+        crate::mirror::placed(self, self.unmirrored())
+    }
+
+    /// LIQUIFY-PATCH: as its bindings say.
+    pub(crate) fn unmirrored(&self) -> LogicalRect {
         let comp_ref_pin = vtable::VRc::borrow_pin(&self.item_tree);
         comp_ref_pin.as_ref().item_geometry(self.index)
     }

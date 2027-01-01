@@ -1,6 +1,7 @@
 //! The date, the time, and the greeting on Home.
 
 use super::*;
+use crate::core::lang;
 
 /// The time here and now (through libc: no time zone crate needed).
 pub(super) fn local_tm() -> libc::tm {
@@ -22,7 +23,7 @@ pub(super) const MONTHS: [&str; 12] = ["January", "February", "March", "April", 
 pub(crate) fn day_text(date: &str) -> String {
     let mut p = date.split('-').skip(1).filter_map(|x| x.parse::<usize>().ok());
     match (p.next(), p.next()) {
-        (Some(m @ 1..=12), Some(d)) => format!("{d} {}", &MONTHS[m - 1][..3]),
+        (Some(m @ 1..=12), Some(d)) => format!("{d} {}", lang::t(&MONTHS[m - 1][..3])),
         _ => date.to_string(),
     }
 }
@@ -31,7 +32,7 @@ pub(crate) fn day_text(date: &str) -> String {
 pub(crate) fn date_text() -> String {
     let tm = local_tm();
     const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    format!("{}, {} {}", DAYS[tm.tm_wday.clamp(0, 6) as usize], tm.tm_mday, MONTHS[tm.tm_mon.clamp(0, 11) as usize])
+    lang::with("{}, {} {}", &[DAYS[tm.tm_wday.clamp(0, 6) as usize], &tm.tm_mday.to_string(), MONTHS[tm.tm_mon.clamp(0, 11) as usize]])
 }
 
 /// (month 1-12, day, hour) here and now.

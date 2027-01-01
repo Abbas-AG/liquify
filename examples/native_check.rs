@@ -34,13 +34,13 @@ async fn main() {
     // renamed, a song in and out, then removed from the account's list again).
     if std::env::var("PLAYLIST_EDIT").is_ok() {
         let t = Instant::now();
-        let uri = b.playlist_create("Liquify Frozen test").await.expect("create");
+        let uri = b.playlist_create("Liquify test").await.expect("create");
         let id = uri.rsplit(':').next().unwrap().to_string();
         async fn listed(b: &native::Browse, id: String) -> bool {
             b.get("/me/playlists?limit=50", None).await.unwrap().unwrap()["items"].as_array().unwrap().iter().any(|p| p["id"] == id.as_str())
         }
         println!("created in {:?}; in the account's list: {}", t.elapsed(), listed(&b, id.clone()).await);
-        b.playlist_rename(&id, "Liquify Frozen test (renamed)").await.expect("rename");
+        b.playlist_rename(&id, "Liquify test (renamed)").await.expect("rename");
         b.invalidate_playlist(&id);
         println!("renamed: {:?}", b.playlist_snapshot(&id).await.expect("snap").header["name"]);
         let song = b.raw_collection("collection").await.expect("col").into_iter().map(|(u, _)| u).find(|u| u.starts_with("spotify:track:")).unwrap();

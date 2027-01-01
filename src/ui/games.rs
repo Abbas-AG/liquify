@@ -1,7 +1,7 @@
 //! First Notes and the cover puzzle (ui/games.slint), and what the keyboard has hidden.
 
 use super::slint_ui::{GameOption, Games as UiGames, State};
-use super::{Ctx, Page, on, ss};
+use super::{Ctx, Page, on, ss, ts};
 use crate::core::model::Track;
 use crate::core::puzzle::Puzzle;
 use crate::core::tune::{self, Game, HINTS_MS};
@@ -68,7 +68,7 @@ pub(crate) fn open(c: &mut Ctx) {
     let name = if c.np.active() && !c.np.title.is_empty() { c.np.title.clone() } else { "The Liked Songs cover".into() };
     ui_games(c, |g| {
         g.set_best(best as i32);
-        g.set_cover_name(ss(name));
+        g.set_cover_name(ts(name));
     });
     if let Some(ui) = c.ui() {
         ui.global::<State>().set_loading(false);
@@ -274,7 +274,7 @@ fn pick(c: &mut Ctx, i: usize) {
     let worth = g.round().map_or(0, |r| r.worth());
     let Some(right) = g.answer(i) else { return };
     let song = g.round().map(|r| r.song.clone()).unwrap_or_default();
-    let verdict = if right { format!("Right, {worth} {}", if worth == 1 { "point" } else { "points" }) } else { "Not this time".to_string() };
+    let verdict = if right { crate::core::lang::count(worth as u64, "Right, {n} point", "Right, {n} points") } else { "Not this time".to_string() };
     // It plays on while the answer is up (the timer of its opening no longer counts).
     c.games.sounds += 1;
     if let Some(clip) = &c.games.clip {
@@ -284,7 +284,7 @@ fn pick(c: &mut Ctx, i: usize) {
     let rows = c.set_rows("game:songs", vec![song], None);
     c.load_liked_flags("game:songs", None);
     ui_games(c, |g| {
-        g.set_verdict(ss(verdict));
+        g.set_verdict(ts(verdict));
         g.set_songs(rows);
         g.set_sounding(true);
         g.set_stage(ss("answer"));
@@ -331,7 +331,7 @@ fn result(c: &mut Ctx) {
     ui_games(c, |u| {
         u.set_best(score.max(before) as i32);
         u.set_score(score as i32);
-        u.set_verdict(ss(verdict));
+        u.set_verdict(ts(verdict));
         u.set_songs(rows);
         u.set_stage(ss("result"));
     });

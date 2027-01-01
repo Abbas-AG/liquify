@@ -4,6 +4,7 @@ use super::*;
 
 pub(super) fn wire_settings(s: &State) {
     s.on_pick_device(|x, y| on(move |c| open_device_picker(c, x, y)));
+    s.on_pick_language(|x, y| on(move |c| open_language_picker(c, x, y)));
     s.on_pick_fx_preset(|x, y| on(move |c| open_fx_preset_picker(c, x, y)));
     s.on_fx_band(|i, db, done| {
         on(move |c| {
@@ -66,6 +67,7 @@ pub(super) fn wire_settings(s: &State) {
             let v = match v.as_str() {
                 "youtube" => "youtube",
                 "soundcloud" => "soundcloud",
+                "radio" => "radio",
                 _ => "spotify",
             };
             update_settings(c, |s| s.music_source = v.to_string());
@@ -174,7 +176,7 @@ pub(super) fn wire_settings(s: &State) {
             if name == "frozen"
                 && let Some(ui) = c.ui()
             {
-                ui.global::<State>().set_greeting(ss(crate::ui::home_greeting()));
+                ui.global::<State>().set_greeting(ts(crate::ui::home_greeting()));
             }
         });
     });
@@ -243,6 +245,39 @@ pub(super) fn wire_settings(s: &State) {
         });
     });
     s.on_rescan(|| on(rescan));
+    s.on_listens_token(|| crate::open_url("https://listenbrainz.org/settings/"));
+    s.on_listens_sign_in(|| {
+        on(|c| {
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            s.set_prompt_title(ts("Your ListenBrainz token"));
+            s.set_prompt_text(ss(""));
+            s.set_prompt_action(ts("Connect"));
+            c.prompt = Some(PromptFor::ListenBrainz);
+            s.set_prompt_open(true);
+        })
+    });
+    s.on_listens_sign_out(|| {
+        on(|c| {
+            if let Err(e) = crate::core::listens::sign_out() {
+                c.error(e);
+            }
+            load_settings_into_ui_ctx(c);
+        })
+    });
+    s.on_backup(|| {
+        on(|c| {
+            let lib = c.svc.library.clone();
+            c.spawn(async move { tokio::task::spawn_blocking(move || crate::core::backup::save(&lib.lock(), &crate::core::backup::dir())).await? }, |c, r| match r {
+                Ok(file) => {
+                    let (name, dir) = (file.file_name().unwrap_or_default().to_string_lossy(), file.parent().unwrap_or(&file).to_string_lossy());
+                    c.toast_link(format!("Saved as “{name}”. Keep a copy on another device."), "Show", dir.into_owned());
+                }
+                Err(e) => c.error(e),
+            });
+        })
+    });
+    s.on_restore(|| on(|c| restore_backup(c, None)));
     s.on_import_files(|move_files| {
         on(move |c| {
             let lib = c.svc.library.clone();
@@ -277,6 +312,45 @@ pub(super) fn wire_settings(s: &State) {
             });
         });
     });
+}
+
+/// A backup's playlists, hearts, history and settings into this device; None: asks which file.
+pub(crate) fn restore_backup(c: &mut Ctx, file: Option<String>) {
+    let lib = c.svc.library.clone();
+    c.spawn(
+        async move {
+            let file = match file {
+                Some(f) => Some(f),
+                None => crate::system::portal::choose("Restore a Liquify backup", false, false).await?.into_iter().next(),
+            };
+            let Some(file) = file else { return Ok(None) };
+            tokio::task::spawn_blocking(move || crate::core::backup::restore(&lib.lock(), std::path::Path::new(&file)).map(Some)).await?
+        },
+        |c, r: anyhow::Result<Option<crate::core::backup::Restored>>| match r {
+            Ok(None) => {}
+            Ok(Some(d)) => {
+                let mut what = vec![];
+                use crate::core::lang::count;
+                if d.playlists > 0 {
+                    what.push(count(d.playlists, "{n} playlist", "{n} playlists"));
+                }
+                if d.songs > 0 {
+                    what.push(crate::core::model::songs(d.songs));
+                }
+                if d.hearts > 0 {
+                    what.push(count(d.hearts, "{n} heart", "{n} hearts"));
+                }
+                if d.plays > 0 {
+                    what.push(count(d.plays, "{n} play", "{n} plays"));
+                }
+                let added = if what.is_empty() { "Your settings are back; everything else was here already".to_string() } else { format!("Restored: {}", what.join(", ")) };
+                let gone = if d.missing > 0 { format!(". {} not on this device: copy the files over and restore again", crate::core::model::songs(d.missing)) } else { String::new() };
+                // (The settings are read all over at the start.)
+                c.toast_link(crate::core::lang::t(&added) + &crate::core::lang::t(&gone), "Restart", crate::ui::updates::RESTART.into());
+            }
+            Err(e) => c.error(e),
+        },
+    );
 }
 
 /// Dark, light or the system's, and Reduce Motion from the setting or the
@@ -318,6 +392,36 @@ pub(super) fn open_device_picker(c: &mut Ctx, x: f32, y: f32) {
     show_menu(c, "Play on".into(), entries, x, y);
 }
 
+/// The name of a language by its code; empty is the system's.
+fn language_name(code: &str) -> slint::SharedString {
+    match crate::core::lang::all().into_iter().find(|(c, _)| c == code) {
+        Some((_, name)) => ss(name),
+        None => ts("System"),
+    }
+}
+
+fn open_language_picker(c: &mut Ctx, x: f32, y: f32) {
+    let Some(ui) = c.ui() else { return };
+    let ic = icons(&ui);
+    let now = config::load_settings().language;
+    let codes = std::iter::once(String::new()).chain(crate::core::lang::all().into_iter().map(|l| l.0));
+    let entries = codes.map(|l| crate::ui::slint_ui::MenuEntry { checked: l == now, ..crate::ui::menu_named(&format!("language:{l}"), &language_name(&l), ic.get_globe()) }).collect();
+    c.menu_target = None;
+    c.menu_mode = "picker".into();
+    show_menu(c, "Language".into(), entries, x, y);
+}
+
+pub(super) fn set_language(c: &mut Ctx, code: &str) {
+    if code == config::load_settings().language {
+        return;
+    }
+    update_settings(c, |s| s.language = code.to_string());
+    if let Some(ui) = c.ui() {
+        ui.global::<State>().set_language_name(language_name(code));
+    }
+    c.toast_link("The language changes the next time Liquify starts", "Restart", crate::ui::updates::RESTART.into());
+}
+
 thread_local! {
     /// The effects as shown (saved when a drag ends, applied as it moves).
     pub(super) static FX: std::cell::RefCell<crate::playback::effects::EffectsSettings> = std::cell::RefCell::new(config::load_settings().effects);
@@ -334,7 +438,7 @@ pub(super) fn apply_fx(c: &mut Ctx, done: bool) {
     if let Some(ui) = c.ui() {
         let s = ui.global::<State>();
         s.set_fx_enabled(fx.enabled);
-        s.set_fx_preset_label(ss(fx_preset_label(&fx.preset)));
+        s.set_fx_preset_label(ts(fx_preset_label(&fx.preset)));
         s.set_fx_eq(ModelRc::new(VecModel::from(fx.eq.to_vec())));
         s.set_fx_bass(fx.bass);
         s.set_fx_width(fx.width);
@@ -355,7 +459,7 @@ pub(super) fn apply_fx(c: &mut Ctx, done: bool) {
         match r {
             Ok(()) => ui.global::<State>().set_fx_status(ss("")),
             Err(e) if structural => {
-                ui.global::<State>().set_fx_status(ss(&format!("Couldn't start the effects: {e}")));
+                ui.global::<State>().set_fx_status(ts(&format!("Couldn't start the effects: {e}")));
                 c.error(format!("Sound effects: {e}"));
             }
             Err(e) => log::warn!("effects: {e:#}"),
@@ -416,7 +520,7 @@ pub(super) fn restart_engine_if_premium(c: &mut Ctx) {
 pub(crate) fn rescan(c: &mut Ctx) {
     let lib = c.svc.library.clone();
     if let Some(ui) = c.ui() {
-        ui.global::<State>().set_s_scan_status(ss("Scanning…"));
+        ui.global::<State>().set_s_scan_status(ts("Scanning…"));
     }
     c.spawn(
         async move {
@@ -426,10 +530,10 @@ pub(crate) fn rescan(c: &mut Ctx) {
         |c, r| {
             let msg = match &r {
                 Ok(rep) => {
-                    let mut t = format!("{} file{}", rep.scanned, if rep.scanned == 1 { "" } else { "s" });
-                    for (n, what) in [(rep.added_or_updated, "new or changed"), (rep.removed, "removed")] {
+                    let mut t = crate::core::lang::count(rep.scanned, "{n} file", "{n} files");
+                    for (n, what) in [(rep.added_or_updated, "{} new or changed"), (rep.removed, "{} removed")] {
                         if n > 0 {
-                            t += &format!(" · {n} {what}");
+                            t += &format!(" · {}", crate::core::lang::with(what, &[&n.to_string()]));
                         }
                     }
                     t
@@ -437,7 +541,7 @@ pub(crate) fn rescan(c: &mut Ctx) {
                 Err(e) => format!("Scan failed: {e}"),
             };
             if let Some(ui) = c.ui() {
-                ui.global::<State>().set_s_scan_status(ss(msg));
+                ui.global::<State>().set_s_scan_status(ts(msg));
             }
             // (Songs that moved took their hearts along.)
             if r.is_ok_and(|rep| rep.removed > 0) {
@@ -468,7 +572,11 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     let st = config::load_settings();
     let s = ui.global::<State>();
     s.set_s_normalisation(st.normalisation);
+    let listens = crate::core::listens::current();
+    s.set_listens_ended(listens.as_ref().is_some_and(|a| a.ended));
+    s.set_listens_name(ss(listens.map(|a| a.name).unwrap_or_default()));
     s.set_s_bass_viz(st.bass_visualizer);
+    ui.global::<Minis>().set_index(super::window::mini_index(&ui, &st.mini_layout));
     crate::ui::visuals::show(c);
     show_winter(c);
     s.set_snowfall(st.snowfall);
@@ -501,7 +609,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     {
         let fx = st.effects.clone().sanitized();
         s.set_fx_enabled(fx.enabled);
-        s.set_fx_preset_label(ss(fx_preset_label(&fx.preset)));
+        s.set_fx_preset_label(ts(fx_preset_label(&fx.preset)));
         s.set_fx_eq(ModelRc::new(VecModel::from(fx.eq.to_vec())));
         s.set_fx_bass(fx.bass);
         s.set_fx_width(fx.width);
@@ -518,6 +626,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     // A phone's shared folders by name: /storage/emulated/0/Music is "Music".
     let label = |d: &String| ss(d.strip_prefix("/storage/emulated/0/").filter(|n| !n.is_empty()).unwrap_or(d));
     s.set_s_music_dir_labels(ModelRc::new(VecModel::from(st.music_dirs.iter().map(label).collect::<Vec<_>>())));
+    s.set_language_name(language_name(&st.language));
     s.set_bitrate_labels(ModelRc::new(VecModel::from(vec![ss("96 kbps"), ss("160 kbps"), ss("320 kbps")])));
     s.set_bitrate_index(match st.bitrate {
         0..=96 => 0,
@@ -526,7 +635,7 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     });
     s.set_memory_usage(ss(rss_mb().map(|m| format!("{m:.0} MB")).unwrap_or_else(|| "?".into())));
     s.set_net_stats(ss(c.svc.spotify.stats.summary()));
-    s.set_display_text(ss(match crate::system::display::current(ui.window()) {
+    s.set_display_text(ts(match crate::system::display::current(ui.window()) {
         Some(d) => format!("{d} · animations render at up to this rate"),
         None => "Frames follow the compositor's pacing".to_string(),
     }));
@@ -536,8 +645,8 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     c.spawn(async { tokio::task::spawn_blocking(crate::core::devices::list_output_devices).await.unwrap_or_default() }, move |c, devs| {
         let Some(ui) = c.ui() else { return };
         let s = ui.global::<State>();
-        let mut labels = vec![ss("System default")];
-        labels.extend(devs.iter().map(|d| ss(if d.is_default { format!("{} (default)", d.description) } else { d.description.clone() })));
+        let mut labels = vec![ts("System default")];
+        labels.extend(devs.iter().map(|d| ss(if d.is_default { crate::core::lang::with("{} (default)", &[&d.description]) } else { d.description.clone() })));
         let idx = devs.iter().position(|d| d.name == current).map(|i| i as i32 + 1).unwrap_or(0);
         s.set_device_labels(ModelRc::new(VecModel::from(labels)));
         s.set_device_index(idx);

@@ -86,7 +86,7 @@ component TopResult inherits Rectangle {
                     horizontal-stretch: 1;
                     Text { text: root.card.title; font-size: 22px; font-weight: 750; color: Theme.text; overflow: elide; font-family: Theme.display-font; letter-spacing: -0.3px; }
                     Text {
-                        text: (root.card.kind == "artist" ? "Artist" : root.card.kind == "playlist" ? "Playlist" : "Album") + (root.card.subtitle != "" ? " · " + root.card.subtitle : "");
+                        text: (root.card.kind == "artist" ? @tr("Artist") : root.card.kind == "playlist" ? @tr("Playlist") : @tr("Album")) + (root.card.subtitle != "" ? " · " + root.card.subtitle : "");
                         font-size: 13.5px;
                         color: Theme.text-2;
                         overflow: elide;
@@ -122,11 +122,11 @@ export component SearchPage inherits Rectangle {
             padding-bottom: Page.bottom;
             spacing: 22px;
             alignment: start;
-            PageHeader { title: "Search"; if !root.narrow: VerticalLayout { alignment: center; SourceSwitch { compact: true; width: 316px; } } }
+            PageHeader { title: @tr("Search"); if !root.narrow: VerticalLayout { alignment: center; SourceSwitch { compact: true; width: 388px; } } }
             if root.narrow: SourceSwitch { }
             field := GlassField {
                 icon: Icons.search;
-                placeholder: State.music-source == "soundcloud" ? ("Songs, artists and playlists on SoundCloud, a link to one, and your local files") : State.music-source == "youtube" ? ("Songs, artists, albums and playlists on YouTube Music, and your local files") : "Songs, artists, albums, playlists and your local files";
+                placeholder: State.music-source == "radio" ? @tr("Radio stations by name, country or kind of music, and your local files") : State.music-source == "soundcloud" ? (@tr("Songs, artists and playlists on SoundCloud, a link to one, and your local files")) : State.music-source == "youtube" ? (@tr("Songs, artists, albums and playlists on YouTube Music, and your local files")) : @tr("Songs, artists, albums, playlists and your local files");
                 text: State.search-text;
                 edited(t) => { State.search-text = t; State.search(t); }
                 accepted(t) => { State.search(t); }
@@ -141,7 +141,7 @@ export component SearchPage inherits Rectangle {
                 GlassTabs {
                     width: min(fl.width - 2 * Page.side, 600px);
                     item-min: 70px;
-                    labels: ["All", "Songs", "Artists", "Albums", "Playlists", "Local"];
+                    labels: [@tr("All"), @tr("Songs"), @tr("Artists"), @tr("Albums"), @tr("Playlists"), @tr("Local")];
                     values: ["all", "songs", "artists", "albums", "playlists", "local"];
                     current: State.search-filter;
                     picked(v) => { State.search-filter = v; }
@@ -150,15 +150,15 @@ export component SearchPage inherits Rectangle {
             if !root.has-query && State.recent-searches.length > 0: Reveal {
                 order: 0;
                 HorizontalLayout {
-                    SectionTitle { text: "Recent searches"; vertical-alignment: center; horizontal-stretch: 1; }
-                    ActionButton { text: "Clear"; height: 34px; clicked => { State.search-clear-recent(); } }
+                    SectionTitle { text: @tr("Recent searches"); vertical-alignment: center; horizontal-stretch: 1; }
+                    ActionButton { text: @tr("Clear"); height: 34px; clicked => { State.search-clear-recent(); } }
                 }
                 for q in State.recent-searches: RecentSearch { text: q; }
             }
             if !root.has-query && State.recent-searches.length == 0: EmptyState {
                 icon: Icons.search;
-                title: "Find something to play";
-                text: State.music-source == "soundcloud" ? "SoundCloud answers as you type, no account needed. A link to a song works too." : State.music-source == "youtube" ? "YouTube Music's catalogue answers as you type, no account needed." : "Results from your library appear instantly; Spotify's catalogue follows as you type.";
+                title: @tr("Find something to play");
+                text: State.music-source == "radio" ? @tr("Over 50,000 stations from everywhere. Try a city, a country or a kind of music.") : State.music-source == "soundcloud" ? @tr("SoundCloud answers as you type, no account needed. A link to a song works too.") : State.music-source == "youtube" ? @tr("YouTube Music's catalogue answers as you type, no account needed.") : @tr("Results from your library appear instantly; Spotify's catalogue follows as you type.");
             }
             if root.has-query && State.search-busy && !root.any-results: VerticalLayout {
                 spacing: 18px;
@@ -166,40 +166,40 @@ export component SearchPage inherits Rectangle {
             }
             if root.has-query && !State.search-busy && !root.any-results && State.search-note == "" && State.error-kind == "": EmptyState {
                 icon: Icons.search;
-                title: "No results for “" + State.search-text + "”";
-                text: "Check the spelling, or try fewer or different words.";
+                title: @tr("No results for “{}”", State.search-text);
+                text: @tr("Check the spelling, or try fewer or different words.");
             }
             if root.has-query && State.search-note != "": Notice { text: State.search-note; }
             if State.error-kind != "" && root.has-query && State.search-note == "": Notice { text: State.error; }
             if root.has-query && (f == "all" || f == "songs") && State.search-library-tracks.length > 0: Reveal {
                 order: 0;
-                SectionTitle { text: "In your library"; }
+                SectionTitle { text: @tr("In your library"); }
                 VerticalLayout { for r in State.search-library-tracks: TrackRow { data: r; } }
             }
-            if root.has-query && (f == "all" || f == "artists") && State.search-library-artists.length > 0: Reveal { order: 1; SectionTitle { text: "Artists you follow"; } ResultCards { cards: State.search-library-artists; art-size: 148px; } }
-            if root.has-query && (f == "all" || f == "albums") && State.search-library-albums.length > 0: Reveal { order: 1; SectionTitle { text: "Your albums"; } ResultCards { cards: State.search-library-albums; } }
+            if root.has-query && (f == "all" || f == "artists") && State.search-library-artists.length > 0: Reveal { order: 1; SectionTitle { text: @tr("Artists you follow"); } ResultCards { cards: State.search-library-artists; art-size: 148px; } }
+            if root.has-query && (f == "all" || f == "albums") && State.search-library-albums.length > 0: Reveal { order: 1; SectionTitle { text: @tr("Your albums"); } ResultCards { cards: State.search-library-albums; } }
             if f == "all" && State.search-top.length > 0: Reveal {
                 order: 1;
-                SectionTitle { text: "Top result"; }
+                SectionTitle { text: @tr("Top result"); }
                 TopResult { card: State.search-top[0]; }
             }
             if (f == "all" || f == "songs") && State.search-tracks.length > 0: Reveal {
                 order: 2;
-                SectionTitle { text: "Songs"; }
+                SectionTitle { text: @tr("Songs"); }
                 VerticalLayout { for r in State.search-tracks: TrackRow { data: r; } }
             }
             if (f == "all" || f == "local" || f == "songs") && State.search-local-tracks.length > 0: Reveal {
                 order: 3;
-                SectionTitle { text: "On this computer"; }
+                SectionTitle { text: @tr("On this computer"); }
                 VerticalLayout { for r in State.search-local-tracks: TrackRow { data: r; } }
             }
-            if (f == "all" || f == "artists") && State.search-artists.length > 0: Reveal { order: 4; SectionTitle { text: "Artists"; } ResultCards { cards: State.search-artists; art-size: 148px; } }
-            if (f == "all" || f == "albums") && State.search-albums.length > 0: Reveal { order: 5; SectionTitle { text: "Albums"; } ResultCards { cards: State.search-albums; } }
-            if (f == "all" || f == "playlists") && State.search-playlists.length > 0: Reveal { order: 6; SectionTitle { text: "Playlists"; } ResultCards { cards: State.search-playlists; } }
-            if (f == "all" || f == "local" || f == "albums") && State.search-local.length > 0: Reveal { order: 7; SectionTitle { text: "Local albums"; } ResultCards { cards: State.search-local; } }
+            if (f == "all" || f == "artists") && State.search-artists.length > 0: Reveal { order: 4; SectionTitle { text: @tr("Artists"); } ResultCards { cards: State.search-artists; art-size: 148px; } }
+            if (f == "all" || f == "albums") && State.search-albums.length > 0: Reveal { order: 5; SectionTitle { text: @tr("Albums"); } ResultCards { cards: State.search-albums; } }
+            if (f == "all" || f == "playlists") && State.search-playlists.length > 0: Reveal { order: 6; SectionTitle { text: @tr("Playlists"); } ResultCards { cards: State.search-playlists; } }
+            if (f == "all" || f == "local" || f == "albums") && State.search-local.length > 0: Reveal { order: 7; SectionTitle { text: @tr("Local albums"); } ResultCards { cards: State.search-local; } }
             if root.has-query && (f == "all" || f == "songs") && State.search-browsed.length > 0: Reveal {
                 order: 8;
-                SectionTitle { text: "Songs you've browsed"; }
+                SectionTitle { text: @tr("Songs you've browsed"); }
                 VerticalLayout { for r in State.search-browsed: TrackRow { data: r; } }
             }
         }

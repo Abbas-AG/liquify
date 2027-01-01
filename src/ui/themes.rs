@@ -4,7 +4,7 @@
 //! (`theme`; empty is Liquid Glass). A new theme needs nothing in this file.
 
 use super::slint_ui::{Look, Looks, Skin};
-use super::{Ctx, State, actions, ss};
+use super::{Ctx, State, actions, ts};
 use crate::core::config;
 use i_slint_core::animations::{EasingCurve, HouseMotion, set_house_motion, set_steady_text};
 use slint::{ComponentHandle, Model};
@@ -100,7 +100,7 @@ pub(crate) fn pick(c: &mut Ctx, index: usize, x: f32, y: f32) {
     let id = if index == 0 { String::new() } else { look.id.to_string() };
     actions::update_settings(c, |s| s.theme = id);
     apply(c);
-    s.set_greeting(ss(super::home_greeting()));
+    s.set_greeting(ts(super::home_greeting()));
 }
 
 #[cfg(test)]
