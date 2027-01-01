@@ -335,6 +335,10 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
     if let Some(m) = id.strip_prefix("mix:") {
         return pick_mix(c, m);
     }
+    if let Some(to) = id.strip_prefix("lyrics:") {
+        super::update_settings(c, |s| s.lyrics_language = to.to_string());
+        return crate::ui::nowplaying::translate_lyrics(c, true);
+    }
     if let Some(pid) = id.strip_prefix("fxp:") {
         if let Some(eq) = crate::playback::effects::preset(pid) {
             FX.with(|f| {

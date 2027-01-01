@@ -58,7 +58,8 @@ export struct Section {
 // One of Wrapped's tiles: "Longest streak", "12 days", "with music every day".
 export struct WrappedFact { label: string, value: string, note: string }
 
-export struct LyricLine { text: string, ms: int }
+// (`also`: what it means in the language chosen for lyrics.)
+export struct LyricLine { text: string, ms: int, also: string }
 
 export struct MenuEntry { id: string, label: string, icon: image, danger: bool, checked: bool }
 
@@ -381,6 +382,8 @@ export global State {
     in property <bool> lyrics-synced;
     // Lyrics written right to left (Arabic, Hebrew…): lines aligned to the right.
     in property <bool> lyrics-rtl;
+    in property <string> lyrics-into;      // the language they're translated into ("": none)
+    in property <bool> lyrics-translated;  // ... and there's something to show for it
     in-out property <bool> mini-mode;
     // The window may be the mini player's size (set before the mini player shows: the window
     // gets small first, see src/ui/actions/window.rs toggle_mini).
@@ -575,6 +578,7 @@ export global State {
     callback open-np-artist();
     callback set-panel(string);
     callback lyric-seek(int);
+    callback pick-lyrics-language(length, length);
     callback queue-play(int);
     callback queue-remove(int);
     callback queue-clear();

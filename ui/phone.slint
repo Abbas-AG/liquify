@@ -6,7 +6,7 @@ import { GlassSurface, ToolbarButton, GlassTabs, GlassSlider, Tap, BusyRing } fr
 import { Icon, PlayButton, ActionButton, RoundIcon, Ground, Artwork } from "components.slint";
 import { Rail, CoverNow, CoverRail, CoverSwipe } from "covers.slint";
 import { BassLight, Snowfall, Backdrop } from "scene.slint";
-import { Fmt, NowHeart, LyricsPanel, QueuePanel } from "panels.slint";
+import { Fmt, NowHeart, LyricsPanel, QueuePanel, TranslateButton } from "panels.slint";
 import { SettingsPage } from "pages.slint";
 import { GamesPage } from "games.slint";
 import { Jam } from "jam.slint";
@@ -327,10 +327,17 @@ component Player inherits Rectangle {
     if root.small > 0.01: Rectangle {
         x: root.side + 66px;
         y: root.top + 52px;
-        width: parent.width - self.x - root.side;
+        width: parent.width - self.x - root.side - (translate.visible ? 40px : 0px);
         height: 52px;
         Text { x: 0; y: 4px; width: parent.width; height: 23px; text: State.np-title; font-size: 16px; font-weight: 660; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(root.small); vertical-alignment: center; overflow: elide; }
         Text { x: 0; y: 27px; width: parent.width; height: 19px; text: State.np-artist; font-size: 13.5px; color: (Skin.glass ? Theme.text : Skin.stage-ink).with-alpha(0.66 * root.small); vertical-alignment: center; overflow: elide; }
+    }
+    translate := TranslateButton {
+        x: parent.width - self.width - root.side + 10px;
+        y: root.top + 56px;
+        size: 44px;
+        icon-size: 21px;
+        visible: State.np-panel == "lyrics" && State.lyrics.length > 0;
     }
     // The lyrics or the queue, between the small cover and the controls.
     if root.q > 0.01: Rectangle {

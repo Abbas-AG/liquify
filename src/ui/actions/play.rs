@@ -10,6 +10,7 @@ pub(super) fn wire_play(s: &State) {
     s.on_detail_shuffle(|| on(move |c| detail_start(c, Some(detail_mix(c)))));
     s.on_pick_detail_shuffle(|x, y| on(move |c| open_shuffle_picker(c, false, x, y)));
     s.on_pick_shuffle(|x, y| on(move |c| open_shuffle_picker(c, true, x, y)));
+    s.on_pick_lyrics_language(|x, y| on(move |c| open_lyrics_picker(c, x, y)));
     s.on_detail_save(|| on(detail_save));
     s.on_detail_download(|| on(|c| detail_jobs(c, crate::ui::jobs::Job::Download)));
     s.on_downloads_play(|shuffle| on(move |c| downloads_play(c, shuffle)));
@@ -541,6 +542,20 @@ pub(super) fn player_cmd_swipe(dir: i32) {
             }
         });
     });
+}
+
+/// What the lyrics are translated into: the system's language first, then all of them.
+fn open_lyrics_picker(c: &mut Ctx, x: f32, y: f32) {
+    use crate::core::lyrics::{LANGUAGES, language_of};
+    let Some(ui) = c.ui() else { return };
+    let (now, globe) = (config::load_settings().lyrics_language, icons(&ui).get_globe());
+    let own = language_of(&sys_locale::get_locale().unwrap_or_default());
+    let mut all = LANGUAGES.to_vec();
+    all.sort_by_key(|l| l.0 != own);
+    let entries = std::iter::once(("", "No translation")).chain(all).map(|(code, name)| menu_choice(&format!("lyrics:{code}"), name, globe.clone(), code == now)).collect();
+    c.menu_target = None;
+    c.menu_mode = "picker".into();
+    show_menu(c, Head { title: "Translate lyrics".into(), sub: "With Google Translate".into(), ..Default::default() }, entries, x, y);
 }
 
 pub(crate) fn set_panel(c: &mut Ctx, p: &str) {

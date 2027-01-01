@@ -153,8 +153,10 @@ pub(crate) fn menu_rect(x: f32, y: f32, entries: usize, win_w: f32, win_h: f32) 
 /// above the point when it would run past the bottom.
 pub(crate) fn menu_rect_in(x: f32, y: f32, entries: usize, win_w: f32, top: f32, bottom: f32) -> Rect {
     let w = MENU_W;
-    // (Taller than the window: it scrolls.)
-    let h = (entries as f32 * MENU_ITEM_H + MENU_PAD).min((bottom - top - 2.0 * MENU_MARGIN).max(MENU_ITEM_H + MENU_PAD));
+    // (Taller than the window: it scrolls, below the window's own buttons, which stay on top.)
+    let all = entries as f32 * MENU_ITEM_H + MENU_PAD;
+    let top = if all > bottom - top - 2.0 * MENU_MARGIN { top.max(84.0) } else { top };
+    let h = all.min((bottom - top - 2.0 * MENU_MARGIN).max(MENU_ITEM_H + MENU_PAD));
     let mx = x.min(win_w - w - MENU_MARGIN).max(MENU_MARGIN);
     let (lo, hi) = (top + MENU_MARGIN, bottom - MENU_MARGIN);
     let my = if y + h > hi { (y - h).max(lo) } else { y.max(lo) };
@@ -299,7 +301,7 @@ mod tests {
         assert_eq!(r.y, 760.0 - r.h);
         let r = menu_rect(-50.0, 10.0, 30, 1280.0, 400.0);
         assert_eq!(r.x, 10.0);
-        assert_eq!(r.y, 10.0);
+        assert_eq!((r.y, r.y + r.h), (94.0, 390.0), "taller than the window: below its buttons, and it scrolls");
     }
 
     #[test]

@@ -236,6 +236,7 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                                 s.invoke_queue_move(a.parse().unwrap_or(0), b.parse().unwrap_or(0));
                             }
                         }
+                        Some(("pick", id)) => s.invoke_menu_pick(ss(id.replace('=', ":"))),
                         Some(("seek", ms)) => actions::seek_to(c, ms.parse().unwrap_or(0)),
                         Some(("toggle-setting", t)) => {
                             if let Some((name, v)) = t.split_once(':') {
@@ -335,6 +336,8 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                             "smartplay" => s.invoke_pick_detail_shuffle(400.0, 300.0),
                             "shuffles" => s.invoke_pick_shuffle(400.0, 700.0),
                             "shuffle" => s.invoke_toggle_shuffle(),
+                            "touch" => s.set_touch(true),
+                            "languages" => s.invoke_pick_lyrics_language(900.0, 120.0),
                             "repeat" => s.invoke_cycle_repeat(),
                             "next" => s.invoke_next(),
                             "new-playlist" => s.invoke_new_playlist(),

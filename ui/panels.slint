@@ -1,7 +1,7 @@
 import { State, Row, LyricLine } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Face } from "looks.slint";
-import { Tap } from "glass.slint";
+import { Tap, ToolbarButton } from "glass.slint";
 import { Icon, ActionButton, TrackRow } from "components.slint";
 import { HeartButton } from "hearts.slint";
 import { Songs, SongRow } from "phone-pages.slint";
@@ -27,9 +27,18 @@ export component NowHeart inherits HeartButton {
     clicked => { State.like-current(); }
 }
 
+// Lyrics in another language: opens the list of them.
+export component TranslateButton inherits ToolbarButton {
+    label: State.lyrics-into == "" ? "Translate lyrics" : "Translate lyrics (" + State.lyrics-into + ")";
+    icon: Icons.globe;
+    active: State.lyrics-into != "";
+    dot: State.lyrics-into != "";
+    clicked => { State.haptic(0); State.pick-lyrics-language(self.absolute-position.x, self.absolute-position.y + self.height + 6px); }
+}
+
 // ------------------------------------------------------------------ Lyrics & queue
 export component LyricsPanel inherits Rectangle {
-    property <length> line-h: 64px;
+    property <length> line-h: State.lyrics-translated ? 104px : 64px;
     clip: true;
     if State.lyrics.length == 0: VerticalLayout {
         alignment: center;
@@ -47,24 +56,39 @@ export component LyricsPanel inherits Rectangle {
             y: i * root.line-h;
             height: root.line-h;
             clicked => { State.lyric-seek(l.ms); }
-            Text {
+            Rectangle {
                 x: 6px;
                 width: parent.width - 12px;
-                height: root.line-h;
-                text: l.text == "" ? "♪" : l.text;
-                font-family: Theme.display-font;
-                font-size: Skin.now.face == Face.llama ? 20px : 22px;
-                font-weight: Skin.glass ? 750 : Skin.type.section-weight;
-                wrap: word-wrap;
-                overflow: elide;
-                vertical-alignment: center;
-                horizontal-alignment: State.lyrics-rtl ? right : left;
-                color: Theme.text;
                 opacity: i == State.lyric-index ? 1 : i < State.lyric-index ? 0.28 : 0.45;
                 transform-scale: i == State.lyric-index ? 1.0 : 0.94;
                 transform-origin: { x: State.lyrics-rtl ? self.width : 0px, y: self.height / 2 };
                 animate opacity { duration: 380ms; }
                 animate transform-scale { duration: Motion.full ? 520ms : 0ms; easing: spring(0.2); }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 2px;
+                    Text {
+                        max-height: 62px;
+                        text: l.text == "" ? "♪" : l.text;
+                        font-family: Theme.display-font;
+                        font-size: Skin.now.face == Face.llama ? 20px : 22px;
+                        font-weight: Skin.glass ? 750 : Skin.type.section-weight;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        horizontal-alignment: State.lyrics-rtl ? right : left;
+                        color: Theme.text;
+                    }
+                    if l.also != "": Text {
+                        max-height: 38px;
+                        text: l.also;
+                        font-size: 14.5px;
+                        font-weight: 550;
+                        wrap: word-wrap;
+                        overflow: elide;
+                        horizontal-alignment: State.lyrics-rtl ? right : left;
+                        color: Theme.text.with-alpha(0.78);
+                    }
+                }
             }
         }
     }
@@ -102,7 +126,7 @@ export component LyricsPanel inherits Rectangle {
             for l[i] in State.lyrics: Tap {
                 property <bool> now: words.laid && i == max(0, State.lyric-index);
                 changed now => { if self.now { words.sing(self.y); } }
-                height: said.preferred-height + 20px;
+                height: said.preferred-height + (l.also == "" ? 0px : also.preferred-height + 3px) + 20px;
                 clicked => { State.haptic(0); words.own = false; back.running = false; State.lyric-seek(l.ms); }
                 said := Text {
                     y: 10px;
@@ -117,7 +141,19 @@ export component LyricsPanel inherits Rectangle {
                     animate k { duration: 300ms; }
                     // (Out softly at the panel's edges.)
                     property <length> y0: parent.y + words.content-y;
-                    color: Theme.text.with-alpha(self.k * clamp(min(self.y0 + parent.height, words.height - self.y0) / 56px, 0, 1));
+                    property <float> shown: self.k * clamp(min(self.y0 + parent.height, words.height - self.y0) / 56px, 0, 1);
+                    color: Theme.text.with-alpha(self.shown);
+                }
+                also := Text {
+                    y: said.y + said.preferred-height + 3px;
+                    width: parent.width;
+                    visible: l.also != "";
+                    text: l.also;
+                    font-size: 15px;
+                    font-weight: 550;
+                    wrap: word-wrap;
+                    horizontal-alignment: State.lyrics-rtl ? right : left;
+                    color: Theme.text.with-alpha(0.78 * said.shown);
                 }
             }
         }
@@ -127,7 +163,11 @@ export component LyricsPanel inherits Rectangle {
         content-height: plain.preferred-height + 40px;
         plain := VerticalLayout {
             spacing: 10px;
-            for l in State.lyrics: Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
+            for l in State.lyrics: VerticalLayout {
+                spacing: 2px;
+                Text { text: l.text; color: Theme.text-2; font-size: 18px; font-weight: 600; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
+                if l.also != "": Text { text: l.also; color: Theme.text-3; font-size: 14.5px; wrap: word-wrap; horizontal-alignment: State.lyrics-rtl ? right : left; }
+            }
         }
     }
 }

@@ -156,7 +156,7 @@ Everything else is in the **[changelog](CHANGELOG.md)**.
 | 🫧 **Liquid Glass** | Real refracting glass, jelly sliders, springy switches, light that follows your pointer |
 | 🚀 **Fast** | Draws at your screen's refresh rate (60 → 280 Hz) and uses next to nothing when idle |
 | 🎚️ **Sound** | Bass boost, 7-band EQ with presets, stereo width, reverb (reverb on Linux only) |
-| 🎤 **Extras** | Synced lyrics, queue, Smart Shuffle, media keys, lock-screen controls, tray, notifications |
+| 🎤 **Extras** | Synced lyrics, translated if you like, queue, Smart Shuffle, media keys, lock-screen controls, tray, notifications |
 | 🧊 **Mini player** | Just the liquid glass, floating over your desktop with it softly blurred behind (computers) |
 
 ---

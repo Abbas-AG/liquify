@@ -246,7 +246,7 @@ fn apply(c: &mut Ctx, np: NowPlaying) {
         if was_target != np.target {
             c.lyrics.clear();
             c.lyrics_for.clear();
-            s.set_lyrics(super::lyric_lines(&[]));
+            s.set_lyrics(super::lyric_lines(&[], &Default::default()));
             s.set_lyric_index(-1);
             s.set_lyrics_status(ss(""));
         }
@@ -685,7 +685,8 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
     }
     c.lyrics_for = np.target.clone();
     s.set_lyrics_status(ss("Looking for lyrics…"));
-    s.set_lyrics(super::lyric_lines(&[]));
+    s.set_lyrics_translated(false);
+    s.set_lyrics(super::lyric_lines(&[], &Default::default()));
     let lib = c.svc.library.clone();
     let http = c.svc.spotify.http().clone();
     let (title, artist, album, dur) = (np.title.clone(), np.artist.split(", ").next().unwrap_or("").to_string(), np.album.clone(), np.duration_ms);
@@ -766,16 +767,18 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
                     // (A song that stands still has no tick to find its line.)
                     let at = c.intents.position(c.np.position_now(), s.get_np_playing(), std::time::Instant::now());
                     set_position(c, &s, at);
-                    s.set_lyrics(super::lyric_lines(&c.lyrics));
+                    s.set_lyrics(super::lyric_lines(&c.lyrics, &Default::default()));
                     s.set_lyrics_status(ss(""));
                     retick(c);
+                    translate_lyrics(c, false);
                 }
                 Ok(l) if l.plain.is_some() => {
                     c.lyrics = l.plain.unwrap_or_default().lines().map(|t| lyrics::Line { ms: 0, text: t.to_string() }).collect();
                     s.set_lyrics_synced(false);
                     s.set_lyrics_rtl(super::lyrics_rtl(&c.lyrics));
-                    s.set_lyrics(super::lyric_lines(&c.lyrics));
+                    s.set_lyrics(super::lyric_lines(&c.lyrics, &Default::default()));
                     s.set_lyrics_status(ss(""));
+                    translate_lyrics(c, false);
                 }
                 Ok(_) => {
                     c.lyrics.clear();
@@ -796,6 +799,65 @@ pub(crate) fn load_lyrics(c: &mut Ctx, force: bool) {
                             }
                         });
                     });
+                }
+            }
+        },
+    );
+}
+
+/// Under each line what it means, in the language chosen for lyrics. `asked`: just now, so
+/// there's an answer also when nothing changes.
+pub(crate) fn translate_lyrics(c: &mut Ctx, asked: bool) {
+    let to = crate::core::config::load_settings().lyrics_language;
+    let Some(ui) = c.ui() else { return };
+    let s = ui.global::<State>();
+    let name = lyrics::LANGUAGES.iter().find(|l| l.0 == to).map(|l| l.1);
+    s.set_lyrics_into(ss(name.unwrap_or_default()));
+    let Some(name) = name.filter(|_| !c.lyrics.is_empty()) else {
+        s.set_lyrics_translated(false);
+        return s.set_lyrics(super::lyric_lines(&c.lyrics, &Default::default()));
+    };
+    let (target, lines) = (c.lyrics_for.clone(), c.lyrics.clone());
+    let (lib, http) = (c.svc.library.clone(), c.svc.spotify.http().clone());
+    let (key, into) = (format!("{to}|{target}"), to.clone());
+    c.spawn(
+        async move {
+            let (l2, k2) = (lib.clone(), key.clone());
+            let kept = tokio::task::spawn_blocking(move || l2.lock().lyrics_get(&k2).ok().flatten()).await.ok().flatten();
+            if let Some(known) = kept.and_then(|json| serde_json::from_str::<std::collections::HashMap<String, String>>(&json).ok())
+                && lyrics::wordy(&lines).all(|l| known.contains_key(l))
+            {
+                return Ok(known);
+            }
+            let known = lyrics::translate(&http, &lines, &into).await?;
+            let json = serde_json::to_string(&known)?;
+            let _ = tokio::task::spawn_blocking(move || lib.lock().lyrics_put(&key, &json)).await;
+            anyhow::Ok(known)
+        },
+        move |c, r| {
+            // (Another song or another language since.)
+            if c.lyrics_for != target || crate::core::config::load_settings().lyrics_language != to {
+                return;
+            }
+            let Some(ui) = c.ui() else { return };
+            let s = ui.global::<State>();
+            match r {
+                Ok(known) => {
+                    let any = known.values().any(|t| !t.is_empty());
+                    s.set_lyrics_translated(any);
+                    s.set_lyrics(super::lyric_lines(&c.lyrics, &known));
+                    if asked && !any {
+                        c.toast(format!("These lyrics are in {name} already"), false);
+                    }
+                }
+                Err(e) => {
+                    log::info!("lyrics translation: {e:#}");
+                    // (Not the language chosen before.)
+                    s.set_lyrics_translated(false);
+                    s.set_lyrics(super::lyric_lines(&c.lyrics, &Default::default()));
+                    if asked {
+                        c.toast("Couldn't translate the lyrics right now", true);
+                    }
                 }
             }
         },

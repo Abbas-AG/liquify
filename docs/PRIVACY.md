@@ -13,6 +13,7 @@ as with any website, and has a privacy policy of its own.
 | Spotify | Only after you sign in | Your sign-in, the pages you open, what you like. What you play, when Spotify's own player plays it |
 | SoundCloud | Home, search, playing a song from it | What you search for and which song; your sign-in, if you signed in |
 | [LRCLIB](https://lrclib.net) | A song plays with the full player open, or you open its lyrics | The song's title, artist, album and length |
+| Google Translate | Only if you choose a language for lyrics (the globe beside them) | The lines of the lyrics, without the song's name or your sign-in |
 | GitHub | About once a day, to see if there is a new version | Nothing else. Switch it off in *Settings → About* |
 | Liquify's Jam relay (on Cloudflare) | Only while you are in a Jam | The name and picture you show, what plays and what guests ask for. It passes them on, keeps no log, and the room is deleted when the Jam ends |
 | Discord | Only while Discord runs on your computer | The song you listen to, for your status there. Switch it off in *Settings* |

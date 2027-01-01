@@ -174,6 +174,8 @@ pub struct Settings {
     pub shuffle_mix: String,
     /// Music goes on after a list's last song, with YouTube Music's radio.
     pub keep_playing: bool,
+    /// What lyrics are translated into ([`crate::core::lyrics::LANGUAGES`]; "": as they are).
+    pub lyrics_language: String,
     /// Last window size (logical px).
     pub window_width: u32,
     pub window_height: u32,
@@ -278,6 +280,7 @@ impl Default for Settings {
             appearance: 0,
             shuffle_mix: String::new(),
             keep_playing: true,
+            lyrics_language: String::new(),
             window_width: 1280,
             window_height: 820,
             recent_searches: vec![],

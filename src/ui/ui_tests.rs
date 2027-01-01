@@ -530,7 +530,7 @@ fn scrolled_lyrics_find_the_song_again() {
     ui.window().set_size(slint::LogicalSize::new(400.0, 860.0));
     s.set_np_active(true);
     s.set_np_title("Sung".into());
-    s.set_lyrics(ModelRc::new(VecModel::from((0..60).map(|i| super::LyricLine { text: format!("Line {i}").into(), ms: i * 1000 }).collect::<Vec<_>>())));
+    s.set_lyrics(ModelRc::new(VecModel::from((0..60).map(|i| super::LyricLine { text: format!("Line {i}").into(), ms: i * 1000, ..Default::default() }).collect::<Vec<_>>())));
     s.set_lyrics_synced(true);
     s.set_lyric_index(20);
     s.set_np_expanded(true);
@@ -546,6 +546,35 @@ fn scrolled_lyrics_find_the_song_again() {
     mock_elapsed_time(Duration::from_millis(4000));
     settle();
     assert_eq!(at(&ui), sung, "back at the song");
+}
+
+/// A translated line stands right under its own, in all three ways lyrics are shown.
+#[test]
+fn a_translated_line_stands_under_its_own() {
+    for (touch, synced, size) in [(false, true, (1280.0, 820.0)), (true, true, (400.0, 860.0)), (false, false, (1280.0, 820.0))] {
+        let (ui, _log) = app();
+        let s = ui.global::<State>();
+        s.set_touch(touch);
+        ui.window().set_size(slint::LogicalSize::new(size.0, size.1));
+        s.set_np_active(true);
+        let line = |i: i32| super::LyricLine { text: format!("Ligne {i}").into(), ms: i * 1000, also: if i == 2 { "".into() } else { format!("Line {i}").into() } };
+        s.set_lyrics(ModelRc::new(VecModel::from((0..8).map(line).collect::<Vec<_>>())));
+        s.set_lyrics_synced(synced);
+        s.set_lyrics_translated(true);
+        s.set_lyric_index(1);
+        s.set_np_expanded(true);
+        s.set_np_panel("lyrics".into());
+        settle();
+        settle();
+        let at = |label: &str| ElementHandle::find_by_accessible_label(&ui, label).next().map(|e| rect(&e));
+        for i in [0, 1, 3] {
+            let (own, also) = (at(&format!("Ligne {i}")).unwrap(), at(&format!("Line {i}")).unwrap());
+            assert!(also.1 >= own.1 + own.3 - 1.0 && also.1 < own.1 + own.3 + 12.0, "touch {touch}, timed {synced}, line {i}: {own:?} {also:?}");
+            let next = at(&format!("Ligne {}", i + 1)).unwrap();
+            assert!(next.1 >= also.1 + also.3, "touch {touch}, timed {synced}, line {i}: {also:?} {next:?}");
+        }
+        assert!(find(&ui, "Translate lyrics").size().width > 0.0);
+    }
 }
 
 /// Songs on one of Home's shelves stand four under each other and go by a column at a time.

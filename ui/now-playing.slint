@@ -5,7 +5,7 @@ import { Skin, Part, Face } from "looks.slint";
 import { MeterFace, Meter, Bow, VisualPicture, VisualStrip } from "skins.slint";
 import { GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, Tap } from "glass.slint";
 import { Glow, BassLight, Backdrop } from "scene.slint";
-import { Fmt, NowHeart, LyricsPanel, QueuePanel } from "panels.slint";
+import { Fmt, NowHeart, LyricsPanel, QueuePanel, TranslateButton } from "panels.slint";
 import { CoverRail, CoverSwipe } from "covers.slint";
 import { Icon, PlayButton, TickerText } from "components.slint";
 import { Jam } from "jam.slint";
@@ -243,6 +243,7 @@ export component NowPlaying inherits Rectangle {
                     picked(v) => { State.set-panel(v); }
                 }
                 Rectangle { horizontal-stretch: 1; }
+                if State.np-panel == "lyrics" && State.lyrics.length > 0: TranslateButton { size: 34px; icon-size: 17px; }
                 ToolbarButton { icon: Icons.close; size: 34px; icon-size: 15px; clicked => { State.np-panel = ""; } }
             }
             if State.np-panel == "lyrics": LyricsPanel { vertical-stretch: 1; }

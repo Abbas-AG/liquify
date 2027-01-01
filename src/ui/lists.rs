@@ -336,8 +336,9 @@ pub(crate) fn lyrics_rtl(lines: &[crate::core::lyrics::Line]) -> bool {
     all > 0 && r * 2 > all
 }
 
-pub(crate) fn lyric_lines(lines: &[crate::core::lyrics::Line]) -> ModelRc<LyricLine> {
-    ModelRc::new(VecModel::from(lines.iter().map(|l| LyricLine { text: ss(&l.text), ms: l.ms.min(i32::MAX as u64) as i32 }).collect::<Vec<_>>()))
+/// `known`: what the lines mean in the language chosen for them.
+pub(crate) fn lyric_lines(lines: &[crate::core::lyrics::Line], known: &std::collections::HashMap<String, String>) -> ModelRc<LyricLine> {
+    ModelRc::new(VecModel::from(lines.iter().map(|l| LyricLine { text: ss(&l.text), ms: l.ms.min(i32::MAX as u64) as i32, also: known.get(&l.text).map(ss).unwrap_or_default() }).collect::<Vec<_>>()))
 }
 
 pub(crate) fn sections(v: Vec<UiSection>) -> ModelRc<UiSection> {
