@@ -17,6 +17,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 **Changed**
 
+- **A new icon**: a running note in Liquify's own glass, over the grooves of a record.
 - **Just "Liquify".** "Frozen" is now only the name of the winter look, which is off until you turn it on in Settings.
 
 **Steadier**
