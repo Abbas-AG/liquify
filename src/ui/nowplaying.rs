@@ -9,7 +9,7 @@ use crate::core::catalog;
 use crate::core::lyrics;
 use crate::core::art::{Palette, Pixels, may_come};
 use crate::core::model::Art;
-use crate::playback::{Notice, NowPlaying, Origin, Repeat, Source};
+use crate::playback::{Mix, Notice, NowPlaying, Origin, Repeat, Source};
 use slint::{ComponentHandle, Model, Timer, TimerMode};
 use std::time::Duration;
 
@@ -891,6 +891,8 @@ pub(crate) fn load_queue(c: &mut Ctx) {
             let marked = c.svc.player.local_upcoming_marked(200);
             let radio = |s: Origin| marked.iter().any(|(_, o)| *o == s);
             let (smart, radio, own) = (radio(Origin::Suggested), radio(Origin::Radio), radio(Origin::List));
+            let of_spotify = marked.iter().any(|(t, o)| *o == Origin::Radio && t.uri.starts_with("spotify:"));
+            let only_spotify = smart && Mix::parse(&crate::core::config::load_settings().shuffle_mix) == Mix::Spotify;
             c.queue_from = marked
                 .iter()
                 .filter_map(|(t, o)| {
@@ -920,8 +922,12 @@ pub(crate) fn load_queue(c: &mut Ctx) {
                 if crate::core::soundcloud::is_soundcloud(&c.np.target) { "SoundCloud's radio goes on after this song." } else { "YouTube Music's radio goes on after this song." }
             } else if up.is_empty() {
                 "Nothing queued. Use “Add to queue” from a song's menu."
+            } else if only_spotify {
+                "Your list's Spotify songs, with Spotify's suggestions mixed in. The Shuffle button changes that."
             } else if smart {
                 "Your list, with suggested songs mixed in. The Shuffle button changes that."
+            } else if of_spotify {
+                "After your list, more of Spotify's suggestions go on."
             } else if radio && own {
                 "After your list, YouTube Music's radio goes on with songs like it."
             } else if radio {

@@ -308,7 +308,8 @@ impl Player {
         });
     }
 
-    /// The list nears its end, the song `last`: YouTube Music's radio from it joins the queue,
+    /// The list nears its end, the song `last`: YouTube Music's radio from it joins the queue
+    /// (after Spotify's Smart Shuffle: more of Spotify's suggestions),
     /// so the music goes on without a gap and a quick Next has a song to go to. `over`: the
     /// list stands at its end already (`at_end`), and the radio starts as soon as it's there.
     pub(super) fn radio_after(&self, last: Track, over: bool) {
@@ -373,16 +374,23 @@ impl Player {
             if !ends(&self.inner.lock()) {
                 return;
             }
+            // (After Spotify's Smart Shuffle: more of Spotify's suggestions.)
+            let spotify = {
+                let g = self.inner.lock();
+                g.queue.smart && g.mix == Mix::Spotify
+            };
             // From the last song, or the one playing while that one's isn't known: finding it
             // can take three searches (~4 s).
             let known = youtube::id_of(last).or_else(|| self.inner.lock().queue.current().and_then(youtube::id_of));
             let seed = match known {
+                _ if spotify => Ok(None),
                 Some(id) => Ok(Some(id)),
                 None => self.youtube.match_song(last).await,
             };
             // (YouTube Music doesn't have that one: from the list's last song that it has.)
             let seed = seed.map(|id| id.or_else(|| self.inner.lock().queue.list().iter().rev().find_map(youtube::id_of)));
             let radio = match seed {
+                _ if spotify => Ok(self.suggested(Mix::Spotify).await),
                 Ok(Some(id)) => self.youtube.radio(&id).await,
                 Ok(None) => return,
                 Err(e) => Err(e),
@@ -400,7 +408,7 @@ impl Player {
                 if !ends(&g) {
                     return;
                 }
-                let fresh = order::new_songs(radio, &g.queue.list_and_radio(), 25);
+                let fresh = order::new_songs(radio, g.queue.all(), 25);
                 if fresh.is_empty() {
                     return;
                 }
@@ -411,7 +419,7 @@ impl Player {
                 g.at_end = None;
                 (had, over, if over { g.queue.next(false).cloned() } else { g.queue.peek_next().cloned() })
             };
-            log::info!("the list is at its end; YouTube Music's radio goes on");
+            log::info!("the list is at its end; {} goes on", if spotify { "more of Spotify's suggestions" } else { "YouTube Music's radio" });
             match next {
                 Some(t) if over => self.load_own(&t),
                 n if !had => self.set_next_own(n.as_ref()),

@@ -51,6 +51,7 @@ impl Player {
     /// What shuffle mixes in from here on, with shuffle on. Spotify's player has its own Smart
     /// Shuffle, for the lists it allows it on (it says when one doesn't; shuffle stays on
     /// then). On Liquify's own queue: one suggested song after every three of the list's.
+    /// With Spotify's, only Spotify's songs play: of a mixed list, and after it.
     pub async fn set_mix(&self, mix: Mix) -> Result<()> {
         self.inner.lock().mix = mix;
         match self.now().queue_source() {
@@ -79,9 +80,9 @@ impl Player {
     /// Songs suggested for the list playing on Liquify's own queue, for `mix`: none it already
     /// has, and none twice.
     pub(super) async fn suggested(&self, mix: Mix) -> Vec<Track> {
-        let (list, now, context) = {
+        let (list, all, now, context) = {
             let g = self.inner.lock();
-            (g.queue.list().to_vec(), g.queue.current().cloned(), g.own_context.as_ref().map(|(c, _)| c.clone()).unwrap_or_default())
+            (g.queue.list().to_vec(), g.queue.all().to_vec(), g.queue.current().cloned(), g.own_context.as_ref().map(|(c, _)| c.clone()).unwrap_or_default())
         };
         let n = (list.len() / queue::SMART_EVERY).clamp(4, 40);
         let (spotify, youtube) = match mix {
@@ -94,8 +95,9 @@ impl Player {
         // (More than wanted: some are in the list already.)
         let from_spotify = async {
             let seeds: Vec<String> = some_of(&list, now.as_ref(), 50, |t| t.uri.starts_with("spotify:track:")).iter().map(|t| t.uri.clone()).collect();
+            let have: Vec<String> = all.iter().filter(|t| t.uri.starts_with("spotify:track:")).map(|t| t.uri.clone()).collect();
             match self.elsewhere.get().filter(|_| spotify > 0 && !seeds.is_empty()) {
-                Some(el) => el.recommended(&context, &seeds, &seeds, spotify + 10).await.unwrap_or_else(|e| {
+                Some(el) => el.recommended(&context, &seeds, &have, spotify + 10).await.unwrap_or_else(|e| {
                     log::info!("Spotify's suggestions: {e:#}");
                     vec![]
                 }),
@@ -189,6 +191,7 @@ impl Player {
             if g.np.source == Source::Spotify && !g.own_queue() {
                 return;
             }
+            g.queue.only_spotify = g.mix == Mix::Spotify;
             g.queue.set_smart(on, picks);
             g.np.smart = g.queue.smart;
             g.np.shuffle = g.queue.shuffle;

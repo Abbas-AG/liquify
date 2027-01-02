@@ -2702,9 +2702,9 @@ msgstr "قائمة تشغيل جديدة…"
 msgid "New playlist on this phone…"
 msgstr "قائمة جديدة على هذا الهاتف…"
 
-#: src/ui/actions/menus.rs
-msgid "Spotify playlist…"
-msgstr "قائمة تشغيل على Spotify…"
+#: src/ui/actions/menus.rs src/ui/hearts.rs src/ui/phone.rs
+msgid "Spotify"
+msgstr ""
 
 #: src/ui/actions/menus.rs src/ui/pages/library.rs
 msgid " · on this phone"
@@ -3356,10 +3356,6 @@ msgstr "بلا قلب هناك"
 msgid "“{}” isn't in {}'s catalogue"
 msgstr "ليست “{}” في فهرس {}"
 
-#: src/ui/hearts.rs src/ui/phone.rs
-msgid "Spotify"
-msgstr ""
-
 #: src/ui/jam.rs
 msgid "The connection to the Jam dropped. It comes back by itself: try again in a moment."
 msgstr "انقطع الاتصال بالـ Jam. سيعود وحده: حاول مجددًا بعد لحظة."
@@ -3857,8 +3853,16 @@ msgid "Nothing queued. Use “Add to queue” from a song's menu."
 msgstr "قائمة الانتظار فارغة. استخدم «إضافة إلى قائمة الانتظار» من قائمة أي أغنية."
 
 #: src/ui/nowplaying.rs
+msgid "Your list's Spotify songs, with Spotify's suggestions mixed in. The Shuffle button changes that."
+msgstr "أغاني Spotify من قائمتك ممزوجة باقتراحات Spotify. زر العشوائي يغيّر ذلك."
+
+#: src/ui/nowplaying.rs
 msgid "Your list, with suggested songs mixed in. The Shuffle button changes that."
 msgstr "قائمتك ممزوجة بأغانٍ مقترحة. زر العشوائي يغيّر ذلك."
+
+#: src/ui/nowplaying.rs
+msgid "After your list, more of Spotify's suggestions go on."
+msgstr "بعد قائمتك تستمر المزيد من اقتراحات Spotify."
 
 #: src/ui/nowplaying.rs
 msgid "After your list, YouTube Music's radio goes on with songs like it."

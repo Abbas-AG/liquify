@@ -465,16 +465,16 @@ pub(crate) fn icons(ui: &AppWindow) -> Icons<'_> {
 }
 
 pub(crate) fn menu_entry(id: &str, label: &str, icon: slint::Image, danger: bool) -> MenuEntry {
-    MenuEntry { id: ss(id), label: ts(label), icon, danger, checked: false }
+    MenuEntry { id: ss(id), label: ts(label), icon, danger, ..Default::default() }
 }
 
 pub(crate) fn menu_choice(id: &str, label: &str, icon: slint::Image, checked: bool) -> MenuEntry {
-    MenuEntry { id: ss(id), label: ts(label), icon, danger: false, checked }
+    MenuEntry { id: ss(id), label: ts(label), icon, checked, ..Default::default() }
 }
 
 /// An entry with a name of someone's own (a playlist).
 pub(crate) fn menu_named(id: &str, name: &str, icon: slint::Image) -> MenuEntry {
-    MenuEntry { id: ss(id), label: ss(name), icon, danger: false, checked: false }
+    MenuEntry { id: ss(id), label: ss(name), icon, ..Default::default() }
 }
 
 thread_local! {

@@ -13,7 +13,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 - **Thirteen mini players**, from a single round cover to a tower with every button, one with the lyrics and one with what comes next. Right-click the mini player for the next one, or pick it in Settings.
 - **Louder than 100 %** (Settings → Sound): the volume goes up to 150 %. A limiter turns the loudest moments down smoothly just before they come, so the sound doesn't crackle as it does when it's simply turned up. At 100 % and below nothing changes.
 - **Add songs to your YouTube Music playlists** from any of its songs' menu, as with Spotify's, or start a new one there. A song that's in the playlist already isn't added twice.
-- **Any song can go into a Spotify playlist.** In "Add to playlist…", choose "Spotify playlist…" for a song from YouTube Music, SoundCloud or your files: Liquify finds the same recording on Spotify and adds that one.
+- **Any song can go into a Spotify playlist.** "Add to playlist…" shows your Spotify playlists too for a song from YouTube Music, SoundCloud or your files: Liquify finds the same recording on Spotify and adds that one.
 - **ListenBrainz** counts what you play from every service in a free, open profile (Settings → Account).
 - **On phones: a widget** for the home screen, and **Android Auto** with your playlists, downloads and liked songs.
 - **On Android, choosing a file works** (restoring a backup, importing a playlist).
@@ -25,6 +25,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 
 **Steadier**
 
+- **Spotify smart shuffle plays Spotify's songs only.** In a list with songs from several services (Liked Songs, for one) the YouTube Music and SoundCloud ones sit out, and when the list is over more of Spotify's suggestions follow, not YouTube Music's radio. Turned on while that radio played, it changed nothing; now your list starts again after the song.
 - **Your YouTube Music sign-in lasts.** Taken from your browser, it ended after about an hour and asked you to sign in again, because Google had changed its key in the browser. Liquify now goes on with the new one by itself.
 - **The theme picker shows every theme in its own colours.** With a theme that turns everything into one colour or black and white, the other themes' pictures were turned with it.
 - **Quitting no longer ends in a crash now and then** (Linux). Everything was saved by then, but the desktop could report one.

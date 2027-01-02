@@ -78,6 +78,8 @@ pub struct Queue {
     /// Suggested songs are mixed in: `picks` of them, one played after every
     /// three of the list's own.
     pub smart: bool,
+    /// They're Spotify's alone: the list's songs from other services sit out while `smart`.
+    pub only_spotify: bool,
     picks: usize,
     /// Songs that go on after the list (the last `radio` entries of `items`).
     radio: usize,
@@ -110,6 +112,11 @@ impl Queue {
         }
     }
 
+    /// A song of the list that isn't played with Spotify's Smart Shuffle.
+    fn sits_out(&self, item: usize) -> bool {
+        self.smart && self.only_spotify && self.picks > 0 && self.from_at(item) == Origin::List && crate::core::youtube::is_streamed(&self.items[item].uri)
+    }
+
     /// `own` songs of the list, evenly mixed, a suggested one (`picks`) after every three.
     fn mixed(&self, own: Vec<usize>, mut picks: Vec<usize>) -> Vec<usize> {
         picks.shuffle(&mut rand::rng());
@@ -133,7 +140,8 @@ impl Queue {
             let first = (from != Origin::Radio && !self.items.is_empty()).then_some(current);
             let rest = |r: std::ops::Range<usize>| r.filter(|i| Some(*i) != first).collect::<Vec<_>>();
             let picks = if self.smart { rest(own..radio.start) } else { vec![] };
-            self.order = first.into_iter().chain(self.mixed(rest(0..own), picks)).collect();
+            let list = rest(0..own).into_iter().filter(|i| !self.sits_out(*i)).collect();
+            self.order = first.into_iter().chain(self.mixed(list, picks)).collect();
         } else {
             // (A suggested song plays as they're turned off: it stays, then the list.)
             self.order = Some(current).filter(|_| from == Origin::Suggested).into_iter().chain(0..own).collect();
@@ -143,14 +151,22 @@ impl Queue {
     }
 
     /// Suggested songs in (`picks`, to be mixed in; shuffle comes on with them) or out. The
-    /// song playing stays, even a suggested one.
+    /// song playing stays, even a suggested one. In with the radio playing (the list is over):
+    /// the list plays again after this song.
     pub fn set_smart(&mut self, on: bool, picks: Vec<Track>) {
         let cur = self.order.get(self.pos).copied();
         let playing = cur.map(|i| (self.from_at(i), i));
         let radio_at = self.items.len() - self.radio;
-        let radio = self.items.split_off(radio_at);
         let own = radio_at - self.picks;
-        let kept = playing.filter(|(f, _)| *f == Origin::Suggested).map(|(_, i)| self.items[i].clone());
+        let stays = |f: Origin| f == Origin::Suggested || (on && f == Origin::Radio);
+        let kept = playing.filter(|(f, _)| stays(*f)).map(|(_, i)| self.items[i].clone());
+        let mut radio = self.items.split_off(radio_at);
+        if on && self.only_spotify {
+            radio.clear(); // (YouTube Music's.)
+        } else if let Some((Origin::Radio, i)) = playing.filter(|_| on) {
+            radio.remove(i - radio_at);
+        }
+        self.radio = radio.len();
         self.items.truncate(own);
         self.items.extend(kept.clone());
         if on {
@@ -161,7 +177,7 @@ impl Queue {
         self.picks = self.items.len() - own;
         self.smart = on && self.picks > kept.iter().len();
         let cur = match playing {
-            Some((Origin::Suggested, _)) => own,
+            Some((f, _)) if stays(f) => own,
             Some((Origin::Radio, i)) => i - radio_at + self.items.len(),
             Some((_, i)) => i,
             None => 0,
@@ -175,6 +191,11 @@ impl Queue {
     /// The list's own songs (without suggested ones and the radio's).
     pub fn list(&self) -> &[Track] {
         &self.items[..self.own()]
+    }
+
+    /// Everything in it but the queued songs: the list's, suggested and the radio's.
+    pub fn all(&self) -> &[Track] {
+        &self.items
     }
 
     /// The radio's songs, played ones too.
@@ -271,7 +292,7 @@ impl Queue {
             // (The next one stays: it's being got ready.)
             let next = ahead.first().copied();
             let (picks, mut own_ahead): (Vec<_>, Vec<_>) = ahead.into_iter().skip(1).partition(|i| self.from_at(*i) == Origin::Suggested);
-            own_ahead.extend(own..own + n);
+            own_ahead.extend((own..own + n).filter(|i| !self.sits_out(*i)));
             next.into_iter().chain(self.mixed(own_ahead, picks)).collect()
         } else {
             ahead.into_iter().chain(own..own + n).collect()
@@ -745,7 +766,10 @@ mod tests {
             assert!(q.upcoming_from(99).iter().all(|(t, o)| (*o == Origin::Radio) == t.title.starts_with('r')));
             q.set_smart(true, vec![Track { title: "p".into(), path: "/p".into(), ..Default::default() }]);
             assert_eq!(title(q.current()), playing);
-            assert_eq!((q.list().len(), q.radio().len(), q.picks), (5, 25, 1));
+            let in_radio = usize::from(playing.starts_with('r'));
+            assert_eq!((q.list().len(), q.radio().len(), q.picks), (5, 25 - in_radio, 1 + in_radio));
+            let up: Vec<String> = q.upcoming(99).iter().map(|t| t.title.clone()).collect();
+            assert!(up.contains(&"p".to_string()) && up.iter().filter(|t| t.starts_with('t')).count() >= 4, "the list plays (again) with them: {up:?}");
             q.repeat = Repeat::All;
             q.drop_radio();
             assert!(q.upcoming(99).iter().all(|t| !t.title.starts_with('r')), "a repeated list has no radio");
@@ -830,6 +854,38 @@ mod tests {
         q.set(tracks(4), 0);
         assert_eq!(q.list().len(), 4);
         assert!(q.upcoming(100).iter().all(|t| t.title.starts_with('t')));
+    }
+
+    /// Spotify's Smart Shuffle played the YouTube Music songs of a mixed list, and its radio.
+    #[test]
+    fn spotifys_smart_shuffle_plays_spotifys_songs_only() {
+        let song = |uri: String| Track { title: uri.clone(), uri, ..Default::default() };
+        let list = |r: std::ops::Range<usize>| r.map(|i| song(format!("{}:track:{i}", ["spotify", "ytmusic", "soundcloud"][i % 3]))).collect::<Vec<_>>();
+        let picks = || (0..4).map(|i| song(format!("spotify:track:p{i}"))).collect::<Vec<_>>();
+        let others = |q: &Queue| q.upcoming(999).iter().filter(|t| !t.uri.starts_with("spotify:")).count();
+        // From a song of the list (Spotify's or not), and from the radio after it.
+        for at in [0, 1, 29, 30, 33] {
+            let mut q = Queue::default();
+            q.set(list(0..30), 0);
+            q.go_on_with((0..9).map(|i| song(format!("ytmusic:track:r{i}"))).collect());
+            (0..at).for_each(|_| drop(q.next(false).cloned()));
+            let playing = title(q.current());
+            q.only_spotify = true;
+            q.set_smart(true, picks());
+            assert_eq!(title(q.current()), playing);
+            let mine = usize::from(playing.starts_with("spotify:"));
+            assert_eq!((others(&q), q.upcoming(999).len(), q.list().len()), (0, 10 - mine + 4, 30), "from {at}");
+            // The rest of a long list joins: its Spotify songs.
+            q.extend(list(30..60));
+            assert_eq!((others(&q), q.upcoming(999).len(), q.list().len()), (0, 20 - mine + 4, 60));
+            // Off: all of the list's songs are there again.
+            q.set_smart(false, vec![]);
+            assert_eq!(others(&q), 40 - usize::from(at % 3 != 0 && at < 30));
+            // ... and a new list starts with all of its own.
+            q.set_smart(true, picks());
+            q.set(list(0..30), 0);
+            assert_eq!(others(&q), 20);
+        }
     }
 
     #[test]

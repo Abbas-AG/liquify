@@ -86,6 +86,7 @@ component ContextMenu inherits Rectangle {
                     spacing: 12px;
                     Icon { y: (parent.height - self.height) / 2; source: m.icon; width: 17px; height: 17px; tint: item.strong ? Skin.tone.row-ink : m.danger ? Theme.danger : Theme.text-2; }
                     Text { text: m.label; color: item.strong ? Skin.tone.row-ink : m.danger ? Theme.danger : Theme.text; font-size: 13.5px; vertical-alignment: center; overflow: elide; horizontal-stretch: 1; }
+                    if m.note != "": Text { text: m.note; color: item.strong ? Skin.tone.row-ink : Theme.text-3; font-size: 12px; vertical-alignment: center; }
                     if m.checked: Icon { y: (parent.height - self.height) / 2; source: Icons.check; width: 15px; height: 15px; tint: item.strong ? Skin.tone.row-ink : Theme.accent; }
                 }
             }

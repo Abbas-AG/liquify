@@ -235,7 +235,8 @@ pub(super) fn detail_start(c: &mut Ctx, mix: Option<Mix>) {
     // The player bar's shuffle shows the new state at once.
     want_shuffle(c, shuffle, smart);
     if all_local || (uri.is_empty() && !rows.is_empty()) {
-        let all: Vec<usize> = (0..rows.len()).collect();
+        // (Spotify's Smart Shuffle starts with one of Spotify's.)
+        let all: Vec<usize> = (0..rows.len()).filter(|&i| mix != Some(Mix::Spotify) || !crate::core::youtube::is_streamed(&rows[i].uri)).collect();
         let start = if shuffle { shuffle_start(&rows, &all, &playing).unwrap_or(0) } else { 0 };
         // (Shuffled, the order it's shown in doesn't matter: the rest of a long list joins.)
         let uri = if shuffle && all_local { c.detail.uri.clone() } else { uri };
