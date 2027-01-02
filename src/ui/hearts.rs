@@ -382,12 +382,14 @@ pub(crate) fn send_next(c: &mut Ctx) {
                     send_next(c);
                 }
                 Err(e) if refusal(&e) => {
-                    c.hearts.queue.remove(i);
+                    let wanted = c.hearts.queue.remove(i).1 == on_;
                     show_waiting(c);
                     let of = if place == Place::SoundCloud { "SoundCloud" } else { "YouTube Music" };
                     log::warn!("{of} refused a like: {e:#}");
                     refused(c, &t.uri, on_);
-                    if e.to_string() == soundcloud::BROWSER_ONLY {
+                    if !wanted {
+                        // (Taken back meanwhile: it's as the person wants it.)
+                    } else if e.to_string() == soundcloud::BROWSER_ONLY {
                         only_in_browser(c, t, on_, page);
                     } else {
                         c.toast(format!("{of} didn't take that change ({e:#}). “{}” is as it was", t.title), true);
