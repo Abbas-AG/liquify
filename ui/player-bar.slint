@@ -3,7 +3,7 @@ import { State } from "state.slint";
 import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { Bow, TaskbarFace } from "skins.slint";
-import { GlassSurface, ToolbarButton, GlassSlider, Tap } from "glass.slint";
+import { GlassSurface, ToolbarButton, GlassSlider, VolumeSlider, Tap } from "glass.slint";
 import { SnowCap } from "scene.slint";
 import { Fmt, NowHeart } from "panels.slint";
 import { CoverNow } from "covers.slint";
@@ -61,16 +61,10 @@ component VolumeHover inherits Rectangle {
                 padding-left: 10px;
                 padding-right: 14px;
                 spacing: 8px;
-                slider := GlassSlider {
-                    label: @tr("Volume");
+                slider := VolumeSlider {
                     y: (parent.height - self.height) / 2;
                     height: 26px;
                     horizontal-stretch: 1;
-                    value: State.volume / 100;
-                    fill: Theme.text;
-                    track-height: 5px;
-                    moved(v) => { State.set-volume(round(v * 100)); }
-                    changed(v) => { State.set-volume(round(v * 100)); }
                 }
                 Text { width: 26px; text: State.volume; color: Theme.text-2; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
             }
@@ -354,15 +348,10 @@ export component PlayerBar inherits Rectangle {
             if Jam.stage != "": JamChip { y: (parent.height - self.height) / 2; size: 26px; }
             if !root.extras-room: VolumeHover { ground: root.ink; y: (parent.height - self.height) / 2; }
             if root.extras-room: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Mute"); icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
-            if root.extras-room: GlassSlider {
-                label: @tr("Volume");
+            if root.extras-room: VolumeSlider {
                 y: (parent.height - self.height) / 2;
                 width: root.width * 0.27 >= 320px ? 96px : 56px;
-                value: State.volume / 100;
                 fill: root.ink;
-                track-height: 5px;
-                moved(v) => { State.set-volume(round(v * 100)); }
-                changed(v) => { State.set-volume(round(v * 100)); }
             }
             if !State.touch: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Mini player"); icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
         }

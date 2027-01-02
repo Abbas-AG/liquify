@@ -329,6 +329,7 @@ export global State {
     in-out property <bool> np-youtube;           // Liquify streams it itself (YouTube Music or SoundCloud)
     in property <string> np-service: "YouTube Music"; // which of the two
     in-out property <int> volume: 70;
+    in property <int> volume-max: 100;
     in property <bool> shuffle;
     // Shuffle with suggested songs mixed in is on.
     in property <bool> smart-shuffle;
@@ -486,6 +487,7 @@ export global State {
     in property <int> bitrate-index;
     in property <string> language-name;
     in property <bool> s-normalisation;
+    in property <bool> s-louder;
     in property <bool> s-bass-viz;
     in property <bool> s-close-to-tray;
     in property <bool> s-notifications;

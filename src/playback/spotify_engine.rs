@@ -959,9 +959,11 @@ impl Engine {
             let device = if settings.effects.enabled { Some(super::effects::SINK.to_string()) } else { Some(settings.output_device.trim().to_string()).filter(|d| !d.is_empty()) };
             move || backend(device, AudioFormat::default())
         };
+        #[cfg(target_os = "linux")]
+        let make_sink = move || -> Box<dyn audio_backend::Sink> { Box::new(super::louder::Louder::new(make_sink())) };
         // Android, Windows: Liquify's own output (rodio: AAudio, WASAPI), see android_sink.rs.
         #[cfg(not(target_os = "linux"))]
-        let make_sink = || -> Box<dyn audio_backend::Sink> { Box::new(super::android_sink::AndroidSink::new()) };
+        let make_sink = || -> Box<dyn audio_backend::Sink> { Box::new(super::louder::Louder::new(Box::new(super::android_sink::AndroidSink::new()))) };
         let player = Player::new(player_config, session.clone(), mixer.get_soft_volume(), make_sink);
         let mut events = player.get_player_event_channel();
         let initial = pct_to_vol(self.inner.lock().state.volume.max(1));

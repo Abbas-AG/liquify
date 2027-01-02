@@ -368,6 +368,7 @@ impl Effects {
     /// PipeWire and must be routed again. Blocking: call off the UI thread.
     pub fn apply(&self, s: &EffectsSettings, output: &str) -> Result<bool> {
         let s = s.clone().sanitized();
+        super::louder::chain(&s);
         if !s.enabled {
             self.stop();
             return Ok(false);

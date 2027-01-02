@@ -102,6 +102,7 @@ pub(super) fn wire_settings(s: &State) {
         on(move |c| {
             update_settings(c, |s| match name.as_str() {
                 "normalisation" => s.normalisation = v,
+                "louder" => s.louder = v,
                 "match-rate" => s.match_sample_rate = v,
                 "pause-on-sleep" => s.pause_on_sleep = v,
                 "close-to-tray" => s.close_to_tray = v,
@@ -572,6 +573,12 @@ pub(crate) fn load_settings_into_ui_ctx(c: &mut Ctx) {
     let st = config::load_settings();
     let s = ui.global::<State>();
     s.set_s_normalisation(st.normalisation);
+    s.set_s_louder(st.louder);
+    louder::allow(st.louder);
+    s.set_volume_max(louder::most() as i32);
+    if s.get_volume() > s.get_volume_max() {
+        super::play::set_volume(c, louder::most());
+    }
     let listens = crate::core::listens::current();
     s.set_listens_ended(listens.as_ref().is_some_and(|a| a.ended));
     s.set_listens_name(ss(listens.map(|a| a.name).unwrap_or_default()));

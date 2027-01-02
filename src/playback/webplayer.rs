@@ -346,6 +346,8 @@ struct Inner {
     last_state: Value,
     /// Liquify's volume for the player's audio (the slider's).
     volume: u8,
+    /// Past 100 %: what its page was told (see `louder`).
+    louder: (f64, f64),
     /// Was playing at the last report (a new start sets the stream's volume).
     playing: bool,
     /// Audio streams already set to `volume` (PipeWire's sink-input ids).
@@ -446,7 +448,7 @@ impl WebPlayer {
         let headless = matches!(mode, Mode::Headless | Mode::YtMusic);
         let (proc_, stdin, stdout, pid) = launch(widevine, data, cache, &mode, adblock, no_images, sink)?;
         let wp = Self {
-            inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume, playing: false, volume_set: Default::default(), page_ready: false, crashes: vec![], away: None, controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
+            inner: Arc::new(Mutex::new(Some(Inner { proc_, stdin, pid, last_state: Value::Null, volume: volume.min(100), louder: (1.0, 1.0), playing: false, volume_set: Default::default(), page_ready: false, crashes: vec![], away: None, controls_ready: false, pending: vec![], context: vec![], relinked: Default::default(), ctx_pos: 0, last_start: None, searches: Default::default(), next_search: 1 }))),
             status: Arc::new(Mutex::new(WebStatus { running: true, headless, ..Default::default() })),
             emit: emit.clone(),
         };
@@ -745,6 +747,13 @@ impl WebPlayer {
                     });
                 }
             }
+            // (A new page: it starts at 100 %.)
+            Some("louder") => {
+                if let Some(i) = self.inner.lock().as_mut() {
+                    i.louder = (1.0, 1.0);
+                }
+                self.louder();
+            }
             Some("fx_failed") => log::warn!("Liquify's sound graph in Spotify's page didn't start: {}", v["why"].as_str().unwrap_or("?")),
             Some("play_again") => log::info!("Spotify ignored a play; pressed it again"),
             Some("play_waiting") => log::info!("play pressed before Spotify's player was ready; waiting for it (up to 15 s)"),
@@ -851,8 +860,19 @@ impl WebPlayer {
     }
 
     /// Liquify's volume for this player's audio (desktop: its own streams).
+    /// What the volume is past 100 %, for the page to do (louder.js).
+    pub fn louder(&self) {
+        let now = super::louder::now();
+        if let Some(i) = self.inner.lock().as_mut()
+            && i.louder != now
+        {
+            i.louder = now;
+            let _ = writeln!(i.stdin, "{}", json!({"cmd": "louder", "gain": now.0, "ceiling": now.1}));
+        }
+    }
+
     pub fn volume(&self, pct: u8) -> Result<()> {
-        self.set_volume(pct)
+        self.set_volume(pct.min(100))
     }
 
     pub fn send(&self, cmd: &Value) -> Result<()> {

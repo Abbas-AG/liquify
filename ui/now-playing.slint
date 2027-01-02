@@ -3,7 +3,7 @@ import { State } from "state.slint";
 import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { MeterFace, Meter, Bow, VisualPicture, VisualStrip } from "skins.slint";
-import { GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, Tap } from "glass.slint";
+import { GlassSurface, GlassButton, ToolbarButton, GlassTabs, GlassSlider, VolumeSlider, Tap } from "glass.slint";
 import { Glow, BassLight, Backdrop } from "scene.slint";
 import { Fmt, NowHeart, LyricsPanel, QueuePanel, TranslateButton } from "panels.slint";
 import { CoverRail, CoverSwipe } from "covers.slint";
@@ -189,14 +189,8 @@ export component NowPlaying inherits Rectangle {
                     spacing: 10px;
                     Icon { y: (parent.height - self.height) / 2; source: Icons.volume-low; width: 16px; height: 16px; tint: Theme.text-3; }
                     // (Fixed height: centred on the row's buttons like everything beside it.)
-                    GlassSlider {
-                        label: @tr("Volume");
+                    VolumeSlider {
                         y: (parent.height - self.height) / 2;
-                        value: State.volume / 100;
-                        fill: Theme.text;
-                        track-height: 5px;
-                        moved(v) => { State.set-volume(round(v * 100)); }
-                        changed(v) => { State.set-volume(round(v * 100)); }
                     }
                     Icon { y: (parent.height - self.height) / 2; source: Icons.volume; width: 16px; height: 16px; tint: Theme.text-3; }
                     Rectangle { width: 8px; }

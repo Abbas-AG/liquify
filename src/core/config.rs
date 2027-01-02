@@ -100,7 +100,9 @@ pub struct Settings {
     pub import_dir: String,
     /// Reopen the local output at the file's native sample rate.
     pub match_sample_rate: bool,
-    /// Last volume (0-100) for the local engine.
+    /// The volume may go past 100 % (see playback/louder.rs).
+    pub louder: bool,
+    /// Last volume (0-100, 150 with `louder`) for the local engine.
     pub local_volume: u8,
     /// Last Spotify plan seen ("premium", "free", …; "" = unknown).
     pub last_tier: String,
@@ -254,6 +256,7 @@ impl Default for Settings {
             import_dir,
             // (Windows mixes everything at the device's own rate.)
             match_sample_rate: !cfg!(windows),
+            louder: false,
             local_volume: 70,
             last_tier: String::new(),
             signed_out: false,

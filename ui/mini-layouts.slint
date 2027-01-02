@@ -5,7 +5,7 @@ import { State } from "state.slint";
 import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Face } from "looks.slint";
 import { Bow } from "skins.slint";
-import { ToolbarButton, GlassSlider, Tap } from "glass.slint";
+import { ToolbarButton, GlassSlider, VolumeSlider, Tap } from "glass.slint";
 import { NowHeart, LyricsPanel, Fmt } from "lyrics.slint";
 import { CoverNow } from "covers.slint";
 import { Icon, PlayButton, TickerText, Artwork } from "components.slint";
@@ -107,15 +107,9 @@ component Mute inherits ToolbarButton { label: @tr("Mute"); icon: State.volume =
 component Volume inherits HorizontalLayout {
     Rectangle { width: 28px; Mute { y: (parent.height - self.height) / 2; } }
     Rectangle {
-        GlassSlider {
-            label: @tr("Volume");
+        VolumeSlider {
             y: (parent.height - self.height) / 2;
             height: 26px;
-            value: State.volume / 100;
-            fill: Theme.text;
-            track-height: 5px;
-            moved(v) => { State.set-volume(round(v * 100)); }
-            changed(v) => { State.set-volume(round(v * 100)); }
         }
     }
 }

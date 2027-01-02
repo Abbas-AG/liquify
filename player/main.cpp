@@ -437,6 +437,7 @@ int main(int argc, char **argv) {
   QFile f(!tried.isEmpty() ? tried : ytMode() ? ":/ytm.js" : ":/bridge.js");
   if (!f.open(QIODevice::ReadOnly)) { fprintf(stderr, "bridge script missing\n"); return 3; }
   QString bridgeSource = QString::fromUtf8(f.readAll());
+  if (QFile l(":/louder.js"); l.open(QIODevice::ReadOnly)) bridgeSource = QString::fromUtf8(l.readAll()) + "\n" + bridgeSource;
   // (Each of the two only starts on its own site.)
   if (QFile sc(":/sc.js"); ytMode() && sc.open(QIODevice::ReadOnly)) bridgeSource += "\n" + QString::fromUtf8(sc.readAll());
   Window win;
@@ -703,6 +704,10 @@ int main(int argc, char **argv) {
     // The visualizer's bass meter in the page (bridge.js `setViz`).
     else if (cmd == "viz") {
       page->runJavaScript(QString("window.__liquify && window.__liquify.setViz(%1)").arg(c.value("on").toBool() ? "true" : "false"));
+    }
+    // Louder than 100 % (louder.js).
+    else if (cmd == "louder") {
+      page->runJavaScript(QString("window.__liquifyLouder && window.__liquifyLouder.set(%1, %2)").arg(qBound(1.0, c.value("gain").toDouble(1), 4.0)).arg(qBound(0.1, c.value("ceiling").toDouble(1), 1.0)));
     }
     // A song for Spotify's own queue, or (`uid`) one of it to go on to.
     else if (cmd == "queue") {

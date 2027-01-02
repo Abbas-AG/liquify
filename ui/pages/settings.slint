@@ -203,6 +203,14 @@ export component SettingsPage inherits Rectangle {
             if root.section == "sound": SettingsSection {
                 Group {
                     SettingRow {
+                        title: @tr("Louder than 100 %");
+                        detail: @tr("The volume goes up to 150 %. Quiet music gets about twice as loud. Loud songs gain less: their loudest moments are held back smoothly, so nothing crackles.");
+                        last: true;
+                        GlassSwitch { label: @tr("Louder than 100 %"); checked: State.s-louder; toggled(v) => { State.set-toggle("louder", v); } }
+                    }
+                }
+                Group {
+                    SettingRow {
                         title: @tr("Sound effects");
                         detail: State.fx-status != "" ? State.fx-status : @tr("Bass boost, equaliser, stereo width and reverb for everything Liquify plays, and slowed + reverb.");
                         last: true;

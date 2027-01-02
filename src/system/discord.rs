@@ -17,7 +17,9 @@ use tokio::sync::watch;
 
 /// Liquify's application on Discord (its name and icon show with the status).
 const APP_ID: &str = "1583267945973547092";
-const ICON: &str = "https://raw.githubusercontent.com/Abbas-AG/liquify/main/assets/128x128@2x.png";
+/// (At the commit it came with: Discord keeps a picture by its address, so the one on main
+/// stayed the old icon.)
+const ICON: &str = "https://raw.githubusercontent.com/Abbas-AG/liquify/caae111737fb375dabadb58893721c3695ece935/assets/128x128@2x.png";
 const DOWNLOAD: &str = "https://github.com/Abbas-AG/liquify/releases/latest";
 /// Paused this long, the status goes (as Spotify's does).
 const PAUSED_FOR: Duration = Duration::from_secs(60);

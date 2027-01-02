@@ -237,6 +237,12 @@ impl YtMusic {
         }
     }
 
+    pub fn louder(&self) {
+        if let Some(w) = self.running() {
+            w.louder();
+        }
+    }
+
     pub fn volume(&self, pct: u8) {
         if let Some(w) = self.running() {
             let _ = w.volume(pct);

@@ -39,7 +39,9 @@ pub(super) fn wire_play(s: &State) {
     s.on_set_volume(|v| {
         on(move |c| {
             c.muted_from = None;
-            set_volume(c, v.clamp(0, 100) as u8);
+            let v = v.clamp(0, louder::most() as i32) as u8;
+            // (100 is easy to hit: past it the sound is no longer just as it was made.)
+            set_volume(c, if louder::most() > 100 && v.abs_diff(100) < 4 { 100 } else { v });
         });
     });
     s.on_toggle_mute(|| on(toggle_mute));
@@ -514,7 +516,7 @@ pub(super) fn cycle_repeat(c: &mut Ctx) {
 }
 
 pub(super) fn toggle_mute(c: &mut Ctx) {
-    let cur = c.ui().map(|ui| ui.global::<State>().get_volume().clamp(0, 100) as u8).unwrap_or(c.np.volume);
+    let cur = c.ui().map(|ui| ui.global::<State>().get_volume().clamp(0, louder::most() as i32) as u8).unwrap_or(c.np.volume);
     let target = match c.muted_from.take().filter(|_| cur == 0) {
         Some(v) => v,
         None if cur > 0 => {

@@ -330,6 +330,14 @@ impl Player {
         self.seek(target).await
     }
 
+    /// The web players do what's past 100 % in their pages.
+    pub(super) fn tell_louder(&self) {
+        if let Some(w) = self.engine.web() {
+            w.louder();
+        }
+        self.ytm.louder();
+    }
+
     pub async fn set_volume(&self, v: u8) -> Result<()> {
         self.set_volume_persist(v, true).await
     }
@@ -337,9 +345,11 @@ impl Player {
     /// Sets the volume; `persist` saves it as the local engine's default.
     /// A drag sends many of these: the UI coalesces them and saves once.
     pub async fn set_volume_persist(&self, v: u8, persist: bool) -> Result<()> {
-        let v = v.min(100);
+        let v = v.min(louder::most());
         self.inner.lock().np.volume = v;
+        louder::set_volume(v);
         self.publish();
+        self.tell_louder();
         // Android: the phone's media volume, for every source (Spotify's page included).
         #[cfg(target_os = "android")]
         {
@@ -365,10 +375,13 @@ impl Player {
     /// slider shows it. Nothing is sent back.
     #[cfg(target_os = "android")]
     pub fn volume_from_system(&self, v: u8) {
-        let v = v.min(100);
-        if self.inner.lock().np.volume != v {
+        let shown = self.inner.lock().np.volume;
+        let v = louder::reported(shown, v);
+        if shown != v {
             self.inner.lock().np.volume = v;
+            louder::set_volume(v);
             self.publish();
+            self.tell_louder();
         }
     }
 }

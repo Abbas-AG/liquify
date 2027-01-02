@@ -5,7 +5,15 @@
 
 #[cfg(not(target_os = "android"))]
 fn main() -> anyhow::Result<()> {
-    liquify::run_desktop()
+    liquify::run_desktop()?;
+    // (Everything is saved and closed. What the window library leaves for the thread's very end
+    // wants the async runtime, which is gone by then: now and then that aborted.)
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(0)
+    };
+    #[cfg(not(unix))]
+    Ok(())
 }
 
 // Android loads the library and starts at its `android_main`; there is no binary.

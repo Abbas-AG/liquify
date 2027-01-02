@@ -4,6 +4,7 @@
 //! 20 ms after a song's position on one device and 250 on another.
 
 use super::dsp::SourceCtl;
+use super::louder;
 use parking_lot::Mutex;
 use rodio::cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use rodio::cpal::{self, BufferSize, FromSample, OutputCallbackInfo, SampleFormat, SizedSample, SupportedStreamConfig};
@@ -84,16 +85,20 @@ pub fn loud() -> f32 {
 
 fn feed<T: SizedSample + FromSample<f32>>(mut source: MixerSource, channels: u16, rate: u32) -> impl FnMut(&mut [T], &OutputCallbackInfo) + Send + 'static {
     // (From one loudness to the other in 0.15 s; at 1 the samples pass untouched.)
-    let (mut now, step) = (1.0f32, 1.0 / (0.15 * rate as f32 * channels as f32));
+    let (mut now, step) = (1.0f32, 1.0 / (0.15 * rate as f32));
+    let mut limiter = louder::Limiter::new(rate, channels as usize);
+    let mut frame = vec![0.0f64; channels as usize];
     #[cfg(test)]
     let mut zeros = 0u64;
     move |data, info| {
         let asked = Instant::now();
-        let to = loud();
-        data.iter_mut().for_each(|d| {
+        let (to, shape) = (loud(), louder::now());
+        for out in data.chunks_mut(channels as usize) {
             now += (to - now).clamp(-step, step);
-            *d = source.next().map_or(T::EQUILIBRIUM, |s| T::from_sample(s * now));
-        });
+            frame.fill_with(|| source.next().map_or(0.0, |s| (s * now) as f64));
+            limiter.run(&mut frame, shape);
+            out.iter_mut().zip(&frame).for_each(|(d, x)| *d = T::from_sample(*x as f32));
+        }
         #[cfg(test)]
         for d in data.iter() {
             zeros = if *d == T::EQUILIBRIUM { zeros + 1 } else { 0 };
@@ -102,7 +107,7 @@ fn feed<T: SizedSample + FromSample<f32>>(mut source: MixerSource, channels: u16
         #[cfg(test)]
         LONGEST.fetch_max(asked.elapsed().as_millis() as u64, Ordering::Relaxed);
         let t = info.timestamp();
-        let ahead = t.playback.saturating_duration_since(t.callback).min(Duration::from_secs(2));
+        let ahead = t.playback.saturating_duration_since(t.callback).min(Duration::from_secs(2)) + Duration::from_millis(louder::AHEAD_MS);
         let long = Duration::from_secs_f64(data.len() as f64 / (channels as f64 * rate as f64));
         // (Never waits: a reader holding it costs this one note.)
         if let Some(mut f) = FOLLOWED.try_lock() {
@@ -183,7 +188,8 @@ mod tests {
             feed(&mut b, &info);
             (b[0], b[b.len() - 1])
         };
-        assert_eq!(next(), (0.5, 0.5));
+        // (The first 5 ms are the limiter's look ahead.)
+        assert_eq!(next(), (0.0, 0.5));
         duck(true);
         let (first, last) = next();
         assert!(first > 0.499 && (last - 0.1).abs() < 1e-4, "{first} {last}");

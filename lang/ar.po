@@ -242,7 +242,7 @@ msgstr "10 ثوانٍ إلى الخلف أو الأمام"
 msgid "Shift"
 msgstr "Shift"
 
-#: ui/games.slint ui/mini-layouts.slint ui/now-playing.slint ui/player-bar.slint
+#: ui/games.slint ui/glass.slint
 msgid "Volume"
 msgstr "مستوى الصوت"
 
@@ -1599,6 +1599,14 @@ msgstr "ذاكرة Spotify الصوتية المؤقتة"
 #: ui/pages/settings.slint
 msgid "Room for songs Spotify Premium has streamed, so they don't load twice. 0 turns it off."
 msgstr "مساحة للأغاني التي بثّها Spotify Premium، حتى لا تُحمَّل مرتين. 0 يوقفها."
+
+#: ui/pages/settings.slint
+msgid "Louder than 100 %"
+msgstr "صوت أعلى من 100 %"
+
+#: ui/pages/settings.slint
+msgid "The volume goes up to 150 %. Quiet music gets about twice as loud. Loud songs gain less: their loudest moments are held back smoothly, so nothing crackles."
+msgstr "يرتفع مستوى الصوت حتى 150 %. تصبح الموسيقى الهادئة أعلى بنحو الضعف، وتكسب الأغاني العالية أقل: تُخفَّف أعلى لحظاتها بسلاسة، فلا يتشوّش الصوت."
 
 #: ui/pages/settings.slint
 msgid "Sound effects"
@@ -4273,8 +4281,16 @@ msgid "This backup was made by a newer Liquify ({}). Update Liquify first."
 msgstr "أُنشئت هذه النسخة بإصدار أحدث من Liquify ‏({}). حدّث Liquify أولًا."
 
 #: src/core/browsers.rs
+msgid "it is locked"
+msgstr ""
+
+#: src/core/browsers.rs
 msgid "it stayed locked"
 msgstr "بقي مقفلًا"
+
+#: src/core/browsers.rs
+msgid "the keyring is locked"
+msgstr ""
 
 #: src/core/browsers.rs
 msgid "{} keeps its sign-ins locked"
@@ -4691,6 +4707,42 @@ msgstr "لا يحمل الرمز أي تسجيل دخول"
 #: src/core/radio.rs
 msgid "The radio directory can't be reached right now"
 msgstr "تعذّر الوصول إلى دليل الراديو الآن"
+
+#: src/core/radio.rs
+msgid "United States Of America"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "United States"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "United Kingdom Of Great Britain And Northern Ireland"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "United Kingdom"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "Russian Federation"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "Islamic Republic Of Iran"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "Syrian Arab Republic"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "Republic Of Korea"
+msgstr ""
+
+#: src/core/radio.rs
+msgid "South Korea"
+msgstr ""
 
 #: src/core/radio.rs
 msgid "Popular near you"

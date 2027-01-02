@@ -14,6 +14,7 @@ pub mod effects;
 pub mod elsewhere;
 pub mod level;
 pub mod local;
+pub mod louder;
 pub mod opusfile;
 pub mod output;
 pub mod queue;
@@ -399,6 +400,9 @@ impl Player {
         // Android: the slider is the phone's media volume, and local files play at full
         // level under it (else the two would multiply).
         let local_volume = if cfg!(target_os = "android") { 100 } else { settings.local_volume };
+        louder::allow(settings.louder);
+        let local_volume = local_volume.min(louder::most());
+        louder::set_volume(local_volume);
         let np = NowPlaying { volume: local_volume, ..Default::default() };
         let (np_tx, np_rx) = watch::channel(np.clone());
 
@@ -689,6 +693,7 @@ impl Player {
                 tokio::task::spawn_blocking(move || web.route(sink)).await?;
             }
         }
+        self.tell_louder(); // (the room the chain needs)
         Ok(())
     }
 

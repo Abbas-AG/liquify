@@ -182,7 +182,7 @@ impl PlayerInterface for Mpris {
         Ok(self.np.borrow().volume as f64 / 100.0)
     }
     async fn set_volume(&self, v: Volume) -> mpris_server::zbus::Result<()> {
-        let _ = self.tx.send(SysCmd::Volume((v.clamp(0.0, 1.0) * 100.0).round() as u8));
+        let _ = self.tx.send(SysCmd::Volume((v.clamp(0.0, 2.0) * 100.0).round() as u8));
         Ok(())
     }
     async fn position(&self) -> fdo::Result<Time> {

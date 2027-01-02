@@ -200,6 +200,7 @@
   // on Android (Nov 2026): Spotify's decrypted audio reaches Web Audio, and
   // the bass of a kick drum stands out clearly.
   const BANDS = [60, 150, 400, 1000, 2500, 6000, 14000];
+  const LOUDER = window.__liquifyLouder;
   const FX = { ctx: null, want: null, viz: false, n: null, joined: new WeakSet(), timer: 0, failed: false };
   // Only what does something is in the chain: the filters that boost or cut
   // (a preset uses a few of the nine), the width stage only when the width
@@ -230,7 +231,7 @@
     for (const st of stages) { last.connect(st); last = st; }
     if (wide) { last.connect(n.split); last = n.merge; }
     last.connect(n.out);
-    n.out.connect(FX.ctx.destination);
+    n.out.connect(LOUDER ? LOUDER.out(FX.ctx) : FX.ctx.destination);
     if (FX.viz) n.out.connect(n.an);
   };
   const fxBuild = () => {
@@ -267,7 +268,7 @@
   // gain of its own that follows `muted`: the ad blocker mutes an ad that
   // got through that way, and not every browser carries muted into Web Audio.
   R.fxAttach = (el) => {
-    if ((!FX.want && !FX.viz) || FX.joined.has(el)) return;
+    if ((!FX.want && !FX.viz && !(LOUDER && LOUDER.gain > 1)) || FX.joined.has(el)) return;
     const ctx = fxBuild();
     if (!ctx) return;
     const join = () => {
@@ -279,12 +280,13 @@
         sync();
         el.addEventListener("volumechange", sync);
         src.connect(gain); gain.connect(FX.n.input);
-        send({ type: "fx_graph", why: FX.want ? "effects" : "visualizer" });
+        send({ type: "fx_graph", why: FX.want ? "effects" : FX.viz ? "visualizer" : "louder than 100 %" });
       } catch (e) { send({ type: "fx_failed", why: String(e) }); }
     };
     if (ctx.state === "running") join(); else ctx.resume().then(join, () => {});
   };
   const fxJoinPlaying = () => { for (const el of R.media) if (!el.paused) R.fxAttach(el); };
+  if (LOUDER) LOUDER.join = () => { if (fxBuild()) fxJoinPlaying(); };
   // The bass meter: the energy under 150 Hz, about 30 times a second while
   // something plays (Liquify turns it into the visualizer's pulse).
   const fxMeter = () => {

@@ -265,6 +265,13 @@ Since 6.0.1 (measured on an isolated profile, then live): no GPU in the engine (
   one device stay out of it, and sign-ins always.
 - **Smart playlists** (`src/core/smart.rs`) are queries on the history and the library, made when
   they're opened, with IDs below zero.
+- **Louder than 100 %** (`src/playback/louder.rs`, `player/louder.js`): the volume's cubic curve goes on
+  to 150 (+10.6 dB) and a look-ahead limiter (5 ms, both sides alike, two speeds of letting go) keeps
+  the peaks 1 dB below full scale. It sits where the sound leaves: Liquify's output stream, around
+  librespot's sink, and at the end of the web players' pages as an AudioWorklet. YouTube Music's page
+  allows none (its content rules), so there it's the browser's compressor. The desktop's effects run in PipeWire, after
+  it, and get the room their preamp leaves open. A phone's volume ends at 100, the rest is added in
+  Liquify. At 100 % samples pass bit for bit, 5 ms later (`heard()` knows).
 - **ListenBrainz** (`src/core/listens.rs`) is fed from the history, which knows how long each song was
   heard, so plays without a connection follow later and none is sent twice. A file's path never goes.
 - **Mini players** (`ui/mini-layouts.slint`): one table of layouts, each with its size; Settings draws

@@ -183,17 +183,18 @@ pub(super) fn key(c: &mut Ctx, text: &str, ctrl: bool, shift: bool, alt: bool) -
         (x, true, _, false) if x == k(Key::UpArrow) => {
             // (At the top already, and still pressing.)
             thread_local!(static PAST: std::cell::Cell<u8> = const { std::cell::Cell::new(0) });
-            PAST.set(if s.get_volume() >= 100 { PAST.get() + 1 } else { 0 });
+            let most = louder::most();
+            PAST.set(if s.get_volume() >= 100 && most == 100 { PAST.get() + 1 } else { 0 });
             if PAST.get() == 4 {
                 PAST.set(0);
                 c.toast("This one doesn't go to 11.", false);
             }
-            let v = (s.get_volume().clamp(0, 100) as u8 + 5).min(100);
+            let v = (s.get_volume().clamp(0, most as i32) as u8 + 5).min(most);
             set_volume(c, v);
             true
         }
         (x, true, _, false) if x == k(Key::DownArrow) => {
-            let v = (s.get_volume().clamp(0, 100) as u8).saturating_sub(5);
+            let v = (s.get_volume().clamp(0, louder::most() as i32) as u8).saturating_sub(5);
             set_volume(c, v);
             true
         }

@@ -382,7 +382,7 @@ impl Player {
                     // the player's own figure (Liquify's old level, 100) isn't. It used to
                     // put the slider at full every few seconds, at each report.
                     if let Some(vol) = v["volume"].as_u64().filter(|_| !cfg!(target_os = "android")) {
-                        np.volume = vol.min(100) as u8;
+                        np.volume = louder::reported(np.volume, vol.min(100) as u8);
                     }
                     // Free: read from the player's own buttons by the bridge.
                     let repeat = repeat_of(v["options"]["repeat"].as_str());
@@ -411,7 +411,7 @@ impl Player {
                 "position_sync" => set_pos(&v["position"], np),
                 "volume_changed" => {
                     if let Some(vol) = v["volume"].as_u64().filter(|_| !cfg!(target_os = "android")) {
-                        np.volume = vol.min(100) as u8;
+                        np.volume = louder::reported(np.volume, vol.min(100) as u8);
                     }
                 }
                 "options_changed" if !lent => {

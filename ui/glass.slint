@@ -820,6 +820,8 @@ export component GlassSlider inherits Rectangle {
     in property <color> fill: Theme.accent;
     in property <length> track-height: 6px;
     in property <string> bubble-text;
+    /// What its end stands for; past 1 (a volume over 100 %), a mark shows where 1 is.
+    in property <float> full: 1;
     in property <bool> thumb-always: true;
     in property <string> label;
     out property <bool> dragging: ta.pressed;
@@ -908,6 +910,15 @@ export component GlassSlider inherits Rectangle {
     in property <bool> time: root.progress-slot > 0;
     Ltr {
         on: root.time;
+        if root.full > 1: Rectangle {
+            x: root.at(1 / root.full) - self.width / 2;
+            y: (parent.height - self.height) / 2;
+            width: 2px;
+            height: root.track-height + 9px;
+            border-radius: 1px;
+            background: root.fill;
+            opacity: 0.55;
+        }
         if !Skin.glass: SliderFace {
             face: Skin.slider; tone: Skin.tone; end: root.at(root.shown); at: root.at(root.shown); value: root.shown;
             thumb: root.show-thumb; hot: ta.has-hover; down: ta.pressed; seek: root.song;
@@ -977,7 +988,7 @@ export component GlassSlider inherits Rectangle {
             active: root.interactive;
             accessible-role: slider;
             accessible-label: root.label;
-            accessible-value: round(root.value * 100) + "%";
+            accessible-value: round(root.value * root.full * 100) + "%";
             moved => {
                 if self.pressed { root.follow(self.mouse-x); }
             }
@@ -1015,6 +1026,18 @@ export component GlassSlider inherits Rectangle {
             }
         }
     }
+}
+
+// The volume, up to State.volume-max.
+export component VolumeSlider inherits GlassSlider {
+    label: @tr("Volume");
+    value: State.volume / State.volume-max;
+    full: State.volume-max / 100;
+    bubble-text: State.volume-max > 100 ? round(root.preview * State.volume-max) + " %" : "";
+    fill: Theme.text;
+    track-height: 5px;
+    moved(v) => { State.set-volume(round(v * State.volume-max)); }
+    changed(v) => { State.set-volume(round(v * State.volume-max)); }
 }
 
 // Switch: 54 x 24 track, a 32 x 20 thumb that springs 18 px across

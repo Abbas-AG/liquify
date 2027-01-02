@@ -816,6 +816,10 @@ public final class WebPlayerHost {
             case "viz":
                 js("window.__liquify && window.__liquify.setViz(" + c.optBoolean("on") + ")");
                 break;
+            // Louder than 100 % (louder.js).
+            case "louder":
+                js("window.__liquifyLouder && window.__liquifyLouder.set(" + num(c.optDouble("gain", 1), 1, 4) + ", " + num(c.optDouble("ceiling", 1), 0.1, 1) + ")");
+                break;
             case "repeat": {
                 String mode = c.optString("mode");
                 if (mode.equals("off") || mode.equals("all") || mode.equals("one"))
