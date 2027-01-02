@@ -89,6 +89,9 @@ Rendering continuously at 144 Hz went from 81–112 fps (and falling) to a stead
 
 ## Measurements
 
+**1.0.0** (release build, RTX 2070 SUPER, CachyOS, a hidden KWin 1400×900, a library of 72 files, signed out): first frame 395–401 ms after the start in three warm starts (536 ms in the one before them). At rest with the window open: PSS 165 MB, RSS 193 MB, no processor time at all between second 25 and second 50. On a 240 Hz output (239.91), two rounds of Search → Local → Settings → full player with the queue → close → Home: 2,375 frames in 10.1 s of animation = 235 frames/s, median interval 4.15 to 4.21 ms in each of the 12 bursts; the first burst after the start (150.8 frames/s) isn't counted. Made with `dev/bench`.
+
+
 Measured for 5.1 on the development machine (CachyOS, RTX 2070 SUPER with NVIDIA 620.70, Plasma 6 Wayland) with the release build. The rows marked *real account* ran a real Spotify Free account's profile inside an isolated KWin session, with audio sent to a silent null sink. The other rows used an isolated profile. PSS counts shared pages proportionally. RSS also counts all shared library pages.
 
 | Metric | Measured (5.1) |

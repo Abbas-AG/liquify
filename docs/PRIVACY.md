@@ -3,7 +3,7 @@
 Liquify has no servers that collect anything: no analytics, no crash reports, no advertising ID.
 Your library, history, Wrapped, settings and sign-ins stay on your device, readable only by you.
 A backup you make holds your playlists, hearts, history and settings, never a sign-in, and goes only where
-you save it. *Sign out* deletes a sign-in, and [uninstalling](../README.md#-faq) tells you which folder holds the rest.
+you save it. *Sign out* deletes a sign-in, and [uninstalling](../README.md#faq) tells you which folder holds the rest.
 
 To do what you ask of it, Liquify talks to these services. Each one sees your internet address,
 as with any website, and has a privacy policy of its own.
