@@ -84,6 +84,34 @@ impl YouTube {
         Ok(())
     }
 
+    /// The account's own playlists, for a song to go into.
+    pub async fn own_playlists(&self, video_id: &str) -> Result<Vec<Card>> {
+        let v = self.call(&WEB_REMIX, "playlist/get_add_to_playlist", json!({"videoIds": [video_id], "excludeWatchLater": true})).await?;
+        if !logged_in(&v) {
+            bail!(SESSION_ENDED);
+        }
+        Ok(addable(&v))
+    }
+
+    /// Puts a song into one of the account's playlists. False: it's in there already.
+    pub async fn add_to_playlist(&self, uri: &str, video_id: &str) -> Result<bool> {
+        let list = browse_id(uri);
+        let action = json!({"action": "ACTION_ADD_VIDEO", "addedVideoId": video_id, "dedupeOption": "DEDUPE_OPTION_CHECK"});
+        let new = added(&self.call(&WEB_REMIX, "browse/edit_playlist", json!({"playlistId": list, "actions": [action]})).await?)?;
+        // (Read anew when it's opened.)
+        self.0.pages.lock().retain(|k, _| !same_list(k, uri));
+        Ok(new)
+    }
+
+    /// A new playlist on the account, only for its owner to see, with a song in it.
+    pub async fn create_playlist(&self, title: &str, video_id: &str) -> Result<()> {
+        let v = self.call(&WEB_REMIX, "playlist/create", json!({"title": title, "privacyStatus": "PRIVATE", "videoIds": [video_id]})).await?;
+        if v["playlistId"].as_str().is_none() {
+            bail!("YouTube Music didn't make the playlist");
+        }
+        Ok(())
+    }
+
     /// An album, playlist or artist page: from the last minutes' pages, or read now.
     /// SoundCloud's search, or what a link of its leads to.
     pub async fn search_soundcloud(&self, q: &str) -> Result<SearchResults> {

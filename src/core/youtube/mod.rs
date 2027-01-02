@@ -35,7 +35,8 @@ pub use matching::*;
 use parse::*;
 pub use stream::*;
 
-const API: &str = "https://music.youtube.com/youtubei/v1/";
+/// YouTube Music's API, or a test's stand-in.
+static API: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| super::spotify_api::loopback_override("LIQUIFY_YOUTUBE").map_or_else(|| "https://music.youtube.com/youtubei/v1/".into(), |t| t + "/"));
 const ORIGIN: &str = "https://music.youtube.com";
 pub const PREFIX: &str = "ytmusic:";
 /// The account's own "Liked Music".
@@ -107,6 +108,12 @@ pub fn uri_of(id: &str) -> String {
 /// The browse ID behind a `ytmusic:<kind>:` URI.
 fn browse_id(uri: &str) -> &str {
     uri.splitn(3, ':').nth(2).unwrap_or("")
+}
+
+/// Two addresses of one playlist (its page's ID is the playlist's, after "VL").
+pub fn same_list(a: &str, b: &str) -> bool {
+    let id = |uri| browse_id(uri).trim_start_matches("VL");
+    is_youtube(a) && is_youtube(b) && id(a) == id(b)
 }
 
 fn dir() -> PathBuf {
@@ -366,7 +373,7 @@ impl YouTube {
         }
         // Signed in: what is the listener's own (their pages, likes) is asked for as them.
         // Searches and streams aren't (they'd land in their history, Spotify's matches too).
-        let own = c.name == WEB_REMIX.name && (endpoint == "browse" || endpoint.starts_with("like/") || endpoint.starts_with("account/"));
+        let own = c.name == WEB_REMIX.name && (endpoint == "browse" || endpoint.starts_with("like/") || endpoint.starts_with("account/") || endpoint.contains("playlist"));
         let mut account = if own { self.0.account.lock().clone() } else { None };
         // (Their library and likes can't be had any other way; a page can.)
         let only_theirs = endpoint != "browse" || body["browseId"].as_str().is_some_and(|id| id.starts_with("FEmusic_li") || id == "VLLM");
@@ -375,14 +382,15 @@ impl YouTube {
         body["context"] = json!({"client": client, "user": {"lockedSafetyMode": false}, "request": {"useSsl": true, "internalExperimentFlags": []}});
         // A dropped connection or a busy server is asked once more, a moment later.
         let mut last = anyhow!("no answer");
-        for attempt in 0..2 {
+        // (Not a new playlist: its first answer may have been lost on the way, and there'd be two.)
+        for attempt in 0..if endpoint == "playlist/create" { 1 } else { 2 } {
             if attempt > 0 {
                 tokio::time::sleep(Duration::from_millis(400)).await;
             }
             let mut req = self
                 .0
                 .http
-                .post(format!("{API}{endpoint}?prettyPrint=false{more}"))
+                .post(format!("{}{endpoint}?prettyPrint=false{more}", *API))
                 .header("x-youtube-client-name", c.id)
                 .header("x-youtube-client-version", &version)
                 .header("x-origin", ORIGIN)

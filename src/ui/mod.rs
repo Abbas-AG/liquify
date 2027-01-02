@@ -180,6 +180,8 @@ pub(crate) enum PromptFor {
     SpotifyPlaylist,
     /// ... starting with this song.
     LocalPlaylist(Option<Track>),
+    /// A new playlist on the YouTube Music account, with this song.
+    YouTubePlaylist(Track),
     RenameSpotify,
     RenameLocal,
 }
@@ -214,6 +216,8 @@ pub(crate) struct Ctx {
     pub detail: DetailCtx,
     pub menu_target: Option<(String, usize)>,
     pub menu_mode: String,
+    /// The YouTube Music playlists the open menu offers.
+    pub menu_lists: Vec<Card>,
     pub prompt: Option<PromptFor>,
     pub np: NowPlaying,
     pub lyrics: Vec<crate::core::lyrics::Line>,

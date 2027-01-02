@@ -86,6 +86,7 @@ pub fn build(svc: Services, np_rx: tokio::sync::watch::Receiver<NowPlaying>, not
         detail: DetailCtx::default(),
         menu_target: None,
         menu_mode: String::new(),
+        menu_lists: vec![],
         prompt: None,
         np: NowPlaying::default(),
         lyrics: vec![],

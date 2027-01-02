@@ -306,6 +306,7 @@ mod tests {
                     "/api-v2/users/7/track_likes" if line.contains("page=2") => (200, "", json!({"collection": [song(2), song(3)], "next_href": "https://elsewhere.example/api-v2/users/7/track_likes"})),
                     "/api-v2/users/7/track_likes" => (200, "", json!({"collection": [song(1), song(2)], "next_href": format!("{base}/api-v2/users/7/track_likes?page=2&limit=200")})),
                     "/api-v2/users/7/track_likes/5" => (200, "", json!({})),
+                    "/api-v2/users/7/track_likes/6" => (403, "", json!({"url": "https://geo.captcha-delivery.com/interstitial/"})),
                     _ => (404, "", json!({})),
                 };
                 let answer = answer.as_str().map_or_else(|| answer.to_string(), str::to_string);
@@ -341,6 +342,8 @@ mod tests {
         super::super::soundcloud::like(&http, "sc.5", true).await.unwrap();
         super::super::soundcloud::like(&http, "sc.5", false).await.unwrap();
         assert_eq!((count("PUT /api-v2/users/7/track_likes/5"), count("DELETE /api-v2/users/7/track_likes/5")), (1, 1));
+        // Wants a browser for it: known from any other no.
+        assert_eq!(super::super::soundcloud::like(&http, "sc.6", true).await.unwrap_err().to_string(), super::super::soundcloud::BROWSER_ONLY);
         // Turned away for good: said, kept as ended, and not asked again.
         let now = current().unwrap().access;
         assert_eq!(token(&http, Some(&now)).await.unwrap_err().to_string(), SESSION_ENDED);

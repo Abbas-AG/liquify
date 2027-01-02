@@ -2236,7 +2236,7 @@ msgstr "النغمات الأولى، وأحجية الغلاف"
 msgid "Name a song you know from its first notes, or put its cover back together."
 msgstr "سمِّ أغنية تعرفها من نغماتها الأولى، أو أعد تركيب غلافها."
 
-#: ui/pages/wrapped.slint src/ui/actions/mod.rs
+#: ui/pages/wrapped.slint src/ui/actions/mod.rs src/ui/hearts.rs
 msgid "Open"
 msgstr "فتح"
 
@@ -2691,12 +2691,16 @@ msgid "Add to playlist"
 msgstr "إضافة إلى قائمة تشغيل"
 
 #: src/ui/actions/menus.rs
-msgid "New playlist on this phone…"
-msgstr "قائمة جديدة على هذا الهاتف…"
+msgid "New playlist on YouTube Music…"
+msgstr "قائمة جديدة على YouTube Music…"
 
 #: src/ui/actions/menus.rs
 msgid "New playlist…"
 msgstr "قائمة تشغيل جديدة…"
+
+#: src/ui/actions/menus.rs
+msgid "New playlist on this phone…"
+msgstr "قائمة جديدة على هذا الهاتف…"
 
 #: src/ui/actions/menus.rs src/ui/pages/library.rs
 msgid " · on this phone"
@@ -2713,6 +2717,10 @@ msgstr "أُضيفت إلى القائمة"
 #: src/ui/actions/menus.rs src/ui/pages/reco.rs src/core/likes.rs
 msgid "Added to {}"
 msgstr "أُضيفت إلى {}"
+
+#: src/ui/actions/menus.rs
+msgid "It's already in {}"
+msgstr "موجودة مسبقًا في {}"
 
 #: src/ui/actions/menus.rs src/ui/phone.rs
 msgid "Added to the queue"
@@ -2737,6 +2745,10 @@ msgstr "أُزيلت من القائمة"
 #: src/ui/actions/menus.rs
 msgid "New Spotify playlist"
 msgstr "قائمة جديدة في Spotify"
+
+#: src/ui/actions/menus.rs
+msgid "New YouTube Music playlist"
+msgstr "قائمة جديدة في YouTube Music"
 
 #: src/ui/actions/menus.rs
 msgid "New playlist on this phone"
@@ -3263,6 +3275,14 @@ msgstr "تراجع"
 #: src/ui/hearts.rs
 msgid "{} didn't take that change ({}). “{}” is as it was"
 msgstr "لم يقبل {} هذا التغيير ({}). بقيت “{}” كما كانت"
+
+#: src/ui/hearts.rs
+msgid "“{}” is liked in Liquify. SoundCloud only takes likes in the browser"
+msgstr "أُعجبت بـ“{}” داخل Liquify. لا يقبل SoundCloud الإعجاب إلا من المتصفح"
+
+#: src/ui/hearts.rs
+msgid "SoundCloud only takes this in the browser. “{}” is as it was"
+msgstr "لا يقبل SoundCloud هذا إلا من المتصفح. بقيت “{}” كما كانت"
 
 #: src/ui/hearts.rs src/core/youtube/audio.rs src/core/youtube/mod.rs
 msgid "no answer"
@@ -4901,6 +4921,10 @@ msgid "Trending now: {}"
 msgstr "الرائج الآن: {}"
 
 #: src/core/soundcloud.rs
+msgid "SoundCloud only takes this in the browser"
+msgstr "لا يقبل SoundCloud هذا إلا من المتصفح"
+
+#: src/core/soundcloud.rs
 msgid "Not a SoundCloud song"
 msgstr "ليست أغنية من SoundCloud"
 
@@ -5077,6 +5101,10 @@ msgid "Not signed in to YouTube Music"
 msgstr "لم تسجّل الدخول إلى YouTube Music"
 
 #: src/core/youtube/pages.rs
+msgid "YouTube Music didn't make the playlist"
+msgstr ""
+
+#: src/core/youtube/pages.rs
 msgid "Because you played {}"
 msgstr "لأنك استمعت إلى {}"
 
@@ -5095,6 +5123,14 @@ msgstr "{} مشترك"
 #: src/core/youtube/pages.rs
 msgid "Not a YouTube Music link"
 msgstr "ليس رابطًا من YouTube Music"
+
+#: src/core/youtube/parse.rs
+msgid "YouTube Music didn't add the song ({})"
+msgstr ""
+
+#: src/core/youtube/parse.rs
+msgid "no reason given"
+msgstr ""
 
 #: src/core/youtube/parse.rs
 msgid "Song"

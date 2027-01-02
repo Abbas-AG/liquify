@@ -229,3 +229,15 @@ fn the_aac_stream_is_picked() {
     ]);
     assert_eq!(pick_audio(&f), Some(("u140".into(), 20)));
 }
+
+#[test]
+fn a_song_goes_into_the_accounts_own_playlists() {
+    let edit = json!({"playlistEditEndpoint": {"playlistId": "PLa", "actions": [{"action": "ACTION_ADD_VIDEO"}]}});
+    let list = |id: &str, title: &str, to: &Value| json!({"playlistAddToOptionRenderer": {"playlistId": id, "title": {"runs": [{"text": title}]}, "shortBylineText": {"simpleText": "12 songs"}, "addToPlaylistServiceEndpoint": to}});
+    let v = json!({"contents": [{"addToPlaylistRenderer": {"playlists": [list("LM", "Liked Music", &json!({"likeEndpoint": {}})), list("PLa", "Road", &edit), list("PLb", "Rain", &edit)]}}]});
+    assert_eq!(addable(&v).iter().map(|c| (c.uri.as_str(), c.title.as_str(), c.subtitle.as_str())).collect::<Vec<_>>(), [("ytmusic:playlist:PLa", "Road", "12 songs"), ("ytmusic:playlist:PLb", "Rain", "12 songs")]);
+    assert!(added(&json!({"status": "STATUS_SUCCEEDED"})).unwrap());
+    assert!(!added(&json!({"status": "STATUS_FAILED", "actions": [{"openPopupAction": {"popup": {"confirmDialogRenderer": {}}}}]})).unwrap(), "in there already");
+    assert!(added(&json!({"status": "STATUS_FAILED"})).is_err() && added(&json!({})).is_err());
+    assert!(same_list("ytmusic:playlist:VLPLa", "ytmusic:playlist:PLa") && !same_list("ytmusic:playlist:PLa", "ytmusic:playlist:PLb") && !same_list("", ""));
+}

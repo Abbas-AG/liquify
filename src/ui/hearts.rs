@@ -361,9 +361,10 @@ pub(crate) fn send_next(c: &mut Ctx) {
                 })
                 .await;
             }
-            (r, t)
+            let page = if r.as_ref().is_err_and(|e| e.to_string() == soundcloud::BROWSER_ONLY) { soundcloud::page_of(yt.http(), &id).await } else { None };
+            (r, t, page)
         },
-        move |c, (r, t)| {
+        move |c, (r, t, page)| {
             c.hearts.sending = None;
             // (Signed out meanwhile, the queue is gone.)
             let Some(i) = c.hearts.queue.iter().position(|(x, _)| x.uri == t.uri) else { return };
@@ -386,7 +387,11 @@ pub(crate) fn send_next(c: &mut Ctx) {
                     let of = if place == Place::SoundCloud { "SoundCloud" } else { "YouTube Music" };
                     log::warn!("{of} refused a like: {e:#}");
                     refused(c, &t.uri, on_);
-                    c.toast(format!("{of} didn't take that change ({e:#}). “{}” is as it was", t.title), true);
+                    if e.to_string() == soundcloud::BROWSER_ONLY {
+                        only_in_browser(c, t, on_, page);
+                    } else {
+                        c.toast(format!("{of} didn't take that change ({e:#}). “{}” is as it was", t.title), true);
+                    }
                     send_next(c);
                 }
                 Err(e) => {
@@ -403,6 +408,22 @@ pub(crate) fn send_next(c: &mut Ctx) {
             }
         },
     );
+}
+
+/// SoundCloud takes this like only from a browser: it's kept on this device instead, and the
+/// message leads to the song's page.
+fn only_in_browser(c: &mut Ctx, t: Track, liked: bool, page: Option<String>) {
+    let msg = if liked { format!("“{}” is liked in Liquify. SoundCloud only takes likes in the browser", t.title) } else { format!("SoundCloud only takes this in the browser. “{}” is as it was", t.title) };
+    if liked && !c.likes.heart(&t.uri, &[]).places.has(Place::Device) {
+        let here = Change { key: t.uri.clone(), place: Place::Device, on: true };
+        change(c, t, vec![here], vec![]);
+        // (Said here, with the button.)
+        c.hearts.said = None;
+    }
+    match page {
+        Some(p) => c.toast_link(msg, "Open", p),
+        None => c.toast(msg, false),
+    }
 }
 
 /// A definite no (not a busy server, a lost connection or an ended session): waiting won't help.

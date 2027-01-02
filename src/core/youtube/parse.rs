@@ -90,6 +90,29 @@ pub(super) fn logged_in(v: &Value) -> bool {
     !params.iter().filter_map(|p| p.as_array()).flatten().any(|p| p["key"] == "logged_in" && p["value"] == "0")
 }
 
+/// The playlists in an add-to-playlist answer a song can be put into. (Liked Music, its first,
+/// takes likes instead.)
+pub(super) fn addable(v: &Value) -> Vec<Card> {
+    let mut all = vec![];
+    find_all(v, "playlistAddToOptionRenderer", &mut all);
+    let card = |p: &&Value| {
+        let id = p["playlistId"].as_str().filter(|_| p["addToPlaylistServiceEndpoint"]["playlistEditEndpoint"].is_object())?;
+        let uri = format!("ytmusic:playlist:{id}");
+        Some(Card { kind: CardKind::Playlist, id: uri.clone(), uri, title: text(&p["title"]), subtitle: text(&p["shortBylineText"]), art: thumb(&p["thumbnailRenderer"]) })
+    };
+    all.iter().filter_map(card).collect()
+}
+
+/// How putting a song into a playlist went. False: it's in there already (YouTube Music asks
+/// whether to add it once more, and isn't answered).
+pub(super) fn added(v: &Value) -> Result<bool> {
+    match v["status"].as_str() {
+        Some("STATUS_SUCCEEDED") => Ok(true),
+        _ if find(v, "confirmDialogRenderer").is_some() => Ok(false),
+        s => bail!("YouTube Music didn't add the song ({})", s.unwrap_or("no reason given")),
+    }
+}
+
 /// The largest picture of a thumbnail (YouTube lists them smallest first).
 pub(super) fn thumb(v: &Value) -> Art {
     find(v, "thumbnails").and_then(|t| t.as_array()).and_then(|a| a.last()).and_then(|t| t["url"].as_str()).map(|u| Art::Url(if u.starts_with("//") { format!("https:{u}") } else { u.to_string() })).unwrap_or_default()

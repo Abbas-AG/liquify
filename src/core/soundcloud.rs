@@ -404,6 +404,16 @@ pub async fn liked(http: &reqwest::Client) -> Result<Vec<(Track, i64)>> {
     Ok(whole(http, "track_likes").await?.iter().flat_map(songs_in).filter(|(t, _)| seen.insert(t.uri.clone())).collect())
 }
 
+/// Said (and matched on) when SoundCloud wants its check for browsers passed first. It asks
+/// for that with changes, not with reading.
+pub const BROWSER_ONLY: &str = "SoundCloud only takes this in the browser";
+
+/// The song's own page, for the person's browser.
+pub async fn page_of(http: &reqwest::Client, id: &str) -> Option<String> {
+    let v = get(http, &format!("/tracks/{}", number(id)?), &[]).await.ok()?;
+    v["permalink_url"].as_str().filter(|u| is_link(u)).map(str::to_string)
+}
+
 /// Likes a song on the account, or takes the like back.
 pub async fn like(http: &reqwest::Client, id: &str, on: bool) -> Result<()> {
     let n = number(id).ok_or_else(|| anyhow!("Not a SoundCloud song"))?;
@@ -414,8 +424,10 @@ pub async fn like(http: &reqwest::Client, id: &str, on: bool) -> Result<()> {
         let url = format!("{}/users/{me}/track_likes/{n}?client_id={}", scaccount::base("api-v2"), client_id(http, None).await?);
         let r = if on { http.put(url) } else { http.delete(url) };
         let r = r.header("user-agent", UA).header("authorization", format!("OAuth {token}")).header("origin", "https://soundcloud.com").timeout(Duration::from_secs(12));
-        let status = r.send().await.map_err(away)?.status();
+        let r = r.send().await.map_err(away)?;
+        let status = r.status();
         match status.as_u16() {
+            403 if r.text().await.unwrap_or_default().contains("captcha-delivery.com") => bail!(BROWSER_ONLY),
             401 if refused.is_none() => refused = Some(token),
             401 => bail!(scaccount::SESSION_ENDED),
             // (Not liked anymore already.)

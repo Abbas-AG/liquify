@@ -12,7 +12,7 @@ pub(super) fn wire_menus(s: &State) {
             if song.as_ref().is_some_and(|t| crate::ui::jam::add(c, t)) {
                 return;
             }
-            let account = song.is_some_and(|t| in_account(c, &t));
+            let account = song.and_then(|t| in_account(c, &t));
             add_to_playlist_picker(c, &list, i, account, x, y);
         })
     });
@@ -179,11 +179,11 @@ pub(crate) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
     }
     // Any song goes into a playlist kept here; a Spotify one into the account's too.
     let account = in_account(c, &t);
-    if account {
-        e.push(menu_entry("add-spotify", "Add to playlist…", ic.get_playlist(), false));
+    if account.is_some() {
+        e.push(menu_entry("add-account", "Add to playlist…", ic.get_playlist(), false));
     }
-    if !(account && phone) {
-        let label = if account { "Add to local playlist…" } else { "Add to playlist…" };
+    if !(account.is_some() && phone) {
+        let label = if account.is_some() { "Add to local playlist…" } else { "Add to playlist…" };
         e.push(menu_entry("add-local", label, ic.get_playlist(), false));
     }
     if list == "detail" && c.detail.editable && (c.detail.local_playlist.is_some() || !c.detail.playlist_id.is_empty()) {
@@ -217,38 +217,66 @@ pub(crate) fn open_row_menu(c: &mut Ctx, list: &str, idx: usize, x: f32, y: f32)
     show_menu(c, head, e, x, y);
 }
 
-/// Whether `t` can go into a playlist of the Spotify account.
-pub(super) fn in_account(c: &Ctx, t: &crate::core::model::Track) -> bool {
-    t.uri.starts_with("spotify:track:") && c.ui().is_some_and(|ui| ui.global::<State>().get_logged_in())
+/// The account whose playlists `t` can go into. (None of SoundCloud's: it takes changes only
+/// from a browser.)
+pub(super) fn in_account(c: &Ctx, t: &crate::core::model::Track) -> Option<Place> {
+    Place::account_of(&t.uri).filter(|p| (*p == Place::YouTube || t.uri.starts_with("spotify:track:")) && crate::ui::hearts::signed(c).has(*p))
 }
 
-/// The playlists a song can go into, as a menu at (x, y): the account's own (`account`), or
-/// those kept on this device. A pick adds it (`menu_pick`).
-pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, account: bool, x: f32, y: f32) {
+/// The playlists a song can go into, as a menu at (x, y): the `account`'s own, or those kept
+/// on this device. A pick adds it (`menu_pick`).
+pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, account: Option<Place>, x: f32, y: f32) {
     let Some(t) = c.rows(list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
     c.menu_target = Some((list.to_string(), idx));
     c.menu_mode = "row".into();
     const TITLE: Option<&str> = Some("Add to playlist");
     let Some(ui) = c.ui() else { return };
     let phone = ui.global::<State>().get_phone();
-    if !account || phone {
-        let (lib, list) = (c.svc.library.clone(), list.to_string());
-        c.spawn(async move { tokio::task::spawn_blocking(move || pages::local_playlists(&lib.lock())).await.unwrap_or_default() }, move |c, mut kept| {
+    if account != Some(Place::Spotify) || phone {
+        let (lib, list, yt) = (c.svc.library.clone(), list.to_string(), c.svc.player.youtube.clone());
+        let youtube = account == Some(Place::YouTube);
+        let video = crate::core::youtube::video_id(&t.uri).unwrap_or("").to_string();
+        let read = async move {
+            // (A phone has the account's and its own in the same list.)
+            let kept = if account.is_none() || phone { tokio::task::spawn_blocking(move || pages::local_playlists(&lib.lock())).await.unwrap_or_default() } else { vec![] };
+            (kept, if youtube { yt.own_playlists(&video).await } else { Ok(vec![]) })
+        };
+        c.spawn(read, move |c, (mut kept, theirs)| {
+            // (Another menu was opened meanwhile.)
+            if c.menu_target != Some((list.clone(), idx)) || c.rows(&list).and_then(|(r, _)| r.get(idx)).is_none_or(|now| now.target() != t.target()) {
+                return;
+            }
             let Some(ui) = c.ui() else { return };
             let ic = icons(&ui);
-            let new = if account { "New playlist on this phone…" } else { "New playlist…" };
-            let mut entries = vec![menu_entry("lpl:new", new, ic.get_plus(), false)];
-            // (A phone has the account's in the same list.)
-            let mut cards = if account { account_playlists(c) } else { vec![] };
-            entries.extend(cards.iter().map(|p| menu_named(&format!("pl:{}", p.id), &p.title, ic.get_playlist())));
+            let mut entries = vec![];
+            let mut cards = match theirs {
+                Ok(theirs) => {
+                    if youtube {
+                        entries.push(menu_entry("ypl:new", if phone { "New playlist on YouTube Music…" } else { "New playlist…" }, ic.get_plus(), false));
+                    }
+                    c.menu_lists = theirs.clone();
+                    if account == Some(Place::Spotify) { account_playlists(c) } else { theirs }
+                }
+                Err(e) if !phone => return c.error(e),
+                Err(e) => {
+                    c.error(e);
+                    vec![]
+                }
+            };
+            if account.is_none() || phone {
+                entries.push(menu_entry("lpl:new", if account.is_some() { "New playlist on this phone…" } else { "New playlist…" }, ic.get_plus(), false));
+            }
+            let new = entries.len();
+            let id = if youtube { "ypl" } else { "pl" };
+            entries.extend(cards.iter().map(|p| menu_named(&format!("{id}:{}", p.id), &p.title, ic.get_playlist())));
             entries.extend(kept.iter().map(|p| menu_named(&format!("lpl:{}", p.id), &p.title, ic.get_playlist())));
             let head = song_head(c, &list, idx, &t, TITLE);
             show_menu(c, head, entries, x, y);
             if phone {
-                if account {
+                if account.is_some() {
                     kept.iter_mut().for_each(|p| p.subtitle.push_str(" · on this phone"));
                 }
-                cards.insert(0, Card::default());
+                cards.splice(0..0, vec![Card::default(); new]);
                 cards.extend(kept);
                 let m = c.set_cards("menu", cards);
                 ui.global::<State>().set_menu_cards(m);
@@ -381,6 +409,25 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
         });
         return;
     }
+    if let Some(uri) = id.strip_prefix("ypl:") {
+        if uri == "new" {
+            return ask_playlist_name(c, PromptFor::YouTubePlaylist(t));
+        }
+        let name = c.menu_lists.iter().find(|p| p.uri == uri).map(|p| p.title.clone()).unwrap_or_default();
+        let (yt, uri) = (c.svc.player.youtube.clone(), uri.to_string());
+        let to = uri.clone();
+        let video = crate::core::youtube::video_id(&t.uri).unwrap_or("").to_string();
+        c.spawn(async move { yt.add_to_playlist(&to, &video).await }, move |c, r| match r {
+            Ok(new) => {
+                c.toast(if new { format!("Added to {name}") } else { format!("It's already in {name}") }, false);
+                if new && crate::core::youtube::same_list(&c.detail.uri, &uri) {
+                    c.reload();
+                }
+            }
+            Err(e) => c.error(e),
+        });
+        return;
+    }
     if let Some(pid) = id.strip_prefix("lpl:") {
         if pid == "new" {
             return ask_playlist_name(c, PromptFor::LocalPlaylist(Some(t)));
@@ -474,10 +521,10 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
             let card = Card { kind: CardKind::Track, id: t.uri.clone(), uri: t.uri.clone(), ..Default::default() };
             pages::play_card(c, card);
         }
-        "add-spotify" | "add-local" => {
+        "add-account" | "add-local" => {
             let Some(ui) = c.ui() else { return };
             let (x, y) = (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y());
-            add_to_playlist_picker(c, &list, idx, id == "add-spotify", x, y);
+            add_to_playlist_picker(c, &list, idx, if id == "add-account" { in_account(c, &t) } else { None }, x, y);
         }
         "remove" => {
             if let Some(lp) = c.detail.local_playlist {
@@ -517,6 +564,7 @@ pub(super) fn ask_playlist_name(c: &mut Ctx, which: PromptFor) {
     let s = ui.global::<State>();
     s.set_prompt_title(ts(match which {
         PromptFor::SpotifyPlaylist => "New Spotify playlist",
+        PromptFor::YouTubePlaylist(_) => "New YouTube Music playlist",
         _ if s.get_phone() => "New playlist on this phone",
         _ => "New local playlist",
     }));
@@ -561,6 +609,19 @@ pub(super) fn prompt_accept(c: &mut Ctx, name: String) {
                         Page::Local => pages::local(c),
                         Page::Library => pages::library(c),
                         _ => {}
+                    }
+                }
+                Err(e) => c.error(e),
+            });
+        }
+        Some(PromptFor::YouTubePlaylist(t)) => {
+            let yt = c.svc.player.youtube.clone();
+            let video = crate::core::youtube::video_id(&t.uri).unwrap_or("").to_string();
+            c.spawn(async move { yt.create_playlist(&name, &video).await }, |c, r| match r {
+                Ok(()) => {
+                    c.toast("Playlist created, with the song in it", false);
+                    if c.page == Page::Library {
+                        pages::library(c);
                     }
                 }
                 Err(e) => c.error(e),
