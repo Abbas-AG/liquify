@@ -2041,8 +2041,8 @@ msgid "Back/forward · settings · mini player · quit"
 msgstr "رجوع/تقدّم · الإعدادات · المشغّل المصغّر · إنهاء"
 
 #: ui/pages/settings.slint
-msgid "Native Rust music player, in beta. Memory in use: {}"
-msgstr "مشغّل موسيقى أصلي بلغة Rust، في نسخة تجريبية. الذاكرة المستخدمة: {}"
+msgid "Native Rust music player. Memory in use: {}"
+msgstr "مشغّل موسيقى أصلي بلغة Rust. الذاكرة المستخدمة: {}"
 
 #: ui/pages/settings.slint
 msgid "Or press ? anywhere."

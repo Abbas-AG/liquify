@@ -319,7 +319,7 @@ mod tests {
         assert_eq!(r.sha256.as_deref(), Some("ab12"));
         // Each install takes its own file.
         let all = serde_json::json!({"tag_name": "frozen-v1.0.0", "assets": [
-            {"name": "liquify.flatpak", "browser_download_url": "f"}, {"name": "liquify-frozen-1.0.0_beta-1-x86_64.pkg.tar.zst", "browser_download_url": "a"},
+            {"name": "liquify.flatpak", "browser_download_url": "f"}, {"name": "liquify-1.0.0-1-x86_64.pkg.tar.zst", "browser_download_url": "a"},
             {"name": "liquify.exe", "browser_download_url": "w"}, {"name": "liquify.apk", "browser_download_url": "p"}, {"name": "SHA256SUMS", "browser_download_url": "s"}]});
         for (how, want) in [(Install::Flatpak, Some("f")), (Install::Arch, Some("a")), (Install::Windows, Some("w")), (Install::Android, Some("p")), (Install::Page, None)] {
             assert_eq!(release_for(&all, how).unwrap().bundle.as_deref(), want, "{how:?}");

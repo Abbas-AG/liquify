@@ -54,7 +54,7 @@ When a new version is out, Liquify says *"Liquify X is out"*, and one click inst
 
 ---
 
-## 🆕 New in 0.11.0
+## 🆕 New in 1.0
 
 - 🗣️ **Liquify speaks Arabic**, mirrored from right to left. [Add your language](docs/TRANSLATING.md): it takes one text file and no building.
 - 📻 **Internet radio**: more than 50,000 stations, with the song that's on.
@@ -62,6 +62,8 @@ When a new version is out, Liquify says *"Liquify X is out"*, and one click inst
 - 🧊 **Thirteen mini players**, from a round cover to a tower with every button.
 - 📈 **Lists that fill themselves** (most played, recently added, not heard for a while), and your plays on ListenBrainz if you like.
 - 📱 **A widget for your home screen and Android Auto.**
+- ➕ **Any song into any playlist**: YouTube Music's, and Spotify's too, from wherever the song is.
+- 🔊 **Louder than 100 %** without the crackle, and menus that flow out of what you pressed.
 
 ## 🆕 New in 0.10
 
@@ -267,8 +269,8 @@ Settings → Library → *Back up* makes one file with your playlists, hearts, h
 **No sound with Spotify at first?**<br>
 On Linux the first song through Spotify's own player downloads Google's Widevine module, as Firefox does. Give it a few seconds on the first go.
 
-**It's a beta?**<br>
-Yes. If something breaks: Settings → About → *Save log*, then [open an issue](https://github.com/Abbas-AG/liquify/issues).
+**Something's broken?**<br>
+Settings → About → *Save log*, then [open an issue](https://github.com/Abbas-AG/liquify/issues).
 
 ---
 

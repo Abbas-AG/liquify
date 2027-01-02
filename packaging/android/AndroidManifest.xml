@@ -3,7 +3,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.abbas_ag.liquify"
     android:versionCode="33"
-    android:versionName="0.11.0-beta">
+    android:versionName="1.0.0">
 
     <!-- Spotify, artwork, lyrics, update checks -->
     <uses-permission android:name="android.permission.INTERNET" />

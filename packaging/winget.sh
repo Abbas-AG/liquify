@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The three files winget wants for a version that's already on GitHub, in target/winget.
-#   packaging/winget.sh 0.11.0 frozen-v0.11.0 path/to/liquify.exe
+#   packaging/winget.sh 1.0.0 frozen-v1.0.0 path/to/liquify.exe
 # They go into a pull request to microsoft/winget-pkgs, under manifests/a/AbbasAG/Liquify/<version>.
 set -euo pipefail
 v=$1 tag=$2 exe=$3

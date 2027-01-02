@@ -515,7 +515,7 @@ export component SettingsPage inherits Rectangle {
 
             if root.section == "about": SettingsSection {
                 Group {
-                    SettingRow { title: @tr("Liquify {}", State.version); detail: @tr("Native Rust music player, in beta. Memory in use: {}", State.memory-usage); }
+                    SettingRow { title: @tr("Liquify {}", State.version); detail: @tr("Native Rust music player. Memory in use: {}", State.memory-usage); }
                     if !State.touch: SettingRow { title: @tr("Keyboard shortcuts"); detail: @tr("Or press ? anywhere."); ActionButton { text: @tr("Show"); clicked => { Games.keys-open = true; } } }
                     SettingRow { title: @tr("Made by AG"); ActionButton { text: "Instagram"; icon: Icons.instagram; has-icon: true; clicked => { State.open-instagram(); } } }
                     SettingRow {

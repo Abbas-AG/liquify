@@ -26,6 +26,9 @@
   </categories>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="1.0.0" type="stable" date="2027-01-02">
+      <description><p>Liquify 1.0: Arabic, internet radio, backup and restore, smart playlists, thirteen mini players, volume up to 150 %, any song into your Spotify and YouTube Music playlists, and on phones a widget and Android Auto.</p></description>
+    </release>
     <release version="0.10.1" type="stable" date="2027-01-01">
       <description><p>Lyrics can be translated into 31 languages, line by line, and messages come out of the player bar at the play button.</p></description>
     </release>

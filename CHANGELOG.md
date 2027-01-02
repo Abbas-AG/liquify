@@ -2,7 +2,7 @@
 
 The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECHNICAL.md) and in the code's comments.
 
-## Liquify 0.11.0 (beta)
+## Liquify 1.0.0
 
 **New**
 
