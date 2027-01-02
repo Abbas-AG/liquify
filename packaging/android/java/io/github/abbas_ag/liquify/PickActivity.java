@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
 import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -35,7 +36,10 @@ public final class PickActivity extends Activity {
         super.onCreate(state);
         if (state != null) return;
         try {
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 1);
+            // (In Downloads, where the backups are: it would open on "Recent", which doesn't show them.)
+            Uri downloads = DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download");
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(DocumentsContract.EXTRA_INITIAL_URI, downloads), 1);
         } catch (RuntimeException e) {
             answer = "!This phone has no file chooser";
             finish();

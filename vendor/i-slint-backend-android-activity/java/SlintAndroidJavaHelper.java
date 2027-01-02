@@ -897,7 +897,7 @@ public class SlintAndroidJavaHelper {
     }
 
     private Class<?> carService() throws ClassNotFoundException {
-        return mActivity.getClassLoader().loadClass(mActivity.getPackageName() + ".CarService");
+        return mActivity.getClassLoader().loadClass("io.github.abbas_ag.liquify.CarService");
     }
 
     /** Liquify patch: a song or list chosen in the car, or asked for by voice: kept as a link
@@ -905,7 +905,7 @@ public class SlintAndroidJavaHelper {
     private void chosen(String what, String value) {
         try {
             String link = (String) carService().getMethod("link", String.class, String.class).invoke(null, what, value);
-            mActivity.getClassLoader().loadClass(mActivity.getPackageName() + ".PairActivity").getMethod("offer", String.class).invoke(null, link);
+            mActivity.getClassLoader().loadClass("io.github.abbas_ag.liquify.PairActivity").getMethod("offer", String.class).invoke(null, link);
             mediaCommand(11, 0);
         } catch (ReflectiveOperationException e) {
             android.util.Log.w("liquify", "from the car: " + e);

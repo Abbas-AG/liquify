@@ -72,8 +72,11 @@ public final class MusicWidget extends AppWidgetProvider {
     }
 
     private static void draw(Context ctx, AppWidgetManager m, int widget) {
-        boolean tall = m.getAppWidgetOptions(widget).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) >= 110;
-        RemoteViews v = new RemoteViews(ctx.getPackageName(), id(ctx, "layout", tall ? "widget_card" : "widget_row"));
+        Bundle size = m.getAppWidgetOptions(widget);
+        int high = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0);
+        boolean narrow = size.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 320) < 250;
+        String layout = narrow ? high >= 176 ? "widget_square" : "widget_row" : high >= 110 ? "widget_card" : "widget_row";
+        RemoteViews v = new RemoteViews(ctx.getPackageName(), id(ctx, "layout", layout));
         String name = title.isEmpty() ? ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).getString("title", "") : title;
         String by = title.isEmpty() ? ctx.getSharedPreferences("widget", Context.MODE_PRIVATE).getString("artist", "") : artist;
         v.setTextViewText(id(ctx, "id", "title"), name.isEmpty() ? "Liquify" : name);
@@ -82,7 +85,8 @@ public final class MusicWidget extends AppWidgetProvider {
         else v.setImageViewResource(id(ctx, "id", "cover"), id(ctx, "drawable", "ic_stat_media"));
         v.setImageViewResource(id(ctx, "id", "play"), id(ctx, "drawable", playing ? "ic_pause" : "ic_play"));
         v.setContentDescription(id(ctx, "id", "play"), ctx.getString(id(ctx, "string", playing ? "widget_pause" : "widget_play")));
-        int steps = active ? View.VISIBLE : View.GONE;
+        // (A narrow row has room for the song's name or for these.)
+        int steps = active && !(narrow && layout.equals("widget_row")) ? View.VISIBLE : View.GONE;
         v.setViewVisibility(id(ctx, "id", "previous"), steps);
         v.setViewVisibility(id(ctx, "id", "next"), steps);
         v.setOnClickPendingIntent(id(ctx, "id", "previous"), press(ctx, 1));

@@ -27,6 +27,7 @@
     <application
         android:label="Liquify"
         android:icon="@mipmap/ic_launcher"
+        android:supportsRtl="true"
         android:hasCode="true"
         android:extractNativeLibs="false"
         android:allowBackup="false">

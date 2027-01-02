@@ -322,7 +322,7 @@ fn show_own(inner: &mut Inner, t: &Track, duration_ms: u64) {
     np.position_ms = 0;
     np.position_at = Instant::now();
     np.can_seek = !radio::is_radio(&t.uri);
-    np.quality = if radio::is_radio(&t.uri) { format!("Live · {}", t.quality) } else if yt { "YouTube Music".into() } else { t.quality.clone() };
+    np.quality = if radio::is_radio(&t.uri) { format!("Live · {}", t.quality) } else if yt { service(&t.uri).into() } else { t.quality.clone() };
     np.shuffle = inner.queue.shuffle;
     np.smart = inner.queue.smart;
     np.smart_ok = Some(true);
