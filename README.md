@@ -12,7 +12,7 @@ Your own files, Spotify, YouTube Music, SoundCloud and 50,000 radio stations, on
 ![Rust](https://img.shields.io/badge/written%20in-Rust-1f2937?labelColor=111827&style=flat-square)
 [![MIT](https://img.shields.io/badge/license-MIT-1f2937?labelColor=111827&style=flat-square)](LICENSE)
 
-[Install](#install) · [Features](#features) · [Looks](#fourteen-looks) · [On your phone](#on-your-phone) · [Performance](#performance) · [Privacy](#privacy) · [FAQ](#faq) · [Changelog](CHANGELOG.md)
+[Install](#install) · [Features](#features) · [Jam](#jam-listen-together) · [Looks](#fourteen-looks) · [On your phone](#on-your-phone) · [Performance](#performance) · [Privacy](#privacy) · [FAQ](#faq) · [Changelog](CHANGELOG.md)
 
 <img src="docs/screenshots/themes-in-motion.webp" width="900" alt="The full player with lyrics, changing from Liquid Glass to six other looks. Each change closes the old look like an iris.">
 
@@ -81,7 +81,6 @@ Seven-band equaliser with presets, bass boost, stereo width, slowed and reverb, 
 |---|---|
 | **Lyrics** | Synced line by line, translated into 31 languages under each line |
 | **Downloads** | Any song, album or playlist, offline on your device or saved as MP3 with its cover |
-| **Jam** | The same song at the same moment with friends anywhere, or one speaker everyone adds songs to. Free accounts too |
 | **Wrapped** | Your minutes, top songs, artists and streaks, on any day of the year, worked out on your device |
 | **Smart playlists** | Most played, recently added, not heard for a while: they fill themselves |
 | **Backup** | Playlists, hearts, history and settings in one file, for a new computer or phone |
@@ -107,6 +106,32 @@ Seven-band equaliser with presets, bass boost, stereo width, slowed and reverb, 
 <td align="center"><sub>Drag the curve, hear it at once</sub></td>
 </tr>
 </table>
+
+## Jam: listen together
+
+The same song, at the same moment, wherever your friends are. Press *Start a Jam*, send the link, and everyone who opens it hears what you play, when you play it. Pause, skip or jump to the chorus, and it happens for everyone.
+
+<img src="docs/screenshots/jam.webp" alt="A Jam with four people: who's here, what plays, the host's two switches and what comes next">
+
+**Close enough to sing along to.** Liquify lines devices up by what comes out of the speaker, not by what the player claims. Small gaps are closed by playing up to 1 % faster or slower, which you don't hear, instead of jumping. When Jam came out, we measured two devices less than a hundredth of a second apart. Bluetooth headphones that lag? Each guest can shift their own timing.
+
+**Everyone brings their own music service.** Spotify Free, Premium, YouTube Music, SoundCloud or no account at all: it doesn't have to be the same one. Add a song from wherever you have it, and Liquify finds it where the host listens. Every song shows who added it.
+
+**Two ways to use it**
+
+| Apart | In the same room |
+|---|---|
+| Everyone hears the song on their own device, in time with each other | Only the host's speaker plays, and everyone adds songs from their own phone |
+
+- **Joining takes seconds**: a link, a QR code to point a camera at, or an eight-character code you can read out loud.
+- **The host decides** whether guests may pause and skip, and can remove someone. Adding songs is open to everyone.
+- **Up to 32 people**, ten of them on the same internet connection.
+- **It holds together**: when a connection drops, the Jam waits five minutes for it. A song that can't play for one person doesn't throw them out, and two people who press *Next* at once skip one song, not two.
+- **Slowed songs stay slowed**: guests hear them exactly as slow as the host does.
+- **Linux, Android and Windows together**, in one Jam.
+- **No music goes through a server.** Each device plays the song itself. Only names, pictures, the songs and the place in them are passed on, without a log, and the room is deleted when the Jam ends.
+
+Your friends are in Spotify's own app? Liquify can start and join **Spotify's Jam** too. Hosting one needs Premium, as in Spotify.
 
 ## Fourteen looks
 
