@@ -215,6 +215,49 @@ pub async fn search(sp: &Spotify, text: &str) -> Result<SearchResults> {
     })
 }
 
+/// Spotify's own copy of a song from elsewhere (YouTube Music, SoundCloud, a file). Unsure
+/// is no.
+pub async fn find_song(sp: &Spotify, t: &Track) -> Result<Option<Track>> {
+    let want = Track { title: song_title(&t.title), ..t.clone() };
+    let by = want.artists.first().map_or("", |a| a.0.as_str());
+    let found = songs_for(sp, &format!("{} {by}", want.title)).await?.into_iter().find(|f| is_song(&want, f));
+    // (An upload's title names the artist itself; the uploader's name only misleads.)
+    if found.is_some() || !want.title.contains(" - ") {
+        return Ok(found);
+    }
+    Ok(songs_for(sp, &want.title).await?.into_iter().find(|f| is_song(&want, f)))
+}
+
+/// Songs for a search, from the listener's own session; the Web API without one.
+async fn songs_for(sp: &Spotify, text: &str) -> Result<Vec<Track>> {
+    if let Some(b) = sp.browse().await {
+        match b.search_songs(text).await {
+            Ok(v) if !v.is_empty() => return Ok(v.iter().filter_map(|t| model::track(t, None)).collect()),
+            Ok(_) => log::info!("Spotify's session found no songs; trying the Web API"),
+            Err(e) => log::info!("Spotify's session didn't search ({e:#}); trying the Web API"),
+        }
+    }
+    Ok(search(sp, text).await?.tracks)
+}
+
+fn is_song(want: &Track, found: &Track) -> bool {
+    super::likes::same_song(want, found) || super::youtube::same_recording(found, want)
+}
+
+/// A title without what only says how it was uploaded: "(Official Video)", "[Lyrics]".
+fn song_title(title: &str) -> String {
+    let (mut out, mut rest) = (String::new(), title);
+    while let Some(open) = rest.find(['(', '[']) {
+        let close = rest[open..].find([')', ']']).map_or(rest.len(), |c| open + c + 1);
+        let note = rest[open..close].to_lowercase();
+        let has = |words: &[&str]| words.iter().any(|w| note.contains(w));
+        let upload = has(&["official", "video", "audio", "lyric", "visuali"]) && !has(&["live", "remix", "slowed", "sped", "cover", "acoustic"]);
+        out.push_str(&rest[..if upload { open } else { close }]);
+        rest = &rest[close..];
+    }
+    (out + rest).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Results read from Spotify's own search page (web player, Free route):
 /// see bridge.js `R.search`. Images are swapped for sharp renditions.
 pub fn from_web_search(v: &Value) -> SearchResults {
@@ -560,6 +603,21 @@ fn group_thousands(n: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_song_from_elsewhere_is_only_its_own_recording_on_spotify() {
+        assert_eq!(song_title("M83 - Midnight City (Official Video) [HD Audio]"), "M83 - Midnight City");
+        assert_eq!(song_title("Hello (Live Video)"), "Hello (Live Video)");
+        assert_eq!(song_title("Hello (Official Video"), "Hello");
+        let song = |title: &str, by: &str, ms: u64| Track { title: song_title(title), artists: vec![(by.into(), String::new())], duration_ms: ms, ..Default::default() };
+        let spotify = song("Midnight City", "M83", 243_960);
+        assert!(is_song(&song("Midnight City", "M83", 244_500), &spotify));
+        assert!(is_song(&song("M83 - Midnight City (Official Audio)", "steverobertson", 244_153), &spotify));
+        assert!(!is_song(&song("M83 - Midnight City (Slowed)", "x", 243_960), &spotify));
+        assert!(!is_song(&song("Midnight City", "Someone", 243_960), &spotify));
+    }
+
     #[test]
     fn reads_spotify_search_page_results() {
         let v = serde_json::json!({

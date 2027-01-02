@@ -317,6 +317,15 @@ impl Browse {
         Ok(serde_json::from_slice(&b)?)
     }
 
+    /// The songs Spotify finds for `text`, best first, as the list its apps play from a search.
+    /// (The Web API's search counts every app with this login together and is often busy.)
+    pub async fn search_songs(&self, text: &str) -> Result<Vec<Value>> {
+        let found = self.session.spclient().get_context(&search_uri(text)).await?;
+        let mut seen = HashSet::new();
+        let uris: Vec<String> = found.pages.iter().flat_map(|p| &p.tracks).map(|t| t.uri().to_string()).filter(|u| u.starts_with("spotify:track:") && seen.insert(u.clone())).take(20).collect();
+        self.tracks(&uris).await
+    }
+
     /// Songs Spotify recommends for a list, as its apps show them under a
     /// playlist ("Recommended songs") and mix into Smart Shuffle: its
     /// playlist extender, given the playlist or (Liked Songs, albums, any
@@ -1386,6 +1395,10 @@ pub fn unavailable(t: &pb::Track, m: &Market) -> Option<&'static str> {
     Some(own)
 }
 
+fn search_uri(text: &str) -> String {
+    format!("spotify:search:{}", url::form_urlencoded::byte_serialize(text.trim().as_bytes()).collect::<String>())
+}
+
 /// A song's title as the releases of one recording share it: lowercase letters and digits,
 /// without the notes that differ between releases ("(feat. …)", "- Remastered 2011",
 /// "[Single Version]"). Notes that name another recording (a remix, a live take) stay.
@@ -1765,6 +1778,7 @@ mod tests {
         assert_ne!(core_title("Automatic Driver - Tyler, The Creator Remix"), core_title("Automatic Driver"));
         assert_ne!(core_title("Creep (Live)"), core_title("Creep"));
         assert_eq!(core_title("Amnesty (I)"), "amnestyi");
+        assert_eq!(search_uri("AC/DC & Co é "), "spotify:search:AC%2FDC+%26+Co+%C3%A9");
     }
 
     #[test]

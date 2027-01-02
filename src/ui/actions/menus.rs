@@ -232,16 +232,30 @@ pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, accoun
     const TITLE: Option<&str> = Some("Add to playlist");
     let Some(ui) = c.ui() else { return };
     let phone = ui.global::<State>().get_phone();
-    if account != Some(Place::Spotify) || phone {
-        let (lib, list, yt) = (c.svc.library.clone(), list.to_string(), c.svc.player.youtube.clone());
+    let spotify = account == Some(Place::Spotify);
+    // (Home reads only the first 50, and may not have yet.)
+    let known = c.my_playlists.len();
+    let ask = spotify && matches!(known, 0 | 50);
+    if !spotify || phone || ask {
+        let (lib, list, yt, sp) = (c.svc.library.clone(), list.to_string(), c.svc.player.youtube.clone(), c.svc.spotify.clone());
         let youtube = account == Some(Place::YouTube);
+        let to_spotify = !spotify && !t.uri.starts_with("spotify:") && !crate::core::radio::is_radio(&t.uri) && crate::ui::hearts::signed(c).has(Place::Spotify);
         let video = crate::core::youtube::video_id(&t.uri).unwrap_or("").to_string();
         let read = async move {
             // (A phone has the account's and its own in the same list.)
             let kept = if account.is_none() || phone { tokio::task::spawn_blocking(move || pages::local_playlists(&lib.lock())).await.unwrap_or_default() } else { vec![] };
-            (kept, if youtube { yt.own_playlists(&video).await } else { Ok(vec![]) })
+            let all = if ask { Some(catalog::my_playlists(&sp, 500).await) } else { None };
+            (kept, if youtube { yt.own_playlists(&video).await } else { Ok(vec![]) }, all)
         };
-        c.spawn(read, move |c, (mut kept, theirs)| {
+        c.spawn(read, move |c, (mut kept, theirs, all)| {
+            let theirs = match all {
+                Some(Ok(all)) => {
+                    c.my_playlists = all;
+                    theirs
+                }
+                Some(Err(e)) if known == 0 => Err(e),
+                _ => theirs,
+            };
             // (Another menu was opened meanwhile.)
             if c.menu_target != Some((list.clone(), idx)) || c.rows(&list).and_then(|(r, _)| r.get(idx)).is_none_or(|now| now.target() != t.target()) {
                 return;
@@ -255,9 +269,10 @@ pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, accoun
                         entries.push(menu_entry("ypl:new", if phone { "New playlist on YouTube Music…" } else { "New playlist…" }, ic.get_plus(), false));
                     }
                     c.menu_lists = theirs.clone();
-                    if account == Some(Place::Spotify) { account_playlists(c) } else { theirs }
+                    if spotify { account_playlists(c) } else { theirs }
                 }
-                Err(e) if !phone => return c.error(e),
+                // (Spotify's are still to be had.)
+                Err(e) if !phone && !to_spotify => return c.error(e),
                 Err(e) => {
                     c.error(e);
                     vec![]
@@ -266,7 +281,13 @@ pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, accoun
             if account.is_none() || phone {
                 entries.push(menu_entry("lpl:new", if account.is_some() { "New playlist on this phone…" } else { "New playlist…" }, ic.get_plus(), false));
             }
+            if to_spotify {
+                entries.push(menu_entry("add-spotify", "Spotify playlist…", ic.get_playlist(), false));
+            }
             let new = entries.len();
+            if spotify && !phone && cards.is_empty() {
+                return c.toast(NO_PLAYLISTS, true);
+            }
             let id = if youtube { "ypl" } else { "pl" };
             entries.extend(cards.iter().map(|p| menu_named(&format!("{id}:{}", p.id), &p.title, ic.get_playlist())));
             entries.extend(kept.iter().map(|p| menu_named(&format!("lpl:{}", p.id), &p.title, ic.get_playlist())));
@@ -287,12 +308,14 @@ pub(super) fn add_to_playlist_picker(c: &mut Ctx, list: &str, idx: usize, accoun
     let icon = icons(&ui).get_playlist();
     let entries: Vec<_> = account_playlists(c).iter().map(|p| menu_named(&format!("pl:{}", p.id), &p.title, icon.clone())).collect();
     if entries.is_empty() {
-        c.toast("You don't have playlists of your own yet. Create one in Your Library.", true);
+        c.toast(NO_PLAYLISTS, true);
         return;
     }
     let head = song_head(c, list, idx, &t, TITLE);
     show_menu(c, head, entries, x, y);
 }
+
+const NO_PLAYLISTS: &str = "You don't have playlists of your own yet. Create one in Your Library.";
 
 /// The account's playlists that are the listener's own, to pick one from.
 pub(super) fn account_playlists(c: &Ctx) -> Vec<Card> {
@@ -401,10 +424,18 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
     let Some((list, idx)) = c.menu_target.clone() else { return };
     let Some(t) = c.rows(&list).and_then(|(r, _)| r.get(idx)).cloned() else { return };
     if let Some(pid) = id.strip_prefix("pl:") {
-        let (sp, pid, uri) = (c.svc.spotify.clone(), pid.to_string(), t.uri.clone());
+        let (sp, pid) = (c.svc.spotify.clone(), pid.to_string());
         let name = c.my_playlists.iter().find(|(p, _)| p.id == pid).map(|(p, _)| p.title.clone()).unwrap_or_default();
-        c.spawn(async move { catalog::playlist_add(&sp, &pid, &[uri]).await }, move |c, r| match r {
-            Ok(()) => c.toast(if name.is_empty() { "Added to playlist".to_string() } else { format!("Added to {name}") }, false),
+        let title = t.title.clone();
+        let add = async move {
+            // (A song from elsewhere: Spotify's own copy of it goes in.)
+            let song = if t.uri.starts_with("spotify:track:") { Some(t) } else { catalog::find_song(&sp, &t).await? };
+            let Some(song) = song else { return Ok(false) };
+            catalog::playlist_add(&sp, &pid, &[song.uri]).await.map(|_| true)
+        };
+        c.spawn(add, move |c, r: anyhow::Result<bool>| match r {
+            Ok(false) => c.toast(format!("“{title}” isn't on Spotify"), true),
+            Ok(true) => c.toast(if name.is_empty() { "Added to playlist".to_string() } else { format!("Added to {name}") }, false),
             Err(e) => c.error(e),
         });
         return;
@@ -521,10 +552,15 @@ pub(super) fn menu_pick(c: &mut Ctx, id: &str) {
             let card = Card { kind: CardKind::Track, id: t.uri.clone(), uri: t.uri.clone(), ..Default::default() };
             pages::play_card(c, card);
         }
-        "add-account" | "add-local" => {
+        "add-account" | "add-local" | "add-spotify" => {
             let Some(ui) = c.ui() else { return };
             let (x, y) = (ui.global::<State>().get_menu_x(), ui.global::<State>().get_menu_y());
-            add_to_playlist_picker(c, &list, idx, if id == "add-account" { in_account(c, &t) } else { None }, x, y);
+            let account = match id {
+                "add-account" => in_account(c, &t),
+                "add-spotify" => Some(Place::Spotify),
+                _ => None,
+            };
+            add_to_playlist_picker(c, &list, idx, account, x, y);
         }
         "remove" => {
             if let Some(lp) = c.detail.local_playlist {

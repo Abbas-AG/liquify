@@ -17,6 +17,24 @@ pub(super) fn close_card(ui: &AppWindow, x: f32, y: f32) {
     }
 }
 
+/// A place in the window as the interface counts it: from the right edge in a language
+/// written from there.
+pub(super) fn across(window: &slint::Window, x: f32) -> f32 {
+    if i_slint_core::mirror::on() { window.size().width as f32 / window.scale_factor().max(0.1) - x } else { x }
+}
+
+/// A press at (`x`, `y`), `x` as [`across`] gives it: an open menu or card it's beside closes.
+pub(super) fn close_beside(ui: &AppWindow, x: f32, y: f32) {
+    let s = ui.global::<State>();
+    if s.get_menu_open() {
+        if x.is_nan() || interaction::press_dismisses_menu(open_menu_rect(&s), x, y) {
+            s.set_menu_open(false);
+        }
+    } else if ui.global::<UiHearts>().get_card_open() {
+        close_card(ui, x, y);
+    }
+}
+
 /// The window's input hook (see interaction.rs): follows the pointer for
 /// the glass's specular light, and closes an open menu on a press outside
 /// it while letting that press go on to what's beneath.
@@ -81,7 +99,7 @@ pub(super) fn install_input_hook(ui: &AppWindow) {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
                 let scale = window.scale_factor().max(0.1);
-                cursor = (position.x as f32 / scale, position.y as f32 / scale);
+                cursor = (across(window, position.x as f32 / scale), position.y as f32 / scale);
                 if !s.get_pointer_in() {
                     s.set_pointer_in(true);
                 }
@@ -93,12 +111,7 @@ pub(super) fn install_input_hook(ui: &AppWindow) {
                 }
             }
             WindowEvent::CursorLeft { .. } => s.set_pointer_in(false),
-            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if s.get_menu_open() => {
-                let menu = open_menu_rect(&s);
-                if cursor.0.is_nan() || interaction::press_dismisses_menu(menu, cursor.0, cursor.1) {
-                    s.set_menu_open(false);
-                }
-            }
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if s.get_menu_open() => close_beside(&ui, cursor.0, cursor.1),
             WindowEvent::Focused(false) if s.get_menu_open() => s.set_menu_open(false),
             // A right click on a heart: its card. (The rows beneath have a menu of their own,
             // and the heart's own touch area takes only the left button.)
@@ -106,7 +119,7 @@ pub(super) fn install_input_hook(ui: &AppWindow) {
                 hearts::open_hot(&ui);
                 return EventResult::PreventDefault;
             }
-            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if ui.global::<UiHearts>().get_card_open() => close_card(&ui, cursor.0, cursor.1),
+            WindowEvent::MouseInput { state: ElementState::Pressed, .. } if ui.global::<UiHearts>().get_card_open() => close_beside(&ui, cursor.0, cursor.1),
             WindowEvent::MouseWheel { .. } => {
                 ui.global::<UiHearts>().set_tip_shown(false);
                 ui.global::<UiHearts>().set_card_open(false);
@@ -141,14 +154,8 @@ pub(super) fn install_input_hook(ui: &AppWindow) {
         if s.get_phone() {
             return;
         }
-        if phase == PointerPhase::Down && ui.global::<UiHearts>().get_card_open() {
-            close_card(&ui, p.x, p.y);
-        }
-        if phase == PointerPhase::Down && s.get_menu_open() {
-            let menu = open_menu_rect(&s);
-            if interaction::press_dismisses_menu(menu, p.x, p.y) {
-                s.set_menu_open(false);
-            }
+        if phase == PointerPhase::Down {
+            close_beside(&ui, across(ui.window(), p.x), p.y);
         }
     });
 }

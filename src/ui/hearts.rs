@@ -724,8 +724,7 @@ fn card_toggle(c: &mut Ctx, bit: i32) {
                 let q = format!("{} {}", want.artists.first().map_or("", |a| a.0.as_str()), want.title);
                 return Ok(soundcloud::search(yt.http(), &q).await?.tracks.into_iter().find(|f| likes::same_song(&want, f)));
             }
-            let q = format!("{} {}", want.title, want.artists.first().map_or("", |a| a.0.as_str()));
-            anyhow::Ok(catalog::search(&sp, &q).await?.tracks.into_iter().find(|f| likes::same_song(&want, f)))
+            catalog::find_song(&sp, &want).await
         },
         move |c, r| {
             let open = c.hearts.card.as_mut().filter(|k| k.song.target() == song.target());

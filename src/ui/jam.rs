@@ -5,7 +5,7 @@ use super::slint_ui::{Jam as UiJam, JamPerson, State};
 use super::{Ctx, on, pages, ss, to_image, ts};
 use crate::core::jam::{self, Answer, Ask, Clock, Follower, Own, Person, Playing, Step};
 use crate::core::model::{Art, Track};
-use crate::core::{catalog, likes, scaccount, youtube};
+use crate::core::{catalog, scaccount, youtube};
 use crate::playback::queue::Repeat;
 use crate::playback::{Player, Source, dsp, output};
 use crate::system::SysCmd;
@@ -719,8 +719,7 @@ async fn fitting(p: &Player, sp: &crate::core::spotify_api::Spotify, t: Track) -
         if spotify {
             return Ok(t);
         }
-        let q = format!("{} {}", t.title, t.artists.first().map_or("", |a| a.0.as_str()));
-        let found = catalog::search(sp, &q).await.map_err(|e| anyhow!("“{title}” couldn't be looked up on Spotify: {e:#}"))?.tracks.into_iter().find(|f| likes::same_song(&t, f));
+        let found = catalog::find_song(sp, &t).await.map_err(|e| anyhow!("“{title}” couldn't be looked up on Spotify: {e:#}"))?;
         return found.map(|f| Track { uri: f.uri, id: f.id, path: String::new(), ..t }).ok_or_else(|| anyhow!("Spotify plays this Jam, and “{title}” isn't there."));
     }
     let found = if file {

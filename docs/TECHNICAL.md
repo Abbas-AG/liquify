@@ -373,6 +373,7 @@ Paths for a native install; the Flatpak keeps the same layout under `~/.var/app/
 - **Spotify's first play after it restores a session is slow** (4–5 s when the song you click is the one it had loaded): that's Spotify's player, not the engine.
 - **The shared Web API quota was exhausted throughout the 3.0 live test** (`429`, `Retry-After` 37–59 s on every request). That's why 3.1 moved browsing to the native session. A cold-cache 3.1 start in the same conditions loaded Home with 0 Web API requests.
 - **Native browsing uses Spotify's internal client endpoints,** as librespot does for playback. They aren't a documented public API and may change. Liquify falls back to the Web API when they fail.
+- **A song from YouTube Music, SoundCloud or a file is looked up on Spotify** (a like there, a Spotify playlist, a Jam) as the list a search plays (`context-resolve/v1/spotify:search:…`, `catalog::find_song`), since the Web API's `/search` mostly answered `429`. Only the same recording counts.
 
 ## Licenses
 

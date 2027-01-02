@@ -6,7 +6,7 @@ pkgname=liquify
 # ahead of the classic 6.x packages it replaces in place.
 epoch=1
 pkgver=0.11.0_beta
-pkgrel=2
+pkgrel=3
 pkgdesc="Native Rust music player for your own files, Spotify (Premium and Free), YouTube Music and SoundCloud, which can play your Spotify library too"
 arch=('x86_64')
 license=('MIT')

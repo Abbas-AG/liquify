@@ -2702,6 +2702,10 @@ msgstr "قائمة تشغيل جديدة…"
 msgid "New playlist on this phone…"
 msgstr "قائمة جديدة على هذا الهاتف…"
 
+#: src/ui/actions/menus.rs
+msgid "Spotify playlist…"
+msgstr "قائمة تشغيل على Spotify…"
+
 #: src/ui/actions/menus.rs src/ui/pages/library.rs
 msgid " · on this phone"
 msgstr " · على هذا الهاتف"
@@ -2709,6 +2713,10 @@ msgstr " · على هذا الهاتف"
 #: src/ui/actions/menus.rs
 msgid "You don't have playlists of your own yet. Create one in Your Library."
 msgstr "ليست لديك قوائم تشغيل خاصة بك بعد. أنشئ واحدة في مكتبتك."
+
+#: src/ui/actions/menus.rs
+msgid "“{}” isn't on Spotify"
+msgstr "“{}” غير موجودة على Spotify"
 
 #: src/ui/actions/menus.rs
 msgid "Added to playlist"

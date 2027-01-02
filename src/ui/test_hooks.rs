@@ -281,6 +281,8 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                             w.dispatch_event(WindowEvent::PointerMoved { position });
                             let kind = what.split(':').next().unwrap_or("");
                             if kind == "click" || kind == "press" {
+                                // (As the window's own hook does with a real one.)
+                                super::input::close_beside(&ui, super::input::across(w, x), y);
                                 w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
                             }
                             if kind == "click" || kind == "release" {
