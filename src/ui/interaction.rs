@@ -140,6 +140,11 @@ pub(crate) const MENU_ITEM_H: f32 = 38.0;
 pub(crate) const MENU_PAD: f32 = 12.0;
 const MENU_MARGIN: f32 = 10.0;
 
+/// How tall a menu of `entries` is with room for all of them.
+pub(crate) fn menu_height(entries: usize) -> f32 {
+    entries as f32 * MENU_ITEM_H + MENU_PAD
+}
+
 /// Where a menu of `entries` asked for at (`x`, `y`) goes in a window of
 /// `win_w` x `win_h`: inside the window, flipped above the point when it
 /// would run off the bottom. Must match `ContextMenu` in app.slint.
@@ -154,7 +159,7 @@ pub(crate) fn menu_rect(x: f32, y: f32, entries: usize, win_w: f32, win_h: f32) 
 pub(crate) fn menu_rect_in(x: f32, y: f32, entries: usize, win_w: f32, top: f32, bottom: f32) -> Rect {
     let w = MENU_W;
     // (Taller than the window: it scrolls, below the window's own buttons, which stay on top.)
-    let all = entries as f32 * MENU_ITEM_H + MENU_PAD;
+    let all = menu_height(entries);
     let top = if all > bottom - top - 2.0 * MENU_MARGIN { top.max(84.0) } else { top };
     let h = all.min((bottom - top - 2.0 * MENU_MARGIN).max(MENU_ITEM_H + MENU_PAD));
     let mx = x.min(win_w - w - MENU_MARGIN).max(MENU_MARGIN);

@@ -3,7 +3,7 @@ import { State } from "state.slint";
 import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Part, Face } from "looks.slint";
 import { Bow, TaskbarFace } from "skins.slint";
-import { GlassSurface, ToolbarButton, GlassSlider, VolumeSlider, Tap } from "glass.slint";
+import { GlassSurface, LiquidWindow, ToolbarButton, GlassSlider, VolumeSlider, Tap } from "glass.slint";
 import { SnowCap } from "scene.slint";
 import { Fmt, NowHeart } from "panels.slint";
 import { CoverNow } from "covers.slint";
@@ -14,66 +14,15 @@ import { Jam, JamChip } from "jam.slint";
 // A floating capsule of Regular glass over the page; content scrolls
 // beneath it and is refracted at its rim.
 // Volume where the bar has no room for its slider: the speaker (a click mutes), and while
-// the pointer is on it, the slider in a small glass bubble above it. While it's open, the
-// bubble, the gap below it and the button are one hover area, and it waits a moment before
-// it goes: the way up to it never loses it (it used to close in the gap).
-component VolumeHover inherits Rectangle {
+// the pointer is on it, the slider in a drop of glass above the bar (`vol`, below).
+component VolumeHover inherits TouchArea {
     in property <color> ground: Theme.text;
+    // The pointer is on it (or not any more), and where its middle is.
+    callback over(bool, length);
     width: 34px;
     height: 34px;
-    property <length> pop-w: 196px;
-    property <length> pop-h: 46px;
-    property <length> gap: 10px;
-    property <bool> want: btn.has-hover || zone.has-hover || slider.dragging;
-    property <bool> open;
-    changed want => {
-        if root.want {
-            close.running = false;
-            root.open = true;
-        } else {
-            close.running = true;
-        }
-    }
-    close := Timer { interval: 350ms; running: false; triggered => { self.running = false; root.open = false; } }
-    zone := TouchArea {
-        // (Toward the window's middle: the button is at the bar's end.)
-        x: root.width - root.pop-w + 6px;
-        y: -root.pop-h - root.gap;
-        width: root.pop-w;
-        height: root.pop-h + root.gap + root.height;
-        enabled: root.open;
-        GlassSurface {
-            x: 0px;
-            y: 0px;
-            width: root.pop-w;
-            height: root.pop-h;
-            radius: root.pop-h / 2;
-            part: Part.fly;
-            material: 2;
-            elevated: true;
-            visible: root.open || self.fade > 0.01;
-            fade: root.open ? 1 : 0;
-            transform-origin: { x: self.width - 20px, y: self.height };
-            transform-scale: root.open ? 1.0 : 0.9;
-            animate fade { duration: Motion.fade; }
-            animate transform-scale { duration: Motion.release; easing: spring(0.3); }
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 14px;
-                spacing: 8px;
-                slider := VolumeSlider {
-                    y: (parent.height - self.height) / 2;
-                    height: 26px;
-                    horizontal-stretch: 1;
-                }
-                Text { width: 26px; text: State.volume; color: Theme.text-2; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
-            }
-        }
-    }
-    // (Over the zone, so the button keeps its clicks.)
-    btn := TouchArea {
-        ToolbarButton { ground: root.ground; label: @tr("Mute"); icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
-    }
+    changed has-hover => { root.over(root.has-hover, root.absolute-position.x + root.width / 2); }
+    ToolbarButton { ground: root.ground; label: @tr("Mute"); icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
 }
 
 export component PlayerBar inherits Rectangle {
@@ -112,7 +61,13 @@ export component PlayerBar inherits Rectangle {
     function report-width() { if root.size-class == 0 { State.bar-progress-width = root.width - 48px; } }
     init => { root.report-width(); }
     changed width => { root.report-width(); }
-    changed size-class => { root.report-width(); }
+    changed size-class => { root.report-width(); root.vol-hot = false; }
+    property <bool> vol-hot;
+    property <length> vol-at;
+    function vol-over(on: bool, x: length) {
+        root.vol-hot = on;
+        if on { root.vol-at = x - root.absolute-position.x; }
+    }
     GlassSurface {
         material: 2;
         part: Part.bar;
@@ -125,11 +80,13 @@ export component PlayerBar inherits Rectangle {
         join-a-width: root.join-a-width;
         join-a-height: root.join-a-height;
         join-a-radius: root.join-a-radius;
-        join-b-x: root.join-b-x;
-        join-b-y: root.join-b-y;
-        join-b-width: root.join-b-width;
-        join-b-height: root.join-b-height;
-        join-b-radius: root.join-b-radius;
+        // (Or the volume's: one at a time.)
+        property <bool> vol-out: vol.joined && vol.k > 0.01;
+        join-b-x: self.vol-out ? vol-zone.x + vol.x + vol.body-x : root.join-b-x;
+        join-b-y: self.vol-out ? vol-zone.y + vol.y + vol.body-y : root.join-b-y;
+        join-b-width: self.vol-out ? vol.body-width : root.join-b-width;
+        join-b-height: self.vol-out ? vol.body-height : root.join-b-height;
+        join-b-radius: self.vol-out ? vol.body-radius : root.join-b-radius;
         join-smooth: 26px;
     }
     if root.task: TaskbarFace { tray: root.size-class == 2 ? self.width - root.extras-w - 28px : self.width; }
@@ -297,7 +254,7 @@ export component PlayerBar inherits Rectangle {
                 HorizontalLayout {
                     alignment: root.size-class == 0 ? end : center;
                     spacing: 8px;
-                    if root.size-class > 0: ToolbarButton { y: 5px; ground: root.ink; ground-on: root.ink-on; label: State.smart-shuffle ? @tr("Shuffle (on, with suggested songs)") : State.shuffle ? @tr("Shuffle (on)") : @tr("Shuffle"); icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.pick-shuffle(self.absolute-position.x, self.absolute-position.y - 8px); } }
+                    if root.size-class > 0: ToolbarButton { y: 5px; ground: root.ink; ground-on: root.ink-on; label: State.smart-shuffle ? @tr("Shuffle (on, with suggested songs)") : State.shuffle ? @tr("Shuffle (on)") : @tr("Shuffle"); icon: State.smart-shuffle ? Icons.shuffle-smart : Icons.shuffle; size: 34px; icon-size: 17px; active: State.shuffle; dot: State.shuffle; enabled: State.np-active; clicked => { State.pick-shuffle(self.absolute-position.x, root.absolute-position.y - 14px); } }
                     if root.size-class > 0: ToolbarButton { y: 2px; ground: root.ink; ground-on: root.ink-on; label: @tr("Previous"); icon: Icons.prev; size: 40px; icon-size: 20px; enabled: State.np-active && State.np-can-prev; clicked => { State.prev(); } }
                     // Compact: Liked Songs before play.
                     if root.size-class == 0 && State.np-can-like: NowHeart { idle: root.ink-2;
@@ -346,7 +303,7 @@ export component PlayerBar inherits Rectangle {
             ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Queue"); icon: Icons.queue; size: 34px; icon-size: 17px; active: State.np-expanded && State.np-panel == "queue"; clicked => { State.set-panel("queue"); } }
             if Jam.stage == "": ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Jam: listen together"); icon: Icons.people; size: 34px; icon-size: 17px; clicked => { Jam.show(); } }
             if Jam.stage != "": JamChip { y: (parent.height - self.height) / 2; size: 26px; }
-            if !root.extras-room: VolumeHover { ground: root.ink; y: (parent.height - self.height) / 2; }
+            if !root.extras-room: VolumeHover { ground: root.ink; over(on, x) => { root.vol-over(on, x); } y: (parent.height - self.height) / 2; }
             if root.extras-room: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Mute"); icon: State.volume == 0 ? Icons.mute : State.volume < 45 ? Icons.volume-low : Icons.volume; size: 34px; icon-size: 17px; clicked => { State.toggle-mute(); } }
             if root.extras-room: VolumeSlider {
                 y: (parent.height - self.height) / 2;
@@ -362,7 +319,7 @@ export component PlayerBar inherits Rectangle {
             ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Lyrics"); icon: Icons.lyrics; size: 34px; icon-size: 17px; enabled: State.np-active; clicked => { State.set-panel("lyrics"); } }
             ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Queue"); icon: Icons.queue; size: 34px; icon-size: 17px; clicked => { State.set-panel("queue"); } }
             if Jam.stage != "": JamChip { y: (parent.height - self.height) / 2; size: 26px; }
-            VolumeHover { ground: root.ink; y: (parent.height - self.height) / 2; }
+            VolumeHover { ground: root.ink; over(on, x) => { root.vol-over(on, x); } y: (parent.height - self.height) / 2; }
             // (Only with room for it: narrower, the transport's side would be pushed under the
             // buttons. The full player and the M key have it too.)
             if root.width >= 860px && !State.touch: ToolbarButton { y: (parent.height - self.height) / 2; ground: root.ink; ground-on: root.ink-on; label: @tr("Mini player"); icon: Icons.mini; size: 34px; icon-size: 17px; clicked => { State.toggle-mini(); } }
@@ -383,4 +340,48 @@ export component PlayerBar inherits Rectangle {
         border-radius: 1px;
         background: Skin.now.face == Face.apples ? Skin.tone.spot : Theme.accent;
     }
+    // The volume's drop: while it's out, it, the way down to the button and the button are one
+    // hover area, and it waits a moment before it goes (the way up to it never loses it).
+    vol-zone := TouchArea {
+        property <bool> want: root.vol-hot || self.has-hover || slider.dragging;
+        property <bool> open;
+        changed want => {
+            if self.want {
+                vol-close.running = false;
+                self.open = true;
+            } else {
+                vol-close.running = true;
+            }
+        }
+        // (Toward the window's middle: the button is at the bar's end.)
+        x: root.vol-at + 23px - self.width;
+        y: -60px;
+        width: 196px;
+        height: 60px + (root.height - 34px) / 2;
+        enabled: self.open;
+        vol := LiquidWindow {
+            open: vol-zone.open;
+            at-x: root.vol-at - vol-zone.x;
+            at-y: root.height / 2 - vol-zone.y;
+            joined: self.flows && !State.reduce-transparency && !State.toast-visible && root.join-b-width <= 0px;
+            plain: Motion.fade;
+            x: 0px;
+            y: 0px;
+            width: 196px;
+            height: 46px;
+            radius: 23px;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 14px;
+                spacing: 8px;
+                slider := VolumeSlider {
+                    y: (parent.height - self.height) / 2;
+                    height: 26px;
+                    horizontal-stretch: 1;
+                }
+                Text { width: 26px; text: State.volume; color: Theme.text-2; font-size: 12px; horizontal-alignment: right; vertical-alignment: center; }
+            }
+        }
+    }
+    vol-close := Timer { interval: 350ms; running: false; triggered => { self.running = false; vol-zone.open = false; } }
 }

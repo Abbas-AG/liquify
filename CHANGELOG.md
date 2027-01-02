@@ -21,6 +21,7 @@ The engineering details behind each change live in [docs/TECHNICAL.md](docs/TECH
 **Changed**
 
 - **A new icon**: a running note in Liquify's own glass, over the grooves of a record.
+- **Every small window flows out of what you pressed and back into it**: menus, the volume, dialogs, the heart's card and the Jam's panel, as the messages already did. Most of them used to just be there, and were gone at once.
 - **Just "Liquify".** "Frozen" is now only the name of the winter look, which is off until you turn it on in Settings.
 
 **Steadier**

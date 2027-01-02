@@ -188,6 +188,8 @@ pub(super) fn open_shuffle_picker(c: &mut Ctx, playing: bool, x: f32, y: f32) {
     }
     c.menu_target = None;
     c.menu_mode = "picker".into();
+    // (What plays is at the window's foot: the menu stands on the given line, however short.)
+    let y = if playing { y - crate::ui::interaction::menu_height(entries.len()) } else { y };
     show_menu(c, if playing { "Shuffle" } else { "Shuffle this list" }.into(), entries, x, y);
 }
 

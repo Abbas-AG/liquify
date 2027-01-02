@@ -8,7 +8,7 @@ import { State } from "state.slint";
 import { Theme, Icons, Motion } from "theme.slint";
 import { Skin, Part } from "looks.slint";
 import { PlateView } from "skins.slint";
-import { GlassSurface, GlassSwitch, ToolbarButton, Tap, BusyRing } from "glass.slint";
+import { LiquidWindow, GlassSwitch, ToolbarButton, Tap, BusyRing } from "glass.slint";
 
 // One of the places on a heart's card.
 export struct HeartPlace {
@@ -230,81 +230,72 @@ export component HeartTip inherits Rectangle {
 }
 
 // Where this song is kept, each place with its own switch.
-export component HeartCard inherits Rectangle {
-    property <bool> shown;
-    init => { self.shown = true; }
+export component HeartCard inherits LiquidWindow {
+    open: Hearts.card-open;
+    at-x: State.pointer-in ? State.pointer-x : Hearts.hot-x + 17px;
+    at-y: State.pointer-in ? State.pointer-y : Hearts.hot-y - 24px;
+    again: round(self.x / 1px) * 7 + round(self.y / 1px) * 1013;
+    radius: 22px;
     x: Hearts.card-x;
     y: Hearts.card-y;
     width: Hearts.card-w;
     height: Hearts.card-h;
-    GlassSurface {
-        width: root.width;
-        height: root.height;
-        material: 2;
-        part: Part.fly;
-        radius: 22px;
-        elevated: true;
-        transform-scale: root.shown || !Motion.full ? 1 : 0.94;
-        animate transform-scale { duration: Motion.release; easing: spring(0.28); }
-        fade: root.shown ? 1 : 0;
-        animate fade { duration: Motion.fade; }
+    if root.there: VerticalLayout {
         VerticalLayout {
+            height: 64px;
+            padding-left: 18px;
+            padding-right: 18px;
+            padding-top: 14px;
+            spacing: 2px;
+            alignment: start;
+            Text { text: Hearts.card-title; color: Theme.text; font-size: 15px; font-weight: 700; overflow: elide; }
+            Text { text: Hearts.card-artist; color: Theme.text-2; font-size: 12.5px; overflow: elide; }
+        }
+        for p in Hearts.card-places: Rectangle {
+            height: Hearts.card-row;
+            PlaceMark { x: 18px; place: p.place; size: 24px; opacity: p.can ? 1 : 0.45; }
             VerticalLayout {
-                height: 64px;
-                padding-left: 18px;
-                padding-right: 18px;
-                padding-top: 14px;
-                spacing: 2px;
-                alignment: start;
-                Text { text: Hearts.card-title; color: Theme.text; font-size: 15px; font-weight: 700; overflow: elide; }
-                Text { text: Hearts.card-artist; color: Theme.text-2; font-size: 12.5px; overflow: elide; }
+                x: 54px;
+                width: parent.width - self.x - 80px;
+                alignment: center;
+                spacing: 1px;
+                Text { text: p.name; color: p.can ? Theme.text : Theme.text-2; font-size: 14px; font-weight: 560; overflow: elide; }
+                Text { text: p.note; color: Theme.text-2; font-size: 12px; overflow: elide; }
             }
-            for p in Hearts.card-places: Rectangle {
-                height: Hearts.card-row;
-                PlaceMark { x: 18px; place: p.place; size: 24px; opacity: p.can ? 1 : 0.45; }
+            if !p.busy: GlassSwitch {
+                x: parent.width - self.width - 14px;
+                label: p.name;
+                enabled: p.can;
+                checked: p.on;
+                toggled(v) => { State.haptic(0); Hearts.card-toggle(p.place); }
+            }
+            if p.busy: BusyRing { x: parent.width - self.width - 32px; ink: Theme.text-2; }
+        }
+        Rectangle {
+            height: 58px;
+            Rectangle { x: 18px; y: 0; width: parent.width - 36px; height: 1px; background: Theme.separator; }
+            more := Tap {
+                accessible-label: @tr("Change where new hearts go");
+                clicked => { Hearts.card-open = false; Hearts.card-settings(); }
+                Rectangle {
+                    x: 8px;
+                    y: 6px;
+                    width: parent.width - 16px;
+                    height: parent.height - 14px;
+                    border-radius: Skin.glass ? 14px : min(14px, Skin.r-row);
+                    background: more.pressed ? Theme.fill-3 : Theme.fill-2;
+                    opacity: more.pressed || more.has-hover ? 1 : 0;
+                    animate opacity { duration: Motion.fade; }
+                }
                 VerticalLayout {
-                    x: 54px;
-                    width: parent.width - self.x - 80px;
+                    x: 18px;
+                    width: parent.width - 60px;
                     alignment: center;
                     spacing: 1px;
-                    Text { text: p.name; color: p.can ? Theme.text : Theme.text-2; font-size: 14px; font-weight: 560; overflow: elide; }
-                    Text { text: p.note; color: Theme.text-2; font-size: 12px; overflow: elide; }
+                    Text { text: @tr("New hearts go to"); color: Theme.text-2; font-size: 12px; }
+                    Text { text: Hearts.card-rule; color: Theme.text; font-size: 13px; font-weight: 560; overflow: elide; }
                 }
-                if !p.busy: GlassSwitch {
-                    x: parent.width - self.width - 14px;
-                    label: p.name;
-                    enabled: p.can;
-                    checked: p.on;
-                    toggled(v) => { State.haptic(0); Hearts.card-toggle(p.place); }
-                }
-                if p.busy: BusyRing { x: parent.width - self.width - 32px; ink: Theme.text-2; }
-            }
-            Rectangle {
-                height: 58px;
-                Rectangle { x: 18px; y: 0; width: parent.width - 36px; height: 1px; background: Theme.separator; }
-                more := Tap {
-                    accessible-label: @tr("Change where new hearts go");
-                    clicked => { Hearts.card-open = false; Hearts.card-settings(); }
-                    Rectangle {
-                        x: 8px;
-                        y: 6px;
-                        width: parent.width - 16px;
-                        height: parent.height - 14px;
-                        border-radius: Skin.glass ? 14px : min(14px, Skin.r-row);
-                        background: more.pressed ? Theme.fill-3 : Theme.fill-2;
-                        opacity: more.pressed || more.has-hover ? 1 : 0;
-                        animate opacity { duration: Motion.fade; }
-                    }
-                    VerticalLayout {
-                        x: 18px;
-                        width: parent.width - 60px;
-                        alignment: center;
-                        spacing: 1px;
-                        Text { text: @tr("New hearts go to"); color: Theme.text-2; font-size: 12px; }
-                        Text { text: Hearts.card-rule; color: Theme.text; font-size: 13px; font-weight: 560; overflow: elide; }
-                    }
-                    Image { x: parent.width - 32px; source: Icons.chevron-right; width: 15px; height: 15px; colorize: Theme.text-2; }
-                }
+                Image { x: parent.width - 32px; source: Icons.chevron-right; width: 15px; height: 15px; colorize: Theme.text-2; }
             }
         }
     }

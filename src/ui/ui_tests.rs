@@ -275,6 +275,40 @@ fn an_open_menu_does_not_swallow_the_next_click() {
     assert!(!s.get_menu_open());
 }
 
+/// A window of glass moves on its way out and on its way in, and can't be pressed on the way
+/// in. (Built `shown` already, the menus were there at once: seen 2027-01-02.)
+#[test]
+fn a_menu_splits_off_and_merges_back() {
+    let (ui, log) = app();
+    let s = ui.global::<State>();
+    s.set_menu_entries(ModelRc::new(VecModel::from(vec![entry("play", "Play"), entry("queue", "Add to queue")])));
+    s.set_menu_x(600.0);
+    s.set_menu_y(300.0);
+    let frames = |n| (0..n).for_each(|_| mock_elapsed_time(Duration::from_millis(16)));
+    let seen = || ElementHandle::find_by_accessible_label(&ui, "Add to queue").count();
+    s.set_menu_open(true);
+    frames(3);
+    assert_eq!(seen(), 0, "the glass has only begun to open");
+    settle();
+    let (x, y) = center(&find(&ui, "Add to queue"));
+    s.set_menu_open(false);
+    frames(3);
+    click(&ui, x, y, 16);
+    assert!(taken(&log).is_empty(), "a menu on its way in was picked from");
+    settle();
+    assert_eq!(seen(), 0, "it's gone");
+    // Another menu in its place, asked for by a pick in it.
+    s.set_menu_open(true);
+    settle();
+    s.set_menu_open(false);
+    s.set_menu_entries(ModelRc::new(VecModel::from((0..4).map(|i| entry(&format!("pl:{i}"), &format!("Playlist {i}"))).collect::<Vec<_>>())));
+    s.set_menu_open(true);
+    settle();
+    let (x, y) = center(&find(&ui, "Playlist 3"));
+    click(&ui, x, y, 60);
+    assert_eq!(taken(&log), ["menu-pick pl:3"]);
+}
+
 slint::slint! {
     import { ToolbarButton } from "ui/glass.slint";
     // The pre-5.1 pressable: the hit area inside the element that shrinks.

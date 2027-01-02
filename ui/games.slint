@@ -5,7 +5,7 @@ import { State, Row } from "state.slint";
 import { Theme, Icons, Motion, Ltr } from "theme.slint";
 import { Skin, Part } from "looks.slint";
 import { PlateView } from "skins.slint";
-import { GlassSurface, GlassButton, GlassTabs, Tap, BusyRing } from "glass.slint";
+import { LiquidWindow, GlassButton, GlassTabs, Tap, BusyRing } from "glass.slint";
 import { TrackRow, ActionButton, ContentCard, PhoneBar } from "components.slint";
 
 export struct GameOption {
@@ -382,23 +382,18 @@ component Key inherits Rectangle {
 }
 
 export component KeysSheet inherits Rectangle {
-    property <bool> shown;
-    init => { self.shown = true; }
-    background: self.shown ? Theme.scrim : transparent;
-    animate background { duration: Motion.fade; }
-    TouchArea { clicked => { Games.keys-open = false; } }
-    GlassSurface {
+    if win.there: Rectangle {
+        background: Theme.scrim;
+        opacity: clamp(win.k, 0, 1);
+        TouchArea { enabled: Games.keys-open; clicked => { Games.keys-open = false; } }
+    }
+    win := LiquidWindow {
+        open: Games.keys-open;
         width: min(parent.width - 40px, 460px);
         height: min(parent.height - 40px, col.preferred-height);
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
         radius: 30px;
-        material: 2;
-        part: Part.fly;
-        elevated: true;
-        transform-scale: root.shown || !Motion.full ? 1 : 0.94;
-        animate transform-scale { duration: Motion.release; easing: spring(0.28); }
-        TouchArea { }
         Flickable {
             content-height: col.preferred-height;
             col := VerticalLayout {

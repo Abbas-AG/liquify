@@ -4,7 +4,7 @@ import { Theme, Icons, Motion } from "theme.slint";
 import { ScrollBarLook } from "std-widgets.slint";
 import { Looks, Skin, Part, Face } from "looks.slint";
 import { TitleFace, PageFace, FrameFace, Visual } from "skins.slint";
-import { GlassSurface, ToolbarButton, GlassField, Tap, BusyRing } from "glass.slint";
+import { GlassSurface, LiquidWindow, ToolbarButton, GlassField, Tap, BusyRing } from "glass.slint";
 import { BassLight, Snowfall, Backdrop, DetailLight } from "scene.slint";
 import { RailMotion } from "covers.slint";
 import { Icon, ActionButton } from "components.slint";
@@ -21,40 +21,30 @@ import { Minis } from "mini-layouts.slint";
 export { State, Lang, Theme, Icons, Looks, Skin, Face, Visual, Hearts, Games, Jam, JamPerson, Minis }
 
 // ------------------------------------------------------------------ Context menu
-// Regular glass that grows out of where it was asked for. There is no
+// Regular glass that splits off from where it was asked for (see LiquidWindow). There is no
 // overlay behind it: Rust closes it on a press outside it and lets that
 // press through, so the click lands on the first try.
-component ContextMenu inherits Rectangle {
-    property <bool> shown;
-    init => { self.shown = true; }
+component ContextMenu inherits LiquidWindow {
     width: State.menu-w;
     property <length> all-h: State.menu-entries.length * State.menu-item-h + 12px;
     height: min(root.all-h, State.menu-max-h);
     x: State.menu-x;
     y: State.menu-y;
-    // It grows out of a drop of glass where it was opened (SwiftUI's glass materializing),
-    // with a little overshoot, its entries pouring in as it opens.
-    property <float> grow: root.shown ? 1 : 0;
-    animate grow { duration: Motion.full ? 520ms : 0ms; easing: spring(0.28); }
-    GlassSurface {
-        width: 36px + (root.width - 36px) * root.grow;
-        height: 36px + (root.height - 36px) * root.grow;
-        material: 2;
-        part: Part.fly;
-        radius: 18px;
-        elevated: true;
-        fade: root.shown ? 1 : 0;
-        animate fade { duration: 90ms; }
-        Rectangle {
-          clip: true;
-          border-radius: Skin.glass ? 18px : Skin.r-menu;
-          // (More playlists than the window is tall: they scroll.)
-          Flickable {
-           width: root.width;
-           height: root.height;
-           content-height: root.all-h;
-           interactive: root.all-h > root.height;
-           VerticalLayout {
+    at-x: State.pointer-in ? State.pointer-x : self.x + 20px;
+    at-y: State.pointer-in ? State.pointer-y : self.y + 20px;
+    again: round(self.x / 1px) * 7 + round(self.y / 1px) * 1013 + State.menu-entries.length;
+    // It rose: its entries come from the foot up.
+    property <bool> up: root.from-y > root.y + root.height / 2;
+    if root.there: Rectangle {
+        clip: true;
+        border-radius: Skin.glass ? 18px : Skin.r-menu;
+        // (More playlists than the window is tall: they scroll.)
+        Flickable {
+          width: root.width;
+          height: root.height;
+          content-height: root.all-h;
+          interactive: root.all-h > root.height;
+          VerticalLayout {
             x: 0;
             y: 0;
             width: root.width;
@@ -74,13 +64,11 @@ component ContextMenu inherits Rectangle {
                     opacity: item.strong ? 1 : item.pressed ? 0.12 : item.has-hover ? 0.08 : 0;
                     animate opacity { duration: 90ms; }
                 }
-                // the entries pour in one after another as the menu opens
-                property <bool> in: root.shown;
+                // The entries pour in one after another as the menu opens.
+                property <float> in: !root.flows || !root.open ? 1 : clamp((root.k - 0.3 - min(root.up ? State.menu-entries.length - 1 - mi : mi, 8) * 0.045) / 0.3, 0, 1);
                 HorizontalLayout {
-                    x: item.in || !Motion.full ? 0px : -10px;
-                    animate x { duration: Motion.release; delay: min(mi, 8) * 22ms; easing: spring(0.3); }
-                    opacity: item.in ? 1 : 0;
-                    animate opacity { duration: 160ms; delay: min(mi, 8) * 22ms; }
+                    x: (item.in - 1) * 10px;
+                    opacity: item.in;
                     padding-left: 12px;
                     padding-right: 12px;
                     spacing: 12px;
@@ -90,7 +78,6 @@ component ContextMenu inherits Rectangle {
                     if m.checked: Icon { y: (parent.height - self.height) / 2; source: Icons.check; width: 15px; height: 15px; tint: item.strong ? Skin.tone.row-ink : Theme.accent; }
                 }
             }
-           }
           }
         }
     }
@@ -106,6 +93,12 @@ component DesktopShell inherits Rectangle {
     in property <int> bar-class;
     in property <float> boot;
     in property <bool> np-covers;
+    // The menu, while it's one body with the player bar it came out of (window coordinates).
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <length> menu-width;
+    in property <length> menu-height;
+    in property <length> menu-radius;
     // Tab pages visited (they stay built: see the pages below).
     property <string> open-page: State.page;
     property <bool> kept-home;
@@ -209,26 +202,30 @@ component DesktopShell inherits Rectangle {
         join-a-width: self.toast-out ? toast.width : 0px;
         join-a-height: toast.height;
         join-a-radius: toast.radius;
+        // The menu, or what's downloading on its way out and in.
+        property <bool> menu-out: root.menu-width > 0px;
+        property <bool> dl-out: dl.joined && dl.k > 0.01;
+        join-b-x: (self.menu-out ? root.menu-x : dl.x + dl.body-x) - self.x;
+        join-b-y: (self.menu-out ? root.menu-y : dl.y + dl.body-y) - self.y;
+        join-b-width: self.menu-out ? root.menu-width : self.dl-out ? dl.body-width : 0px;
+        join-b-height: self.menu-out ? root.menu-height : dl.body-height;
+        join-b-radius: self.menu-out ? root.menu-radius : dl.body-radius;
     }
 
     // Downloads and MP3 saves under way (ui/jobs.rs), over whichever page is open: what
     // and how far (a hairline along its foot), and Stop.
-    GlassSurface {
-        property <bool> show: State.dl-visible;
-        part: Part.fly;
-        material: 2;
-        radius: 18px;
-        elevated: true;
+    dl := LiquidWindow {
+        open: State.dl-visible;
+        at-x: player-bar.x + player-bar.width - 60px;
+        at-y: player-bar.y + player-bar.height / 2;
+        // (There, it's glass of its own.)
+        joined: self.flows && !State.reduce-transparency && self.k < 0.98 && root.menu-width <= 0px;
+        plain: Motion.fade;
         interactive: true;
-        visible: show || self.fade > 0.01;
         height: 36px;
         width: min(dl-row.preferred-width, parent.width - 32px, 440px);
         x: player-bar.x + player-bar.width - self.width - 10px;
         y: (State.toast-visible ? toast.y : player-bar.y) - self.height - 14px;
-        fade: show ? 1 : 0;
-        transform-scale: show ? 1.0 : 0.85;
-        animate fade { duration: Motion.fade; }
-        animate transform-scale { duration: Motion.release; easing: spring(0.3); }
         animate y { duration: Motion.release; easing: spring(0.25); }
         // (A tap on it opens Downloads; its × stops.)
         TouchArea { mouse-cursor: pointer; clicked => { State.navigate("downloads"); } }
@@ -422,6 +419,11 @@ export component AppWindow inherits Window {
             page-x: root.page-x;
             collapsed: root.collapsed;
             bar-class: root.bar-class;
+            menu-x: menu.x + menu.body-x;
+            menu-y: menu.y + menu.body-y;
+            menu-width: menu.joined && menu.k > 0.01 ? menu.body-width : 0px;
+            menu-height: menu.body-height;
+            menu-radius: menu.body-radius;
           }
           // A phone: its own shell, full player and all.
           if root.phone: PhoneShell { }
@@ -432,7 +434,10 @@ export component AppWindow inherits Window {
                 visible: self.y < parent.height;
             }
             // The page's messages are hidden beneath the full player: they show over it.
-            if State.toast-visible && root.np-covers && !root.phone: GlassSurface {
+            // (They drop from the window's top edge.)
+            LiquidWindow {
+                open: State.toast-visible && root.np-covers && !root.phone;
+                at-y: -14px;
                 x: (parent.width - self.width) / 2;
                 y: 78px + State.safe-top;
                 // (Between the round buttons in the top corners.)
@@ -440,8 +445,6 @@ export component AppWindow inherits Window {
                 height: max(46px, np-toast.preferred-height);
                 radius: 23px;
                 part: Part.note;
-                material: 2;
-                elevated: true;
                 np-toast := HorizontalLayout {
                     padding-left: 18px;
                     padding-right: State.toast-action != "" ? 6px : 18px;
@@ -499,107 +502,105 @@ export component AppWindow inherits Window {
             }
 
             // (Beneath the menus: those of rows beside it reach over it.)
-            if Jam.open: JamSheet { }
+            JamSheet { }
 
             // ----- context menu (no overlay: see ContextMenu)
-            if State.menu-open && !root.phone: ContextMenu { }
+            menu := ContextMenu {
+                open: State.menu-open && !root.phone;
+                // Asked for on the player bar, it's one body with it, unless a message is
+                // out there. (Where the bar is: see DesktopShell.)
+                joined: self.flows && !State.reduce-transparency && !State.np-expanded && !State.toast-visible
+                    && self.from-y > root.height - State.safe-bottom - 90px && (root.bar-class == 0 || self.from-x > root.page-x);
+            }
             if !root.phone: HeartTip { win-w: parent.width; }
             if Hearts.card-open && root.phone: TouchArea { clicked => { Hearts.card-open = false; } Rectangle { background: Theme.scrim; } }
-            if Hearts.card-open: HeartCard { }
-            if Games.keys-open: KeysSheet { }
+            HeartCard { }
+            KeysSheet { }
 
             // ----- "Set up your phone": the code the phone's camera opens
-            if State.pair-open: Rectangle {
-                property <bool> shown;
-                init => { shown = true; }
-                background: shown ? Theme.scrim : #00000000;
-                animate background { duration: Motion.fade; }
-                TouchArea { clicked => { State.pair-close(); } }
-                GlassSurface {
-                    width: min(parent.width - 40px, 440px);
-                    height: pair-col.preferred-height;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    radius: 30px;
-                    part: Part.fly;
-                    material: 2;
-                    elevated: true;
-                    transform-scale: parent.shown ? 1.0 : 0.9;
-                    animate transform-scale { duration: Motion.release; easing: spring(0.28); }
-                    TouchArea { }   // a click on the card doesn't close it
-                    pair-col := VerticalLayout {
-                        padding: 24px;
-                        spacing: 14px;
-                        Text { text: @tr("Set up Liquify on your phone"); color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; }
-                        HorizontalLayout {
-                            alignment: center;
-                            Rectangle {
-                                // As large as the card: with three accounts the code is dense.
-                                width: min(392px, parent.width);
+            if pair.there: Rectangle {
+                background: Theme.scrim;
+                opacity: clamp(pair.k, 0, 1);
+                TouchArea { enabled: State.pair-open; clicked => { State.pair-close(); } }
+            }
+            pair := LiquidWindow {
+                open: State.pair-open;
+                at-x: State.pointer-in ? State.pointer-x : self.x + self.width / 2;
+                at-y: State.pointer-in ? State.pointer-y : self.y + self.height / 2;
+                width: min(parent.width - 40px, 440px);
+                height: pair-col.preferred-height;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                radius: 30px;
+                pair-col := VerticalLayout {
+                    padding: 24px;
+                    spacing: 14px;
+                    Text { text: @tr("Set up Liquify on your phone"); color: Theme.text; font-family: Theme.display-font; font-size: 20px; font-weight: 750; }
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            // As large as the card: with three accounts the code is dense.
+                            width: min(392px, parent.width);
+                            height: self.width;
+                            border-radius: 24px;
+                            background: #ffffff;
+                            if State.pair-stage == "ready": Image {
+                                width: parent.width - 16px;
                                 height: self.width;
-                                border-radius: 24px;
-                                background: #ffffff;
-                                if State.pair-stage == "ready": Image {
-                                    width: parent.width - 16px;
-                                    height: self.width;
-                                    source: State.pair-qr;
-                                    image-rendering: pixelated;
-                                }
-                                if State.pair-stage == "making": BusyRing { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 40px; height: 40px; ink: #2a4f84; }
-                                if State.pair-stage == "error": Text { text: "!"; color: #c0392b; font-size: 96px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
+                                source: State.pair-qr;
+                                image-rendering: pixelated;
                             }
+                            if State.pair-stage == "making": BusyRing { x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; width: 40px; height: 40px; ink: #2a4f84; }
+                            if State.pair-stage == "error": Text { text: "!"; color: #c0392b; font-size: 96px; font-weight: 800; horizontal-alignment: center; vertical-alignment: center; }
                         }
-                        Text {
-                            wrap: word-wrap;
-                            color: Theme.text-2;
-                            font-size: 14px;
-                            text: State.pair-stage == "making" ? @tr("Getting your sign-ins ready…")
-                                : State.pair-stage == "error" ? State.pair-error
-                                : @tr("On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code signs in to your accounts: anyone who scans it signs in as you, so only your phone. It hides itself in {} s.", State.pair-seconds);
-                        }
-                        HorizontalLayout {
-                            alignment: end;
-                            ActionButton { text: @tr("Done"); primary: true; height: 40px; clicked => { State.pair-close(); } }
-                        }
+                    }
+                    Text {
+                        wrap: word-wrap;
+                        color: Theme.text-2;
+                        font-size: 14px;
+                        text: State.pair-stage == "making" ? @tr("Getting your sign-ins ready…")
+                            : State.pair-stage == "error" ? State.pair-error
+                            : @tr("On your phone, open Liquify, tap Scan the code on your computer and point it here. (Its camera app works too: open the link it finds.)\nThe code signs in to your accounts: anyone who scans it signs in as you, so only your phone. It hides itself in {} s.", State.pair-seconds);
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        ActionButton { text: @tr("Done"); primary: true; height: 40px; clicked => { State.pair-close(); } }
                     }
                 }
             }
 
             // ----- prompt dialog (modal: the scrim cancels)
-            if State.prompt-open: Rectangle {
-                property <bool> shown;
-                init => { shown = true; }
-                background: shown ? Theme.scrim : #00000000;
-                animate background { duration: Motion.fade; }
-                TouchArea { clicked => { State.prompt-cancel(); } }
-                GlassSurface {
-                    width: min(parent.width - 40px, 420px);
-                    height: 196px;
-                    x: (parent.width - self.width) / 2;
-                    y: (parent.height - self.height) / 2;
-                    radius: 28px;
-                    part: Part.fly;
-                    material: 2;
-                    elevated: true;
-                    transform-scale: parent.shown ? 1.0 : 0.9;
-                    animate transform-scale { duration: Motion.release; easing: spring(0.28); }
-                    VerticalLayout {
-                        padding: 22px;
-                        spacing: 16px;
-                        Text { text: State.prompt-title; color: Theme.text; font-size: 18px; font-weight: 700; }
-                        f := GlassField {
-                            icon: Icons.playlist;
-                            text <=> State.prompt-text;
-                            placeholder: @tr("Name");
-                            init => { self.focus-input(); self.to-end(); }
-                            accepted(t) => { State.prompt-accept(t); }
-                        }
-                        HorizontalLayout {
-                            spacing: 10px;
-                            alignment: end;
-                            ActionButton { text: @tr("Cancel"); height: 40px; clicked => { State.prompt-cancel(); } }
-                            ActionButton { text: State.prompt-action; primary: true; height: 40px; clicked => { State.prompt-accept(State.prompt-text); } }
-                        }
+            if prompt.there: Rectangle {
+                background: Theme.scrim;
+                opacity: clamp(prompt.k, 0, 1);
+                TouchArea { enabled: State.prompt-open; clicked => { State.prompt-cancel(); } }
+            }
+            prompt := LiquidWindow {
+                open: State.prompt-open;
+                at-x: State.pointer-in ? State.pointer-x : self.x + self.width / 2;
+                at-y: State.pointer-in ? State.pointer-y : self.y + self.height / 2;
+                width: min(parent.width - 40px, 420px);
+                height: 196px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                radius: 28px;
+                // (Gone with the answer, not with the glass: one Enter is one playlist.)
+                if State.prompt-open: VerticalLayout {
+                    padding: 22px;
+                    spacing: 16px;
+                    Text { text: State.prompt-title; color: Theme.text; font-size: 18px; font-weight: 700; }
+                    f := GlassField {
+                        icon: Icons.playlist;
+                        text <=> State.prompt-text;
+                        placeholder: @tr("Name");
+                        init => { self.focus-input(); self.to-end(); }
+                        accepted(t) => { State.prompt-accept(t); }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: end;
+                        ActionButton { text: @tr("Cancel"); height: 40px; clicked => { State.prompt-cancel(); } }
+                        ActionButton { text: State.prompt-action; primary: true; height: 40px; clicked => { State.prompt-accept(State.prompt-text); } }
                     }
                 }
             }

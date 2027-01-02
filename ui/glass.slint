@@ -242,6 +242,147 @@ export component GlassSurface inherits Rectangle {
     }
 }
 
+// A window of glass that splits off from where it was asked for, as a drop joined to it by a
+// neck that thins and parts, and merges back into it when it closes (as the messages and the
+// window's own buttons do). Place it where it ends up; it stays in the tree, closed too, and
+// what's in it is built while `there`. (A window built only while open, already `shown` when
+// first drawn, never moved at all.)
+export component LiquidWindow inherits Rectangle {
+    in property <bool> open;
+    // Another number: opened anew over itself (a menu's pick opens another menu). The glass
+    // flows from the old place to the new one.
+    in property <int> again;
+    // Where it comes out (the middle of the drop, as x and y are given).
+    in property <length> at-x: root.x + root.width / 2;
+    in property <length> at-y: root.y + root.height / 2;
+    // Its glass is drawn by the one it comes out of (body-…), as one body with it.
+    in property <bool> joined;
+    in property <bool> liquid: true;        // no: it's moved by whoever uses `k`
+    in property <duration> plain: 0ms;      // another theme fades it, this long
+    in property <int> material: 2;
+    in property <Part> part: Part.fly;
+    in property <length> radius: 18px;
+    in property <bool> interactive;
+    out property <float> k: root.on ? 1 : 0;
+    out property <bool> there: root.open || root.on || root.k > 0.002;
+    out property <bool> flows: root.liquid && Skin.glass && Motion.full;
+    // Where it came out.
+    out property <length> from-x;
+    out property <length> from-y;
+    // Its glass as it is now, from this one's origin.
+    out property <length> body-x: root.flows ? (root.fx - root.x) * (1 - root.g) : 0px;
+    out property <length> body-y: root.flows ? (root.fy - root.y) * (1 - root.g) : 0px;
+    out property <length> body-width: root.flows ? max(0px, root.fw + (root.width - root.fw) * root.g) : root.width;
+    out property <length> body-height: root.flows ? max(0px, root.fh + (root.height - root.fh) * root.g) : root.height;
+    out property <length> body-radius: min(root.radius, min(root.body-width, root.body-height) / 2);
+    // (A large one swings past its place by no more pixels than a small one.)
+    property <float> g: root.k <= 1 ? root.k : 1 + (root.k - 1) * min(1, 220px / max(1px, max(root.width, root.height)));
+    property <bool> on;
+    property <bool> jump;
+    // What it grows from: the drop, or the place it had.
+    property <length> fx;
+    property <length> fy;
+    property <length> fw;
+    property <length> fh;
+    property <length> last-x;
+    property <length> last-y;
+    property <length> last-width;
+    property <length> last-height;
+    property <bool> same: root.last-x == root.x && root.last-y == root.y && root.last-width == root.width && root.last-height == root.height;
+    animate k {
+        duration: root.jump || !Motion.full ? 0ms : !Skin.glass ? root.plain : !root.liquid ? Motion.sheet : root.on ? 500ms : 360ms;
+        easing: root.on && root.liquid ? spring(0.26) : spring(0.0);
+    }
+    function drop() { root.fx = root.from-x - 6px; root.fy = root.from-y - 6px; root.fw = 12px; root.fh = 12px; }
+    function start() {
+        root.last-x = root.x;
+        root.last-y = root.y;
+        root.last-width = root.width;
+        root.last-height = root.height;
+        root.jump = true;
+        root.on = false;
+        // (Read, so that it is at 0 before it's sent to 1.)
+        if root.k != 0 { root.on = false; }
+        root.jump = false;
+        root.on = true;
+    }
+    changed open => {
+        if !root.open {
+            root.drop();
+            root.on = false;
+        } else if root.k > 0.05 && root.same {
+            root.on = true;   // on its way back in: out again from there
+        } else {
+            root.from-x = root.at-x;
+            root.from-y = root.at-y;
+            root.drop();
+            root.start();
+        }
+    }
+    changed again => {
+        if root.on && root.open && !root.same {
+            root.fx = root.last-x;
+            root.fy = root.last-y;
+            root.fw = root.last-width;
+            root.fh = root.last-height;
+            root.start();
+        }
+    }
+    // (One size, so its texture is made once.)
+    if root.there && !root.joined && Skin.glass: Rectangle {
+        border-radius: root.radius;
+        background: #00000001;
+        drop-shadow-blur: 28px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: Theme.dark ? #00000059 : #1b1e2a24;
+        opacity: clamp((root.k - 0.65) / 0.35, 0, 1);
+    }
+    GlassSurface {
+        // The drop left behind: the neck runs from it until it's drawn in.
+        property <length> seed: root.flows && root.fw <= 12px ? 32px * clamp(root.k * 8, 0, 1) * clamp((0.8 - root.k) / 0.45, 0, 1) : 0px;
+        x: root.body-x;
+        y: root.body-y;
+        width: root.body-width;
+        height: root.body-height;
+        material: root.joined ? 0 : root.material;
+        part: root.part;
+        radius: root.body-radius;
+        blocks: false;
+        interactive: root.interactive && root.open;
+        fade: !root.there ? 0 : root.flows ? clamp(root.k * 20 - 0.5, 0, 1) : root.liquid ? clamp(root.k, 0, 1) : 1;
+        join-a-x: root.from-x - self.seed / 2 - root.x - self.x;
+        join-a-y: root.from-y - self.seed / 2 - root.y - self.y;
+        join-a-width: self.seed;
+        join-a-height: self.seed;
+        join-a-radius: self.seed / 2;
+        join-smooth: 26px;
+    }
+    // What's in it stands still where it will be, and the glass opens over it.
+    Rectangle {
+        x: root.body-x;
+        y: root.body-y;
+        width: root.body-width;
+        height: root.body-height;
+        border-radius: root.body-radius;
+        clip: root.flows && root.k < 0.995;
+        visible: root.there;
+        // (It takes the presses on its empty parts: see GlassSurface.)
+        TouchArea {
+            x: -root.body-x;
+            y: -root.body-y;
+            width: root.width;
+            height: root.height;
+            enabled: root.open;
+            Rectangle {
+                opacity: !root.liquid ? 1 : !root.flows ? clamp(root.k, 0, 1) : root.open ? clamp((root.k - 0.2) / 0.45, 0, 1) : clamp((root.k - 0.5) / 0.4, 0, 1);
+                @children
+            }
+        }
+        // On its way in, nothing on it can be pressed any more.
+        if !root.open: TouchArea { }
+    }
+}
+
 // The hit area of every pressable thing. Visuals that react to the press
 // go inside it (they may scale and move); the TouchArea itself never does.
 export component Tap inherits TouchArea {

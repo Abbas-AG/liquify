@@ -159,6 +159,12 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                         Some(("state", "settings-section")) => s.set_settings_list(false),
                         // The card of the heart under the pointer (after hover:), as a right click.
                         Some(("state", "heart-card")) => hearts::open_hot(&ui),
+                        // (What's downloading, there and gone again.)
+                        Some(("state", "downloading")) => {
+                            s.set_dl_text(ss("Downloading 3 of 12"));
+                            s.set_dl_progress(0.25);
+                            s.set_dl_visible(!s.get_dl_visible());
+                        }
                         Some(("state", "keys")) => ui.global::<slint_ui::Games>().set_keys_open(true),
                         Some(("state", "puzzle")) => ui.global::<slint_ui::Games>().invoke_puzzle_start(3),
                         Some(("state", "first-notes")) => ui.global::<slint_ui::Games>().invoke_tune_start(),
@@ -279,9 +285,13 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                             let position = slint::LogicalPosition::new(x, y);
                             let w = ui.window();
                             w.dispatch_event(WindowEvent::PointerMoved { position });
+                            // (As the window's own hook does with a real one: the windows that
+                            // come out of where it was pressed.)
+                            s.set_pointer_in(true);
+                            s.set_pointer_x(super::input::across(w, x));
+                            s.set_pointer_y(y);
                             let kind = what.split(':').next().unwrap_or("");
                             if kind == "click" || kind == "press" {
-                                // (As the window's own hook does with a real one.)
                                 super::input::close_beside(&ui, super::input::across(w, x), y);
                                 w.dispatch_event(WindowEvent::PointerPressed { position, button: PointerEventButton::Left });
                             }
@@ -339,7 +349,7 @@ pub(super) fn test_hooks(c: &mut Ctx) {
                             "play" => s.invoke_detail_play(),
                             "shuffleplay" => s.invoke_detail_shuffle(),
                             "smartplay" => s.invoke_pick_detail_shuffle(400.0, 300.0),
-                            "shuffles" => s.invoke_pick_shuffle(400.0, 700.0),
+                            "shuffles" => s.invoke_pick_shuffle(400.0, 716.0),
                             "shuffle" => s.invoke_toggle_shuffle(),
                             "touch" => s.set_touch(true),
                             "languages" => s.invoke_pick_lyrics_language(900.0, 120.0),
